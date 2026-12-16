@@ -486,8 +486,77 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             self.assertTrue(mock_post.call_args_list[1][0][0].endswith("/sendMessage"))
 
 
+class TestBotApi10Phase3GuestMode(unittest.TestCase):
+    def test_answer_guest_query_payload(self):
+        import bot_sender
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {
+                "ok": True,
+                "result": {"inline_message_id": "inl_guest_1"}
+            }
+            res = bot_sender.answer_guest_query("gq_123", "<b>Halal!</b>", title="Snickers")
+            self.assertEqual(res, "inl_guest_1")
+            url = mock_post.call_args[0][0]
+            self.assertTrue(url.endswith("/answerGuestQuery"))
+            payload = mock_post.call_args[1]["json"]
+            self.assertEqual(payload["guest_query_id"], "gq_123")
+            self.assertEqual(payload["result"]["type"], "article")
+            self.assertEqual(payload["result"]["input_message_content"]["message_text"], "<b>Halal!</b>")
+
+    @mock.patch("handlers_guest.log_to_bigquery")
+    @mock.patch("handlers_guest.increment_usage")
+    @mock.patch("handlers_guest.check_access", return_value=(True, "premium"))
+    @mock.patch("handlers_guest.get_user_language", return_value="kz")
+    @mock.patch("handlers_guest.get_bot_username", return_value="halaldamu_bot")
+    @mock.patch("handlers_guest.answer_guest_query")
+    def test_guest_webhook_single_match_and_empty_help(self, mock_answer, _u, _lang, _acc, _inc, _bq):
+        from main import telegram_webhook
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [{
+            "id": "c77",
+            "title": "Altyn Buta",
+            "legal_name": "ТОО Altyn",
+            "certificate_status": "active"
+        }]
+        db_core.CACHE["ingredients"] = []
+
+        # 1. Single match via guest_message webhook
+        req1 = mock.Mock()
+        req1.method = "POST"
+        req1.get_json.return_value = {
+            "update_id": 777001,
+            "guest_message": {
+                "guest_query_id": "gq_single",
+                "guest_bot_caller_user": {"id": 9001, "username": "aibek"},
+                "text": "@halaldamu_bot Altyn Buta"
+            }
+        }
+        _, code1 = telegram_webhook(req1)
+        self.assertEqual(code1, 200)
+        self.assertEqual(mock_answer.call_args[0][0], "gq_single")
+        self.assertIn("Altyn Buta", mock_answer.call_args[0][1])
+
+        # 2. Empty mention shows guest help
+        req2 = mock.Mock()
+        req2.method = "POST"
+        req2.get_json.return_value = {
+            "update_id": 777002,
+            "guest_message": {
+                "guest_query_id": "gq_empty",
+                "guest_bot_caller_user": {"id": 9001, "username": "aibek"},
+                "text": "@halaldamu_bot"
+            }
+        }
+        _, code2 = telegram_webhook(req2)
+        self.assertEqual(code2, 200)
+        self.assertEqual(mock_answer.call_args[0][0], "gq_empty")
+        self.assertIn("Қонақ режимі", mock_answer.call_args[0][1])
+
+
 if __name__ == '__main__':
     unittest.main()
+
 
 
 

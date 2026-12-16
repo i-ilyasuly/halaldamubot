@@ -513,3 +513,40 @@ def set_my_settings(**settings):
         print(f"[set_my_settings] Қате: {resp}")
     return resp
 
+
+def answer_guest_query(guest_query_id, text, title="Halal Damu", reply_markup=None):
+    """
+    Bot API 10.0 — Guest Mode жауабын жіберу (бот мүше емес чатта @mention шақырылғанда).
+    SentGuestMessage ішіндегі inline_message_id қайтарады (немесе None).
+    """
+    import uuid as _uuid
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/answerGuestQuery"
+    safe_text = _truncate_text(text)
+    article = {
+        "type": "article",
+        "id": str(_uuid.uuid4()),
+        "title": title[:64],
+        "input_message_content": {
+            "message_text": safe_text,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True}
+        }
+    }
+    if reply_markup:
+        article["reply_markup"] = reply_markup
+
+    payload = {
+        "guest_query_id": guest_query_id,
+        "result": article
+    }
+    try:
+        resp = requests.post(url, json=payload).json()
+        if resp.get("ok"):
+            return (resp.get("result") or {}).get("inline_message_id") or True
+        print(f"[answer_guest_query] Қате: {resp}")
+        return None
+    except Exception as e:
+        print(f"[answer_guest_query] Желі қатесі: {e}")
+        return None
+
+
