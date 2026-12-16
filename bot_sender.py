@@ -187,6 +187,44 @@ def send_message_draft(chat_id, text, draft_id, message_thread_id=None, can_stop
         return False
 
 
+def send_rich_message_draft(chat_id, rich_html, draft_id, message_thread_id=None,
+                            can_stop=True, keep_on_stop=True, fallback_text=None):
+    """
+    Bot API 10.1 / 10.3 — Rich Message Draft (<tg-thinking>...</tg-thinking>, can_stop, keep_on_stop).
+    Егер Telegram API rich draft-ты қабылдамаса, send_message_draft-қа автоматты fallback жасайды.
+    """
+    if message_thread_id is None:
+        message_thread_id = message_thread_id_var.get()
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendRichMessageDraft"
+    payload = {
+        "chat_id": chat_id,
+        "draft_id": draft_id,
+        "rich_message": {"html": rich_html},
+    }
+    if message_thread_id:
+        payload["message_thread_id"] = message_thread_id
+    if can_stop:
+        payload["can_stop"] = True
+    if keep_on_stop:
+        payload["keep_on_stop"] = True
+    try:
+        resp = requests.post(url, json=payload).json()
+        if resp.get("ok"):
+            return True
+        print(f"[send_rich_message_draft] Қате: {resp.get('description', '')}")
+    except Exception as e:
+        print(f"[send_rich_message_draft] Желі қатесі: {e}")
+
+    return send_message_draft(
+        chat_id,
+        fallback_text if fallback_text is not None else "",
+        draft_id,
+        message_thread_id=message_thread_id,
+        can_stop=can_stop,
+        keep_on_stop=keep_on_stop,
+    )
+
+
 def send_photo_message(chat_id, photo_url, caption, reply_markup=None,
                        message_effect_id=None, reply_to_message_id=None, message_thread_id=None):
     """

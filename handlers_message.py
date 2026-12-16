@@ -1,14 +1,14 @@
 import re
 import random
 import requests as _requests
-from bot_sender import send_message, send_rich_message, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, send_invoice, send_gift_invoice, delete_message
+from bot_sender import send_message, send_rich_message, send_rich_message_draft, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, send_invoice, send_gift_invoice, delete_message
 from db_core import (add_user, save_chat_history, log_to_bigquery, check_access,
                      increment_usage, revoke_premium, get_user_gender, redeem_gift_code,
                      get_pending_gift_for_username, delete_pending_gift, grant_premium,
                      get_user_language, set_user_language)
 from translations import t
 from search_logic import search_data, get_nearby_companies, extract_coords
-from formatters import format_detail_message, format_detail_rich_html
+from formatters import format_detail_message, format_detail_rich_html, clean_display_title
 from quotes import get_quote
 from ai_core import handle_photo, chat_with_ai, extract_search_term, get_not_found_reply
 from classifier import classify_query, should_classify
@@ -18,16 +18,34 @@ from gift_state import (set_awaiting_username, is_awaiting_username,
 
 SYMBAT_ID = 1042456426
 
-# Бот жұмыс істеп жатқан кезде көрсетілетін placeholder эмодзилер.
-# Үлкен (jumbo) эмодзи ретінде көрінеді — қолданушы боттың ойланып
-# жатқанын көреді, "тоқтап қалды" деп ойламайды.
+# Топтық чаттар үшін fallback placeholder эмодзилер (жеке чатта sendRichMessageDraft қолданылады)
 LOADING_EMOJIS = ["🔬", "👀", "🤔", "✨", "🔍"]
 
 
 def _send_placeholder(chat_id, user_msg_id):
-    """Іздеу/AI жұмыс кезінде placeholder ретінде кездейсоқ үлкен эмодзи жіберу."""
+    """Топтық чаттарда іздеу/AI жұмыс кезінде placeholder жіберу."""
     emoji = random.choice(LOADING_EMOJIS)
     return send_message(chat_id, emoji, reply_to_message_id=user_msg_id)
+
+
+def _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label="Тексеруде..."):
+    """
+    Жеке чатта Bot API 10.1–10.3 ресми <tg-thinking> + «Тоқтату» (can_stop=True) көрсетеді.
+    Топтық чатта (draft қолдамайды) кәдімгі placeholder жібереді.
+    Қайтарады: (placeholder_id, draft_id)
+    """
+    if not is_group and chat_id and chat_id > 0:
+        draft_id = abs(int(user_msg_id or 1)) or 1
+        send_rich_message_draft(
+            chat_id,
+            f"<tg-thinking>{label}</tg-thinking>",
+            draft_id,
+            can_stop=True,
+            keep_on_stop=True,
+            fallback_text="",
+        )
+        return None, draft_id
+    return _send_placeholder(chat_id, user_msg_id), None
 
 
 def _get_city(lat, lon):
@@ -150,7 +168,10 @@ def handle_message(msg):
 
         clear_state(chat_id)
         send_chat_action(chat_id, "typing")
-        placeholder_id = _send_placeholder(chat_id, user_msg_id)
+        photo_think_lbl = "Анализирую фото..." if lang == "ru" else "Суретті талдауда..."
+        placeholder_id, _photo_draft_id = _start_thinking_indicator(
+            chat_id, user_msg_id, is_group=is_group, label=photo_think_lbl
+        )
 
         t_dl = time.perf_counter()
         image_bytes = download_photo(photo_file_id)
@@ -261,7 +282,7 @@ def handle_message(msg):
             prem_text = t("settings_free_for_all", lang)
             settings_text = t('settings_title', lang, name=first_name, premium=prem_text)
             settings_btns = [[{"text": t('btn_change_language', lang),
-                                "callback_data": "settings:language", "style": "primary"}]]
+                                "callback_data": "settings:language"}]]
             send_message(chat_id, settings_text, reply_markup={"inline_keyboard": settings_btns},
                          reply_to_message_id=user_msg_id)
             return
@@ -270,9 +291,9 @@ def handle_message(msg):
             send_chat_action(chat_id, "typing")
             gift_markup = {
                 "inline_keyboard": [
-                    [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link", "style": "success"}],
-                    [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline", "style": "success"}],
-                    [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username", "style": "success"}]
+                    [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link"}],
+                    [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline"}],
+                    [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username"}]
                 ]
             }
             gift_text = t("gift_menu_text", lang)
@@ -379,8 +400,8 @@ def handle_message(msg):
                 current_gender = get_user_gender(chat_id)
                 if not current_gender:
                     lang_markup = {"inline_keyboard": [[
-                        {"text": "🇰🇿 Қазақша", "callback_data": "lang:kz", "style": "primary"},
-                        {"text": "🇷🇺 Русский", "callback_data": "lang:ru", "style": "primary"}
+                        {"text": "🇰🇿 Қазақша", "callback_data": "lang:kz"},
+                        {"text": "🇷🇺 Русский", "callback_data": "lang:ru"}
                     ]]}
                     send_message(chat_id, t('choose_language', 'kz'),
                                  reply_markup=lang_markup, reply_to_message_id=user_msg_id)
@@ -396,12 +417,14 @@ def handle_message(msg):
                     log_to_bigquery(chat_id, "start", "/start", "Ескі қолданушы")
 
         else:
-            # ── PLACEHOLDER ──────────────────────────────────────────────────
-            # Жұмысты бастамас бұрын үлкен эмодзи placeholder жіберіп қоямыз.
-            # Қолданушы боттың "ойланып" жатқанын көреді. Әр тармақта нәтиже
-            # жіберілмес бұрын немесе access denied болғанда жойылады.
+            # ── THINKING / PLACEHOLDER ───────────────────────────────────────
+            # Жеке чатта: Bot API 10.1–10.3 ресми <tg-thinking> + «Тоқтату» (can_stop=True).
+            # Топтық чатта: fallback эмодзи placeholder.
             send_chat_action(chat_id, "typing")
-            placeholder_id = _send_placeholder(chat_id, user_msg_id)
+            think_lbl = "Проверяю..." if lang == "ru" else "Тексеруде..."
+            placeholder_id, draft_id = _start_thinking_indicator(
+                chat_id, user_msg_id, is_group=is_group, label=think_lbl
+            )
 
             # ── КЛАССИФИКАТОР ────────────────────────────────────────────────
             search_query = text
@@ -426,10 +449,11 @@ def handle_message(msg):
 
                 ai_reply = chat_with_ai(chat_id, text, is_symbat,
                                         chat_id=chat_id, message_id=user_msg_id,
-                                        placeholder_id=placeholder_id)
+                                        placeholder_id=placeholder_id,
+                                        draft_id=draft_id, lang=lang)
                 keys = {"inline_keyboard": [[
-                    {"text": t("btn_good", lang), "callback_data": "fb:good:ai", "style": "success"},
-                    {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai", "style": "danger"}
+                    {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                    {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"}
                 ]]}
                 if ai_reply is not None:
                     bot_msg_id = send_message(chat_id, ai_reply, reply_markup=keys,
@@ -490,10 +514,6 @@ def handle_message(msg):
 
                 else:
                     # ── 4D: CLASSIFY → chat па, search па? ───────────────────
-                    # Екі рет іздеп те табылмады.
-                    # Енді classify_query арқылы тексереміз:
-                    #   "сәлем", "қалайсың" → chat → chat_with_ai()
-                    #   "тағам" (базада жоқ) → search → AI#2 not_found
                     print(f"[4D] Табылмады, classify_query шақырылады: '{text}'")
                     classify_action, _ = classify_query(text)
 
@@ -502,10 +522,11 @@ def handle_message(msg):
                         print(f"[4D] classify=chat → chat_with_ai()")
                         ai_reply = chat_with_ai(chat_id, text, is_symbat,
                                                 chat_id=chat_id, message_id=user_msg_id,
-                                                placeholder_id=placeholder_id)
+                                                placeholder_id=placeholder_id,
+                                                draft_id=draft_id, lang=lang)
                         keys = {"inline_keyboard": [[
-                            {"text": t("btn_good", lang), "callback_data": "fb:good:ai", "style": "success"},
-                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai", "style": "danger"}
+                            {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"}
                         ]]}
                         if ai_reply is not None:
                             bot_msg_id = send_message(chat_id, ai_reply, reply_markup=keys,
@@ -520,7 +541,6 @@ def handle_message(msg):
 
                     else:
                         # ── AI #2: Қатаң "табылмады" жауабы ─────────────────
-                        # classify=search, бірақ базада жоқ → "базадан табылмады"
                         print(f"[4D] classify=search → get_not_found_reply()")
                         not_found_reply = get_not_found_reply(search_query, normalized_query, lang=lang)
                         if tier in ["premium", "VIP"]:
@@ -528,10 +548,9 @@ def handle_message(msg):
                             if quote:
                                 not_found_reply += f"\n\n{quote}"
                         keys = {"inline_keyboard": [[
-                            {"text": t("btn_good", lang), "callback_data": "fb:good:ai", "style": "success"},
-                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai", "style": "danger"}
+                            {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"}
                         ]]}
-                        # Placeholder-ді нәтижеден бұрын жоямыз
                         if placeholder_id:
                             delete_message(chat_id, placeholder_id)
                         send_message(chat_id, not_found_reply, reply_markup=keys,
@@ -672,37 +691,29 @@ def _build_search_results_page(all_items, page, per_page, session_id=None, query
     for idx, item in enumerate(items, start=start + 1):
         confidence = item.get('confidence', 'exact')
         prefix = "❓ " if confidence == 'fuzzy' else ""
-        safe_title = _html.escape(str(item['title']), quote=False)
+        clean_title = clean_display_title(item['title'])
+        safe_title = _html.escape(clean_title, quote=False)
         if item['type'] == 'Мекеме':
-            desc_text = f"📍 {_html.escape(str(item.get('address', '')), quote=False)}"
+            desc_text = _html.escape(str(item.get('address', '')), quote=False)
         else:
-            desc_text = f"🏷 {_html.escape(str(item.get('desc', '')), quote=False)}"
-        reply_text += f"<b>{idx}. {prefix}«{safe_title}»</b>\n{desc_text}\n"
+            desc_text = _html.escape(str(item.get('desc', '')), quote=False)
+        reply_text += f"<b>{idx}. {prefix}{safe_title}</b>\n{desc_text}\n"
         if confidence == 'fuzzy':
             reply_text += t("search_fuzzy_note", lang)
         reply_text += "\n"
 
         t_code = "c" if item['type'] == "Мекеме" else "i"
-        status_text = item.get('status', '')
-        if confidence == 'fuzzy':
-            btn_style = "primary"
-        elif "Белсенді" in status_text or "Рұқсат" in status_text:
-            btn_style = "success"
-        elif "Мерзімі" in status_text or "Қайтарып" in status_text or "🚫" in status_text:
-            btn_style = "danger"
-        else:
-            btn_style = "primary"
-        keyboard.append([{"text": f"{idx}. {prefix}«{item['title']}»",
-                          "callback_data": f"itm:{t_code}:{item['id']}", "style": btn_style}])
+        keyboard.append([{"text": f"{idx}. {prefix}{clean_title}",
+                          "callback_data": f"itm:{t_code}:{item['id']}"}])
 
     if session_id:
         nav = []
         if page > 1:
             nav.append({"text": t("btn_back", lang),
-                        "callback_data": f"srch:{page-1}:{session_id}", "style": "primary"})
+                        "callback_data": f"srch:{page-1}:{session_id}"})
         if page < total_pages:
             nav.append({"text": t("btn_next", lang),
-                        "callback_data": f"srch:{page+1}:{session_id}", "style": "primary"})
+                        "callback_data": f"srch:{page+1}:{session_id}"})
         if nav:
             keyboard.append(nav)
 

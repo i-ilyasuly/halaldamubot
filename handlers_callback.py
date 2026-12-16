@@ -60,8 +60,8 @@ def handle_callback(cb):
         lang = chosen_lang
         welcome_text = t('welcome_new', lang, name=cb["from"].get("first_name", ""))
         gender_markup = {"inline_keyboard": [[
-            {"text": t('ask_gender_male', lang), "callback_data": "gender:male", "style": "primary"},
-            {"text": t('ask_gender_female', lang), "callback_data": "gender:female", "style": "primary"}
+            {"text": t('ask_gender_male', lang), "callback_data": "gender:male"},
+            {"text": t('ask_gender_female', lang), "callback_data": "gender:female"}
         ]]}
         edit_message(chat_id, message_id, welcome_text, gender_markup)
 
@@ -69,14 +69,14 @@ def handle_callback(cb):
     elif data == "settings:language":
         answer_callback(cb["id"])
         kz_btn = (
-            {"text": "✅ 🇰🇿 Қазақша", "disabled": {}, "style": "success"}
+            {"text": "🇰🇿 Қазақша ✓", "disabled": {}}
             if lang == "kz"
-            else {"text": "🇰🇿 Қазақша", "callback_data": "lang_change:kz", "style": "primary"}
+            else {"text": "🇰🇿 Қазақша", "callback_data": "lang_change:kz"}
         )
         ru_btn = (
-            {"text": "✅ 🇷🇺 Русский", "disabled": {}, "style": "success"}
+            {"text": "🇷🇺 Русский ✓", "disabled": {}}
             if lang == "ru"
-            else {"text": "🇷🇺 Русский", "callback_data": "lang_change:ru", "style": "primary"}
+            else {"text": "🇷🇺 Русский", "callback_data": "lang_change:ru"}
         )
         lang_markup = {"inline_keyboard": [[kz_btn, ru_btn]]}
         edit_message(chat_id, message_id, "🌐 <b>Тілді таңдаңыз / Выберите язык:</b>", lang_markup)
@@ -151,9 +151,9 @@ def handle_callback(cb):
         gift_text = t("gift_menu_text", lang)
         gift_markup = {
             "inline_keyboard": [
-                [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link", "style": "success"}],
-                [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline", "style": "success"}],
-                [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username", "style": "success"}]
+                [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link"}],
+                [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline"}],
+                [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username"}]
             ]
         }
         edit_message(chat_id, message_id, gift_text, gift_markup)
@@ -195,14 +195,14 @@ def handle_callback(cb):
         answer_callback(cb["id"])
         if action == "gender":
             if lang == "ru":
-                gender_text = "🔄 <b>Изменить пол</b>\n\nВыберите ваш пол:"
-                male_btn, female_btn = "🙎‍♂️ Мужской", "🙎‍♀️ Женский"
+                gender_text = "<b>Изменить пол</b>\n\nВыберите ваш пол:"
+                male_btn, female_btn = "Мужской", "Женский"
             else:
-                gender_text = "🔄 <b>Жынысты өзгерту</b>\n\nЖынысыңызды таңдаңыз:"
-                male_btn, female_btn = "🙎‍♂️ Ер азамат", "🙎‍♀️ Нәзік жанды"
+                gender_text = "<b>Жынысты өзгерту</b>\n\nЖынысыңызды таңдаңыз:"
+                male_btn, female_btn = "Ер азамат", "Нәзік жанды"
             gender_markup = {"inline_keyboard": [[
-                {"text": male_btn, "callback_data": "gender:male", "style": "primary"},
-                {"text": female_btn, "callback_data": "gender:female", "style": "primary"}
+                {"text": male_btn, "callback_data": "gender:male"},
+                {"text": female_btn, "callback_data": "gender:female"}
             ]]}
             edit_message(chat_id, message_id, gender_text, gender_markup)
 
@@ -230,6 +230,7 @@ def handle_callback(cb):
         import time
         import html as _html
         import threading
+        from formatters import clean_display_title
         t0 = time.perf_counter()
         # answer_callback-ты фонда асинхронды жібереміз, бұғаттамайды
         threading.Thread(target=answer_callback, args=(cb["id"],)).start()
@@ -269,41 +270,30 @@ def handle_callback(cb):
             for idx, item in enumerate(items, start=start + 1):
                 confidence = item.get('confidence', 'exact')
                 prefix = "❓ " if confidence == 'fuzzy' else ""
-                safe_title = _html.escape(str(item['title']), quote=False)
+                clean_title = clean_display_title(item['title'])
+                safe_title = _html.escape(clean_title, quote=False)
                 if item['type'] == 'Мекеме':
-                    desc_text = f"📍 {_html.escape(str(item.get('address', '')), quote=False)}"
+                    desc_text = _html.escape(str(item.get('address', '')), quote=False)
                 else:
-                    desc_text = f"🏷 {_html.escape(str(item.get('desc', '')), quote=False)}"
-                reply_text += f"<b>{idx}. {prefix}«{safe_title}»</b>\n{desc_text}\n"
+                    desc_text = _html.escape(str(item.get('desc', '')), quote=False)
+                reply_text += f"<b>{idx}. {prefix}{safe_title}</b>\n{desc_text}\n"
                 if confidence == 'fuzzy':
                     reply_text += t("search_fuzzy_note", lang)
                 reply_text += "\n"
 
                 t_code = "c" if item['type'] == "Мекеме" else "i"
-                status_text = item.get('status', '')
-                if confidence == 'fuzzy':
-                    btn_style = "primary"
-                elif "Белсенді" in status_text or "Рұқсат" in status_text or "Разрешено" in status_text:
-                    btn_style = "success"
-                elif "Мерзімі" in status_text or "Қайтарып" in status_text or "🚫" in status_text:
-                    btn_style = "danger"
-                else:
-                    btn_style = "primary"
                 keyboard.append([{
-                    "text": f"{idx}. {prefix}«{item['title']}»",
-                    "callback_data": f"itm:{t_code}:{item['id']}",
-                    "style": btn_style
+                    "text": f"{idx}. {prefix}{clean_title}",
+                    "callback_data": f"itm:{t_code}:{item['id']}"
                 }])
 
             nav = []
             if page > 1:
                 nav.append({"text": t("btn_back", lang),
-                            "callback_data": f"srch:{page-1}:{session_id}",
-                            "style": "primary"})
+                            "callback_data": f"srch:{page-1}:{session_id}"})
             if page < total_pages:
                 nav.append({"text": t("btn_next", lang),
-                            "callback_data": f"srch:{page+1}:{session_id}",
-                            "style": "primary"})
+                            "callback_data": f"srch:{page+1}:{session_id}"})
             if nav:
                 keyboard.append(nav)
             
@@ -425,16 +415,16 @@ def handle_callback(cb):
     # --- AI FEEDBACK ---
     elif data == "fb:good:ai":
         answer_callback(cb["id"], text=t("feedback_thanks", lang))
-        done_btn = [{"text": f"✅ {t('feedback_thanks', lang)}", "disabled": {}, "style": "success"}]
+        done_btn = [{"text": f"✓ {t('feedback_thanks', lang)}", "disabled": {}}]
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": [done_btn]}, inline_msg_id)
         log_to_bigquery(user_id, "feedback", "👍 AI жауабы пайдалы", "Кері байланыс")
 
     elif data == "fb:bad:ai":
         answer_callback(cb["id"])
         new_kb = [
-            [{"text": t("btn_bad_info", lang), "callback_data": "fb:reason:info:ai", "style": "danger"}],
-            [{"text": t("btn_bad_ai", lang), "callback_data": "fb:reason:ai:ai", "style": "danger"}],
-            [{"text": t("btn_bad_other", lang), "callback_data": "fb:reason:other:ai", "style": "danger"}]
+            [{"text": t("btn_bad_info", lang), "callback_data": "fb:reason:info:ai"}],
+            [{"text": t("btn_bad_ai", lang), "callback_data": "fb:reason:ai:ai"}],
+            [{"text": t("btn_bad_other", lang), "callback_data": "fb:reason:other:ai"}]
         ]
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": new_kb}, inline_msg_id)
 
@@ -454,8 +444,8 @@ def handle_callback(cb):
                 t_code, item_id = parts[3], parts[4]
                 item = get_item_by_id(t_code, item_id)
                 if item and item.get("map_link"):
-                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"], "style": "primary"}])
-        new_kb.append([{"text": f"✅ {t('feedback_thanks', lang)}", "disabled": {}, "style": "success"}])
+                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"]}])
+        new_kb.append([{"text": f"✓ {t('feedback_thanks', lang)}", "disabled": {}}])
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": new_kb}, inline_msg_id)
         log_to_bigquery(user_id, "feedback", "👍 Пайдалы", "Кері байланыс")
 
@@ -474,14 +464,14 @@ def handle_callback(cb):
                 t_code, item_id = parts[3], parts[4]
                 item = get_item_by_id(t_code, item_id)
                 if item and item.get("map_link"):
-                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"], "style": "primary"}])
+                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"]}])
         suffix = data[7:]
         new_kb.append([{"text": t("btn_bad_info", lang),
-                        "callback_data": f"fb:reason:info:{suffix}", "style": "danger"}])
+                        "callback_data": f"fb:reason:info:{suffix}"}])
         new_kb.append([{"text": t("btn_bad_ai", lang),
-                        "callback_data": f"fb:reason:ai:{suffix}", "style": "danger"}])
+                        "callback_data": f"fb:reason:ai:{suffix}"}])
         new_kb.append([{"text": t("btn_bad_other", lang),
-                        "callback_data": f"fb:reason:other:{suffix}", "style": "danger"}])
+                        "callback_data": f"fb:reason:other:{suffix}"}])
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": new_kb}, inline_msg_id)
 
     elif data.startswith("fb:reason:"):
@@ -503,7 +493,7 @@ def handle_callback(cb):
                 t_code, item_id = parts[4], parts[5]
                 item = get_item_by_id(t_code, item_id)
                 if item and item.get("map_link"):
-                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"], "style": "primary"}])
-        new_kb.append([{"text": t("feedback_fixed", lang), "disabled": {}, "style": "primary"}])
+                    new_kb.append([{"text": t("btn_map", lang), "url": item["map_link"]}])
+        new_kb.append([{"text": f"✓ {t('feedback_fixed', lang)}", "disabled": {}}])
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": new_kb}, inline_msg_id)
         log_to_bigquery(user_id, "feedback", f"👎 Қате ({reason_text})", "Кері байланыс")

@@ -28,17 +28,22 @@ for _cat in ("halal", "haram", "expired", "suspicious",
 # ── Форматтаушылар ──────────────────────────────────────────────────────────
 
 def _format_quran(q: dict, lang: str) -> str:
-    """Құран аяты үшін <blockquote expandable> блогы."""
-    arabic = q.get("arabic", "")
-    text   = q.get(lang, q.get("kz", ""))
-    source = q.get(f"source_{lang}", q.get("source_kz", ""))
+    """Құран аяты үшін <blockquote expandable> блогы (LTR туралаумен)."""
+    arabic = (q.get("arabic") or "").strip()
+    text   = (q.get(lang) or q.get("kz") or "").strip()
+    source = (q.get(f"source_{lang}") or q.get("source_kz") or "").strip()
 
-    lines = [f"🕌 <i>{arabic}</i>", ""]
+    lrm = "\u200E"
+    lines = []
     if text:
-        lines.append(text)
+        lines.append(f"{lrm}{text}")
+    if arabic:
+        if lines:
+            lines.append("")
+        lines.append(f"<i>{arabic}</i>")
     if source:
         lines.append("")
-        lines.append(f"📖 <i>{source}</i>")
+        lines.append(f"{lrm}<i>— {source}</i>")
 
     inner = "\n".join(lines)
     return f"<blockquote expandable>{inner}</blockquote>"
@@ -46,30 +51,28 @@ def _format_quran(q: dict, lang: str) -> str:
 
 def _format_kazakh(q: dict, lang: str) -> str:
     """Қазақ мақал-мәтелі үшін <blockquote expandable> блогы."""
-    kz_text     = q.get("kz", "")
-    ru_text     = q.get("ru", "")
-    desc        = q.get(f"description{'_ru' if lang == 'ru' else ''}", "")
-    read_more   = q.get("read_more", "")
+    kz_text = (q.get("kz") or "").strip()
+    ru_text = (q.get("ru") or "").strip()
+    desc    = (q.get(f"description{'_ru' if lang == 'ru' else ''}") or "").strip()
 
-    # Мақалды \n бойынша жол бойынша сақтаймыз
     main_text = kz_text if lang == "kz" else (ru_text or kz_text)
 
-    lines = [f"💬 <i>{main_text}</i>"]
+    lines = [f"<i>{main_text}</i>"]
 
     # Орысша нұсқада қазақшасын да көрсетеміз (егер бар болса)
     if lang == "ru" and kz_text and ru_text and kz_text != ru_text:
-        lines.insert(0, f"💬 <i>{kz_text}</i>")
+        lines.insert(0, f"<i>{kz_text}</i>")
         lines[1] = f"<i>{ru_text}</i>"
 
     if desc:
         lines.append("")
-        lines.append(f"<i>{desc}</i>")
+        lines.append(desc)
 
     lines.append("")
     if lang == "kz":
-        lines.append("📚 Толығырақ · maqal.kz")
+        lines.append("<i>maqal.kz</i>")
     else:
-        lines.append("📚 Подробнее · maqal.kz")
+        lines.append("<i>maqal.kz</i>")
 
     inner = "\n".join(lines)
     return f"<blockquote expandable>{inner}</blockquote>"

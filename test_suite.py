@@ -164,8 +164,8 @@ class TestGroupHandlers(unittest.TestCase):
         text, kb = _build_search_results_page(items, 1, 5, session_id="test_sess", header_text="Custom Header Text")
         self.assertTrue(text.startswith("Custom Header Text"))
         self.assertEqual(len(kb), 2)  # 2 item buttons
-        # Verify that buttons have the "style" field
-        self.assertEqual(kb[0][0].get("style"), "success")
+        # Ресми байсалды дизайн: тізім батырмалары орынсыз боялмайды
+        self.assertIsNone(kb[0][0].get("style"))
 
 
 class TestThreadedMode(unittest.TestCase):
@@ -331,7 +331,7 @@ class TestFixesAndLocalization(unittest.TestCase):
         self.assertIsNotNone(markup)
         self.assertIn("Cafe A&amp;B", text)
         self.assertIn("Кафе &amp; Ресторан", text)
-        self.assertIn("✅ Активен", text)
+        self.assertIn("Активен", text)
         self.assertIn("до 31.12.2026", text)
 
     def test_russian_tariff_and_spam_limit_text(self):
@@ -444,7 +444,7 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "status": "✅ Белсенді"
         }
         rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
-        self.assertIn("<h3>✅ «Altyn &amp; Buta»</h3>", rich_html)
+        self.assertIn("<h3>Altyn &amp; Buta</h3>", rich_html)
         self.assertIn("<table>", rich_html)
         self.assertIn('<tg-map lat="43.25" long="76.92" zoom="15"/>', rich_html)
         self.assertIn("<footer>", rich_html)
@@ -459,9 +459,9 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "status": "🚫 Харам"
         }
         rich_html = formatters.format_detail_rich_html(item, lang="ru", tier="free")
-        self.assertIn("<h3>🚫 «E120»</h3>", rich_html)
+        self.assertIn("<h3>E120</h3>", rich_html)
         self.assertIn("<table>", rich_html)
-        self.assertIn("<details><summary>📝 Подробная информация</summary>", rich_html)
+        self.assertIn("<details><summary>Подробная информация</summary>", rich_html)
         self.assertIn("Официальная база ДУМК", rich_html)
 
     def test_send_rich_message_success_and_fallback(self):
@@ -552,6 +552,84 @@ class TestBotApi10Phase3GuestMode(unittest.TestCase):
         self.assertEqual(code2, 200)
         self.assertEqual(mock_answer.call_args[0][0], "gq_empty")
         self.assertIn("Қонақ режимі", mock_answer.call_args[0][1])
+
+
+class TestUiUxPolishAndRichDraft(unittest.TestCase):
+    def test_clean_display_title_and_multibranch_address_details(self):
+        self.assertEqual(formatters.clean_display_title("«Hani» Karagandy"), "Hani Karagandy")
+        self.assertEqual(formatters.clean_display_title("«Karak Home» Karagandy»"), "Karak Home Karagandy")
+
+        item = {
+            "id": "h1",
+            "type": "Мекеме",
+            "title": "«Hani» Karagandy",
+            "desc": "«ШАКАБАЕВ М.Р.» ЖК",
+            "address": "Қарағанды, Тәттімбет 10/5 * 1. Шахтеров 52 * 2. Республика 13",
+            "map_link": "",
+            "date_start": "",
+            "date_end": "",
+            "status": "✅ Белсенді"
+        }
+        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="free")
+        self.assertIn("<h3>Hani Karagandy</h3>", rich_html)
+        self.assertIn("<td>Қарағанды, Тәттімбет 10/5</td>", rich_html)
+        self.assertIn("<details><summary>Барлық филиалдар (3)</summary>", rich_html)
+        self.assertIn("1. Шахтеров 52", rich_html)
+
+    def test_nearby_dedup_and_kz_category_localization(self):
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [
+            {
+                "id": "d1",
+                "title": "«Karak Home» Karagandy",
+                "categories": [{"name": "Общественное питание"}],
+                "address": "Дүйсембеков 53/8",
+                "map_link": "https://2gis.kz/geo/49.8000,73.1000",
+                "certificate_status": "active",
+            },
+            {
+                "id": "d2",
+                "title": "«Karak Home» Karagandy",
+                "categories": [{"name": "Общественное питание"}],
+                "address": "Дүйсембеков 53/8",
+                "map_link": "https://2gis.kz/geo/49.8000,73.1000",
+                "certificate_status": "active",
+                "certificate_date_start": "05.05.2025",
+                "certificate_date_end": "04.03.2026",
+            }
+        ]
+        text, markup = search_logic.get_nearby_companies(49.8000, 73.1000, page=1, lang="kz")
+        self.assertEqual(text.count("Karak Home Karagandy"), 1)
+        self.assertIn("Тамақтану орындары", text)
+        self.assertIn("05.05.2025 – 04.03.2026", text)
+        self.assertIsNone(markup["inline_keyboard"][0][0].get("style"))
+
+    def test_send_rich_message_draft_and_fallback(self):
+        import bot_sender
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": True}
+            ok = bot_sender.send_rich_message_draft(
+                12345, "<tg-thinking>Ойлануда...</tg-thinking>", 42, can_stop=True, keep_on_stop=True
+            )
+            self.assertTrue(ok)
+            self.assertTrue(mock_post.call_args[0][0].endswith("/sendRichMessageDraft"))
+            payload = mock_post.call_args[1]["json"]
+            self.assertEqual(payload["rich_message"]["html"], "<tg-thinking>Ойлануда...</tg-thinking>")
+            self.assertTrue(payload["can_stop"])
+            self.assertTrue(payload["keep_on_stop"])
+
+        # Fallback to sendMessageDraft if sendRichMessageDraft fails
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.side_effect = [
+                {"ok": False, "description": "Bad Request: unsupported"},
+                {"ok": True, "result": True},
+            ]
+            ok = bot_sender.send_rich_message_draft(
+                12345, "<tg-thinking>Ойлануда...</tg-thinking>", 42, can_stop=True, keep_on_stop=True
+            )
+            self.assertTrue(ok)
+            self.assertTrue(mock_post.call_args_list[1][0][0].endswith("/sendMessageDraft"))
 
 
 if __name__ == '__main__':

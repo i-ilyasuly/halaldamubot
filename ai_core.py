@@ -239,7 +239,7 @@ def is_draft_stopped(chat_id, draft_id):
 # CHAT — AI МЕН СӨЙЛЕСУ
 # ════════════════════════════════════════════════════════════════
 
-def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeholder_id=None):
+def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeholder_id=None, draft_id=None, lang="kz"):
     model = GenerativeModel('gemini-2.5-flash')
 
     if is_symbat:
@@ -338,14 +338,21 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
     try:
         full_prompt = f"НҰСҚАУЛЫҚ (ҚАТАҢ САҚТА): {system_instruction}\n\nҚОЛДАНУШЫНЫҢ СҰРАҒЫ: {text}"
 
-        # Жеке чаттарда: Bot API 10.3 ресми sendMessageDraft (can_stop + keep_on_stop)
+        # Жеке чаттарда: Bot API 10.1–10.3 ресми sendRichMessageDraft (<tg-thinking> + can_stop + keep_on_stop)
         if chat_id and chat_id > 0:
-            from bot_sender import send_message_draft, delete_message
+            from bot_sender import send_rich_message_draft, delete_message
             if placeholder_id:
                 delete_message(chat_id, placeholder_id)
-            draft_id = abs(int(message_id or int(time.time()))) or 1
-            # Бос мәтін — Telegram-ның ресми «Thinking...» индикаторы (Bot API 10.0)
-            send_message_draft(chat_id, "", draft_id, can_stop=True, keep_on_stop=True)
+            active_draft_id = abs(int(draft_id or message_id or int(time.time()))) or 1
+            thinking_label = "Думаю..." if lang == "ru" else "Ойлануда..."
+            send_rich_message_draft(
+                chat_id,
+                f"<tg-thinking>{thinking_label}</tg-thinking>",
+                active_draft_id,
+                can_stop=True,
+                keep_on_stop=True,
+                fallback_text="",
+            )
 
             response = chat.send_message(full_prompt, stream=True)
             full_text = ""
@@ -353,20 +360,22 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
 
             try:
                 for chunk in response:
-                    if is_draft_stopped(chat_id, draft_id):
-                        print(f"[chat_with_ai] Қолданушы генерацияны тоқтатты: chat_id={chat_id}, draft_id={draft_id}")
-                        _STOPPED_DRAFTS.pop((int(chat_id), int(draft_id)), None)
+                    if is_draft_stopped(chat_id, active_draft_id):
+                        print(f"[chat_with_ai] Қолданушы генерацияны тоқтатты: chat_id={chat_id}, draft_id={active_draft_id}")
+                        _STOPPED_DRAFTS.pop((int(chat_id), int(active_draft_id)), None)
                         break
                     if hasattr(chunk, 'text') and chunk.text:
                         full_text += chunk.text
                         current_time = time.time()
                         if current_time - last_draft_time >= 0.35 and full_text:
-                            send_message_draft(
+                            formatted = format_ai_text(full_text)
+                            send_rich_message_draft(
                                 chat_id,
-                                format_ai_text(full_text),
-                                draft_id,
+                                f"<p>{formatted}</p>",
+                                active_draft_id,
                                 can_stop=True,
-                                keep_on_stop=True
+                                keep_on_stop=True,
+                                fallback_text=formatted,
                             )
                             last_draft_time = current_time
             except Exception as stream_error:

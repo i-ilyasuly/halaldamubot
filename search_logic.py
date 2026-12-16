@@ -59,10 +59,41 @@ def get_nearby_items_raw(user_lat, user_lon, max_dist_km=50, active_only=True, l
     return nearby[:limit]
 
 
+_CATEGORY_RU_TO_KZ = {
+    "общественное питание": "Тамақтану орындары",
+    "мясопереработка": "Ет өңдеу",
+    "птицефабрика": "Құс фабрикасы",
+    "птицеводство": "Құс шаруашылығы",
+    "кондитерские изделия": "Кондитерлік өнімдер",
+    "молочная продукция": "Сүт өнімдері",
+    "полуфабрикаты": "Жартылай фабрикаттар",
+    "колбасные изделия": "Шұжық өнімдері",
+    "хлебобулочные изделия": "Нан-тоқаш өнімдері",
+    "напитки": "Сусындар",
+    "фастфуд": "Фастфуд",
+    "фаст-фуд": "Фастфуд",
+    "кафе": "Дәмхана",
+    "ресторан": "Мейрамхана",
+}
+
+_CATEGORY_KZ_TO_RU = {v.lower(): k.capitalize() for k, v in _CATEGORY_RU_TO_KZ.items()}
+
+
+def _localize_category(cat: str, lang: str) -> str:
+    cleaned = str(cat or "").strip()
+    if not cleaned:
+        return ""
+    low = cleaned.lower()
+    if lang == "kz":
+        return _CATEGORY_RU_TO_KZ.get(low, cleaned)
+    return _CATEGORY_KZ_TO_RU.get(low, cleaned)
+
+
 def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
+    from formatters import clean_display_title
     load_cache()
-    nearby = []
-    default_cat = "Заведение / Питание" if lang == "ru" else "Тамақтану орындары / Мекеме"
+    nearby_by_key = {}
+    default_cat = "Заведение" if lang == "ru" else "Тамақтану орны"
     default_addr = "Адрес не указан" if lang == "ru" else "Мекенжай көрсетілмеген"
     default_title = "Неизвестно" if lang == "ru" else "Белгісіз"
 
@@ -81,16 +112,34 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
                     cat = raw_cat.get("name", "")
                 elif isinstance(raw_cat, str):
                     cat = raw_cat
-                if not cat: cat = default_cat
+                cat = _localize_category(cat, lang) or default_cat
                 address = c.get("address", "") or c.get("legal_address", default_addr)
-                nearby.append({
-                    "title": c.get("title") or c.get("legal_name", default_title),
+                raw_title = c.get("title") or c.get("legal_name", default_title)
+                clean_title = clean_display_title(raw_title) or default_title
+                entry = {
+                    "title": clean_title,
                     "category": cat, "address": address, "link": link, "dist": dist,
                     "date_start": c.get("certificate_date_start", ""),
                     "date_end": c.get("certificate_date_end", ""),
                     "status": c.get("certificate_status", "active")
-                })
+                }
+                # Бір мекеменің (атауы мен координаты бірдей) дубликаттарын сүзу:
+                # сертификат күні бар әрі белсенді жазбаға басымдық береміз
+                dedup_key = (clean_text(clean_title), round(c_lat, 4), round(c_lon, 4))
+                existing = nearby_by_key.get(dedup_key)
+                if not existing:
+                    nearby_by_key[dedup_key] = entry
+                else:
+                    new_score = (1 if str(entry["status"]).strip().lower() == "active" else 0,
+                                 1 if entry["date_end"] else 0,
+                                 1 if entry["date_start"] else 0)
+                    old_score = (1 if str(existing["status"]).strip().lower() == "active" else 0,
+                                 1 if existing["date_end"] else 0,
+                                 1 if existing["date_start"] else 0)
+                    if new_score > old_score:
+                        nearby_by_key[dedup_key] = entry
 
+    nearby = list(nearby_by_key.values())
     nearby.sort(key=lambda x: x["dist"])
     total_items = len(nearby)
     if total_items == 0:
@@ -107,39 +156,51 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     text = t("location_header", lang, page=page, total_pages=total_pages, total=total_items)
     inline_keyboard = []
 
+    map_suffix = "Карта"
+    cert_label = "Сертификат"
+
     for idx, item in enumerate(items_to_show, start=start_idx + 1):
         dist_str = f"{item['dist']:.2f} км" if item['dist'] >= 1 else f"{int(item['dist']*1000)} м"
-        clean_title = str(item['title']).strip('«»"\' ')
+        clean_title = item['title']
         safe_title = html.escape(clean_title, quote=False)
         safe_cat = html.escape(str(item['category']), quote=False)
         safe_addr = html.escape(str(item['address']), quote=False)
         cert_status = str(item['status']).strip().lower()
         if cert_status == "active":
-            st = "✅ Активен" if lang == "ru" else "✅ Белсенді"
+            icon = "✅"
+            st = "Активен" if lang == "ru" else "Белсенді"
         elif cert_status == "expired":
-            st = "❌ Срок истёк" if lang == "ru" else "❌ Мерзімі аяқталған"
+            icon = "⚠️"
+            st = "Срок истёк" if lang == "ru" else "Мерзімі аяқталған"
         elif cert_status == "revoked":
-            st = "🚫 Отозван" if lang == "ru" else "🚫 Қайтарып алынған"
+            icon = "🚫"
+            st = "Отозван" if lang == "ru" else "Қайтарып алынған"
         else:
-            st = f"⚠️ {html.escape(cert_status, quote=False)}"
+            icon = "⚠️"
+            st = html.escape(cert_status, quote=False)
+
         d_start, d_end = item['date_start'], item['date_end']
         if d_start and d_end:
-            date_str = f"\n    📅 {d_start} - {d_end}"
+            date_line = f"\n   {cert_label}: {d_start} – {d_end}"
         elif d_end:
-            date_str = f"\n    📅 до {d_end}" if lang == "ru" else f"\n    📅 {d_end} дейін"
+            date_line = f"\n   {cert_label}: до {d_end}" if lang == "ru" else f"\n   {cert_label}: {d_end} дейін"
         else:
-            date_str = ""
-        icon = "✅" if cert_status == "active" else "⚠️"
-        text += f"{icon} <b>{idx}. «{safe_title}»</b>\n    🏷 {safe_cat}\n    📍 {safe_addr}\n    📏 {dist_str}\n    📊 {st}{date_str}\n\n"
-        if cert_status == "active": btn_style = "success"
-        elif cert_status in ("expired", "revoked"): btn_style = "danger"
-        else: btn_style = "primary"
-        inline_keyboard.append([{"text": f"🗺️ {idx}. «{clean_title}»", "url": item['link'], "style": btn_style}])
+            date_line = ""
+
+        text += (
+            f"{icon} <b>{idx}. {safe_title}</b> — {st}\n"
+            f"   {safe_cat} · {dist_str}\n"
+            f"   {safe_addr}{date_line}\n\n"
+        )
+        inline_keyboard.append([{"text": f"{idx}. {clean_title} · {map_suffix}", "url": item['link']}])
 
     nav_buttons = []
-    if page > 1: nav_buttons.append({"text": t("btn_back", lang), "callback_data": f"loc:{page-1}:{round(user_lat,4)}:{round(user_lon,4)}", "style": "primary"})
-    if page < total_pages: nav_buttons.append({"text": t("btn_next", lang), "callback_data": f"loc:{page+1}:{round(user_lat,4)}:{round(user_lon,4)}", "style": "primary"})
-    if nav_buttons: inline_keyboard.append(nav_buttons)
+    if page > 1:
+        nav_buttons.append({"text": t("btn_back", lang), "callback_data": f"loc:{page-1}:{round(user_lat,4)}:{round(user_lon,4)}"})
+    if page < total_pages:
+        nav_buttons.append({"text": t("btn_next", lang), "callback_data": f"loc:{page+1}:{round(user_lat,4)}:{round(user_lon,4)}"})
+    if nav_buttons:
+        inline_keyboard.append(nav_buttons)
     return text, {"inline_keyboard": inline_keyboard}
 
 
