@@ -95,6 +95,7 @@ def load_cache():
     # Оңтайландыру: Тек іздеуге және тізімге қажетті өрістерді ғана таңдап оқимыз (.select())
     comps = db.collection("companies").select([
         "title", "legal_name", "map_link", "address", "legal_address",
+        "categories", "category",
         "certificate_date_start", "certificate_date_end", "certificate_status",
         "featured_image"
     ]).stream()
@@ -102,7 +103,7 @@ def load_cache():
 
     # Оңтайландыру: Тек қажетті өрістерді таңдап оқимыз
     ings = db.collection("ingredients").select([
-        "title", "name", "status", "desc"
+        "title", "slug", "name", "status", "desc"
     ]).stream()
     CACHE["ingredients"] = [_with_doc_id(i) for i in ings]
     CACHE["loaded"] = True
@@ -130,6 +131,7 @@ def save_chat_history(user_id, role, text):
 
 def add_user(user_id, first_name, username):
     db.collection("users").document(str(user_id)).set({"first_name": first_name, "username": username}, merge=True)
+    _invalidate_user_cache(user_id)
 
 def get_item_by_id(item_type_code, item_id):
     # 1. Кэш жүктелген әрі жарамды болса, деректі жадтан жылдам іздейміз
@@ -227,6 +229,7 @@ def grant_premium(user_id, days=30):
 
 def revoke_premium(user_id):
     db.collection("users").document(str(user_id)).set({"premium_until": None}, merge=True)
+    _invalidate_user_cache(user_id)
 
 def record_payment(user_id, username, amount, payload, charge_id):
     db.collection("payments_history").document(str(charge_id)).set({
@@ -239,13 +242,12 @@ def record_payment(user_id, username, amount, payload, charge_id):
     }, merge=True)
 
 def get_user_gender(user_id):
-    doc = db.collection("users").document(str(user_id)).get()
-    if doc.exists:
-        return doc.to_dict().get("gender")
-    return None
+    data = _get_user_data(user_id)
+    return data.get("gender")
 
 def set_user_gender(user_id, gender):
     db.collection("users").document(str(user_id)).set({"gender": gender}, merge=True)
+    _invalidate_user_cache(user_id)
 
 def get_user_language(user_id):
     """Қолданушының тілін алу. Әдепкі: 'kz'"""

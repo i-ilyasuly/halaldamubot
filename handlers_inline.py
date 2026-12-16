@@ -34,7 +34,7 @@ def handle_inline(inline_query):
                 _tariff = _get_tariff(_tariff_id)
                 if _tariff:
                     gift_label_kz = _tariff["label"]
-                    gift_label_ru = _tariff["label"]
+                    gift_label_ru = _tariff.get("label_ru", _tariff["label"])
         except Exception:
             pass
 

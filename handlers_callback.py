@@ -187,13 +187,15 @@ def handle_callback(cb):
         action = data.split(":")[1]
         answer_callback(cb["id"])
         if action == "gender":
-            gender_text = (
-                "🔄 <b>Жынысты өзгерту</b>\n\n"
-                "Жынысыңызды таңдаңыз:"
-            )
+            if lang == "ru":
+                gender_text = "🔄 <b>Изменить пол</b>\n\nВыберите ваш пол:"
+                male_btn, female_btn = "🙎‍♂️ Мужской", "🙎‍♀️ Женский"
+            else:
+                gender_text = "🔄 <b>Жынысты өзгерту</b>\n\nЖынысыңызды таңдаңыз:"
+                male_btn, female_btn = "🙎‍♂️ Ер азамат", "🙎‍♀️ Нәзік жанды"
             gender_markup = {"inline_keyboard": [[
-                {"text": "🙎‍♂️ Ер азамат", "callback_data": "gender:male", "style": "primary"},
-                {"text": "🙎‍♀️ Нәзік жанды", "callback_data": "gender:female", "style": "primary"}
+                {"text": male_btn, "callback_data": "gender:male", "style": "primary"},
+                {"text": female_btn, "callback_data": "gender:female", "style": "primary"}
             ]]}
             edit_message(chat_id, message_id, gender_text, gender_markup)
 
@@ -219,6 +221,7 @@ def handle_callback(cb):
 
     elif data.startswith("srch:"):
         import time
+        import html as _html
         import threading
         t0 = time.perf_counter()
         # answer_callback-ты фонда асинхронды жібереміз, бұғаттамайды
@@ -259,11 +262,12 @@ def handle_callback(cb):
             for idx, item in enumerate(items, start=start + 1):
                 confidence = item.get('confidence', 'exact')
                 prefix = "❓ " if confidence == 'fuzzy' else ""
+                safe_title = _html.escape(str(item['title']), quote=False)
                 if item['type'] == 'Мекеме':
-                    desc_text = f"📍 {item.get('address', '')}"
+                    desc_text = f"📍 {_html.escape(str(item.get('address', '')), quote=False)}"
                 else:
-                    desc_text = f"🏷 {item.get('desc', '')}"
-                reply_text += f"<b>{idx}. {prefix}«{item['title']}»</b>\n{desc_text}\n"
+                    desc_text = f"🏷 {_html.escape(str(item.get('desc', '')), quote=False)}"
+                reply_text += f"<b>{idx}. {prefix}«{safe_title}»</b>\n{desc_text}\n"
                 if confidence == 'fuzzy':
                     reply_text += t("search_fuzzy_note", lang)
                 reply_text += "\n"

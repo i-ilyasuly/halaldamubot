@@ -1,5 +1,6 @@
 import re
 import math
+import html
 from thefuzz import fuzz
 from db_core import CACHE, load_cache
 from formatters import format_item_dict
@@ -40,13 +41,17 @@ def get_distance(lat1, lon1, lat2, lon2):
 def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     load_cache()
     nearby = []
+    default_cat = "Заведение / Питание" if lang == "ru" else "Тамақтану орындары / Мекеме"
+    default_addr = "Адрес не указан" if lang == "ru" else "Мекенжай көрсетілмеген"
+    default_title = "Неизвестно" if lang == "ru" else "Белгісіз"
+
     for c in CACHE["companies"]:
         link = c.get("map_link", "")
         coords = extract_coords(link)
         if coords:
             c_lat, c_lon = coords
             dist = get_distance(user_lat, user_lon, c_lat, c_lon)
-            if dist <= 10:
+            if dist <= 50:
                 cat = ""
                 raw_cat = c.get("categories") or c.get("category", "")
                 if isinstance(raw_cat, list) and raw_cat:
@@ -55,10 +60,10 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
                     cat = raw_cat.get("name", "")
                 elif isinstance(raw_cat, str):
                     cat = raw_cat
-                if not cat: cat = "Тамақтану орындары / Мекеме"
-                address = c.get("address", "") or c.get("legal_address", "Мекенжай көрсетілмеген")
+                if not cat: cat = default_cat
+                address = c.get("address", "") or c.get("legal_address", default_addr)
                 nearby.append({
-                    "title": c.get("title") or c.get("legal_name", "Белгісіз"),
+                    "title": c.get("title") or c.get("legal_name", default_title),
                     "category": cat, "address": address, "link": link, "dist": dist,
                     "date_start": c.get("certificate_date_start", ""),
                     "date_end": c.get("certificate_date_end", ""),
@@ -84,15 +89,27 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     for idx, item in enumerate(items_to_show, start=start_idx + 1):
         dist_str = f"{item['dist']:.2f} км" if item['dist'] >= 1 else f"{int(item['dist']*1000)} м"
         clean_title = str(item['title']).strip('«»"\' ')
+        safe_title = html.escape(clean_title, quote=False)
+        safe_cat = html.escape(str(item['category']), quote=False)
+        safe_addr = html.escape(str(item['address']), quote=False)
         cert_status = str(item['status']).strip().lower()
-        if cert_status == "active": st = "✅ Белсенді"
-        elif cert_status == "expired": st = "❌ Мерзімі аяқталған"
-        elif cert_status == "revoked": st = "🚫 Қайтарып алынған"
-        else: st = f"⚠️ {cert_status}"
+        if cert_status == "active":
+            st = "✅ Активен" if lang == "ru" else "✅ Белсенді"
+        elif cert_status == "expired":
+            st = "❌ Срок истёк" if lang == "ru" else "❌ Мерзімі аяқталған"
+        elif cert_status == "revoked":
+            st = "🚫 Отозван" if lang == "ru" else "🚫 Қайтарып алынған"
+        else:
+            st = f"⚠️ {html.escape(cert_status, quote=False)}"
         d_start, d_end = item['date_start'], item['date_end']
-        date_str = f"\n    📅 {d_start} - {d_end}" if d_start and d_end else (f"\n    📅 {d_end} дейін" if d_end else "")
-        icon = "✅" if "Белсенді" in st else "⚠️"
-        text += f"{icon} <b>{idx}. «{clean_title}»</b>\n    🏷 {item['category']}\n    📍 {item['address']}\n    📏 {dist_str}\n    📊 {st}{date_str}\n\n"
+        if d_start and d_end:
+            date_str = f"\n    📅 {d_start} - {d_end}"
+        elif d_end:
+            date_str = f"\n    📅 до {d_end}" if lang == "ru" else f"\n    📅 {d_end} дейін"
+        else:
+            date_str = ""
+        icon = "✅" if cert_status == "active" else "⚠️"
+        text += f"{icon} <b>{idx}. «{safe_title}»</b>\n    🏷 {safe_cat}\n    📍 {safe_addr}\n    📏 {dist_str}\n    📊 {st}{date_str}\n\n"
         if cert_status == "active": btn_style = "success"
         elif cert_status in ("expired", "revoked"): btn_style = "danger"
         else: btn_style = "primary"
@@ -171,25 +188,38 @@ def _is_match(query_text, title):
 
     variants = get_variants(query_text)
     t_clean = clean_text(title)
+    if not t_clean:
+        return 'none'
 
-    # ── 1. ТІКЕЛЕЙ SUBSTRING ТЕКСЕРУ ─────────────────────────────────────
+    title_words = [clean_text(w) for w in re.split(r'[\s\-/«»"\'\(\)]+', str(title)) if w]
+
+    # ── 1. ТІКЕЛЕЙ SUBSTRING / ҚЫСҚА БРЕНД ТЕКСЕРУ ───────────────────────
     for var in variants:
         v_clean = clean_text(var)
+        if not v_clean:
+            continue
+
+        # 2-3 әріптік брендтер (мысалы: KFC, Айс) — тек нақты атау немесе толық сөз сәйкестігі
+        if 2 <= len(v_clean) <= 3:
+            if v_clean == t_clean or v_clean in title_words:
+                return 'exact'
+            continue
+
         if len(v_clean) > 3:
             result = _is_substring_match(v_clean, t_clean)
             if result != 'none':
                 return result
 
-        # Partial ratio — аударылған нұсқамен
-        if fuzz.partial_ratio(var, title.lower()) > 80:
-            return 'exact'
+            # Partial ratio — тек 4+ символдық сұрауларда (1-3 әріпте жалған сәйкестік бермеу үшін)
+            if fuzz.partial_ratio(var, title.lower()) > 80:
+                return 'exact'
 
     # ── 2. СӨЗ БОЙЫНША ТЕКСЕРУ ───────────────────────────────────────────
     stop_words = {'халал', 'харам', 'рұқсат', 'ма', 'ме', 'ба', 'бе', 'па', 'пе',
                   'деген', 'қандай', 'осы', 'точно', 'күдікті', 'емес',
                   'өнім', 'оним', 'onim', 'тамақ', 'азық', 'дүкен', 'дукен',
                   'мекеме', 'өндіруші', 'сұрайын', 'айтшы', 'білгім', 'келеді',
-                  'жолы', 'бұлай', 'деген', 'жазады', 'жазды', 'сенен', 'маған'}
+                  'жолы', 'бұлай', 'жазады', 'жазды', 'сенен', 'маған'}
     raw_words = query_text.lower().replace('-', ' ').split()
     words = [w for w in raw_words if len(w) > 3 and w not in stop_words]
 
@@ -201,15 +231,16 @@ def _is_match(query_text, title):
                 result = _is_substring_match(w_clean, t_clean)
                 if result != 'none':
                     return result
-            if fuzz.partial_ratio(w_var, title.lower()) > 80:
-                return 'exact'
+                if fuzz.partial_ratio(w_var, title.lower()) > 80:
+                    return 'exact'
 
     # ── 3. ЖАЛПЫ ҰҚСАСТЫҚ (ratio) ────────────────────────────────────────
     for var in variants:
         v_clean = clean_text(var)
-        r = fuzz.ratio(v_clean, t_clean)
-        if r >= 85: return 'exact'
-        if r >= 72: return 'fuzzy'
+        if len(v_clean) >= 4:
+            r = fuzz.ratio(v_clean, t_clean)
+            if r >= 85: return 'exact'
+            if r >= 72: return 'fuzzy'
 
     for word in words:
         w_variants = get_variants(word)
@@ -220,6 +251,14 @@ def _is_match(query_text, title):
                 if r >= 83: return 'exact'
                 if r >= 70: return 'fuzzy'
 
+    return 'none'
+
+
+def _best_confidence(c1, c2):
+    if c1 == 'exact' or c2 == 'exact':
+        return 'exact'
+    if c1 == 'fuzzy' or c2 == 'fuzzy':
+        return 'fuzzy'
     return 'none'
 
 
@@ -243,44 +282,39 @@ def search_data(query_text):
                     item['confidence'] = 'exact'
                     results.append(item)
         if results:
-            return results
+            return results[:20]
 
-    # ── МЕКЕМЕЛЕР ІЗДЕУ ───────────────────────────────────────────────────
+    # ── МЕКЕМЕЛЕР ІЗДЕУ (title + legal_name екеуін де тексереміз) ─────────
     for c in CACHE["companies"]:
         title = c.get("title", "") or ""
         legal = c.get("legal_name", "") or ""
-        search_field = title if title else legal
-        if not search_field:
+        if not title and not legal:
             continue
-        confidence = _is_match(query_text, search_field)
+        conf_title = _is_match(query_text, title) if title else 'none'
+        conf_legal = _is_match(query_text, legal) if (legal and legal != title) else 'none'
+        confidence = _best_confidence(conf_title, conf_legal)
         if confidence != 'none':
             item = format_item_dict(c, "Мекеме")
             item['confidence'] = confidence
             results.append(item)
-            if len(results) >= 20:
-                break
 
     # ── ҚОСПАЛАР ІЗДЕУ ───────────────────────────────────────────────────
+    seen_ingredient_titles = set()
     for i in CACHE["ingredients"]:
         title = i.get("title", "") or ""
         name = i.get("name", "") or ""
         conf_title = _is_match(query_text, title) if title else 'none'
         conf_name = _is_match(query_text, name) if name else 'none'
-
-        if conf_title == 'exact' or conf_name == 'exact':
-            confidence = 'exact'
-        elif conf_title == 'fuzzy' or conf_name == 'fuzzy':
-            confidence = 'fuzzy'
-        else:
+        confidence = _best_confidence(conf_title, conf_name)
+        if confidence == 'none':
             continue
 
-        if not any(r.get("title") == title for r in results):
+        if title not in seen_ingredient_titles:
+            seen_ingredient_titles.add(title)
             item = format_item_dict(i, "Қоспа")
             item['confidence'] = confidence
             results.append(item)
 
-        if len(results) >= 20:
-            break
-
+    # Алдымен exact нәтижелерді жоғары шығарып, содан кейін ғана 20-ға шектейміз
     results.sort(key=lambda x: 0 if x.get('confidence') == 'exact' else 1)
-    return results
+    return results[:20]

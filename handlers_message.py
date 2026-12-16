@@ -654,14 +654,16 @@ def _build_search_results_page(all_items, page, per_page, session_id=None, query
         reply_text = t("search_results_header", lang, total=total, page=page, total_pages=total_pages)
     keyboard = []
 
+    import html as _html
     for idx, item in enumerate(items, start=start + 1):
         confidence = item.get('confidence', 'exact')
         prefix = "❓ " if confidence == 'fuzzy' else ""
+        safe_title = _html.escape(str(item['title']), quote=False)
         if item['type'] == 'Мекеме':
-            desc_text = f"📍 {item.get('address', '')}"
+            desc_text = f"📍 {_html.escape(str(item.get('address', '')), quote=False)}"
         else:
-            desc_text = f"🏷 {item.get('desc', '')}"
-        reply_text += f"<b>{idx}. {prefix}«{item['title']}»</b>\n{desc_text}\n"
+            desc_text = f"🏷 {_html.escape(str(item.get('desc', '')), quote=False)}"
+        reply_text += f"<b>{idx}. {prefix}«{safe_title}»</b>\n{desc_text}\n"
         if confidence == 'fuzzy':
             reply_text += t("search_fuzzy_note", lang)
         reply_text += "\n"

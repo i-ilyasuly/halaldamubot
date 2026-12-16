@@ -72,5 +72,6 @@ def get_tariff_description(tariff_id, lang="kz"):
         return ""
     label = t["label_ru"] if lang == "ru" else t["label"]
     if t["discount"] > 0:
-        return f"{t['emoji']} <b>{label}</b> — {t['stars']} ⭐ <i>({t['kzt']} ₸, -{t['discount']}% үнемдеу)</i>"
+        save_word = "экономия" if lang == "ru" else "үнемдеу"
+        return f"{t['emoji']} <b>{label}</b> — {t['stars']} ⭐ <i>({t['kzt']} ₸, -{t['discount']}% {save_word})</i>"
     return f"{t['emoji']} <b>{label}</b> — {t['stars']} ⭐ <i>({t['kzt']} ₸)</i>"

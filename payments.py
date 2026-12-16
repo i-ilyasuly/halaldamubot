@@ -59,7 +59,8 @@ def process_successful_payment(message):
     own_tariff = get_tariff_by_id(payload)
     if own_tariff:
         grant_premium(chat_id, days=own_tariff["days"])
-        success_text = t("payment_success_own", lang, label=own_tariff["label"])
+        own_label = own_tariff.get("label_ru", own_tariff["label"]) if lang == "ru" else own_tariff["label"]
+        success_text = t("payment_success_own", lang, label=own_label)
         quote = get_quote("payment", lang)
         if quote:
             success_text += f"\n\n{quote}"
@@ -71,11 +72,12 @@ def process_successful_payment(message):
         tariff_id = parts[0].removeprefix("gift_")  # premium_30_days т.б.
         buyer_name = parts[1] or username
         from tariffs import get_tariff_by_id
-        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "days": 30}
+        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "label_ru": "30 дней", "days": 30}
+        t_label = t_info.get("label_ru", t_info["label"]) if lang == "ru" else t_info["label"]
         code = create_gift_code(chat_id, buyer_name, tariff_id=tariff_id)
         bot_username = "halaldamu_bot"
         gift_link = f"https://t.me/{bot_username}?start={code}"
-        success_text = t("payment_gift_link", lang, label=t_info["label"], link=gift_link)
+        success_text = t("payment_gift_link", lang, label=t_label, link=gift_link)
         send_message(chat_id, success_text, message_effect_id="5046509860389126442")
 
     # 3. ТЕЛЕГРАМ ИНЛАЙН АРҚЫЛЫ СЫЙЛЫҚ (кез келген тариф)
@@ -84,9 +86,10 @@ def process_successful_payment(message):
         tariff_id = parts[0].removeprefix("gift_")
         buyer_name = parts[1] or username
         from tariffs import get_tariff_by_id
-        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "days": 30}
+        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "label_ru": "30 дней", "days": 30}
+        t_label = t_info.get("label_ru", t_info["label"]) if lang == "ru" else t_info["label"]
         code = create_gift_code(chat_id, buyer_name, tariff_id=tariff_id)
-        success_text = t("payment_gift_inline", lang, label=t_info["label"])
+        success_text = t("payment_gift_inline", lang, label=t_label)
         gift_markup = {
             "inline_keyboard": [[
                 {"text": t("payment_btn_send_gift", lang), "switch_inline_query": f"giftbox_{code}", "style": "success"}
@@ -104,7 +107,8 @@ def process_successful_payment(message):
         recipient_username = rest_parts[0]
         buyer_name = rest_parts[1] if len(rest_parts) > 1 else username
         from tariffs import get_tariff_by_id
-        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "days": 30}
+        t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "label_ru": "30 дней", "days": 30}
+        t_label = t_info.get("label_ru", t_info["label"]) if lang == "ru" else t_info["label"]
         if not buyer_name:
             buyer_name = username
 
@@ -117,7 +121,8 @@ def process_successful_payment(message):
             gift_link = f"https://t.me/{bot_username}?start={code}"
             from db_core import get_user_language as _get_lang
             recipient_lang = _get_lang(recipient_id)
-            recipient_text = t("recipient_gift_text", recipient_lang, buyer=buyer_name, label=t_info["label"])
+            recipient_label = t_info.get("label_ru", t_info["label"]) if recipient_lang == "ru" else t_info["label"]
+            recipient_text = t("recipient_gift_text", recipient_lang, buyer=buyer_name, label=recipient_label)
             recipient_markup = {
                 "inline_keyboard": [[
                     {"text": t("btn_accept_gift", recipient_lang), "url": gift_link, "style": "success"}
@@ -132,5 +137,5 @@ def process_successful_payment(message):
         if direct_sent:
             success_text = t("payment_gift_sent_direct", lang, recipient=recipient_username, link=gift_link)
         else:
-            success_text = t("payment_gift_no_direct", lang, recipient=recipient_username, link=gift_link, label=t_info["label"])
+            success_text = t("payment_gift_no_direct", lang, recipient=recipient_username, link=gift_link, label=t_label)
         send_message(chat_id, success_text, message_effect_id="5046509860389126442")

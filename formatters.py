@@ -1,4 +1,5 @@
 import re
+import html
 import calendar
 from datetime import datetime
 from translations import t
@@ -142,11 +143,14 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
       2. Cert ақпараты  — <blockquote> ашық
       3. Аят / мақал   — <blockquote expandable> (тек premium/VIP)
     """
-    clean_title = str(item['title']).strip('«»"\' ')
+    clean_title = html.escape(str(item['title']).strip('«»"\' '), quote=False)
+    safe_query = html.escape(str(query_text), quote=False)
+    safe_desc = html.escape(str(item.get('desc', '')), quote=False)
+    safe_status = html.escape(_localize_status(item['status'], lang), quote=False)
 
     fuzzy_warning = ""
     if confidence == 'fuzzy':
-        fuzzy_warning = t('fuzzy_warning', lang, query=query_text, title=clean_title)
+        fuzzy_warning = t('fuzzy_warning', lang, query=safe_query, title=clean_title)
 
     quote_category = _get_quote_category(item, confidence)
 
@@ -169,10 +173,10 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
         cert_lines = []
 
         if item['desc'] and item['desc'] != "Белгісіз":
-            cert_lines.append(t('result_manufacturer', lang, desc=item['desc']).strip())
+            cert_lines.append(t('result_manufacturer', lang, desc=safe_desc).strip())
 
         cert_lines.append(
-            t('result_status', lang, status=_localize_status(item['status'], lang)).strip()
+            t('result_status', lang, status=safe_status).strip()
         )
 
         d_start = item.get('date_start')
@@ -230,12 +234,13 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
 
         # 2. Қоспа ақпараты — ашық <blockquote> ─────────────────────────────
         ingr_lines = []
-        ingr_lines.append(t('result_scientific_name', lang, desc=item['desc']).strip())
+        ingr_lines.append(t('result_scientific_name', lang, desc=safe_desc).strip())
         ingr_lines.append(
-            t('result_status', lang, status=_localize_status(item['status'], lang)).strip()
+            t('result_status', lang, status=safe_status).strip()
         )
         if item.get('info'):
-            ingr_lines.append(t('result_info', lang, info=strip_html(item['info'])).strip())
+            safe_info = html.escape(strip_html(item['info']), quote=False)
+            ingr_lines.append(t('result_info', lang, info=safe_info).strip())
 
         ingr_block = "\n".join(ingr_lines)
         msg += f"\n<blockquote>{ingr_block}</blockquote>"

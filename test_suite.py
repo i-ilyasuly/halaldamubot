@@ -268,6 +268,83 @@ class TestModuleImportsAndSmoke(unittest.TestCase):
         self.assertEqual(response, "OK")
 
 
+class TestFixesAndLocalization(unittest.TestCase):
+    def test_html_escaping_in_detail_message(self):
+        item = {
+            "id": "99",
+            "type": "Мекеме",
+            "title": "H&M <Halal>",
+            "desc": "ТОО A&B <Food>",
+            "status": "✅ Белсенді",
+            "date_start": "01.01.2026",
+            "date_end": "31.12.2026",
+            "map_link": ""
+        }
+        msg, _ = formatters.format_detail_message(item, confidence="fuzzy", query_text="H&M <test>", lang="kz")
+        self.assertIn("H&amp;M &lt;Halal&gt;", msg)
+        self.assertIn("ТОО A&amp;B &lt;Food&gt;", msg)
+        self.assertIn("H&amp;M &lt;test&gt;", msg)
+
+    def test_search_short_query_and_brand_matching(self):
+        # 1-char query must NOT false-match
+        self.assertEqual(search_logic._is_match("a", "Almaty Halal Cafe"), "none")
+        # 3-char brand query SHOULD exact-match as a whole word
+        self.assertEqual(search_logic._is_match("KFC", "KFC Almaty"), "exact")
+        self.assertEqual(search_logic._is_match("KFC", "Almaty"), "none")
+
+    def test_search_legal_name_and_exact_ranking(self):
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        # 22 fuzzy items first, then 1 exact match via legal_name at the end
+        fake_companies = [
+            {"id": str(i), "title": f"SuperTagamMarket{i}", "legal_name": "", "certificate_status": "active"}
+            for i in range(22)
+        ]
+        fake_companies.append({
+            "id": "999",
+            "title": "Brand Store",
+            "legal_name": "ТОО Tagam",
+            "certificate_status": "active"
+        })
+        db_core.CACHE["companies"] = fake_companies
+        db_core.CACHE["ingredients"] = []
+
+        results = search_logic.search_data("Tagam")
+        self.assertTrue(len(results) <= 20)
+        self.assertEqual(results[0]["id"], "999")
+        self.assertEqual(results[0]["confidence"], "exact")
+
+    def test_nearby_50km_and_russian_localization(self):
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        # ~22 km north of (43.25, 76.92) -> (43.45, 76.92)
+        db_core.CACHE["companies"] = [{
+            "id": "c1",
+            "title": "Cafe A&B",
+            "categories": [{"name": "Кафе & Ресторан"}],
+            "address": "ул. Абая <1>",
+            "map_link": "https://2gis.kz/almaty/geo/43.45,76.92",
+            "certificate_status": "active",
+            "certificate_date_end": "31.12.2026"
+        }]
+        text, markup = search_logic.get_nearby_companies(43.25, 76.92, page=1, lang="ru")
+        self.assertIsNotNone(markup)
+        self.assertIn("Cafe A&amp;B", text)
+        self.assertIn("Кафе &amp; Ресторан", text)
+        self.assertIn("✅ Активен", text)
+        self.assertIn("до 31.12.2026", text)
+
+    def test_russian_tariff_and_spam_limit_text(self):
+        import tariffs
+        import translations
+        desc_ru = tariffs.get_tariff_description("premium_90_days", lang="ru")
+        self.assertIn("экономия", desc_ru)
+        self.assertNotIn("үнемдеу", desc_ru)
+        self.assertIn("100", translations.t("spam_protection", "kz"))
+        self.assertIn("100", translations.t("spam_protection", "ru"))
+
+
 if __name__ == '__main__':
     unittest.main()
+
 
