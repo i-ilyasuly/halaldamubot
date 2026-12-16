@@ -212,6 +212,30 @@ def get_not_found_reply(original_query, normalized_query, lang='kz'):
 
 
 # ════════════════════════════════════════════════════════════════
+# ════════════════════════════════════════════════════════════════
+# DRAFT STOP TRACKING (Bot API 10.3: stopped_message_generation)
+# ════════════════════════════════════════════════════════════════
+_STOPPED_DRAFTS = {}  # {(chat_id, draft_id): timestamp}
+
+
+def mark_draft_stopped(chat_id, draft_id):
+    """Қолданушы AI жауабын «Тоқтату» батырмасымен тоқтатқанда тіркейді."""
+    if not chat_id or not draft_id:
+        return
+    now = time.time()
+    _STOPPED_DRAFTS[(int(chat_id), int(draft_id))] = now
+    if len(_STOPPED_DRAFTS) > 200:
+        cutoff = now - 300
+        for k in [k for k, ts in _STOPPED_DRAFTS.items() if ts < cutoff]:
+            _STOPPED_DRAFTS.pop(k, None)
+
+
+def is_draft_stopped(chat_id, draft_id):
+    """Берілген draft_id тоқтатылғанын тексереді."""
+    return (int(chat_id), int(draft_id)) in _STOPPED_DRAFTS
+
+
+# ════════════════════════════════════════════════════════════════
 # CHAT — AI МЕН СӨЙЛЕСУ
 # ════════════════════════════════════════════════════════════════
 
@@ -255,7 +279,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
 
 - 🔍 Мәтінмен іздеу — өнім немесе мекеме атауын жазса, ҚМДБ базасынан тексереді
 - 📸 Суретпен іздеу — өнімнің суретін жіберсе, AI оқып базадан іздейді
-- 📍 Локациямен іздеу — орнын жіберсе, 10 км шеңберіндегі халал мекемелер
+- 📍 Локациямен іздеу — орнын жіберсе, 50 км шеңберіндегі халал мекемелер
 - 🧪 Е-қоспаларды тексеру — E471, E120 сияқты кодтарды базадан табады
 - 💬 Inline режим — кез келген чатта @halaldamu_bot деп жазып іздеуге болады
 - ⭐ Premium мүмкіндік — шексіз іздеу, реакциялар, карта батырмасы
@@ -314,10 +338,49 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
     try:
         full_prompt = f"НҰСҚАУЛЫҚ (ҚАТАҢ САҚТА): {system_instruction}\n\nҚОЛДАНУШЫНЫҢ СҰРАҒЫ: {text}"
 
-        if chat_id and (placeholder_id or message_id):
+        # Жеке чаттарда: Bot API 10.3 ресми sendMessageDraft (can_stop + keep_on_stop)
+        if chat_id and chat_id > 0:
+            from bot_sender import send_message_draft, delete_message
+            if placeholder_id:
+                delete_message(chat_id, placeholder_id)
+            draft_id = abs(int(message_id or int(time.time()))) or 1
+            # Бос мәтін — Telegram-ның ресми «Thinking...» индикаторы (Bot API 10.0)
+            send_message_draft(chat_id, "", draft_id, can_stop=True, keep_on_stop=True)
+
+            response = chat.send_message(full_prompt, stream=True)
+            full_text = ""
+            last_draft_time = 0
+
+            try:
+                for chunk in response:
+                    if is_draft_stopped(chat_id, draft_id):
+                        print(f"[chat_with_ai] Қолданушы генерацияны тоқтатты: chat_id={chat_id}, draft_id={draft_id}")
+                        _STOPPED_DRAFTS.pop((int(chat_id), int(draft_id)), None)
+                        break
+                    if hasattr(chunk, 'text') and chunk.text:
+                        full_text += chunk.text
+                        current_time = time.time()
+                        if current_time - last_draft_time >= 0.35 and full_text:
+                            send_message_draft(
+                                chat_id,
+                                format_ai_text(full_text),
+                                draft_id,
+                                can_stop=True,
+                                keep_on_stop=True
+                            )
+                            last_draft_time = current_time
+            except Exception as stream_error:
+                print(f"[chat_with_ai] Streaming қатесі: {stream_error}")
+
+            if full_text:
+                # Тұрақты хабарлама ретінде жіберу үшін форматталған мәтінді қайтарамыз
+                return format_ai_text(full_text)
+            return "Кешіріңіз, жауап алу кезінде іркіліс болды. Қайта сұрап көресіз бе? 🔄"
+
+        # Топтық чаттарда: edit_message fallback
+        elif chat_id and (placeholder_id or message_id):
             from bot_sender import send_message as _send_msg
             import random as _random
-            # Егер placeholder сыртта жасалмаса (тікелей шақыру) — өзіміз жасаймыз
             if not placeholder_id:
                 placeholder_id = _send_msg(
                     chat_id,
@@ -367,9 +430,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
     except Exception as e:
         print(f"[chat_with_ai] Жалпы қате: {e}")
         fallback = "Кешіріңіз, жүйеде шағын іркіліс болды. Сұрағыңызды немесе суретті қайта жібересіз бе? 🔄"
-        # Placeholder бар болса — оны өңдеп қоямыз, жеке хабарлама жібермейміз.
-        # (Болмаса handler-де if ai_reply is not None → қос хабарлама жіберілетін)
-        if placeholder_id and chat_id:
+        if placeholder_id and chat_id and chat_id < 0:
             try:
                 edit_message(chat_id, placeholder_id, fallback)
             except Exception:

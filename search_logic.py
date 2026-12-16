@@ -38,6 +38,27 @@ def get_distance(lat1, lon1, lat2, lon2):
     a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1))*math.cos(math.radians(lat2))*math.sin(dlon/2)**2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
 
+def get_nearby_items_raw(user_lat, user_lon, max_dist_km=50, active_only=True, limit=5):
+    """Инлайн локация режимі (Bot API 10.5) үшін ең жақын халал мекемелер тізімін қайтарады."""
+    load_cache()
+    nearby = []
+    for c in CACHE["companies"]:
+        if active_only:
+            cert_status = str(c.get("certificate_status", "active")).strip().lower()
+            if cert_status != "active":
+                continue
+        coords = extract_coords(c.get("map_link", ""))
+        if not coords:
+            continue
+        dist = get_distance(user_lat, user_lon, coords[0], coords[1])
+        if dist <= max_dist_km:
+            item = format_item_dict(c, "Мекеме")
+            item["dist"] = dist
+            nearby.append(item)
+    nearby.sort(key=lambda x: x["dist"])
+    return nearby[:limit]
+
+
 def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     load_cache()
     nearby = []

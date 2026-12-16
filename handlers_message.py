@@ -71,6 +71,16 @@ def _main_keyboard(lang='kz'):
         "resize_keyboard": True
     }
 
+def _extract_photo_file_id(msg):
+    """Кәдімгі photo немесе Bot API 10.0 live_photo хабарламасынан ең сапалы суреттің file_id-ін алады."""
+    if msg.get("photo"):
+        return msg["photo"][-1]["file_id"]
+    live_photo = msg.get("live_photo")
+    if isinstance(live_photo, dict) and live_photo.get("photo"):
+        return live_photo["photo"][-1]["file_id"]
+    return None
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user_msg_id = msg["message_id"]
@@ -81,14 +91,15 @@ def handle_message(msg):
 
     chat_type = msg["chat"].get("type", "private")
     is_group = chat_type in ("group", "supergroup")
+    photo_file_id = _extract_photo_file_id(msg)
 
     # ── ТОПТАҒЫ СҰРАНЫСТАРДЫ СҮЗГІЛЕУ (Фильтрация топтағы хабарламалар үшін) ──
     if is_group:
         if "location" in msg:
             return  # Топтағы локацияларды елемейміз
 
-        # Топтағы суреттерді сипаттамада бот аталмаса да өңдейміз.
-        if "text" in msg and "photo" not in msg:
+        # Топтағы суреттерді (және LivePhoto) сипаттамада бот аталмаса да өңдейміз.
+        if "text" in msg and not photo_file_id:
             text = msg["text"]
             if "@halaldamu_bot" not in text.lower():
                 return  # Бот аталмаған топтық хабарламаларды елемейміз
@@ -122,7 +133,7 @@ def handle_message(msg):
         send_message(chat_id, t("refund_text", lang), reply_to_message_id=user_msg_id)
         return
 
-    if "photo" in msg:
+    if photo_file_id:
         import time
         t0 = time.perf_counter()
         
@@ -142,8 +153,7 @@ def handle_message(msg):
         placeholder_id = _send_placeholder(chat_id, user_msg_id)
 
         t_dl = time.perf_counter()
-        photo_id = msg["photo"][-1]["file_id"]
-        image_bytes = download_photo(photo_id)
+        image_bytes = download_photo(photo_file_id)
         dt_dl = time.perf_counter() - t_dl
         print(f"[photo search] download_photo орындалу уақыты: {dt_dl:.3f}с (мөлшері={len(image_bytes) if image_bytes else 0} байт)")
 

@@ -94,11 +94,13 @@ def send_message(chat_id, text, reply_markup=None, message_effect_id=None, reply
     return None
 
 
-def send_message_draft(chat_id, text, draft_id, message_thread_id=None):
+def send_message_draft(chat_id, text, draft_id, message_thread_id=None, can_stop=False, keep_on_stop=False):
     """
-    Bot API 9.5 — streaming AI жауабы үшін.
+    Bot API 9.5 / 10.0 / 10.3 — streaming AI жауабы үшін.
     Бір draft_id арқылы бірнеше рет шақырылады,
     пайдаланушыда мәтін бірте-бірте пайда болады.
+    text="" болса — Telegram-ның ресми «Thinking...» индикаторы көрінеді (10.0).
+    can_stop=True болса — қолданушыда «Тоқтату» батырмасы пайда болады (10.3).
     """
     if message_thread_id is None:
         message_thread_id = message_thread_id_var.get()
@@ -106,17 +108,26 @@ def send_message_draft(chat_id, text, draft_id, message_thread_id=None):
     payload = {
         "chat_id": chat_id,
         "text": text,
-        "parse_mode": "HTML",
         "draft_id": draft_id
     }
+    if text:
+        payload["parse_mode"] = "HTML"
     if message_thread_id:
         payload["message_thread_id"] = message_thread_id
-    resp = requests.post(url, json=payload).json()
-    if not resp.get("ok"):
-        # Қате болса үнсіз өтеміз — streaming үзілмесін
-        print(f"[send_message_draft] Қате: {resp.get('description', '')}")
+    if can_stop:
+        payload["can_stop"] = True
+    if keep_on_stop:
+        payload["keep_on_stop"] = True
+    try:
+        resp = requests.post(url, json=payload).json()
+        if not resp.get("ok"):
+            # Қате болса үнсіз өтеміз — streaming үзілмесін
+            print(f"[send_message_draft] Қате: {resp.get('description', '')}")
+            return False
+        return True
+    except Exception as e:
+        print(f"[send_message_draft] Желі қатесі: {e}")
         return False
-    return True
 
 
 def send_photo_message(chat_id, photo_url, caption, reply_markup=None,
@@ -246,9 +257,15 @@ def answer_callback(callback_query_id, text=None, show_alert=False):
     if not resp.get("ok"):
         print(f"[answer_callback] Қате: {resp}")
 
-def answer_inline_query(inline_query_id, results, button=None):
+def answer_inline_query(inline_query_id, results, button=None, cache_time=300, is_personal=False):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/answerInlineQuery"
-    payload = {"inline_query_id": inline_query_id, "results": results, "cache_time": 300}
+    payload = {
+        "inline_query_id": inline_query_id,
+        "results": results,
+        "cache_time": cache_time
+    }
+    if is_personal:
+        payload["is_personal"] = True
     if button:
         payload["button"] = button
     resp = requests.post(url, json=payload).json()
@@ -429,3 +446,13 @@ def leave_chat(chat_id):
     if not resp.get("ok"):
         print(f"[leave_chat] Қате: {resp}")
     return resp.get("ok", False)
+
+
+def set_my_settings(**settings):
+    """Bot API 10.5 — бот баптауларын API арқылы басқару (inline location, placeholder т.б.)."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/setMySettings"
+    resp = requests.post(url, json=settings).json()
+    if not resp.get("ok"):
+        print(f"[set_my_settings] Қате: {resp}")
+    return resp
+

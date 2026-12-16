@@ -39,6 +39,7 @@ def telegram_webhook(request):
         elif "inline_query" in update: req_type = "inline"
         elif "pre_checkout_query" in update: req_type = "pre_checkout"
         elif "my_chat_member" in update: req_type = "my_chat_member"
+        elif "stopped_message_generation" in update: req_type = "stopped_message_generation"
 
         update_id = update.get("update_id")
         print(f"[Webhook Start] update_id={update_id}, type={req_type}")
@@ -76,7 +77,15 @@ def telegram_webhook(request):
             from bot_sender import message_thread_id_var
             message_thread_id_var.set(message_thread_id)
 
-            if "pre_checkout_query" in update:
+            if "stopped_message_generation" in update:
+                from ai_core import mark_draft_stopped
+                stopped = update["stopped_message_generation"]
+                stopped_chat_id = (stopped.get("chat") or {}).get("id")
+                stopped_draft_id = stopped.get("draft_id")
+                mark_draft_stopped(stopped_chat_id, stopped_draft_id)
+                print(f"[main] stopped_message_generation: chat_id={stopped_chat_id}, draft_id={stopped_draft_id}")
+
+            elif "pre_checkout_query" in update:
                 process_pre_checkout(update)
 
             elif "callback_query" in update:

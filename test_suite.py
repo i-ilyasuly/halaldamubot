@@ -344,7 +344,94 @@ class TestFixesAndLocalization(unittest.TestCase):
         self.assertIn("100", translations.t("spam_protection", "ru"))
 
 
+class TestBotApi10Phase1(unittest.TestCase):
+    def test_live_photo_extraction(self):
+        from handlers_message import _extract_photo_file_id
+        self.assertEqual(_extract_photo_file_id({"photo": [{"file_id": "s"}, {"file_id": "lg"}]}), "lg")
+        self.assertEqual(
+            _extract_photo_file_id({"live_photo": {"file_id": "vid", "photo": [{"file_id": "lp_s"}, {"file_id": "lp_lg"}]}}),
+            "lp_lg"
+        )
+        self.assertIsNone(_extract_photo_file_id({"text": "hello"}))
+
+    def test_send_message_draft_can_stop_and_stopped_update(self):
+        import bot_sender
+        import ai_core
+        from main import telegram_webhook
+
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": True}
+            ok = bot_sender.send_message_draft(12345, "", 777, can_stop=True, keep_on_stop=True)
+            self.assertTrue(ok)
+            payload = mock_post.call_args[1]["json"]
+            self.assertEqual(payload["text"], "")
+            self.assertNotIn("parse_mode", payload)
+            self.assertTrue(payload["can_stop"])
+            self.assertTrue(payload["keep_on_stop"])
+
+        mock_req = mock.Mock()
+        mock_req.method = "POST"
+        mock_req.get_json.return_value = {
+            "update_id": 999888,
+            "stopped_message_generation": {"chat": {"id": 12345}, "draft_id": 777}
+        }
+        resp, code = telegram_webhook(mock_req)
+        self.assertEqual(code, 200)
+        self.assertTrue(ai_core.is_draft_stopped(12345, 777))
+
+    @mock.patch("handlers_callback.log_to_bigquery")
+    @mock.patch("handlers_callback.edit_reply_markup")
+    @mock.patch("handlers_callback.answer_callback")
+    @mock.patch("handlers_callback.get_user_language", return_value="kz")
+    def test_disabled_button_on_ai_feedback(self, _lang, _ans, mock_edit_rm, _bq):
+        from handlers_callback import handle_callback
+        handle_callback({
+            "id": "cb1",
+            "from": {"id": 42},
+            "data": "fb:good:ai",
+            "message": {"chat": {"id": 42}, "message_id": 100}
+        })
+        kb = mock_edit_rm.call_args[0][2]["inline_keyboard"]
+        self.assertEqual(kb[0][0].get("disabled"), {})
+        self.assertNotIn("callback_data", kb[0][0])
+
+    @mock.patch("handlers_inline.answer_inline_query")
+    @mock.patch("handlers_inline.get_user_language", return_value="kz")
+    def test_inline_location_returns_nearby_active_places(self, _lang, mock_answer):
+        from handlers_inline import handle_inline
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [
+            {
+                "id": "1",
+                "title": "Active Nearby",
+                "map_link": "https://2gis.kz/geo/43.251,76.921",
+                "certificate_status": "active"
+            },
+            {
+                "id": "2",
+                "title": "Expired Nearby",
+                "map_link": "https://2gis.kz/geo/43.250,76.920",
+                "certificate_status": "expired"
+            }
+        ]
+        handle_inline({
+            "id": "iq1",
+            "query": "",
+            "from": {"id": 55, "first_name": "Aibek"},
+            "location": {"latitude": 43.25, "longitude": 76.92},
+            "chat_type": "private"
+        })
+        args, kwargs = mock_answer.call_args
+        results = args[1]
+        self.assertEqual(len(results), 1)
+        self.assertIn("Active Nearby", results[0]["title"])
+        self.assertTrue(kwargs.get("is_personal"))
+        self.assertEqual(kwargs.get("cache_time"), 30)
+
+
 if __name__ == '__main__':
     unittest.main()
+
 
 
