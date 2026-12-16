@@ -452,3 +452,29 @@ def handle_callback(cb):
         new_kb.append([{"text": f"✓ {t('feedback_fixed', lang)}", "disabled": {}}])
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": new_kb}, inline_msg_id)
         log_to_bigquery(user_id, "feedback", f"👎 Қате ({reason_text})", "Кері байланыс")
+
+        # Фонда gemini-decision-1 арқылы шағымды автоматты санаттау және маңыздылығын бағалау
+        bot_excerpt = ""
+        if not is_inline and isinstance(cb.get("message"), dict):
+            bot_excerpt = cb["message"].get("text") or cb["message"].get("caption") or ""
+        def _run_triage():
+            try:
+                from decision_engine import triage_feedback
+                tr = triage_feedback(reason_code, context_text=data, bot_reply_excerpt=bot_excerpt)
+                if tr.get("ok"):
+                    print(
+                        f"[feedback_triage] user={user_id} category={tr['category']} "
+                        f"severity={tr['severity']:.2f} alert={tr['needs_admin_alert']}"
+                    )
+                    if tr.get("needs_admin_alert"):
+                        log_to_bigquery(
+                            user_id,
+                            "feedback_alert",
+                            f"{tr['category']} (sev={tr['severity']:.2f})",
+                            bot_excerpt[:200],
+                        )
+            except Exception as te:
+                print(f"[feedback_triage] Қате: {te}")
+        import threading
+        threading.Thread(target=_run_triage, daemon=True).start()
+

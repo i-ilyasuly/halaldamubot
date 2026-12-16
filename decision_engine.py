@@ -1,0 +1,479 @@
+"""
+Gemini Decisions API (`gemini-decision-1`) орталықтандырылған шешім қабылдау модулі.
+
+Барлық 7 мүмкіндік осында жинақталған:
+  1. decide_text_intent()           — Мәтіндік сұрауды көп-санатты маршрутизациялау + көңіл-күй бағасы
+  2. screen_photo()                 — Сурет сапасы, түрі, ҚМДБ белгісі, харам құрам + топтық шу сүзгісі
+  3. disambiguate_search_candidates() — Fuzzy-іздеу үміткерлерінен ең дәл мекеме/өнімді таңдау
+  4. screen_pdf_document()          — PDF сертификатты тексеру (ҚМДБ ресми ме, мерзімі, түрі)
+  5. screen_voice_message()         — Дауыстық хабарламаны алдын ала сүзгілеу (халал сұрау ма?)
+  6. triage_feedback()              — 👎 шағымдарын және күмәнді суреттерді маңыздылығы бойынша сұрыптау
+  7. suppress_promo helper          — Қолданушы көңіл-күйі төмен/ашулы болғанда жарнаманы өшіру
+
+Қауіпсіздік (Zero-Downtime):
+  - `DECISION_API_ENABLED` env айнымалысы "1"/"true" болмаса немесе `GEMINI_API_KEY` бос болса,
+    барлық функциялар бірден `{"ok": False}` қайтарады да, бот бұрынғы тұрақты логикамен
+    кідіріссіз жұмыс істей береді.
+  - Егер API 400 (API_KEY_INVALID) немесе 402 (payment_required) қайтарса,
+    10 минуттық circuit-breaker іске қосылып, қолданушыларға ешқандай кедергі келтірмейді.
+"""
+
+import base64
+import json
+import os
+import time
+from config import GEMINI_API_KEY
+
+MODEL_NAME = "gemini-decision-1"
+
+# ── ОРТАЛЫҚТАНДЫРЫЛҒАН КАЛИБРЛЕУ ШЕКТЕРІ (DECISION THRESHOLDS) ───────────────
+# ЕСКЕРТУ: Бұл мәндер бастапқы консервативті стандарттар.
+# Жарамды AI Studio GEMINI_API_KEY қосылған соң `calibrate_decision_1.py`
+# бенчмаркімен нақты эмпирикалық статистика бойынша жаңартылады.
+DECISION_THRESHOLDS = {
+    "intent_confidence": 0.75,           # Мәтін ниетін (intent) автоматты бағыттау шегі
+    "needs_extraction_noul": 0.55,       # Атауды сөйлемнен бөліп алу керек пе (noul)
+    "frustration_suppress_upsell": 1.50, # 0..3 шкаласында >=1.5 болса жарнама/ұсыныс өшіріледі
+    "group_photo_halal_noul": 0.70,      # Топтағы суретті халал тексеруге жіберу шегі
+    "photo_blurry_score_max": 0.70,      # 0..2 шкаласында <=0.70 болса сурет бұлыңғыр саналады
+    "photo_haram_text_noul": 0.75,       # Құрамында харам/күмәнді сөз бар екеніне сенімділік
+    "photo_halal_logo_noul": 0.75,       # ҚМДБ халал белгісі барына сенімділік
+    "photo_fake_logo_noul": 0.80,        # Күмәнді/жалған белгіні GCS-ке сақтау шегі
+    "fuzzy_disambig_confidence": 0.85,   # Fuzzy нәтижелерден жалғыз дәл нұсқаны таңдау шегі
+    "pdf_cert_noul": 0.70,               # PDF-тің халал сертификат екеніне сенімділік
+    "voice_halal_noul": 0.65,            # Дауыстық хабарламаның халал сұрау екеніне сенімділік
+    "feedback_severity_alert": 2.00,     # 0..3 шкаласында >=2.0 болса админге маңызды сигнал
+}
+
+_CLIENT = None
+_CIRCUIT_OPEN_UNTIL = 0.0
+_CIRCUIT_COOLDOWN_SEC = 600.0  # 10 минут
+
+
+def is_decision_api_enabled():
+    """Decisions API белсенді әрі circuit-breaker жабық па екенін тексереді."""
+    flag = os.environ.get("DECISION_API_ENABLED", "0").strip().lower()
+    if flag not in ("1", "true", "yes", "on"):
+        return False
+    api_key = os.environ.get("GEMINI_API_KEY") or GEMINI_API_KEY
+    if not api_key:
+        return False
+    if time.time() < _CIRCUIT_OPEN_UNTIL:
+        return False
+    return True
+
+
+def _get_client():
+    global _CLIENT
+    if _CLIENT is not None:
+        return _CLIENT
+    api_key = os.environ.get("GEMINI_API_KEY") or GEMINI_API_KEY
+    if not api_key:
+        return None
+    from google import genai
+    _CLIENT = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    return _CLIENT
+
+
+def _trip_circuit_if_fatal(exc):
+    """400 API_KEY_INVALID немесе 402 payment_required кезінде 10 минутқа тоқтатады."""
+    global _CIRCUIT_OPEN_UNTIL
+    msg = str(exc).lower()
+    if any(k in msg for k in ("api_key_invalid", "api key not valid", "payment_required", "402", "prepayment")):
+        _CIRCUIT_OPEN_UNTIL = time.time() + _CIRCUIT_COOLDOWN_SEC
+        print(f"[decision_engine] Circuit breaker ашылды ({int(_CIRCUIT_COOLDOWN_SEC)}с): {str(exc)[:180]}")
+    else:
+        print(f"[decision_engine] API қатесі: {str(exc)[:200]}")
+
+
+def _run_decisions(input_payload, questions):
+    if not is_decision_api_enabled():
+        return None
+    try:
+        client = _get_client()
+        if client is None:
+            return None
+        res = client.decisions.create(
+            model=MODEL_NAME,
+            input=input_payload,
+            questions=questions,
+        )
+        return getattr(res, "answers", None) or {}
+    except Exception as e:
+        _trip_circuit_if_fatal(e)
+        return None
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 1. МӘТІНДІК МАРШРУТИЗАТОР (INTENT + LANGUAGE + EXTRACTION + FRUSTRATION)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_TEXT_INTENT_QUESTIONS = {
+    "intent": {
+        "type": "choice",
+        "instructions": "Classify the user's message to the QMDB Halal Damu Kazakhstan Telegram bot.",
+        "criteria": {
+            "product_search": "User asks to check a specific food product, brand, store, cafe, or restaurant for halal status.",
+            "e_code_search": "User asks about a specific E-number food additive (e.g., E471, E120, E150c, E322).",
+            "nearby_request": "User asks to find nearby halal restaurants, cafes, or places near their current location.",
+            "general_halal_question": "General question about halal rules, QMDB certification process, general ingredients (like gelatin), or how to use the bot — without naming a specific brand/company.",
+            "greeting_smalltalk": "Greeting, thanks, farewell, or casual small talk with no halal query.",
+            "bug_or_complaint": "User reports wrong data, expired certificate error, bot malfunction, billing complaint, or frustration with the bot.",
+            "offtopic_spam": "Spam, ads, selling items, weather, sports, or completely unrelated topics.",
+        },
+    },
+    "language": {
+        "type": "choice",
+        "instructions": "What is the primary language of the user's message?",
+        "criteria": {
+            "kz": "Kazakh language (or Latin brand name with Kazakh context/default for Kazakhstan).",
+            "ru": "Russian language.",
+        },
+    },
+    "needs_name_extraction": {
+        "type": "noul",
+        "instructions": "Does the message contain extra conversational words around a product/brand/E-code that need to be stripped before database search?",
+        "criteria": {
+            "true_description": "Contains full sentence or question words around the brand/code (e.g., 'Snickers халал ма', 'Можно ли Lay's?', 'E471 қауіпті ме').",
+            "false_description": "Is already a bare 1-3 word brand name (e.g., 'Stobar', 'Алтын Бұта') OR is not a product/E-code search at all.",
+        },
+    },
+    "user_frustration": {
+        "type": "score",
+        "instructions": "How frustrated, upset, or angry is the user?",
+        "criteria": [
+            "Calm or positive tone",
+            "Slightly confused or mild impatience",
+            "Noticeably frustrated or complaining",
+            "Angry, demanding refund, or very upset",
+        ],
+    },
+}
+
+
+def decide_text_intent(text):
+    """
+    Мәтіндік сұрау бойынша 4 калибрленген шешімді бір сұрауда есептейді.
+    """
+    if not text or not text.strip():
+        return {"ok": False}
+    answers = _run_decisions(text.strip(), _TEXT_INTENT_QUESTIONS)
+    if not answers or "intent" not in answers:
+        return {"ok": False}
+
+    intent_ans = answers["intent"]
+    lang_ans = answers.get("language")
+    ext_ans = answers.get("needs_name_extraction")
+    frust_ans = answers.get("user_frustration")
+
+    frust_score = float(getattr(frust_ans, "score", 0.0) or 0.0)
+    return {
+        "ok": True,
+        "intent": getattr(intent_ans, "choice", "product_search"),
+        "confidence": float(getattr(intent_ans, "confidence", 0.0) or 0.0),
+        "probabilities": dict(getattr(intent_ans, "probabilities", {}) or {}),
+        "language": getattr(lang_ans, "choice", "kz") if lang_ans else "kz",
+        "needs_name_extraction": float(getattr(ext_ans, "noul", 0.0) or 0.0) >= DECISION_THRESHOLDS["needs_extraction_noul"],
+        "needs_name_extraction_prob": float(getattr(ext_ans, "noul", 0.0) or 0.0),
+        "user_frustration": frust_score,
+        "suppress_promo": frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"],
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 2 & 3. СУРЕТТІ ВИЗУАЛДЫ СҮЗГІЛЕУ + ТОПТЫҚ ЧАТ ШУ СҮЗГІСІ (PHOTO SCREENER)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_PHOTO_SCREEN_QUESTIONS = {
+    "photo_type": {
+        "type": "choice",
+        "instructions": "What does this image primarily show?",
+        "criteria": {
+            "product_packaging": "Front or side of a packaged food/drink product showing brand or title.",
+            "ingredients_label": "Back/side label showing ingredients list, composition, or E-numbers.",
+            "restaurant_sign": "Restaurant, cafe, shop exterior sign, logo, or menu.",
+            "unpacked_food": "Prepared dish, loose meat, bread, or food without branded packaging.",
+            "certificate_doc": "Paper or digital halal certificate document.",
+            "not_relevant": "Person/selfie, meme, landscape, chat screenshot, or unrelated non-food object.",
+        },
+    },
+    "readability": {
+        "type": "score",
+        "instructions": "How clear and readable is the text/brand/logo on this image?",
+        "criteria": [
+            "Completely blurry, too dark, or unreadable",
+            "Partially readable with some blur or glare",
+            "Clear, sharp, and easy to read",
+        ],
+    },
+    "is_halal_check_photo": {
+        "type": "noul",
+        "instructions": "Is this photo intended for checking whether a food product, ingredient list, restaurant, or certificate is halal?",
+        "criteria": {
+            "true_description": "Food packaging, ingredients label, restaurant/cafe sign, menu, or halal certificate.",
+            "false_description": "Selfie, meme, random chat screenshot, scenery, car, or unrelated photo.",
+        },
+    },
+    "has_qmdb_halal_logo": {
+        "type": "noul",
+        "instructions": "Does the image clearly show the official Kazakhstan QMDB 'Halal Damu' (ҚМДБ Халал Даму) green/official certification logo?",
+    },
+    "has_other_halal_logo": {
+        "type": "noul",
+        "instructions": "Does the image show any non-QMDB halal logo or 'Halal/Халал' stamp?",
+    },
+    "has_haram_ingredient_text": {
+        "type": "noul",
+        "instructions": "Does the visible text explicitly mention suspicious or haram ingredients such as pork/свинина/шошқа, lard/шпик, gelatin/желатин, carmine/кармин/E120, or alcohol/спирт/этиловый?",
+    },
+    "is_suspicious_fake_logo": {
+        "type": "noul",
+        "instructions": "Does the halal logo look tampered with, pasted on, or combined with obviously haram ingredients (like pork/alcohol)?",
+    },
+}
+
+
+def screen_photo(image_bytes, mime_type="image/jpeg", high_res=True):
+    """
+    Суретті бір өтуде 7 параметр бойынша тексереді (сапа, түрі, топтық шу, халал белгі, харам құрам).
+    """
+    if not image_bytes:
+        return {"ok": False}
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    block = {"type": "image", "data": b64, "mime_type": mime_type}
+    if high_res:
+        block["resolution"] = "ultra_high"
+
+    answers = _run_decisions([block], _PHOTO_SCREEN_QUESTIONS)
+    if not answers or "photo_type" not in answers:
+        return {"ok": False}
+
+    ptype = getattr(answers["photo_type"], "choice", "product_packaging")
+    readability = float(getattr(answers.get("readability"), "score", 2.0) or 0.0)
+    halal_check_prob = float(getattr(answers.get("is_halal_check_photo"), "noul", 1.0) or 0.0)
+    qmdb_logo_prob = float(getattr(answers.get("has_qmdb_halal_logo"), "noul", 0.0) or 0.0)
+    other_logo_prob = float(getattr(answers.get("has_other_halal_logo"), "noul", 0.0) or 0.0)
+    haram_text_prob = float(getattr(answers.get("has_haram_ingredient_text"), "noul", 0.0) or 0.0)
+    fake_logo_prob = float(getattr(answers.get("is_suspicious_fake_logo"), "noul", 0.0) or 0.0)
+
+    return {
+        "ok": True,
+        "photo_type": ptype,
+        "photo_type_confidence": float(getattr(answers["photo_type"], "confidence", 0.0) or 0.0),
+        "readability": readability,
+        "is_blurry": readability <= DECISION_THRESHOLDS["photo_blurry_score_max"] and ptype != "not_relevant",
+        "is_halal_check_photo": halal_check_prob >= DECISION_THRESHOLDS["group_photo_halal_noul"],
+        "is_halal_check_prob": halal_check_prob,
+        "has_qmdb_halal_logo": qmdb_logo_prob >= DECISION_THRESHOLDS["photo_halal_logo_noul"],
+        "has_other_halal_logo": other_logo_prob >= DECISION_THRESHOLDS["photo_halal_logo_noul"],
+        "has_haram_ingredient_text": haram_text_prob >= DECISION_THRESHOLDS["photo_haram_text_noul"],
+        "haram_text_prob": haram_text_prob,
+        "is_suspicious_fake_logo": fake_logo_prob >= DECISION_THRESHOLDS["photo_fake_logo_noul"],
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 4. FUZZY-ІЗДЕУ ҮМІТКЕРЛЕРІН НАҚТЫЛАУ (DISAMBIGUATION)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def disambiguate_search_candidates(user_query, candidates):
+    """
+    Базадан бірнеше ұқсас нұсқа (2..5) табылғанда, пайдаланушы сұрауына ең дәл
+    сәйкес келетінін калибрленген ықтималдықпен таңдайды.
+    """
+    if not user_query or not candidates or len(candidates) < 2:
+        return {"ok": False}
+
+    top = candidates[:5]
+    criteria = {
+        "no_clear_single_match": "Multiple candidates fit equally well, or none is a clear single match for the query."
+    }
+    compact_candidates = []
+    id_map = {}
+    for idx, item in enumerate(top):
+        key = f"cand_{idx}"
+        id_map[key] = item
+        title = item.get("title", "")
+        desc = item.get("desc", "")
+        addr = item.get("address", "")
+        criteria[key] = f"{title} ({desc}) {addr}".strip()[:160]
+        compact_candidates.append({
+            "key": key,
+            "title": title,
+            "legal_name": desc,
+            "address": addr[:120],
+            "type": item.get("type", ""),
+        })
+
+    payload = json.dumps(
+        {"user_query": user_query, "candidates": compact_candidates},
+        ensure_ascii=False,
+    )
+    questions = {
+        "best_match": {
+            "type": "choice",
+            "instructions": "Which single candidate best and unambiguously matches `user_query`? Choose `no_clear_single_match` if several branches/brands could match.",
+            "criteria": criteria,
+        }
+    }
+    answers = _run_decisions(payload, questions)
+    if not answers or "best_match" not in answers:
+        return {"ok": False}
+
+    ans = answers["best_match"]
+    choice = getattr(ans, "choice", "no_clear_single_match")
+    conf = float(getattr(ans, "confidence", 0.0) or 0.0)
+    if choice in id_map and conf >= DECISION_THRESHOLDS["fuzzy_disambig_confidence"]:
+        return {"ok": True, "matched_item": id_map[choice], "confidence": conf}
+    return {"ok": True, "matched_item": None, "confidence": conf}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 5a. PDF СЕРТИФИКАТТЫ ТЕКСЕРУ
+# ═════════════════════════════════════════════════════════════════════════════
+
+_PDF_QUESTIONS = {
+    "is_halal_certificate": {
+        "type": "noul",
+        "instructions": "Is this PDF document a halal certificate?",
+    },
+    "is_qmdb_official": {
+        "type": "noul",
+        "instructions": "Is this certificate issued by QMDB 'Halal Damu' (ҚМДБ Халал Даму / ДУМК Халал Даму) of Kazakhstan?",
+    },
+    "cert_status_hint": {
+        "type": "choice",
+        "instructions": "Based on the validity dates on the certificate (assuming current year is 2026), what is its status?",
+        "criteria": {
+            "active": "Expiration date is clearly in the future or still valid.",
+            "expired": "Expiration date is clearly in the past.",
+            "unclear": "Not a certificate or expiration date cannot be determined.",
+        },
+    },
+}
+
+
+def screen_pdf_document(pdf_bytes):
+    """PDF құжатын ҚМДБ халал сертификаты ретінде тексереді."""
+    if not pdf_bytes:
+        return {"ok": False}
+    b64 = base64.b64encode(pdf_bytes).decode("ascii")
+    block = {"type": "document", "data": b64, "mime_type": "application/pdf"}
+    answers = _run_decisions([block], _PDF_QUESTIONS)
+    if not answers or "is_halal_certificate" not in answers:
+        return {"ok": False}
+
+    cert_prob = float(getattr(answers["is_halal_certificate"], "noul", 0.0) or 0.0)
+    qmdb_prob = float(getattr(answers.get("is_qmdb_official"), "noul", 0.0) or 0.0)
+    status_ans = answers.get("cert_status_hint")
+    return {
+        "ok": True,
+        "is_halal_certificate": cert_prob >= DECISION_THRESHOLDS["pdf_cert_noul"],
+        "is_qmdb_official": qmdb_prob >= DECISION_THRESHOLDS["pdf_cert_noul"],
+        "cert_status_hint": getattr(status_ans, "choice", "unclear") if status_ans else "unclear",
+        "confidence": float(getattr(status_ans, "confidence", 0.0) or 0.0) if status_ans else 0.0,
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 5b. ДАУЫСТЫҚ ХАБАРЛАМАНЫ СҮЗГІЛЕУ (VOICE SCREENER)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_VOICE_QUESTIONS = {
+    "is_halal_query": {
+        "type": "noul",
+        "instructions": "Is the speaker asking to check a food product, restaurant, E-code, or halal question?",
+    },
+    "intent": {
+        "type": "choice",
+        "instructions": "What is the speaker's main intent?",
+        "criteria": {
+            "product_or_ecode": "Checking a specific product, brand, cafe, or E-number.",
+            "nearby_request": "Looking for nearby halal cafes or restaurants.",
+            "general_question": "General halal or bot usage question.",
+            "noise_or_other": "Silence, background noise, or unrelated speech.",
+        },
+    },
+    "language": {
+        "type": "choice",
+        "instructions": "What language is spoken?",
+        "criteria": {
+            "kz": "Kazakh.",
+            "ru": "Russian.",
+        },
+    },
+}
+
+
+def screen_voice_message(audio_bytes, mime_type="audio/ogg"):
+    """Telegram дауыстық хабарламасын (OGG/Opus) жылдам сүзгілейді."""
+    if not audio_bytes:
+        return {"ok": False}
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
+    block = {"type": "audio", "data": b64, "mime_type": mime_type}
+    answers = _run_decisions([block], _VOICE_QUESTIONS)
+    if not answers or "is_halal_query" not in answers:
+        return {"ok": False}
+
+    prob = float(getattr(answers["is_halal_query"], "noul", 0.0) or 0.0)
+    intent_ans = answers.get("intent")
+    lang_ans = answers.get("language")
+    return {
+        "ok": True,
+        "is_halal_query": prob >= DECISION_THRESHOLDS["voice_halal_noul"],
+        "is_halal_prob": prob,
+        "intent": getattr(intent_ans, "choice", "product_or_ecode") if intent_ans else "product_or_ecode",
+        "language": getattr(lang_ans, "choice", "kz") if lang_ans else "kz",
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 6. КЕРІ БАЙЛАНЫС (👎) ЖӘНЕ КҮМӘНДІ СУРЕТТЕРДІ СҰРЫПТАУ (ADMIN TRIAGE)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_FEEDBACK_QUESTIONS = {
+    "category": {
+        "type": "choice",
+        "instructions": "Categorize this negative user feedback report for the Halal Damu bot admin team.",
+        "criteria": {
+            "missing_in_db": "Product or cafe was not found in the database.",
+            "wrong_ocr": "Bot misread a product name from a photo.",
+            "expired_cert_report": "User reports outdated or expired certificate status.",
+            "fake_halal_logo": "Potential fake/unauthorized halal logo or violation.",
+            "user_mistake": "Unclear query, accidental dislike, or minor UI misunderstanding.",
+        },
+    },
+    "severity": {
+        "type": "score",
+        "instructions": "How urgent is this report for human admin review?",
+        "criteria": [
+            "Low: noise or minor misunderstanding",
+            "Medium: missing product or wrong search match",
+            "High: wrong halal status or expired certificate shown as active",
+            "Critical: suspected fake halal logo or haram product labeled halal",
+        ],
+    },
+}
+
+
+def triage_feedback(reason_code, context_text="", bot_reply_excerpt=""):
+    """👎 шағымдарын автоматты санаттап, маңыздылық деңгейін (0..3) есептейді."""
+    payload = json.dumps(
+        {
+            "reason_code": reason_code,
+            "context": (context_text or "")[:400],
+            "bot_reply": (bot_reply_excerpt or "")[:400],
+        },
+        ensure_ascii=False,
+    )
+    answers = _run_decisions(payload, _FEEDBACK_QUESTIONS)
+    if not answers or "category" not in answers:
+        return {"ok": False}
+
+    sev = float(getattr(answers.get("severity"), "score", 0.0) or 0.0)
+    return {
+        "ok": True,
+        "category": getattr(answers["category"], "choice", "user_mistake"),
+        "severity": sev,
+        "needs_admin_alert": sev >= DECISION_THRESHOLDS["feedback_severity_alert"],
+    }

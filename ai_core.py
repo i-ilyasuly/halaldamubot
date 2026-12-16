@@ -239,7 +239,7 @@ def is_draft_stopped(chat_id, draft_id):
 # CHAT — AI МЕН СӨЙЛЕСУ
 # ════════════════════════════════════════════════════════════════
 
-def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeholder_id=None, draft_id=None, lang="kz"):
+def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeholder_id=None, draft_id=None, lang="kz", suppress_promo=False):
     model = GenerativeModel('gemini-2.5-flash')
 
     if is_symbat:
@@ -259,6 +259,8 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
             "- Бір әңгімеде бұл мүмкіндіктердің бәрін бірдей тізіп айтпа!\n"
             "- Сенде Халал базаға тікелей рұқсат жоқ. Егер ол нақты өнімді сұрап тұрса (базадан табылмаған кезде), өнімдердің атын өзіңнен ойлап таппа!"
         )
+        if suppress_promo:
+            system_instruction += "\n\nМАҢЫЗДЫ: Дәл қазір Сымбаттың көңіл-күйі жоқ немесе ренжулі. ЕШҚАНДАЙ бот мүмкіндігін/жарнамасын айтпа, тек жұбат және қолда!"
     else:
         system_instruction = """Сен — Қазақстан Мұсылмандары Діни Басқармасының (ҚМДБ) ресми «Halal Damu» деректер базасының Telegram-боты арқылы жұмыс жасайтын AI-көмекшісің.
 
@@ -325,6 +327,8 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
 - «Тағы сұрағыңыз бар ма?» деп үнемі қайталама — тек өте қажет болғанда ғана
 - HTML тегтерін қолданба — тек қарапайым мәтін жаз
 - Ботты жарнамалама — егер контекст өздігінен туындаса ғана мүмкіндіктерді атай аласың"""
+        if suppress_promo:
+            system_instruction += "\n\nМАҢЫЗДЫ: Пайдаланушы шағымданып немесе ренжіп тұр. Ешқандай Premium жарнамасы мен артық ұсыныс жасама — тек сабырлы, сыпайы әрі нақты көмектес."
 
     history = get_chat_history(user_id)
     formatted_history = []
@@ -541,7 +545,29 @@ KFC вывескасы ("KFC" деп жазылған)            → {"product_
         return {"product_names": [f"ҚАТЕ_МӘТІНІ: {str(e)}"]}
 
 
-def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on_progress=None):
+def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
+    """
+    Telegram дауыстық хабарламасынан (OGG/Opus) пайдаланушы сұрауын мәтінге айналдырады.
+    """
+    if not audio_bytes:
+        return None
+    try:
+        model = GenerativeModel('gemini-2.5-flash')
+        audio_part = Part.from_data(data=audio_bytes, mime_type=mime_type)
+        prompt = (
+            "Бұл дауыстық хабарламаны дәл сөзбе-сөз мәтінге айналдыр (қазақша немесе орысша). "
+            "Тек айтылған мәтінді ғана қайтар, ешқандай түсіндірме қоспа. "
+            "Егер түсініксіз немесе үнсіз болса, бос жол қайтар."
+        )
+        resp = model.generate_content([audio_part, prompt])
+        text = (resp.text or "").strip().strip('"\'')
+        return text if len(text) >= 2 else None
+    except Exception as e:
+        print(f"[transcribe_voice_query] Қате: {e}")
+        return None
+
+
+def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on_progress=None, photo_screen=None):
     """
     Сурет арқылы іздеуді толық жаңа Rich HTML стилінде орындайды (жеке чат пен топқа ортақ).
     Қайтарады: (rich_html, fallback_text, markup)
@@ -560,6 +586,51 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
                 on_progress(ru_lbl if lang == "ru" else kz_lbl)
             except Exception:
                 pass
+
+    # ── ПРОЦЕСС 0 — gemini-decision-1 арқылы жылдам визуалды сүзгі ───────
+    if photo_screen is None:
+        try:
+            from decision_engine import screen_photo
+            photo_screen = screen_photo(image_bytes)
+        except Exception as e:
+            print(f"[handle_photo] screen_photo қате: {e}")
+            photo_screen = {"ok": False}
+
+    haram_warning_html = ""
+    haram_warning_plain = ""
+    if photo_screen.get("ok"):
+        if photo_screen.get("is_suspicious_fake_logo"):
+            try:
+                bg_susp = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                bg_susp.submit(save_suspicious_image, image_bytes)
+                bg_susp.shutdown(wait=False)
+            except Exception:
+                pass
+
+        if photo_screen.get("is_blurry"):
+            msg = (
+                "Фото получилось слишком размытым или тёмным. Пожалуйста, сфотографируйте название на упаковке ближе и чётче 📸"
+                if lang == "ru"
+                else "Сурет бұлыңғыр немесе қараңғы түскен сияқты. Қаптамадағы атауды жақынырақ әрі анық етіп қайта түсіріп жіберіңізші 📸"
+            )
+            return f"<p>{msg}</p>", msg, None
+
+        if photo_screen.get("photo_type") == "not_relevant" and not photo_screen.get("is_halal_check_photo"):
+            msg = (
+                "На фото не удалось обнаружить продукт питания или вывеску заведения. Пришлите, пожалуйста, фото упаковки или названия 📸"
+                if lang == "ru"
+                else "Суреттен азық-түлік өнімі немесе мекеме атауы байқалмады. Өнімнің қаптамасын немесе мекеме атауын түсіріп жіберіңізші 📸"
+            )
+            return f"<p>{msg}</p>", msg, None
+
+        if photo_screen.get("has_haram_ingredient_text"):
+            warn = (
+                "⚠️ На упаковке замечены упоминания сомнительных/нехаляльных ингредиентов (например, свинина, желатин, кармин E120 или спирт). Внимательно проверьте состав!"
+                if lang == "ru"
+                else "⚠️ Қаптамадағы құрамнан күмәнді/харам қоспа белгілері байқалды (мысалы: шошқа майы, желатин, кармин E120 немесе спирт). Құрамын мұқият тексеріңіз!"
+            )
+            haram_warning_html = f"\n<hr/>\n<p><b>{warn}</b></p>"
+            haram_warning_plain = f"\n\n<b>{warn}</b>"
 
     # vision_collector импорты — қате болса бот тоқтамайды
     try:
@@ -589,8 +660,8 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
 
     if not product_names:
         print(f"[handle_photo] Өнім атауы табылмады. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        msg = t("photo_no_name", lang)
-        return f"<p>{_html.escape(msg, quote=False)}</p>", msg, None
+        msg = t("photo_no_name", lang) + haram_warning_plain
+        return f"<p>{_html.escape(t('photo_no_name', lang), quote=False)}</p>{haram_warning_html}", msg, None
 
     if "ҚАТЕ_МӘТІНІ:" in product_names[0]:
         print(f"[handle_photo] Суретті тану кезінде қате орын алды. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
@@ -611,7 +682,7 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
 
     if violator_reply:
         print(f"[handle_photo] Өнім қара тізімде. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        return f"<p>{violator_reply}</p>", violator_reply, None
+        return f"<p>{violator_reply}</p>{haram_warning_html}", violator_reply + haram_warning_plain, None
 
     t_db = time.perf_counter()
     all_found_items = []
@@ -641,7 +712,7 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             rich_card = format_detail_rich_html(
                 item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
             )
-            return rich_card, text, markup
+            return rich_card + haram_warning_html, text + haram_warning_plain, markup
         else:
             from db_core import save_search_session
             from handlers_message import _build_search_results_page_rich
@@ -650,7 +721,7 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             rich_html, fallback_text, keyboard = _build_search_results_page_rich(
                 items_list, 1, 5, session_id=session_id, lang=lang, header_text=None
             )
-            return rich_html, fallback_text, {"inline_keyboard": keyboard}
+            return rich_html + haram_warning_html, fallback_text + haram_warning_plain, {"inline_keyboard": keyboard}
 
     if all_found_items:
         print(f"[handle_photo] Нәтиже табылды! Элемент саны: {len(all_found_items)}. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")

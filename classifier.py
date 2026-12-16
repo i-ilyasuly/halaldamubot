@@ -6,10 +6,9 @@ from config import PROJECT_ID, REGION
 
 vertexai.init(project=PROJECT_ID, location="global")
 
-def classify_query(text):
+def _classify_query_vertex(text):
     """
-    Пайдаланушы мәтінін классификациялайды.
-    Notion AI Промттар (v1.0) — "Сұрауды жіктеу" промты.
+    Пайдаланушы мәтінін Vertex AI (gemini-2.5-flash) арқылы классификациялайды (fallback).
     """
     model = GenerativeModel('gemini-2.5-flash')
 
@@ -57,26 +56,6 @@ query өрісінен НЕ алып тастау керек:
 - Ешқандай нақты өнім/мекеме атауы жоқ
 - Рақмет, сау бол, пока сияқты сөздер
 
-═══════════════════════════════════════════
-МЫСАЛДАР
-═══════════════════════════════════════════
-
-"пакмир халал ма"                           → {{"action":"search","query":"пакмир"}}
-"Snickers жесем болады ма"                 → {{"action":"search","query":"Snickers"}}
-"KFC-тің осы жердегісі халал ма"           → {{"action":"search","query":"KFC"}}
-"E471 қоспасы қауіпті ме"                  → {{"action":"search","query":"E471"}}
-"tagam емес пакмир деген өнім халал ма"    → {{"action":"search","query":"пакмир"}}
-"«rahat» кәмпиті жарай ма"                → {{"action":"search","query":"rahat"}}
-"Lay's чипсының халал екенін білгім келеді" → {{"action":"search","query":"Lay's"}}
-"снікерс"                                   → {{"action":"search","query":"Snickers"}}
-"ассалаумағалейкүм"                        → {{"action":"chat"}}
-"сәлем"                                    → {{"action":"chat"}}
-"қалайсың"                                 → {{"action":"chat"}}
-"қалай жүрсің"                             → {{"action":"chat"}}
-"халал тамақ дегеніміз не"                → {{"action":"chat"}}
-"ботты қалай пайдаланамын"                → {{"action":"chat"}}
-"рақмет"                                   → {{"action":"chat"}}
-
 Пайдаланушы хабарламасы: "{text}"
 
 ТЕК JSON қайтар, басқа ештеңе жазба:"""
@@ -87,9 +66,7 @@ query өрісінен НЕ алып тастау керек:
         prompt += hint
 
     try:
-        response = model.generate_content(
-            prompt
-        )
+        response = model.generate_content(prompt)
         raw = response.text.strip()
         raw = re.sub(r'```json\s*', '', raw)
         raw = re.sub(r'```\s*', '', raw).strip()
@@ -102,6 +79,92 @@ query өрісінен НЕ алып тастау керек:
         return "search", text
 
 
+def classify_query_rich(text):
+    """
+    gemini-decision-1 арқылы көп-санатты маршрутизация + көңіл-күй бағасы.
+    Егер Decisions API өшірулі немесе сенімділік шегінен төмен болса —
+    Vertex AI fallback-қа ауысады.
+    """
+    try:
+        from decision_engine import decide_text_intent, DECISION_THRESHOLDS
+        dec = decide_text_intent(text)
+    except Exception as e:
+        print(f"[classifier] decision_engine импорт/қате: {e}")
+        dec = {"ok": False}
+
+    if dec.get("ok") and dec.get("confidence", 0.0) >= DECISION_THRESHOLDS["intent_confidence"]:
+        intent = dec["intent"]
+        suppress_promo = bool(dec.get("suppress_promo", False))
+        frustration = float(dec.get("user_frustration", 0.0))
+        detected_lang = dec.get("language", "kz")
+
+        if intent == "nearby_request":
+            return {
+                "action": "nearby",
+                "intent": intent,
+                "query": "",
+                "confidence": dec["confidence"],
+                "language": detected_lang,
+                "user_frustration": frustration,
+                "suppress_promo": suppress_promo,
+                "source": "decision_api",
+            }
+        if intent in ("product_search", "e_code_search"):
+            query = text.strip()
+            if intent == "e_code_search":
+                m = re.search(r'(?i)[eе]\s*[-]?\s*\d{3,4}[a-zа-я]?', text)
+                if m:
+                    query = re.sub(r'\s+', '', m.group(0)).replace('е', 'E').replace('Е', 'E').upper()
+            elif dec.get("needs_name_extraction"):
+                quoted = re.findall(r'[«»"\']([\w\s\-]+)[«»"\']', text)
+                if quoted:
+                    query = quoted[-1].strip()
+            return {
+                "action": "search",
+                "intent": intent,
+                "query": query,
+                "confidence": dec["confidence"],
+                "language": detected_lang,
+                "user_frustration": frustration,
+                "suppress_promo": suppress_promo,
+                "source": "decision_api",
+            }
+        return {
+            "action": "chat",
+            "intent": intent,
+            "query": "",
+            "confidence": dec["confidence"],
+            "language": detected_lang,
+            "user_frustration": frustration,
+            "suppress_promo": suppress_promo or (intent == "bug_or_complaint"),
+            "source": "decision_api",
+        }
+
+    # Fallback: Vertex AI классификаторы
+    action, query = _classify_query_vertex(text)
+    return {
+        "action": action,
+        "intent": "product_search" if action == "search" else "general_halal_question",
+        "query": query,
+        "confidence": 0.0,
+        "language": "kz",
+        "user_frustration": 0.0,
+        "suppress_promo": False,
+        "source": "vertex_fallback",
+    }
+
+
+def classify_query(text):
+    """
+    Кері үйлесімді (backwards-compatible) классификатор: (action, query) қайтарады.
+    """
+    res = classify_query_rich(text)
+    action = res["action"]
+    if action == "nearby":
+        return "chat", ""
+    return action, res.get("query", "")
+
+
 def should_classify(text):
     """
     4+ сөз болса классификатор шақырылады.
@@ -111,3 +174,4 @@ def should_classify(text):
     """
     words = text.strip().split()
     return len(words) >= 4
+

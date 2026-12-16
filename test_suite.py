@@ -781,6 +781,155 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             mock_edit.assert_called_once_with(-100999, 55, "⏳ <i>Суреттегі өнім талдануда...</i>")
 
 
+class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
+    def setUp(self):
+        import decision_engine
+        decision_engine._CIRCUIT_OPEN_UNTIL = 0.0
+
+    def _ns(self, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(**kwargs)
+
+    def test_1_intent_router_nearby_ecode_frustration_and_circuit_breaker(self):
+        import decision_engine
+        import classifier
+
+        fake_client = mock.Mock()
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "intent": self._ns(choice="nearby_request", confidence=0.93, probabilities={"nearby_request": 0.93}),
+            "language": self._ns(choice="kz"),
+            "needs_name_extraction": self._ns(noul=0.05),
+            "user_frustration": self._ns(score=0.2),
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            res = classifier.classify_query_rich("қасымдағы халал кафелерді көрсетші")
+            self.assertEqual(res["action"], "nearby")
+            self.assertEqual(res["source"], "decision_api")
+            self.assertFalse(res["suppress_promo"])
+
+        # Frustrated complaint suppresses promo
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "intent": self._ns(choice="bug_or_complaint", confidence=0.91, probabilities={"bug_or_complaint": 0.91}),
+            "language": self._ns(choice="kz"),
+            "needs_name_extraction": self._ns(noul=0.02),
+            "user_frustration": self._ns(score=2.6),
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            res2 = classifier.classify_query_rich("бот істемей қалды, ақшамды қайтар!")
+            self.assertEqual(res2["action"], "chat")
+            self.assertTrue(res2["suppress_promo"])
+
+        # Circuit breaker trips on 402 payment_required
+        fake_client.decisions.create.side_effect = RuntimeError("402 payment_required: prepayment credits depleted")
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            dec_err = decision_engine.decide_text_intent("Snickers халал ма")
+            self.assertFalse(dec_err["ok"])
+            self.assertFalse(decision_engine.is_decision_api_enabled())
+
+    def test_2_and_3_photo_screener_blurry_haram_and_group_noise_gate(self):
+        import ai_core
+        import handlers_message
+
+        # Blurry photo returns immediate tip without invoking heavy Vision
+        with mock.patch.object(ai_core, "process_image_with_ai") as mock_vis:
+            rich_html, plain, markup = ai_core.handle_photo_rich(
+                b"blurry_jpg", 123, "u", lang="kz",
+                photo_screen={"ok": True, "photo_type": "product_packaging", "is_blurry": True, "is_halal_check_photo": True}
+            )
+            mock_vis.assert_not_called()
+            self.assertIn("бұлыңғыр", plain)
+            self.assertIsNone(markup)
+
+        # Haram ingredient warning appended to card
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [{
+            "id": "p2", "title": "TestBrand", "legal_name": "ТОО Test", "address": "Абай 1", "certificate_status": "active"
+        }]
+        db_core.CACHE["ingredients"] = []
+        with mock.patch.object(ai_core, "process_image_with_ai", return_value={"product_names": ["TestBrand"]}):
+            rich_html, plain, _ = ai_core.handle_photo_rich(
+                b"ing_jpg", 123, "u", lang="kz",
+                photo_screen={
+                    "ok": True, "photo_type": "ingredients_label", "is_blurry": False,
+                    "is_halal_check_photo": True, "has_haram_ingredient_text": True, "is_suspicious_fake_logo": False
+                }
+            )
+            self.assertIn("күмәнді/харам қоспа", rich_html)
+            self.assertIn("күмәнді/харам қоспа", plain)
+
+        # Group noise gate silently skips non-halal meme/selfie photo
+        group_msg = {
+            "chat": {"id": -100555, "type": "supergroup", "first_name": "Group"},
+            "message_id": 77,
+            "photo": [{"file_id": "meme_123"}],
+        }
+        with mock.patch("handlers_message.download_photo", return_value=b"meme_bytes"), \
+             mock.patch("decision_engine.screen_photo", return_value={"ok": True, "is_halal_check_photo": False, "is_halal_check_prob": 0.08}), \
+             mock.patch("handlers_message.send_rich_message") as mock_send, \
+             mock.patch("handlers_message.send_message") as mock_plain:
+            handlers_message.handle_message(group_msg)
+            mock_send.assert_not_called()
+            mock_plain.assert_not_called()
+
+    def test_4_fuzzy_disambiguation(self):
+        import decision_engine
+
+        cands = [
+            {"id": "1", "title": "Hani Almaty", "desc": "ТОО Hani", "address": "Алматы", "type": "Мекеме"},
+            {"id": "2", "title": "Hani Karagandy", "desc": "ЖК Шакабаев", "address": "Қарағанды", "type": "Мекеме"},
+        ]
+        fake_client = mock.Mock()
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "best_match": self._ns(choice="cand_1", confidence=0.92)
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            res = decision_engine.disambiguate_search_candidates("хани қарағанды", cands)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["matched_item"]["id"], "2")
+
+    def test_5_pdf_and_voice_screeners_and_6_feedback_triage(self):
+        import decision_engine
+        import handlers_message
+
+        fake_client = mock.Mock()
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "is_halal_certificate": self._ns(noul=0.95),
+            "is_qmdb_official": self._ns(noul=0.91),
+            "cert_status_hint": self._ns(choice="active", confidence=0.88),
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client), \
+             mock.patch("handlers_message.download_photo", return_value=b"%PDF-1.4"), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.log_to_bigquery"):
+            pdf_msg = {
+                "chat": {"id": 12345, "type": "private", "first_name": "Aibek"},
+                "message_id": 88,
+                "document": {"file_id": "pdf_1", "mime_type": "application/pdf", "file_size": 1000, "file_name": "cert.pdf"},
+            }
+            handlers_message.handle_message(pdf_msg)
+            mock_send.assert_called_once()
+            self.assertIn("ҚМДБ «Халал Даму» ресми сертификаты", mock_send.call_args[0][1])
+
+        # Feedback triage critical alert
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "category": self._ns(choice="fake_halal_logo"),
+            "severity": self._ns(score=2.85),
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            tr = decision_engine.triage_feedback("info", "fb:reason:info:itm:c:1", "Halal active")
+            self.assertTrue(tr["ok"])
+            self.assertEqual(tr["category"], "fake_halal_logo")
+            self.assertTrue(tr["needs_admin_alert"])
+
+
 if __name__ == '__main__':
     unittest.main()
 

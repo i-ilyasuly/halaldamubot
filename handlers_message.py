@@ -10,8 +10,8 @@ from translations import t
 from search_logic import search_data, get_nearby_companies, extract_coords
 from formatters import format_detail_message, format_detail_rich_html, clean_display_title
 from quotes import get_quote
-from ai_core import handle_photo, handle_photo_rich, chat_with_ai, extract_search_term, get_not_found_reply
-from classifier import classify_query, should_classify
+from ai_core import handle_photo, handle_photo_rich, chat_with_ai, extract_search_term, get_not_found_reply, transcribe_voice_query
+from classifier import classify_query, classify_query_rich, should_classify
 from payments import process_successful_payment, get_premium_keyboard
 from gift_state import (set_awaiting_username, is_awaiting_username,
                         set_confirm_username, get_pending_username, clear_state)
@@ -162,9 +162,114 @@ def handle_message(msg):
         send_message(chat_id, t("refund_text", lang), reply_to_message_id=user_msg_id)
         return
 
+    # ── PDF СЕРТИФИКАТТЫ ТЕКСЕРУ (gemini-decision-1) ──────────────────────
+    doc = msg.get("document")
+    if isinstance(doc, dict) and doc.get("mime_type") == "application/pdf":
+        file_size = doc.get("file_size") or 0
+        if file_size <= 20_000_000:
+            pdf_bytes = download_photo(doc["file_id"])
+            if pdf_bytes:
+                try:
+                    from decision_engine import screen_pdf_document
+                    pdf_res = screen_pdf_document(pdf_bytes)
+                except Exception as e:
+                    print(f"[pdf_handler] screen_pdf_document қате: {e}")
+                    pdf_res = {"ok": False}
+
+                if pdf_res.get("ok"):
+                    if not pdf_res.get("is_halal_certificate"):
+                        if is_group:
+                            return
+                        reply = (
+                            "Этот PDF-документ не похож на халяль-сертификат."
+                            if lang == "ru"
+                            else "Бұл PDF құжаты халал сертификатқа ұқсамайды."
+                        )
+                    else:
+                        is_qmdb = pdf_res.get("is_qmdb_official")
+                        status_hint = pdf_res.get("cert_status_hint", "unclear")
+                        if lang == "ru":
+                            org_lbl = "✅ Официальный сертификат ДУМК «Халал Даму»" if is_qmdb else "⚠️ Сертификат выдан другой организацией (не ДУМК «Халал Даму»)"
+                            st_lbl = "Действующий" if status_hint == "active" else ("Срок истёк" if status_hint == "expired" else "Уточните дату в базе")
+                            reply = f"📄 <b>Проверка PDF-сертификата</b>\n\n{org_lbl}\n<b>Срок действия:</b> {st_lbl}\n\nДля полной проверки отправьте название компании текстом."
+                        else:
+                            org_lbl = "✅ ҚМДБ «Халал Даму» ресми сертификаты" if is_qmdb else "⚠️ Басқа ұйым берген сертификат (ҚМДБ «Халал Даму» емес)"
+                            st_lbl = "Жарамды" if status_hint == "active" else ("Мерзімі өткен" if status_hint == "expired" else "Мерзімін базадан нақтылаңыз")
+                            reply = f"📄 <b>PDF сертификатты тексеру</b>\n\n{org_lbl}\n<b>Мерзімі:</b> {st_lbl}\n\nТолық тексеру үшін мекеме атауын мәтінмен жазып жіберіңіз."
+                    send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                    log_to_bigquery(chat_id, "pdf_check", doc.get("file_name", "pdf"), str(pdf_res.get("cert_status_hint", "")))
+                    return
+                elif not is_group:
+                    reply = (
+                        "Чтобы проверить сертификат, напишите название компании или отправьте фото упаковки 📸"
+                        if lang == "ru"
+                        else "Сертификатты тексеру үшін мекеме атауын мәтінмен жазыңыз немесе суретін жіберіңіз 📸"
+                    )
+                    send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                    return
+
+    # ── ДАУЫСТЫҚ ХАБАРЛАМА (VOICE → SCREEN → TRANSCRIBE → SEARCH) ────────
+    voice = msg.get("voice")
+    if isinstance(voice, dict) and voice.get("file_id") and not msg.get("text"):
+        file_size = voice.get("file_size") or 0
+        if file_size <= 10_000_000:
+            audio_bytes = download_photo(voice["file_id"])
+            if audio_bytes:
+                mime_t = voice.get("mime_type") or "audio/ogg"
+                try:
+                    from decision_engine import screen_voice_message
+                    v_screen = screen_voice_message(audio_bytes, mime_type=mime_t)
+                except Exception as e:
+                    print(f"[voice_handler] screen_voice_message қате: {e}")
+                    v_screen = {"ok": False}
+
+                if v_screen.get("ok") and not v_screen.get("is_halal_query"):
+                    if is_group:
+                        return
+                    reply = (
+                        "Не удалось распознать вопрос о халяль-продукте в голосовом сообщении. Попробуйте сказать название чётче или напишите текстом 🎙️"
+                        if lang == "ru"
+                        else "Дауыстық хабарламадан халал өнім/мекеме туралы сұрақ анықталмады. Атауын анығырақ айтып немесе мәтінмен жазып көріңіз 🎙️"
+                    )
+                    send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                    return
+
+                # Топта Decisions API өшірулі болса дауыстық хабарламаны елемейміз (шу болмауы үшін)
+                if is_group and not v_screen.get("ok"):
+                    return
+
+                spoken_text = transcribe_voice_query(audio_bytes, mime_type=mime_t)
+                if not spoken_text:
+                    if not is_group:
+                        reply = (
+                            "Не удалось разобрать голосовое сообщение. Попробуйте ещё раз или напишите текстом 🎙️"
+                            if lang == "ru"
+                            else "Дауыстық хабарламаны түсіну мүмкін болмады. Қайта жіберіңіз немесе мәтінмен жазыңыз 🎙️"
+                        )
+                        send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                    return
+                msg["text"] = spoken_text
+
     if photo_file_id:
         import time
         t0 = time.perf_counter()
+
+        # Топтық чатта: алдымен суретті жүктеп, Group Noise Gate-тен өткіземіз (мем/селфиге үнсіз қалады)
+        photo_screen = None
+        image_bytes = None
+        if is_group:
+            image_bytes = download_photo(photo_file_id)
+            if not image_bytes:
+                return
+            try:
+                from decision_engine import screen_photo
+                photo_screen = screen_photo(image_bytes)
+            except Exception as e:
+                print(f"[group_photo_gate] screen_photo қате: {e}")
+                photo_screen = {"ok": False}
+            if photo_screen.get("ok") and not photo_screen.get("is_halal_check_photo"):
+                print(f"[group_photo_gate] Топтағы өнім емес сурет өткізіліп жіберілді (prob={photo_screen.get('is_halal_check_prob'):.2f})")
+                return
 
         t_access = time.perf_counter()
         has_access, tier = check_access(chat_id, is_symbat)
@@ -183,10 +288,11 @@ def handle_message(msg):
             chat_id, user_msg_id, is_group=is_group, label=dl_lbl
         )
 
-        t_dl = time.perf_counter()
-        image_bytes = download_photo(photo_file_id)
-        dt_dl = time.perf_counter() - t_dl
-        print(f"[photo search] download_photo орындалу уақыты: {dt_dl:.3f}с (мөлшері={len(image_bytes) if image_bytes else 0} байт)")
+        if image_bytes is None:
+            t_dl = time.perf_counter()
+            image_bytes = download_photo(photo_file_id)
+            dt_dl = time.perf_counter() - t_dl
+            print(f"[photo search] download_photo орындалу уақыты: {dt_dl:.3f}с (мөлшері={len(image_bytes) if image_bytes else 0} байт)")
 
         if image_bytes:
             analyze_lbl = "Анализирую продукт на фото..." if lang == "ru" else "Суреттегі өнім талдануда..."
@@ -202,6 +308,7 @@ def handle_message(msg):
                     on_progress=lambda lbl: _update_thinking_indicator(
                         chat_id, photo_draft_id, lbl, placeholder_id=placeholder_id
                     ),
+                    photo_screen=photo_screen,
                 )
                 dt_hp = time.perf_counter() - t_hp
                 print(f"[photo search] handle_photo_rich (Vertex AI + іздеу) орындалу уақыты: {dt_hp:.3f}с")
@@ -463,13 +570,40 @@ def handle_message(msg):
             # ── КЛАССИФИКАТОР ────────────────────────────────────────────────
             search_query = text
             go_to_chat = False
+            go_to_nearby = False
+            suppress_promo = False
 
             if should_classify(text):
-                action, extracted_query = classify_query(text)
-                if action == "chat":
+                cls_res = classify_query_rich(text)
+                action = cls_res.get("action", "search")
+                extracted_query = cls_res.get("query", "")
+                suppress_promo = bool(cls_res.get("suppress_promo", False))
+                if action == "nearby":
+                    go_to_nearby = True
+                elif action == "chat":
                     go_to_chat = True
                 elif extracted_query:
                     search_query = extracted_query
+
+            if go_to_nearby:
+                if placeholder_id:
+                    delete_message(chat_id, placeholder_id)
+                if is_group:
+                    loc_msg = (
+                        "📍 Чтобы найти ближайшие халяль-заведения, отправьте свою геолокацию в этот чат (через значок скрепки 📎 → Геопозиция)."
+                        if lang == "ru"
+                        else "📍 Жақын маңдағы халал мекемелерді табу үшін осы топқа геолокацияңызды жіберіңіз (📎 → Геопозиция)."
+                    )
+                    send_message(chat_id, loc_msg, reply_to_message_id=user_msg_id)
+                else:
+                    loc_msg = (
+                        "📍 Нажмите кнопку «Отправить локацию» ниже — я покажу ближайшие халяль-заведения рядом с вами."
+                        if lang == "ru"
+                        else "📍 Төмендегі «Орнымды жіберу» батырмасын басыңыз — қасыңыздағы жақын халал мекемелерді бірден көрсетемін."
+                    )
+                    send_message(chat_id, loc_msg, reply_markup=_main_keyboard(lang), reply_to_message_id=user_msg_id)
+                log_to_bigquery(chat_id, "nearby_prompt", text, "Классификатор: nearby")
+                return
 
             if go_to_chat:
                 has_access, tier = check_access(chat_id, is_symbat)
@@ -484,7 +618,8 @@ def handle_message(msg):
                 ai_reply = chat_with_ai(chat_id, text, is_symbat,
                                         chat_id=chat_id, message_id=user_msg_id,
                                         placeholder_id=placeholder_id,
-                                        draft_id=draft_id, lang=lang)
+                                        draft_id=draft_id, lang=lang,
+                                        suppress_promo=suppress_promo)
                 keys = {"inline_keyboard": [[
                     {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
                     {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"}
@@ -604,6 +739,18 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     # Placeholder-ді нәтижеден бұрын жоямыз — жаңа хабарламада эффект ойнау үшін
     if placeholder_id:
         delete_message(chat_id, placeholder_id)
+
+    # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-1 арқылы нақтылау
+    if 2 <= len(found_items) <= 5 and all(i.get("confidence") != "exact" for i in found_items):
+        try:
+            from decision_engine import disambiguate_search_candidates
+            dis = disambiguate_search_candidates(original_text, found_items)
+            if dis.get("ok") and dis.get("matched_item"):
+                print(f"[fuzzy_disambig] '{original_text}' → '{dis['matched_item'].get('title')}' (conf={dis['confidence']:.2f})")
+                found_items = [dis["matched_item"]]
+        except Exception as e:
+            print(f"[fuzzy_disambig] Қате: {e}")
+
     if len(found_items) == 1:
         confidence = found_items[0].get('confidence', 'exact')
         reply_text, markup = format_detail_message(found_items[0], confidence=confidence,
