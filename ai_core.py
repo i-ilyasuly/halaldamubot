@@ -541,11 +541,25 @@ KFC вывескасы ("KFC" деп жазылған)            → {"product_
         return {"product_names": [f"ҚАТЕ_МӘТІНІ: {str(e)}"]}
 
 
-def handle_photo(image_bytes, chat_id, username, lang="kz"):
+def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on_progress=None):
+    """
+    Сурет арқылы іздеуді толық жаңа Rich HTML стилінде орындайды (жеке чат пен топқа ортақ).
+    Қайтарады: (rich_html, fallback_text, markup)
+    """
     import concurrent.futures
+    import html as _html
     import time
-    from translations import t as _t
+    from translations import t
+    from formatters import format_detail_rich_html
+
     t_start = time.perf_counter()
+
+    def _notify(kz_lbl, ru_lbl):
+        if callable(on_progress):
+            try:
+                on_progress(ru_lbl if lang == "ru" else kz_lbl)
+            except Exception:
+                pass
 
     # vision_collector импорты — қате болса бот тоқтамайды
     try:
@@ -570,20 +584,20 @@ def handle_photo(image_bytes, chat_id, username, lang="kz"):
         except Exception as e:
             print(f"[handle_photo] Process B қате: {e}")
 
-    # ── ПРОЦЕСС C — өшірулі (Google Cloud Vision API қосылғанда іске қосылады) ──
-    logo_result = {"detected": False, "confidence": 0.0}
-
     # ── ПРОЦЕСС A нәтижесін өңдеу ────────────────────────────────────────
     product_names = ai_result.get("product_names", [])
 
     if not product_names:
-        from translations import t
         print(f"[handle_photo] Өнім атауы табылмады. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        return t("photo_no_name", lang), None, ""
+        msg = t("photo_no_name", lang)
+        return f"<p>{_html.escape(msg, quote=False)}</p>", msg, None
 
     if "ҚАТЕ_МӘТІНІ:" in product_names[0]:
         print(f"[handle_photo] Суретті тану кезінде қате орын алды. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        return f"❌ <b>Қате:</b> {product_names[0]}", None, ""
+        err = f"❌ <b>Қате:</b> {_html.escape(product_names[0], quote=False)}"
+        return f"<p>{err}</p>", err, None
+
+    _notify("ҚМДБ базасынан тексерілуде...", "Проверяю в базе ДУМК...")
 
     # ── Мәңгілік бан базасын тексеру (іздемес бұрын) ─────────────────────
     t_viol = time.perf_counter()
@@ -594,10 +608,10 @@ def handle_photo(image_bytes, chat_id, username, lang="kz"):
         violator_reply = None
     dt_viol = time.perf_counter() - t_viol
     print(f"[handle_photo] check_violators_db орындалу уақыты: {dt_viol:.3f}с")
-    
+
     if violator_reply:
         print(f"[handle_photo] Өнім қара тізімде. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        return violator_reply, None, ""
+        return f"<p>{violator_reply}</p>", violator_reply, None
 
     t_db = time.perf_counter()
     all_found_items = []
@@ -614,67 +628,77 @@ def handle_photo(image_bytes, chat_id, username, lang="kz"):
         if all_found_items:
             break
 
-    names_str = ", ".join(product_names)
     dt_db = time.perf_counter() - t_db
     print(f"[handle_photo] Мәліметтер базасынан іздеу уақыты: {dt_db:.3f}с")
 
-    if all_found_items:
-        print(f"[handle_photo] Нәтиже табылды! Элемент саны: {len(all_found_items)}. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-        if len(all_found_items) == 1:
-            text, markup = format_detail_message(all_found_items[0], confidence=all_found_items[0].get('confidence', 'exact'), query_text=product_names[0], lang=lang)
-            from translations import t
-            final_text = t("photo_recognized", lang, name=product_names[0]) + text
-            return final_text, markup, all_found_items[0].get("image_url", "")
+    def _format_photo_matches(items_list, recognized_name):
+        safe_rec = _html.escape(str(recognized_name), quote=False)
+        if len(items_list) == 1:
+            item0 = items_list[0]
+            conf0 = item0.get('confidence', 'exact')
+            text, markup = format_detail_message(
+                item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
+            )
+            rich_card = format_detail_rich_html(
+                item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
+            )
+            rec_note = (
+                f"На фото распознано: {safe_rec}"
+                if lang == "ru"
+                else f"Суреттен танылды: {safe_rec}"
+            )
+            rich_html = f"<footer>{rec_note}</footer>\n{rich_card}"
+            fallback_text = t("photo_recognized", lang, name=safe_rec) + text
+            return rich_html, fallback_text, markup
         else:
             from db_core import save_search_session
-            from handlers_message import _build_search_results_page
-            from translations import t
+            from handlers_message import _build_search_results_page_rich
 
-            session_id = save_search_session(chat_id, all_found_items)
-            header_text = t("photo_recognized_choose", lang, name=product_names[0])
-            reply_text, keyboard = _build_search_results_page(all_found_items, 1, 5,
-                                                              session_id=session_id, lang=lang,
-                                                              header_text=header_text)
-            return reply_text, {"inline_keyboard": keyboard}, ""
+            session_id = save_search_session(chat_id, items_list)
+            header_text = t("photo_recognized_choose", lang, name=safe_rec)
+            rich_html, fallback_text, keyboard = _build_search_results_page_rich(
+                items_list, 1, 5, session_id=session_id, lang=lang, header_text=header_text
+            )
+            return rich_html, fallback_text, {"inline_keyboard": keyboard}
 
-    else:
-        original_name = product_names[0] if product_names else ""
-        t_term = time.perf_counter()
-        normalized_name = extract_search_term(original_name) if original_name else None
-        print(f"[handle_photo] extract_search_term (Gemini) орындалу уақыты: {time.perf_counter() - t_term:.3f}с")
-        second_found = []
+    if all_found_items:
+        print(f"[handle_photo] Нәтиже табылды! Элемент саны: {len(all_found_items)}. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
+        return _format_photo_matches(all_found_items, product_names[0])
 
-        if normalized_name:
-            print(f"[handle_photo AI#1] '{original_name}' → '{normalized_name}'")
-            seen_ids = set()
-            found = search_data(normalized_name)
-            for item in found:
-                if item['id'] not in seen_ids:
-                    second_found.append(item)
-                    seen_ids.add(item['id'])
+    # ── AI #1: Атауды нақтылап қайта іздеу ───────────────────────────────
+    _notify("Атауы нақтылануда...", "Уточняю название...")
+    original_name = product_names[0] if product_names else ""
+    t_term = time.perf_counter()
+    normalized_name = extract_search_term(original_name) if original_name else None
+    print(f"[handle_photo] extract_search_term (Gemini) орындалу уақыты: {time.perf_counter() - t_term:.3f}с")
+    second_found = []
 
-        if second_found:
-            print(f"[handle_photo] Екінші іздеу нәтижесі табылды! Элемент саны: {len(second_found)}. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-            if len(second_found) == 1:
-                text, markup = format_detail_message(second_found[0], confidence=second_found[0].get('confidence', 'exact'), query_text=original_name, lang=lang)
-                from translations import t
-                final_text = t("photo_recognized", lang, name=original_name) + text
-                return final_text, markup, second_found[0].get("image_url", "")
-            else:
-                from db_core import save_search_session
-                from handlers_message import _build_search_results_page
-                from translations import t
+    if normalized_name:
+        print(f"[handle_photo AI#1] '{original_name}' → '{normalized_name}'")
+        seen_ids = set()
+        found = search_data(normalized_name)
+        for item in found:
+            if item['id'] not in seen_ids:
+                second_found.append(item)
+                seen_ids.add(item['id'])
 
-                session_id = save_search_session(chat_id, second_found)
-                header_text = t("photo_recognized_choose", lang, name=original_name)
-                reply_text, keyboard = _build_search_results_page(second_found, 1, 5,
-                                                                  session_id=session_id, lang=lang,
-                                                                  header_text=header_text)
-                return reply_text, {"inline_keyboard": keyboard}, ""
+    if second_found:
+        print(f"[handle_photo] Екінші іздеу нәтижесі табылды! Элемент саны: {len(second_found)}. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
+        return _format_photo_matches(second_found, original_name)
 
-        else:
-            # ── ПРОЦЕСС C (лого детектор) — кейін қосылады ───────────────
-            # Vision API іске қосылғанда: save_to_suspicious + notify_admin
-            not_found_reply = get_not_found_reply(original_name, normalized_name, lang=lang)
-            print(f"[handle_photo] Өнім мүлдем табылмады. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
-            return not_found_reply, None, ""
+    _notify("Жауап дайындалуда...", "Готовлю ответ...")
+    not_found_reply = get_not_found_reply(original_name, normalized_name, lang=lang)
+    print(f"[handle_photo] Өнім мүлдем табылмады. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")
+    safe_orig = _html.escape(str(original_name), quote=False)
+    rich_nf = (
+        f"<h2>{safe_orig}</h2>\n"
+        f"<hr/>\n"
+        f"<p>{not_found_reply}</p>"
+    )
+    return rich_nf, not_found_reply, None
+
+
+def handle_photo(image_bytes, chat_id, username, lang="kz"):
+    """Ескі шақырушылармен (мысалы, handlers_guest) үйлесімді wrapper."""
+    _, fallback_text, markup = handle_photo_rich(image_bytes, chat_id, username, lang=lang)
+    return fallback_text, markup, ""

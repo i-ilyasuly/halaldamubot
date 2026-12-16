@@ -14,10 +14,28 @@ from handlers_message import handle_message
 # сол кезде бірдей update_id 2-рет өңделмейді.
 _PROCESSED = {}
 _PROCESSED_MAX = 500   # кэш өсіп кетпес үшін шек
+_SETTINGS_SYNCED = False
+
+
+def _ensure_bot_settings_synced():
+    global _SETTINGS_SYNCED
+    if _SETTINGS_SYNCED:
+        return
+    _SETTINGS_SYNCED = True
+    try:
+        from config import BOT_TOKEN
+        if not BOT_TOKEN:
+            return
+        import threading
+        from bot_sender import sync_bot_settings
+        threading.Thread(target=sync_bot_settings, daemon=True).start()
+    except Exception as e:
+        print(f"[main] sync_bot_settings іске қосу қатесі: {e}")
 
 
 @functions_framework.http
 def telegram_webhook(request):
+    _ensure_bot_settings_synced()
     if request.method == "GET":
         if CRON_SECRET and request.args.get("cron_key") == CRON_SECRET:
             result = update_database()

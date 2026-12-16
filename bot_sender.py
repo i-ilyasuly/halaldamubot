@@ -579,6 +579,65 @@ def set_my_settings(**settings):
     return resp
 
 
+def set_my_commands(commands, scope=None):
+    """Бот командаларын (жеке чат және топтар үшін) Telegram-ға тіркейді."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/setMyCommands"
+    payload = {"commands": commands}
+    if scope:
+        payload["scope"] = scope
+    try:
+        resp = requests.post(url, json=payload).json()
+        if not resp.get("ok"):
+            print(f"[set_my_commands] Қате: {resp}")
+        return resp
+    except Exception as e:
+        print(f"[set_my_commands] Желі қатесі: {e}")
+        return {"ok": False}
+
+
+def sync_bot_settings():
+    """
+    Контейнер іске қосылғанда бір рет Telegram Bot API 10.5 баптауларын синхрондайды:
+      - Inline Mode + placeholder + inline location (топта @ жазғанда бот шығуы үшін)
+      - Guest Mode (бот қосылмаған топта да @mention арқылы жұмыс істеуі үшін)
+      - Group privacy mode өшірулі (топтағы суреттер мен сұраныстарды оқу үшін)
+      - Топтар мен жеке чатқа арналған командалар
+    """
+    if not BOT_TOKEN:
+        return False
+    try:
+        res = set_my_settings(
+            supports_inline_queries=True,
+            inline_query_placeholder="Өнім, мекеме немесе E-код...",
+            needs_inline_query_location=True,
+            supports_guest_queries=True,
+            can_join_groups=True,
+            can_read_all_group_messages=True,
+        )
+        set_my_commands(
+            [{"command": "start", "description": "Ботты бастау / Начать"}],
+            scope={"type": "all_private_chats"},
+        )
+        set_my_commands(
+            [{"command": "start", "description": "Халал өнім немесе мекеме тексеру"}],
+            scope={"type": "all_group_chats"},
+        )
+        me = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getMe").json()
+        info = me.get("result") or {}
+        print(
+            "[sync_bot_settings] OK:",
+            f"set_ok={res.get('ok')}",
+            f"inline={info.get('supports_inline_queries')}",
+            f"inline_loc={info.get('needs_inline_query_location')}",
+            f"groups={info.get('can_join_groups')}",
+            f"read_all_group={info.get('can_read_all_group_messages')}",
+        )
+        return bool(res.get("ok"))
+    except Exception as e:
+        print(f"[sync_bot_settings] Қате: {e}")
+        return False
+
+
 def answer_guest_query(guest_query_id, text, title="Halal Damu", reply_markup=None):
     """
     Bot API 10.0 — Guest Mode жауабын жіберу (бот мүше емес чатта @mention шақырылғанда).

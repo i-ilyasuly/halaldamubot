@@ -672,6 +672,59 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             self.assertTrue(mock_post.call_args[0][0].endswith("/editMessageText"))
             self.assertEqual(mock_post.call_args[1]["json"]["rich_message"]["html"], "<h2>Page 2</h2>")
 
+    def test_photo_rich_html_and_multistep_thinking(self):
+        import ai_core
+        from handlers_message import _update_thinking_indicator
+
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [{
+            "id": "p1",
+            "title": "«Altyn» Cafe",
+            "legal_name": "ТОО Altyn",
+            "address": "Абай 10",
+            "certificate_status": "active",
+            "certificate_date_end": "31.12.2026"
+        }]
+        db_core.CACHE["ingredients"] = []
+
+        steps = []
+        with mock.patch.object(ai_core, "process_image_with_ai", return_value={"product_names": ["Altyn"]}):
+            rich_html, fallback, markup = ai_core.handle_photo_rich(
+                b"fake_jpg", 12345, "user", lang="kz", tier="free",
+                on_progress=lambda lbl: steps.append(lbl)
+            )
+        self.assertIn("<h2>Altyn Cafe</h2>", rich_html)
+        self.assertIn("<hr/>", rich_html)
+        self.assertIn("<table>", rich_html)
+        self.assertIn("Суреттен танылды: Altyn", rich_html)
+        self.assertTrue(any("базасынан" in s for s in steps))
+        self.assertIsNotNone(markup)
+
+        with mock.patch("handlers_message.send_rich_message_draft") as mock_draft:
+            _update_thinking_indicator(12345, 99, "Жақын халал мекемелер ізделуде...")
+            mock_draft.assert_called_once()
+            self.assertIn("<tg-thinking>Жақын халал мекемелер ізделуде...</tg-thinking>", mock_draft.call_args[0][1])
+
+    def test_sync_bot_settings_calls_api_10_5(self):
+        import bot_sender
+        with mock.patch.object(bot_sender, "BOT_TOKEN", "dummy_token"), \
+             mock.patch("requests.post") as mock_post, \
+             mock.patch("requests.get") as mock_get:
+            mock_post.return_value.json.return_value = {"ok": True, "result": True}
+            mock_get.return_value.json.return_value = {
+                "ok": True,
+                "result": {"supports_inline_queries": True, "can_read_all_group_messages": True}
+            }
+            ok = bot_sender.sync_bot_settings()
+            self.assertTrue(ok)
+            first_url = mock_post.call_args_list[0][0][0]
+            first_payload = mock_post.call_args_list[0][1]["json"]
+            self.assertTrue(first_url.endswith("/setMySettings"))
+            self.assertTrue(first_payload["supports_inline_queries"])
+            self.assertTrue(first_payload["supports_guest_queries"])
+            self.assertTrue(first_payload["can_read_all_group_messages"])
+
 
 if __name__ == '__main__':
     unittest.main()
