@@ -691,3 +691,13 @@ def _build_search_results_page(all_items, page, per_page, session_id=None, query
             keyboard.append(nav)
 
     return reply_text, keyboard
+
+
+def handle_my_chat_member(my_chat_member):
+    """Боттың чаттағы статусы өзгергенде (топқа қосу, бұғаттау т.б.) қатесіз өңдеу."""
+    chat = my_chat_member.get("chat", {})
+    chat_id = chat.get("id")
+    chat_type = chat.get("type")
+    new_status = my_chat_member.get("new_chat_member", {}).get("status")
+    print(f"[my_chat_member] chat_id={chat_id}, type={chat_type}, new_status={new_status}")
+

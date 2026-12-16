@@ -9,6 +9,8 @@ sys.modules['google.cloud.firestore'] = MagicMock()
 sys.modules['google.cloud.bigquery'] = MagicMock()
 sys.modules['google.cloud.vision'] = MagicMock()
 sys.modules['google.cloud.storage'] = MagicMock()
+sys.modules['google.cloud.functions'] = MagicMock()
+sys.modules['google.cloud.functions.context'] = MagicMock()
 sys.modules['vertexai'] = MagicMock()
 sys.modules['vertexai.generative_models'] = MagicMock()
 
@@ -192,17 +194,17 @@ class TestThreadedMode(unittest.TestCase):
 import unittest.mock as mock
 
 class TestCronCache(unittest.TestCase):
+    @mock.patch("main.CRON_SECRET", "test-cron-secret")
     @mock.patch("main.update_database")
     @mock.patch("main.clear_cache")
     @mock.patch("main.load_cache")
     def test_cron_pre_warming(self, mock_load, mock_clear, mock_update):
         from main import telegram_webhook
-        from config import CRON_SECRET
 
         mock_update.return_value = "db updated"
         mock_req = mock.Mock()
         mock_req.method = "GET"
-        mock_req.args = {"cron_key": CRON_SECRET}
+        mock_req.args = {"cron_key": "test-cron-secret"}
 
         response, code = telegram_webhook(mock_req)
         self.assertEqual(code, 200)
@@ -211,6 +213,61 @@ class TestCronCache(unittest.TestCase):
         mock_clear.assert_called_once()
         mock_load.assert_called_once()
 
+    @mock.patch("main.CRON_SECRET", "")
+    def test_cron_rejects_empty_secret(self):
+        from main import telegram_webhook
+
+        mock_req = mock.Mock()
+        mock_req.method = "GET"
+        mock_req.args = {"cron_key": ""}
+
+        _, code = telegram_webhook(mock_req)
+        self.assertEqual(code, 403)
+
+
+class TestModuleImportsAndSmoke(unittest.TestCase):
+    """Кез келген сыни ImportError/NameError қателерін деплойға дейін ұстау."""
+
+    def test_all_core_modules_import_cleanly(self):
+        import main
+        import ai_core
+        import bot_sender
+        import classifier
+        import config
+        import gift_state
+        import handlers_callback
+        import handlers_inline
+        import handlers_message
+        import payments
+        import quotes
+        import tariffs
+        import translations
+        import updater
+        import vision_collector
+
+        # Сыни функциялар мен константалардың бар екенін растау
+        self.assertTrue(callable(main.telegram_webhook))
+        self.assertTrue(callable(ai_core.handle_photo))
+        self.assertTrue(callable(ai_core.chat_with_ai))
+        self.assertTrue(callable(ai_core.extract_search_term))
+        self.assertTrue(callable(ai_core.get_not_found_reply))
+        self.assertTrue(callable(handlers_message.handle_my_chat_member))
+        self.assertTrue(callable(config.get_bot_username))
+        self.assertIsInstance(config.SYMBAT_ID, int)
+        self.assertTrue(hasattr(updater, "firestore"))
+
+    def test_webhook_handles_invalid_json(self):
+        from main import telegram_webhook
+
+        mock_req = mock.Mock()
+        mock_req.method = "POST"
+        mock_req.get_json.return_value = None
+
+        response, code = telegram_webhook(mock_req)
+        self.assertEqual(code, 200)
+        self.assertEqual(response, "OK")
+
 
 if __name__ == '__main__':
     unittest.main()
+

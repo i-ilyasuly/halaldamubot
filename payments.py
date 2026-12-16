@@ -68,7 +68,7 @@ def process_successful_payment(message):
     # 2. СІЛТЕМЕ АРҚЫЛЫ СЫЙЛЫҚ (кез келген тариф)
     elif "_link:" in payload and payload.startswith("gift_premium_"):
         parts = payload.split("_link:", 1)
-        tariff_id = parts[0].lstrip("gift_")  # premium_30_days т.б.
+        tariff_id = parts[0].removeprefix("gift_")  # premium_30_days т.б.
         buyer_name = parts[1] or username
         from tariffs import get_tariff_by_id
         t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "days": 30}
@@ -81,7 +81,7 @@ def process_successful_payment(message):
     # 3. ТЕЛЕГРАМ ИНЛАЙН АРҚЫЛЫ СЫЙЛЫҚ (кез келген тариф)
     elif "_inline:" in payload and payload.startswith("gift_premium_"):
         parts = payload.split("_inline:", 1)
-        tariff_id = parts[0].lstrip("gift_")
+        tariff_id = parts[0].removeprefix("gift_")
         buyer_name = parts[1] or username
         from tariffs import get_tariff_by_id
         t_info = get_tariff_by_id(tariff_id) or {"label": "30 күн", "days": 30}
@@ -99,7 +99,7 @@ def process_successful_payment(message):
         # payload: gift_premium_30_days_username:aibek_kz:Аяулым
         # tariff_id = premium_30_days, recipient = aibek_kz, buyer_name = Аяулым
         pre, rest = payload.split("_username:", 1)
-        tariff_id = pre.lstrip("gift_")   # premium_30_days
+        tariff_id = pre.removeprefix("gift_")   # premium_30_days
         rest_parts = rest.split(":", 1)
         recipient_username = rest_parts[0]
         buyer_name = rest_parts[1] if len(rest_parts) > 1 else username
@@ -108,7 +108,7 @@ def process_successful_payment(message):
         if not buyer_name:
             buyer_name = username
 
-        bot_username = "halaldamu-bot"
+        bot_username = "halaldamu_bot"
         recipient_id = get_telegram_user_id_by_username(recipient_username)
         direct_sent = False
 

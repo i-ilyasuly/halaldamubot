@@ -1,0 +1,12 @@
+.git/
+.gitignore
+.github/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+test_suite.py
+.pytest_cache/
+.DS_Store

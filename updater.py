@@ -1,4 +1,5 @@
 import requests
+from google.cloud import firestore
 from db_core import db
 
 def extract_list(api_data):

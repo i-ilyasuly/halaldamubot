@@ -1,0 +1,96 @@
+name: Test & Deploy Halal Damu Bot
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-momyn-telegram-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test:
+    name: Syntax, Import & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11 (matches Cloud Function runtime)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install functions-framework==3.10.1 requests==2.31.0 thefuzz==0.22.1 python-Levenshtein==0.25.0
+
+      - name: Syntax check (py_compile)
+        run: python -m py_compile *.py
+
+      - name: Run unit & import smoke tests
+        run: python -m unittest test_suite.py -v
+
+  deploy:
+    name: Deploy to Google Cloud Functions (Gen 2)
+    needs: test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy momyn-telegram-bot (zero-downtime Gen 2)
+        run: |
+          gcloud functions deploy momyn-telegram-bot \
+            --gen2 \
+            --project="momyn-t1" \
+            --region="us-central1" \
+            --runtime="python311" \
+            --source="." \
+            --entry-point="telegram_webhook" \
+            --trigger-http \
+            --allow-unauthenticated \
+            --memory="1Gi" \
+            --cpu="1" \
+            --timeout="300s" \
+            --min-instances="1" \
+            --max-instances="10" \
+            --concurrency="100" \
+            --service-account="574858688456-compute@developer.gserviceaccount.com" \
+            --update-env-vars="GEOCODING_API_KEY=${{ secrets.GEOCODING_API_KEY }}" \
+            --quiet
+
+      - name: Post-deploy verification
+        run: |
+          STATE=$(gcloud functions describe momyn-telegram-bot \
+            --v2 \
+            --project="momyn-t1" \
+            --region="us-central1" \
+            --format="value(state)" \
+            --quiet)
+          echo "Deployed function state: $STATE"
+          if [ "$STATE" != "ACTIVE" ]; then
+            echo "::error::Function state is $STATE (expected ACTIVE)"
+            exit 1
+          fi

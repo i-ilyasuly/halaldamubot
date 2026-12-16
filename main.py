@@ -19,7 +19,7 @@ _PROCESSED_MAX = 500   # кэш өсіп кетпес үшін шек
 @functions_framework.http
 def telegram_webhook(request):
     if request.method == "GET":
-        if request.args.get("cron_key") == CRON_SECRET:
+        if CRON_SECRET and request.args.get("cron_key") == CRON_SECRET:
             result = update_database()
             clear_cache()
             print("[Cron] База жаңартылды, кэш тазартылды. Кэшті алдын ала жүктеу (pre-warming) басталды...")
@@ -29,7 +29,10 @@ def telegram_webhook(request):
         return "Қате пароль", 403
 
     if request.method == "POST":
-        update = request.get_json()
+        update = request.get_json(silent=True)
+        if not isinstance(update, dict):
+            print("[Webhook] Жарамсыз немесе бос JSON сұрауы келді")
+            return "OK", 200
         req_type = "unknown"
         if "message" in update: req_type = "message"
         elif "callback_query" in update: req_type = f"callback:{update['callback_query'].get('data', '')}"
@@ -37,7 +40,7 @@ def telegram_webhook(request):
         elif "pre_checkout_query" in update: req_type = "pre_checkout"
         elif "my_chat_member" in update: req_type = "my_chat_member"
 
-        update_id = update.get("update_id") if update else None
+        update_id = update.get("update_id")
         print(f"[Webhook Start] update_id={update_id}, type={req_type}")
         t_start = time.perf_counter()
 
