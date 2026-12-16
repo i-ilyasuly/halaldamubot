@@ -610,7 +610,6 @@ def sync_bot_settings():
             supports_inline_queries=True,
             inline_query_placeholder="Өнім, мекеме немесе E-код...",
             needs_inline_query_location=True,
-            supports_guest_queries=True,
             can_join_groups=True,
             can_read_all_group_messages=True,
         )

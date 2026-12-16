@@ -722,7 +722,7 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             first_payload = mock_post.call_args_list[0][1]["json"]
             self.assertTrue(first_url.endswith("/setMySettings"))
             self.assertTrue(first_payload["supports_inline_queries"])
-            self.assertTrue(first_payload["supports_guest_queries"])
+            self.assertTrue(first_payload["needs_inline_query_location"])
             self.assertTrue(first_payload["can_read_all_group_messages"])
 
 
