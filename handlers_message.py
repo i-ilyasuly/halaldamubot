@@ -1,14 +1,14 @@
 import re
 import random
 import requests as _requests
-from bot_sender import send_message, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, send_invoice, send_gift_invoice, delete_message
+from bot_sender import send_message, send_rich_message, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, send_invoice, send_gift_invoice, delete_message
 from db_core import (add_user, save_chat_history, log_to_bigquery, check_access,
                      increment_usage, revoke_premium, get_user_gender, redeem_gift_code,
                      get_pending_gift_for_username, delete_pending_gift, grant_premium,
                      get_user_language, set_user_language)
 from translations import t
-from search_logic import search_data, get_nearby_companies
-from formatters import format_detail_message
+from search_logic import search_data, get_nearby_companies, extract_coords
+from formatters import format_detail_message, format_detail_rich_html
 from quotes import get_quote
 from ai_core import handle_photo, chat_with_ai, extract_search_term, get_not_found_reply
 from classifier import classify_query, should_classify
@@ -570,13 +570,17 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
                 reaction = "🤔"
 
         image_url = found_items[0].get("image_url", "")
-        if image_url:
+        has_map = bool(found_items[0].get("map_link") and extract_coords(found_items[0].get("map_link")))
+        if image_url and not has_map:
             bot_msg_id = send_photo_message(chat_id, image_url, reply_text,
                                             reply_markup=markup, message_effect_id=effect,
                                             reply_to_message_id=user_msg_id)
         else:
-            bot_msg_id = send_message(chat_id, reply_text, reply_markup=markup,
-                                      message_effect_id=effect, reply_to_message_id=user_msg_id)
+            rich_html = format_detail_rich_html(found_items[0], confidence=confidence,
+                                                query_text=original_text, lang=lang, tier=tier)
+            bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
+                                           reply_markup=markup, message_effect_id=effect,
+                                           reply_to_message_id=user_msg_id)
         if reaction and bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, reaction)
 

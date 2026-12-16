@@ -430,8 +430,65 @@ class TestBotApi10Phase1(unittest.TestCase):
         self.assertEqual(kwargs.get("cache_time"), 30)
 
 
+class TestBotApi10Phase2RichMessages(unittest.TestCase):
+    def test_rich_html_company_with_embedded_map(self):
+        item = {
+            "id": "101",
+            "type": "Мекеме",
+            "title": "Altyn & Buta",
+            "desc": "ТОО Altyn",
+            "address": "Абай 10",
+            "map_link": "https://2gis.kz/almaty/geo/43.25,76.92",
+            "date_start": "01.01.2026",
+            "date_end": "31.12.2026",
+            "status": "✅ Белсенді"
+        }
+        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
+        self.assertIn("<h3>✅ «Altyn &amp; Buta»</h3>", rich_html)
+        self.assertIn("<table>", rich_html)
+        self.assertIn('<tg-map lat="43.25" long="76.92" zoom="15"/>', rich_html)
+        self.assertIn("<footer>", rich_html)
+
+    def test_rich_html_ingredient_with_details(self):
+        item = {
+            "id": "202",
+            "type": "Қоспа",
+            "title": "E120",
+            "desc": "Кармин",
+            "info": "Қоңыздан алынады <br/> харам",
+            "status": "🚫 Харам"
+        }
+        rich_html = formatters.format_detail_rich_html(item, lang="ru", tier="free")
+        self.assertIn("<h3>🚫 «E120»</h3>", rich_html)
+        self.assertIn("<table>", rich_html)
+        self.assertIn("<details><summary>📝 Подробная информация</summary>", rich_html)
+        self.assertIn("Официальная база ДУМК", rich_html)
+
+    def test_send_rich_message_success_and_fallback(self):
+        import bot_sender
+
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": {"message_id": 555}}
+            mid = bot_sender.send_rich_message(12345, "<h3>Test</h3>", "fallback text")
+            self.assertEqual(mid, 555)
+            url = mock_post.call_args[0][0]
+            self.assertTrue(url.endswith("/sendRichMessage"))
+            self.assertEqual(mock_post.call_args[1]["json"]["rich_message"]["html"], "<h3>Test</h3>")
+
+        # Fallback to send_message if sendRichMessage fails
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.side_effect = [
+                {"ok": False, "description": "Bad Request: rich message not supported"},
+                {"ok": True, "result": {"message_id": 777}}
+            ]
+            mid = bot_sender.send_rich_message(12345, "<h3>Test</h3>", "fallback text")
+            self.assertEqual(mid, 777)
+            self.assertTrue(mock_post.call_args_list[1][0][0].endswith("/sendMessage"))
+
+
 if __name__ == '__main__':
     unittest.main()
+
 
 
 

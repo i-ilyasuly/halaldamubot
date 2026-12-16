@@ -1,8 +1,8 @@
-from bot_sender import send_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
+from bot_sender import send_message, send_rich_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
 from db_core import set_user_gender, log_to_bigquery, get_item_by_id, check_access, get_search_session, get_user_language, set_user_language
 from translations import t
-from search_logic import get_nearby_companies
-from formatters import format_detail_message
+from search_logic import get_nearby_companies, extract_coords
+from formatters import format_detail_message, format_detail_rich_html
 from payments import handle_buy_premium_callback
 from gift_state import (set_awaiting_username, clear_state, get_pending_username,
                         set_pending_anon, get_pending_anon)
@@ -386,16 +386,19 @@ def handle_callback(cb):
                     args=(chat_id, "upload_photo" if image_url else "typing")
                 ).start()
 
-            if image_url:
+            has_map = bool(item.get("map_link") and extract_coords(item.get("map_link")))
+            if image_url and not has_map:
                 bot_msg_id = send_photo_message(chat_id, image_url, text,
                                                 reply_markup=markup,
                                                 message_effect_id=effect,
                                                 reply_to_message_id=reply_to_id)
             else:
-                bot_msg_id = send_message(chat_id, text,
-                                          reply_markup=markup,
-                                          message_effect_id=effect,
-                                          reply_to_message_id=reply_to_id)
+                rich_html = format_detail_rich_html(item, confidence='exact',
+                                                    lang=lang, tier=tier)
+                bot_msg_id = send_rich_message(chat_id, rich_html, text,
+                                               reply_markup=markup,
+                                               message_effect_id=effect,
+                                               reply_to_message_id=reply_to_id)
             dt_send = time.perf_counter() - t_send
             print(f"[itm callback] send_message/photo орындалу уақыты: {dt_send:.3f}с (bot_msg_id={bot_msg_id})")
 

@@ -94,6 +94,63 @@ def send_message(chat_id, text, reply_markup=None, message_effect_id=None, reply
     return None
 
 
+def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
+                      message_effect_id=None, reply_to_message_id=None,
+                      message_thread_id=None, media=None):
+    """
+    Bot API 10.1–10.3 — құрылымдалған Rich Message (кесте, кіріктірілген <tg-map>, <details>, <footer>).
+    Егер Telegram API қандай да бір себеппен қабылдамаса — бірден кәдімгі send_message-ге ауысады (fallback).
+    """
+    if message_thread_id is None:
+        message_thread_id = message_thread_id_var.get()
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendRichMessage"
+    rich_msg = {"html": rich_html}
+    if media:
+        rich_msg["media"] = media
+    payload = {
+        "chat_id": chat_id,
+        "rich_message": rich_msg
+    }
+    if message_thread_id:
+        payload["message_thread_id"] = message_thread_id
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    if message_effect_id:
+        payload["message_effect_id"] = str(message_effect_id)
+    if reply_to_message_id:
+        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+
+    for attempt in range(3):
+        try:
+            resp = requests.post(url, json=payload).json()
+            if resp.get("ok"):
+                return resp["result"]["message_id"]
+
+            desc = resp.get("description", "").lower()
+            print(f"[send_rich_message] Сынақ {attempt+1} сәтсіз: {desc}")
+
+            if "message effect" in desc or "can't use message effects" in desc:
+                payload.pop("message_effect_id", None)
+                continue
+            if "reply" in desc or "not found" in desc:
+                payload.pop("reply_parameters", None)
+                continue
+            break
+        except Exception as e:
+            print(f"[send_rich_message] Желі қатесі: {e}")
+            break
+
+    print("[send_rich_message] Fallback → send_message")
+    return send_message(
+        chat_id,
+        fallback_text,
+        reply_markup=reply_markup,
+        message_effect_id=message_effect_id,
+        reply_to_message_id=reply_to_message_id,
+        message_thread_id=message_thread_id
+    )
+
+
 def send_message_draft(chat_id, text, draft_id, message_thread_id=None, can_stop=False, keep_on_stop=False):
     """
     Bot API 9.5 / 10.0 / 10.3 — streaming AI жауабы үшін.

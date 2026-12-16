@@ -261,3 +261,119 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
              "callback_data": f"fb:bad:itm:{t_code}:{item['id']}", "style": "danger"}
         ])
         return msg, {"inline_keyboard": keys}
+
+
+def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', tier='free'):
+    """
+    Bot API 10.1–10.3 Rich HTML карточкасы:
+      - <h3> тақырып
+      - <table> құрылымдалған сертификат/қоспа кестесі
+      - <tg-map lat="..." long="..." zoom="15"/> кіріктірілген интерактивті карта (координат бар болса)
+      - <details> ұзақ сипаттама үшін жиылатын блок
+      - <blockquote expandable> Құран аяты / мақал
+      - <footer> ҚМДБ Халал Даму ресми сілтемесі
+    """
+    clean_title = html.escape(str(item['title']).strip('«»"\' '), quote=False)
+    safe_query = html.escape(str(query_text), quote=False)
+    safe_desc = html.escape(str(item.get('desc', '')), quote=False)
+    safe_status = html.escape(_localize_status(item['status'], lang), quote=False)
+    quote_category = _get_quote_category(item, confidence)
+
+    parts = []
+    if confidence == 'fuzzy':
+        parts.append(f"<p>{t('fuzzy_warning', lang, query=safe_query, title=clean_title).strip()}</p>")
+
+    footer_text = (
+        "Официальная база ДУМК «Халал Даму» · halaldamu.kz"
+        if lang == "ru"
+        else "ҚМДБ «Халал Даму» ресми базасы · halaldamu.kz"
+    )
+
+    if item['type'] == 'Мекеме':
+        if "Белсенді" in item['status']:
+            icon = "✅"
+            lead = t('result_active', lang, title=clean_title).strip()
+        elif "аяқталған" in item['status'] or "Мерзімі" in item['status']:
+            icon = "🚫"
+            lead = t('result_expired', lang, title=clean_title).strip()
+        elif "Қайтарып" in item['status'] or "Жойылған" in item['status']:
+            icon = "🚫"
+            lead = t('result_revoked', lang, title=clean_title).strip()
+        else:
+            icon = "⚠️"
+            lead = t('result_unknown', lang, title=clean_title).strip()
+
+        parts.append(f"<h3>{icon} «{clean_title}»</h3>")
+        parts.append(f"<p>{lead}</p>")
+
+        rows = []
+        if item.get('desc') and item['desc'] != "Белгісіз":
+            lbl = "Производитель" if lang == "ru" else "Өндіруші"
+            rows.append(f"<tr><td><b>🏢 {lbl}</b></td><td>{safe_desc}</td></tr>")
+
+        lbl_st = "Статус"
+        rows.append(f"<tr><td><b>📊 {lbl_st}</b></td><td>{safe_status}</td></tr>")
+
+        d_start = item.get('date_start')
+        d_end = item.get('date_end')
+        if d_start and d_end:
+            unix_end = _date_to_unix(d_end)
+            end_html = f'<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>' if unix_end else d_end
+            lbl_dt = "Срок действия" if lang == "ru" else "Жарамдылығы"
+            rows.append(f"<tr><td><b>📅 {lbl_dt}</b></td><td>{d_start} – {end_html}</td></tr>")
+        elif d_end:
+            unix_end = _date_to_unix(d_end)
+            end_html = f'<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>' if unix_end else d_end
+            lbl_dt = "Действителен до" if lang == "ru" else "Жарамдылығы"
+            rows.append(f"<tr><td><b>📅 {lbl_dt}</b></td><td>{end_html}</td></tr>")
+
+        addr = item.get('address', '')
+        if addr and addr not in ("Мекенжай көрсетілмеген", "Адрес не указан"):
+            lbl_addr = "Адрес" if lang == "ru" else "Мекенжай"
+            rows.append(f"<tr><td><b>📍 {lbl_addr}</b></td><td>{html.escape(str(addr), quote=False)}</td></tr>")
+
+        parts.append(f"<table>{''.join(rows)}</table>")
+
+        # Белсенді мекемеде координат бар болса — кіріктірілген карта (<tg-map>)
+        if item.get('map_link') and "Белсенді" in item['status']:
+            from search_logic import extract_coords
+            coords = extract_coords(item['map_link'])
+            if coords:
+                lat, lon = coords
+                parts.append(f'<tg-map lat="{lat}" long="{lon}" zoom="15"/>')
+
+    else:
+        if "Рұқсат" in item['status']:
+            icon = "✅"
+            lead = t('result_ingredient_halal', lang, title=clean_title).strip()
+        elif "Харам" in item['status']:
+            icon = "🚫"
+            lead = t('result_ingredient_haram', lang, title=clean_title).strip()
+        else:
+            icon = "⚠️"
+            lead = t('result_ingredient_suspicious', lang, title=clean_title).strip()
+
+        parts.append(f"<h3>{icon} «{clean_title}»</h3>")
+        parts.append(f"<p>{lead}</p>")
+
+        lbl_sci = "Научное название" if lang == "ru" else "Ғылыми атауы"
+        rows = [
+            f"<tr><td><b>🏷 {lbl_sci}</b></td><td>{safe_desc}</td></tr>",
+            f"<tr><td><b>📊 Статус</b></td><td>{safe_status}</td></tr>",
+        ]
+        parts.append(f"<table>{''.join(rows)}</table>")
+
+        if item.get('info'):
+            safe_info = html.escape(strip_html(item['info']), quote=False)
+            summary_lbl = "📝 Подробная информация" if lang == "ru" else "📝 Толық ақпарат"
+            parts.append(f"<details><summary>{summary_lbl}</summary><p>{safe_info}</p></details>")
+
+    if tier in ("premium", "VIP"):
+        quote = get_quote(quote_category, lang)
+        if quote:
+            parts.append("<hr/>")
+            parts.append(quote)
+
+    parts.append(f"<footer>{footer_text}</footer>")
+    return "\n".join(parts)
+
