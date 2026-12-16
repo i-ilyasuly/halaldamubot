@@ -1,0 +1,65 @@
+steps:
+  # 1. Күзетші (CI Gate): синтаксис, импорт және барлық тесттерді тексеру
+  # Егер 1 тест өтпесе — деплой ТОҚТАЙДЫ, live ботқа ештеңе тимейді!
+  - id: "test"
+    name: "python:3.11-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        python -m pip install --upgrade pip -q
+        pip install -q functions-framework==3.10.1 requests==2.31.0 thefuzz==0.22.1 python-Levenshtein==0.25.0
+        python -m py_compile *.py
+        python -m unittest test_suite.py -v
+
+  # 2. Zero-Downtime Deploy (Cloud Functions Gen 2)
+  # Барлық орта айнымалылары (BOT_TOKEN, GEMINI_API_KEY, т.б.) GCP ішінде сақталады.
+  - id: "deploy"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["test"]
+    entrypoint: "gcloud"
+    args:
+      - "functions"
+      - "deploy"
+      - "momyn-telegram-bot"
+      - "--gen2"
+      - "--project=momyn-t1"
+      - "--region=us-central1"
+      - "--runtime=python311"
+      - "--source=."
+      - "--entry-point=telegram_webhook"
+      - "--trigger-http"
+      - "--allow-unauthenticated"
+      - "--memory=1Gi"
+      - "--cpu=1"
+      - "--timeout=300s"
+      - "--min-instances=1"
+      - "--max-instances=10"
+      - "--concurrency=100"
+      - "--service-account=574858688456-compute@developer.gserviceaccount.com"
+      - "--quiet"
+
+  # 3. Деплойдан кейінгі тексеру: функция ACTIVE күйінде екенін растау
+  - id: "verify"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["deploy"]
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        STATE=$(gcloud functions describe momyn-telegram-bot \
+          --v2 \
+          --project="momyn-t1" \
+          --region="us-central1" \
+          --format="value(state)" \
+          --quiet)
+        echo "Deployed function state: $STATE"
+        if [ "$STATE" != "ACTIVE" ]; then
+          echo "ERROR: Function state is $STATE (expected ACTIVE)"
+          exit 1
+        fi
+
+options:
+  logging: CLOUD_LOGGING_ONLY

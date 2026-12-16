@@ -8,5 +8,6 @@ __pycache__/
 .venv/
 venv/
 test_suite.py
+cloudbuild.yaml
 .pytest_cache/
 .DS_Store
