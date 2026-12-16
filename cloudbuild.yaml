@@ -55,9 +55,9 @@ steps:
           --region="us-central1" \
           --format="value(state)" \
           --quiet)
-        echo "Deployed function state: $STATE"
-        if [ "$STATE" != "ACTIVE" ]; then
-          echo "ERROR: Function state is $STATE (expected ACTIVE)"
+        echo "Deployed function state: $$STATE"
+        if [ "$$STATE" != "ACTIVE" ]; then
+          echo "ERROR: Function state is $$STATE (expected ACTIVE)"
           exit 1
         fi
 
