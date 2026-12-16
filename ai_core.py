@@ -632,7 +632,6 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
     print(f"[handle_photo] Мәліметтер базасынан іздеу уақыты: {dt_db:.3f}с")
 
     def _format_photo_matches(items_list, recognized_name):
-        safe_rec = _html.escape(str(recognized_name), quote=False)
         if len(items_list) == 1:
             item0 = items_list[0]
             conf0 = item0.get('confidence', 'exact')
@@ -642,22 +641,14 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             rich_card = format_detail_rich_html(
                 item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
             )
-            rec_note = (
-                f"На фото распознано: {safe_rec}"
-                if lang == "ru"
-                else f"Суреттен танылды: {safe_rec}"
-            )
-            rich_html = f"<footer>{rec_note}</footer>\n{rich_card}"
-            fallback_text = t("photo_recognized", lang, name=safe_rec) + text
-            return rich_html, fallback_text, markup
+            return rich_card, text, markup
         else:
             from db_core import save_search_session
             from handlers_message import _build_search_results_page_rich
 
             session_id = save_search_session(chat_id, items_list)
-            header_text = t("photo_recognized_choose", lang, name=safe_rec)
             rich_html, fallback_text, keyboard = _build_search_results_page_rich(
-                items_list, 1, 5, session_id=session_id, lang=lang, header_text=header_text
+                items_list, 1, 5, session_id=session_id, lang=lang, header_text=None
             )
             return rich_html, fallback_text, {"inline_keyboard": keyboard}
 

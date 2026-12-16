@@ -697,7 +697,8 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
         self.assertIn("<h2>Altyn Cafe</h2>", rich_html)
         self.assertIn("<hr/>", rich_html)
         self.assertIn("<table>", rich_html)
-        self.assertIn("Суреттен танылды: Altyn", rich_html)
+        self.assertNotIn("Суреттен танылды", rich_html)
+        self.assertNotIn("Суреттен танылды", fallback)
         self.assertTrue(any("базасынан" in s for s in steps))
         self.assertIsNotNone(markup)
 

@@ -587,10 +587,14 @@ def set_my_settings(**settings):
     return resp
 
 
-def delete_my_commands(scope=None):
-    """Бот командаларын өшіріп, «Мәзір» батырмасын алып тастайды."""
+def delete_my_commands(scope=None, language_code=None):
+    """Бот командаларын өшіріп, «Мәзір» және «/» батырмаларын алып тастайды."""
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMyCommands"
-    payload = {"scope": scope} if scope else {}
+    payload = {}
+    if scope:
+        payload["scope"] = scope
+    if language_code:
+        payload["language_code"] = language_code
     try:
         resp = requests.post(url, json=payload).json()
         if not resp.get("ok"):
@@ -620,7 +624,7 @@ def sync_bot_settings():
     Контейнер іске қосылғанда бір рет Telegram Bot API 10.5 баптауларын синхрондайды:
       - Inline Mode + placeholder + inline location (топта @ жазғанда бот шығуы үшін)
       - Group privacy mode өшірулі (топтағы суреттер мен локацияны оқу үшін)
-      - «Мәзір» батырмасын алып тастау (deleteMyCommands + setChatMenuButton default)
+      - «Мәзір» және «/» батырмаларын алып тастау (барлық scope пен тілдерде deleteMyCommands)
     """
     if not BOT_TOKEN:
         return False
@@ -632,12 +636,21 @@ def sync_bot_settings():
             can_join_groups=True,
             can_read_all_group_messages=True,
         )
-        delete_my_commands()
-        delete_my_commands(scope={"type": "all_private_chats"})
-        delete_my_commands(scope={"type": "all_group_chats"})
+        scopes = [
+            None,
+            {"type": "all_private_chats"},
+            {"type": "all_group_chats"},
+            {"type": "all_chat_administrators"},
+        ]
+        for sc in scopes:
+            delete_my_commands(scope=sc)
+            for lang_code in ("kk", "ru", "en"):
+                delete_my_commands(scope=sc, language_code=lang_code)
         set_chat_menu_button({"type": "default"})
         me = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getMe").json()
+        cmds = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getMyCommands").json()
         info = me.get("result") or {}
+        cmds_count = len(cmds.get("result") or []) if isinstance(cmds, dict) else -1
         print(
             "[sync_bot_settings] OK:",
             f"set_ok={res.get('ok')}",
@@ -645,6 +658,7 @@ def sync_bot_settings():
             f"inline_loc={info.get('needs_inline_query_location')}",
             f"groups={info.get('can_join_groups')}",
             f"read_all_group={info.get('can_read_all_group_messages')}",
+            f"commands_left={cmds_count}",
         )
         return bool(res.get("ok"))
     except Exception as e:
