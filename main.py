@@ -26,9 +26,8 @@ def _ensure_bot_settings_synced():
         from config import BOT_TOKEN
         if not BOT_TOKEN:
             return
-        import threading
         from bot_sender import sync_bot_settings
-        threading.Thread(target=sync_bot_settings, daemon=True).start()
+        sync_bot_settings()
     except Exception as e:
         print(f"[main] sync_bot_settings іске қосу қатесі: {e}")
 

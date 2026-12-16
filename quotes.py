@@ -27,13 +27,24 @@ for _cat in ("halal", "haram", "expired", "suspicious",
 
 # ── Форматтаушылар ──────────────────────────────────────────────────────────
 
-def _format_quran(q: dict, lang: str) -> str:
-    """Құран аяты үшін <blockquote expandable> блогы (LTR туралаумен)."""
+def _format_quran(q: dict, lang: str, rich: bool = False) -> str:
+    """Құран аяты үшін <blockquote expandable> блогы (Rich HTML-де <br/> + <cite>)."""
     arabic = (q.get("arabic") or "").strip()
     text   = (q.get(lang) or q.get("kz") or "").strip()
     source = (q.get(f"source_{lang}") or q.get("source_kz") or "").strip()
 
     lrm = "\u200E"
+    if rich:
+        blocks = []
+        if text:
+            blocks.append(f"{lrm}{text.replace(chr(10), '<br/>')}")
+        if arabic:
+            blocks.append(f"<i>{arabic}</i>")
+        inner = "<br/><br/>".join(blocks)
+        if source:
+            inner += f"<cite>{lrm}{source}</cite>"
+        return f"<blockquote expandable>{inner}</blockquote>"
+
     lines = []
     if text:
         lines.append(f"{lrm}{text}")
@@ -49,13 +60,24 @@ def _format_quran(q: dict, lang: str) -> str:
     return f"<blockquote expandable>{inner}</blockquote>"
 
 
-def _format_kazakh(q: dict, lang: str) -> str:
-    """Қазақ мақал-мәтелі үшін <blockquote expandable> блогы."""
+def _format_kazakh(q: dict, lang: str, rich: bool = False) -> str:
+    """Қазақ мақал-мәтелі үшін <blockquote expandable> блогы (Rich HTML-де <br/> + <cite>)."""
     kz_text = (q.get("kz") or "").strip()
     ru_text = (q.get("ru") or "").strip()
     desc    = (q.get(f"description{'_ru' if lang == 'ru' else ''}") or "").strip()
 
     main_text = kz_text if lang == "kz" else (ru_text or kz_text)
+
+    if rich:
+        blocks = []
+        if lang == "ru" and kz_text and ru_text and kz_text != ru_text:
+            blocks.append(f"<i>{kz_text.replace(chr(10), '<br/>')}</i><br/><i>{ru_text.replace(chr(10), '<br/>')}</i>")
+        else:
+            blocks.append(f"<i>{main_text.replace(chr(10), '<br/>')}</i>")
+        if desc:
+            blocks.append(desc.replace("\n", "<br/>"))
+        inner = "<br/><br/>".join(blocks) + "<cite>maqal.kz</cite>"
+        return f"<blockquote expandable>{inner}</blockquote>"
 
     lines = [f"<i>{main_text}</i>"]
 
@@ -69,10 +91,7 @@ def _format_kazakh(q: dict, lang: str) -> str:
         lines.append(desc)
 
     lines.append("")
-    if lang == "kz":
-        lines.append("<i>maqal.kz</i>")
-    else:
-        lines.append("<i>maqal.kz</i>")
+    lines.append("<i>maqal.kz</i>")
 
     inner = "\n".join(lines)
     return f"<blockquote expandable>{inner}</blockquote>"
@@ -80,19 +99,10 @@ def _format_kazakh(q: dict, lang: str) -> str:
 
 # ── Негізгі функция ─────────────────────────────────────────────────────────
 
-def get_quote(category: str, lang: str = "kz") -> str:
+def get_quote(category: str, lang: str = "kz", rich: bool = False) -> str:
     """
     Берілген санат пен тіл үшін кездейсоқ дәйексөз қайтарады.
-    Пул бос болса — бос жол қайтарады.
-
-    Args:
-        category: "halal" | "haram" | "expired" | "suspicious" |
-                  "not_found" | "location" | "payment" | "gift_received"
-        lang:     "kz" | "ru"
-
-    Returns:
-        Telegram HTML форматындағы <blockquote expandable> жолы,
-        немесе пул бос болса бос жол "".
+    rich=True болса — Rich HTML (<br/> + <cite>) форматында қайтарады.
     """
     pool = _POOL.get(category, [])
     if not pool:
@@ -102,8 +112,8 @@ def get_quote(category: str, lang: str = "kz") -> str:
     q_type = q.get("type", "")
 
     if q_type == "quran":
-        return _format_quran(q, lang)
+        return _format_quran(q, lang, rich=rich)
     elif q_type == "kazakh_proverb":
-        return _format_kazakh(q, lang)
+        return _format_kazakh(q, lang, rich=rich)
     else:
         return ""

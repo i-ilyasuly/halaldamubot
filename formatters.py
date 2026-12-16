@@ -75,7 +75,7 @@ def format_item_dict(data, type_name):
         image_url = ""
         fi = data.get("featured_image")
         if isinstance(fi, dict):
-            image_url = fi.get("thumbnail", "") or fi.get("full", "") or ""
+            image_url = fi.get("medium", "") or fi.get("full", "") or fi.get("thumbnail", "") or ""
 
         return {
             "id": str(data.get("id") or ""),
@@ -371,6 +371,11 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
                 else "Сертификат мәртебесі нақтылауды қажет етеді."
             )
 
+        img_url = str(item.get('image_url') or '').strip()
+        if img_url.startswith(("http://", "https://")):
+            safe_img = html.escape(img_url, quote=True)
+            parts.append(f'<img src="{safe_img}"/>')
+
         parts.append(f"<h2>{clean_title}</h2>")
         parts.append(f"<p>{lead}</p>")
         parts.append("<hr/>")
@@ -455,7 +460,7 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
             parts.append(f"<details><summary>{summary_lbl}</summary><p>{safe_info}</p></details>")
 
     if tier in ("premium", "VIP"):
-        quote = get_quote(quote_category, lang)
+        quote = get_quote(quote_category, lang, rich=True)
         if quote:
             parts.append(quote)
 

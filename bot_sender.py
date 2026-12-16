@@ -120,7 +120,7 @@ def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
     if reply_to_message_id:
         payload["reply_parameters"] = {"message_id": reply_to_message_id}
 
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             resp = requests.post(url, json=payload).json()
             if resp.get("ok"):
@@ -135,6 +135,14 @@ def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
             if "reply" in desc or "not found" in desc:
                 payload.pop("reply_parameters", None)
                 continue
+            # Сыртқы <img .../> сілтемесі жүктелмесе — суретсіз Rich Message ретінде қайта жібереміз
+            cur_html = payload["rich_message"].get("html", "")
+            if "<img " in cur_html:
+                import re as _re
+                stripped_html = _re.sub(r'<img\s+[^>]*?/?>\s*', '', cur_html).strip()
+                if stripped_html and stripped_html != cur_html:
+                    payload["rich_message"]["html"] = stripped_html
+                    continue
             break
         except Exception as e:
             print(f"[send_rich_message] Желі қатесі: {e}")
@@ -579,19 +587,31 @@ def set_my_settings(**settings):
     return resp
 
 
-def set_my_commands(commands, scope=None):
-    """Бот командаларын (жеке чат және топтар үшін) Telegram-ға тіркейді."""
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/setMyCommands"
-    payload = {"commands": commands}
-    if scope:
-        payload["scope"] = scope
+def delete_my_commands(scope=None):
+    """Бот командаларын өшіріп, «Мәзір» батырмасын алып тастайды."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteMyCommands"
+    payload = {"scope": scope} if scope else {}
     try:
         resp = requests.post(url, json=payload).json()
         if not resp.get("ok"):
-            print(f"[set_my_commands] Қате: {resp}")
+            print(f"[delete_my_commands] Қате: {resp}")
         return resp
     except Exception as e:
-        print(f"[set_my_commands] Желі қатесі: {e}")
+        print(f"[delete_my_commands] Желі қатесі: {e}")
+        return {"ok": False}
+
+
+def set_chat_menu_button(menu_button=None):
+    """Боттың сол жақ төменгі «Мәзір» батырмасын басқарады."""
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/setChatMenuButton"
+    payload = {"menu_button": menu_button or {"type": "default"}}
+    try:
+        resp = requests.post(url, json=payload).json()
+        if not resp.get("ok"):
+            print(f"[set_chat_menu_button] Қате: {resp}")
+        return resp
+    except Exception as e:
+        print(f"[set_chat_menu_button] Желі қатесі: {e}")
         return {"ok": False}
 
 
@@ -599,9 +619,8 @@ def sync_bot_settings():
     """
     Контейнер іске қосылғанда бір рет Telegram Bot API 10.5 баптауларын синхрондайды:
       - Inline Mode + placeholder + inline location (топта @ жазғанда бот шығуы үшін)
-      - Guest Mode (бот қосылмаған топта да @mention арқылы жұмыс істеуі үшін)
-      - Group privacy mode өшірулі (топтағы суреттер мен сұраныстарды оқу үшін)
-      - Топтар мен жеке чатқа арналған командалар
+      - Group privacy mode өшірулі (топтағы суреттер мен локацияны оқу үшін)
+      - «Мәзір» батырмасын алып тастау (deleteMyCommands + setChatMenuButton default)
     """
     if not BOT_TOKEN:
         return False
@@ -613,14 +632,10 @@ def sync_bot_settings():
             can_join_groups=True,
             can_read_all_group_messages=True,
         )
-        set_my_commands(
-            [{"command": "start", "description": "Ботты бастау / Начать"}],
-            scope={"type": "all_private_chats"},
-        )
-        set_my_commands(
-            [{"command": "start", "description": "Халал өнім немесе мекеме тексеру"}],
-            scope={"type": "all_group_chats"},
-        )
+        delete_my_commands()
+        delete_my_commands(scope={"type": "all_private_chats"})
+        delete_my_commands(scope={"type": "all_group_chats"})
+        set_chat_menu_button({"type": "default"})
         me = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getMe").json()
         info = me.get("result") or {}
         print(

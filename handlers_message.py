@@ -31,7 +31,7 @@ def _send_placeholder(chat_id, user_msg_id):
 def _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label="Тексеруде..."):
     """
     Жеке чатта Bot API 10.1–10.3 ресми <tg-thinking> + «Тоқтату» (can_stop=True) көрсетеді.
-    Топтық чатта (draft қолдамайды) кәдімгі placeholder жібереді.
+    Топтық чатта (draft қолдамайды) қадам-қадаммен жаңаратын мәртебе хабарламасын жібереді.
     Қайтарады: (placeholder_id, draft_id)
     """
     if not is_group and chat_id and chat_id > 0:
@@ -45,21 +45,23 @@ def _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label="Те�
             fallback_text="",
         )
         return None, draft_id
-    return _send_placeholder(chat_id, user_msg_id), None
+    placeholder_id = send_message(chat_id, f"⏳ <i>{label}</i>", reply_to_message_id=user_msg_id)
+    return placeholder_id, None
 
 
-def _update_thinking_indicator(chat_id, draft_id, label):
-    """Жеке чаттағы белсенді <tg-thinking> блогының қадамдық мәтінін жаңартады."""
-    if not draft_id or not chat_id or chat_id <= 0:
-        return
-    send_rich_message_draft(
-        chat_id,
-        f"<tg-thinking>{label}</tg-thinking>",
-        draft_id,
-        can_stop=True,
-        keep_on_stop=True,
-        fallback_text="",
-    )
+def _update_thinking_indicator(chat_id, draft_id, label, placeholder_id=None):
+    """Жеке чатта <tg-thinking> блогын, ал топта мәртебе хабарламасын қадам-қадаммен жаңартады."""
+    if draft_id and chat_id and chat_id > 0:
+        send_rich_message_draft(
+            chat_id,
+            f"<tg-thinking>{label}</tg-thinking>",
+            draft_id,
+            can_stop=True,
+            keep_on_stop=True,
+            fallback_text="",
+        )
+    elif placeholder_id and chat_id:
+        edit_message(chat_id, placeholder_id, f"⏳ <i>{label}</i>")
 
 
 def _get_city(lat, lon):
@@ -127,33 +129,28 @@ def handle_message(msg):
 
     # ── ТОПТАҒЫ СҰРАНЫСТАРДЫ СҮЗГІЛЕУ (Фильтрация топтағы хабарламалар үшін) ──
     if is_group:
-        if "location" in msg:
-            return  # Топтағы локацияларды елемейміз
-
-        # Топтағы суреттерді (және LivePhoto) сипаттамада бот аталмаса да өңдейміз.
-        if "text" in msg and not photo_file_id:
+        # Топтағы суреттерді (LivePhoto қоса) және геолокацияны жеке чаттағыдай өңдейміз.
+        if "text" in msg and not photo_file_id and "location" not in msg:
             text = msg["text"]
             if "@halaldamu_bot" not in text.lower():
                 return  # Бот аталмаған топтық хабарламаларды елемейміз
 
             # Бот логинін мәтіннен алып тастаймыз
-            # Кез келген регистрді (@HalalDamu_bot) өшіру үшін regex қолданамыз
             import re
             cleaned_text = re.sub(r'(?i)@halaldamu_bot', '', text).strip()
-            
+
             if not cleaned_text:
-                # Егер тек бот логині ғана жазылса, көмекші нұсқаулық жібереміз
                 help_text = (
                     "🔍 <b>Топта іздеу нұсқаулығы:</b>\n"
                     "Боттың логинін атап, қасына өнім атын немесе мекемені жазыңыз.\n\n"
                     "<b>Мысалы:</b>\n"
                     "• <code>@halaldamu_bot hani</code>\n"
                     "• <code>@halaldamu_bot maki-maki</code>\n\n"
-                    "📸 Немесе топқа жай ғана сурет жіберіңіз — бот оны автоматты түрде тексереді."
+                    "📸 Немесе топқа сурет / 📍 геолокация жіберіңіз — бот оны автоматты түрде тексереді."
                 )
                 send_message(chat_id, help_text, reply_to_message_id=user_msg_id)
                 return
-            
+
             msg["text"] = cleaned_text  # Төмендегі іздеу блоктары үшін мәтінді жаңарту
 
     if "successful_payment" in msg:
@@ -168,7 +165,7 @@ def handle_message(msg):
     if photo_file_id:
         import time
         t0 = time.perf_counter()
-        
+
         t_access = time.perf_counter()
         has_access, tier = check_access(chat_id, is_symbat)
         dt_access = time.perf_counter() - t_access
@@ -193,7 +190,7 @@ def handle_message(msg):
 
         if image_bytes:
             analyze_lbl = "Анализирую продукт на фото..." if lang == "ru" else "Суреттегі өнім талдануда..."
-            _update_thinking_indicator(chat_id, photo_draft_id, analyze_lbl)
+            _update_thinking_indicator(chat_id, photo_draft_id, analyze_lbl, placeholder_id=placeholder_id)
             try:
                 t_hp = time.perf_counter()
                 rich_html, result_msg, markup = handle_photo_rich(
@@ -202,7 +199,9 @@ def handle_message(msg):
                     username,
                     lang=lang,
                     tier=tier,
-                    on_progress=lambda lbl: _update_thinking_indicator(chat_id, photo_draft_id, lbl),
+                    on_progress=lambda lbl: _update_thinking_indicator(
+                        chat_id, photo_draft_id, lbl, placeholder_id=placeholder_id
+                    ),
                 )
                 dt_hp = time.perf_counter() - t_hp
                 print(f"[photo search] handle_photo_rich (Vertex AI + іздеу) орындалу уақыты: {dt_hp:.3f}с")
@@ -274,19 +273,24 @@ def handle_message(msg):
         )
         lat, lon = msg["location"]["latitude"], msg["location"]["longitude"]
         loc_step2 = "Ищу ближайшие халяльные заведения..." if lang == "ru" else "Жақын халал мекемелер ізделуде..."
-        _update_thinking_indicator(chat_id, loc_draft_id, loc_step2)
+        _update_thinking_indicator(chat_id, loc_draft_id, loc_step2, placeholder_id=loc_placeholder_id)
 
         from search_logic import get_nearby_companies_rich
         rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
         effect = EFFECT_HALAL if tier in ["premium", "VIP"] else None
         if tier in ["premium", "VIP"]:
-            quote = get_quote("location", lang)
-            if quote:
-                text += f"\n\n{quote}"
-                rich_html += f"\n{quote}"
+            quote_plain = get_quote("location", lang, rich=False)
+            quote_rich = get_quote("location", lang, rich=True)
+            if quote_plain:
+                text += f"\n\n{quote_plain}"
+            if quote_rich:
+                rich_html += f"\n{quote_rich}"
         if loc_placeholder_id:
             delete_message(chat_id, loc_placeholder_id)
-        bot_msg_id = send_rich_message(chat_id, rich_html, text, reply_markup=markup, message_effect_id=effect)
+        bot_msg_id = send_rich_message(
+            chat_id, rich_html, text, reply_markup=markup,
+            message_effect_id=effect, reply_to_message_id=user_msg_id
+        )
         if tier in ["premium", "VIP"] and bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "⚡")
         city = _get_city(lat, lon)
@@ -526,7 +530,7 @@ def handle_message(msg):
                     return
 
                 norm_lbl = "Уточняю название..." if lang == "ru" else "Атауы нақтылануда..."
-                _update_thinking_indicator(chat_id, draft_id, norm_lbl)
+                _update_thinking_indicator(chat_id, draft_id, norm_lbl, placeholder_id=placeholder_id)
                 normalized_query = extract_search_term(search_query)
                 second_found = []
 
@@ -570,7 +574,7 @@ def handle_message(msg):
                     else:
                         print(f"[4D] classify=search → get_not_found_reply()")
                         prep_lbl = "Готовлю ответ..." if lang == "ru" else "Жауап дайындалуда..."
-                        _update_thinking_indicator(chat_id, draft_id, prep_lbl)
+                        _update_thinking_indicator(chat_id, draft_id, prep_lbl, placeholder_id=placeholder_id)
                         not_found_reply = get_not_found_reply(search_query, normalized_query, lang=lang)
                         if tier in ["premium", "VIP"]:
                             quote = get_quote("not_found", lang)

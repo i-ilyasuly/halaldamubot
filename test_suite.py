@@ -724,6 +724,60 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             self.assertTrue(first_payload["supports_inline_queries"])
             self.assertTrue(first_payload["needs_inline_query_location"])
             self.assertTrue(first_payload["can_read_all_group_messages"])
+            called_urls = [c[0][0] for c in mock_post.call_args_list]
+            self.assertTrue(any(u.endswith("/deleteMyCommands") for u in called_urls))
+            self.assertTrue(any(u.endswith("/setChatMenuButton") for u in called_urls))
+
+    def test_rich_image_above_title_and_quotes_integrity(self):
+        import bot_sender
+        import quotes
+        import quotes_quran
+        import quotes_kazakh
+        from handlers_message import _update_thinking_indicator
+
+        # 1. Company image embedded above <h2>
+        item = {
+            "id": "img1",
+            "type": "Мекеме",
+            "title": "Stobar",
+            "desc": "ARDENT FOODS",
+            "address": "Ташкент",
+            "image_url": "https://halaldamu.kz/img/stobar.jpg",
+            "status": "✅ Белсенді",
+            "date_end": "27.08.2026"
+        }
+        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
+        img_pos = rich_html.find('<img src="https://halaldamu.kz/img/stobar.jpg"/>')
+        h2_pos = rich_html.find("<h2>Stobar</h2>")
+        self.assertGreaterEqual(img_pos, 0)
+        self.assertLess(img_pos, h2_pos)
+        self.assertIn("<br/><br/>", rich_html)
+        self.assertIn("<cite>", rich_html)
+
+        # 2. send_rich_message strips <img> and retries sendRichMessage before plain fallback
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.side_effect = [
+                {"ok": False, "description": "Bad Request: failed to get HTTP URL content"},
+                {"ok": True, "result": {"message_id": 888}},
+            ]
+            mid = bot_sender.send_rich_message(12345, '<img src="https://bad.url/x.jpg"/>\n<h2>Test</h2>', "fallback")
+            self.assertEqual(mid, 888)
+            self.assertTrue(mock_post.call_args_list[1][0][0].endswith("/sendRichMessage"))
+            self.assertNotIn("<img ", mock_post.call_args_list[1][1]["json"]["rich_message"]["html"])
+
+        # 3. All quotes have balanced «» guillemets
+        for dataset in (quotes_quran.QURAN_QUOTES, quotes_kazakh.KAZAKH_QUOTES):
+            for cat, qlist in dataset.items():
+                for q in qlist:
+                    for field in ("kz", "ru"):
+                        val = q.get(field, "")
+                        if val:
+                            self.assertEqual(val.count("«"), val.count("»"), f"Unbalanced quotes in {cat}.{field}: {val}")
+
+        # 4. Group step-by-step update edits placeholder message
+        with mock.patch("handlers_message.edit_message") as mock_edit:
+            _update_thinking_indicator(-100999, None, "Суреттегі өнім талдануда...", placeholder_id=55)
+            mock_edit.assert_called_once_with(-100999, 55, "⏳ <i>Суреттегі өнім талдануда...</i>")
 
 
 if __name__ == '__main__':
