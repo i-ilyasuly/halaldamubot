@@ -138,13 +138,12 @@ def _get_quote_category(item: dict, confidence: str = 'exact') -> str:
 
 def clean_display_title(raw_title) -> str:
     """
-    Артық және теңгерілмеген тырнақшаларды («Hani» Karagandy → Hani Karagandy)
+    HTML entity (&#171;Hani Bakery&#187;) және артық/теңгерілмеген тырнақшаларды
     тазалап, ресми әрі ұқыпты атау қайтарады.
     """
-    text = str(raw_title or "").strip()
+    text = html.unescape(str(raw_title or "")).strip()
     if not text:
         return ""
-    # Барлық сыртқы/ішкі «»" тырнақшаларын алып, артық бос орындарды жинаймыз
     text = re.sub(r'[«»"„“”]+', '', text)
     text = re.sub(r'\s+', ' ', text).strip()
     return text
@@ -153,23 +152,54 @@ def clean_display_title(raw_title) -> str:
 def _split_address_branches(address: str):
     """
     Ұзын немесе `*` арқылы бөлінген көп филиалды мекенжайды:
-      - primary_addr: кестеде көрсетілетін қысқа негізгі мекенжай
+      - primary_addr: кестеде/тізімде көрсетілетін қысқа негізгі мекенжай
       - extra_branches: `<details>` блогына салынатын филиалдар тізімі (бос болуы мүмкін)
     """
-    addr = str(address or "").strip()
+    addr = html.unescape(str(address or "")).strip()
     if not addr or addr in ("Мекенжай көрсетілмеген", "Адрес не указан"):
         return "", []
 
     if "*" in addr:
         raw_parts = [re.sub(r'\s+', ' ', p).strip(" .;,:") for p in addr.split("*")]
-        parts = [p for p in raw_parts if p]
+        # "Қарағанды қаласы" сияқты бос аралық тақырыптарды филиал ретінде санамаймыз
+        parts = [p for p in raw_parts if p and not re.fullmatch(r'[А-ЯЁӘІҢҒҮҰҚӨҺа-яёәіңғүұқөһ\s]+қаласы', p, re.I)]
         if len(parts) > 1:
             return parts[0], parts[1:]
+        if parts:
+            return parts[0], []
 
     if len(addr) > 100:
         return "", [addr]
 
     return addr, []
+
+
+def format_short_address(address: str, lang: str = 'kz') -> str:
+    """Іздеу тізімдерінде `*` жұлдызшасыз қысқа, оқылымды мекенжай қайтарады."""
+    primary, extra = _split_address_branches(address)
+    if primary and extra:
+        more = f" (+{len(extra)} филиал)" if lang == "kz" else f" (+{len(extra)} фил.)"
+        return f"{primary}{more}"
+    if primary:
+        return primary
+    if extra:
+        txt = extra[0]
+        return (txt[:87] + "…") if len(txt) > 90 else txt
+    return ""
+
+
+def status_button_style(status_text: str, confidence: str = 'exact') -> str:
+    """Мекеме/қоспа статусына қарай сандық батырманың түсін анықтайды."""
+    if confidence == 'fuzzy':
+        return "primary"
+    low = str(status_text or "").lower()
+    if "белсенді" in low or "active" in low or "рұқсат" in low or "разрешено" in low:
+        return "success"
+    if ("мерзімі" in low or "expired" in low or "аяқталған" in low
+            or "қайтарып" in low or "revoked" in low or "жойылған" in low
+            or "харам" in low or "🚫" in low):
+        return "danger"
+    return "primary"
 
 
 def _plain_status(status: str, lang: str) -> str:
@@ -189,7 +219,7 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
     """
     clean_title = html.escape(clean_display_title(item['title']), quote=False)
     safe_query = html.escape(str(query_text), quote=False)
-    safe_desc = html.escape(str(item.get('desc', '')), quote=False)
+    safe_desc = html.escape(html.unescape(str(item.get('desc', ''))), quote=False)
     safe_status = _plain_status(item['status'], lang)
 
     fuzzy_warning = ""
@@ -223,20 +253,14 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
             t('result_status', lang, status=safe_status).strip()
         )
 
-        d_start = item.get('date_start')
-        d_end   = item.get('date_end')
-        if d_start and d_end:
-            cert_lines.append(_tg_validity(d_start, d_end, lang))
-        elif d_end:
+        d_end = item.get('date_end')
+        if d_end:
             unix_end = _date_to_unix(d_end)
+            end_html = f'<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>' if unix_end else d_end
             if lang == 'kz':
-                prefix = "Жарамдылығы: "
+                cert_lines.append(f"<b>Жарамдылығы:</b> {end_html} дейін")
             else:
-                prefix = "Действителен до: "
-            if unix_end:
-                cert_lines.append(f'{prefix}<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>')
-            else:
-                cert_lines.append(f"{prefix}{d_end}")
+                cert_lines.append(f"<b>Действителен:</b> до {end_html}")
 
         cert_block = "\n".join(cert_lines)
         msg += f"\n<blockquote>{cert_block}</blockquote>"
@@ -247,7 +271,7 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
             if quote:
                 msg += f"\n{quote}"
 
-        # Батырмалар (байсалды, түссіз ресми стиль) ──────────────────────────
+        # Батырмалар (байсалды, түссіз ресми стиль; лайк/дизлайк — тек таңбаша)
         keys = []
         if item.get('map_link') and "Белсенді" in item['status']:
             keys.append([{"text": t('btn_map', lang), "url": item['map_link']}])
@@ -290,7 +314,7 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
             if quote:
                 msg += f"\n{quote}"
 
-        # Батырмалар (байсалды, түссіз ресми стиль) ──────────────────────────
+        # Батырмалар (тек таңбаша) ───────────────────────────────────────────
         keys = []
         t_code = "i"
         keys.append([
@@ -303,29 +327,23 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
 def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', tier='free'):
     """
     Bot API 10.1–10.3 ресми, байсалды Rich HTML карточкасы:
-      - <h3> таза тақырып (қайталаусыз, дұрыс тырнақшамен)
+      - <h2> басты атау (ірі шрифт)
       - <p> қысқа ресми анықтама
-      - <table> эмодзисіз таза ресми кесте
-      - <details> ұзақ/көп филиалды мекенжай мен толық сипаттама үшін
-      - <tg-map lat="..." long="..." zoom="15"/> кіріктірілген карта
-      - <blockquote expandable> Құран аяты / мақал (артық <hr/> сызығынсыз)
-      - <footer> ҚМДБ «Халал Даму» ресми базасы
+      - <hr/> ресми бөлгіш сызық
+      - <table> эмодзисіз таза кесте
+      - <details> + <ul> көп филиалды мекенжай мен толық сипаттама үшін
+      - <blockquote expandable> Құран аяты / мақал
+      - Су белгісіз (watermark жоқ) және картасыз (карта батырмамен ашылады)
     """
     clean_title = html.escape(clean_display_title(item['title']), quote=False)
     safe_query = html.escape(str(query_text), quote=False)
-    safe_desc = html.escape(str(item.get('desc', '')), quote=False)
+    safe_desc = html.escape(html.unescape(str(item.get('desc', ''))), quote=False)
     safe_status = _plain_status(item['status'], lang)
     quote_category = _get_quote_category(item, confidence)
 
     parts = []
     if confidence == 'fuzzy':
-        parts.append(f"<p>{t('fuzzy_warning', lang, query=safe_query, title=clean_title).strip()}</p>")
-
-    footer_text = (
-        "Официальная база ДУМК «Халал Даму» · halaldamu.kz"
-        if lang == "ru"
-        else "ҚМДБ «Халал Даму» ресми базасы · halaldamu.kz"
-    )
+        parts.append(f"<footer>{t('fuzzy_warning', lang, query=safe_query, title=clean_title).strip()}</footer>")
 
     if item['type'] == 'Мекеме':
         if "Белсенді" in item['status']:
@@ -353,8 +371,9 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
                 else "Сертификат мәртебесі нақтылауды қажет етеді."
             )
 
-        parts.append(f"<h3>{clean_title}</h3>")
+        parts.append(f"<h2>{clean_title}</h2>")
         parts.append(f"<p>{lead}</p>")
+        parts.append("<hr/>")
 
         rows = []
         if item.get('desc') and item['desc'] != "Белгісіз":
@@ -364,18 +383,17 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
         lbl_st = "Статус" if lang == "ru" else "Мәртебесі"
         rows.append(f"<tr><td><b>{lbl_st}</b></td><td>{safe_status}</td></tr>")
 
-        d_start = item.get('date_start')
         d_end = item.get('date_end')
-        if d_start and d_end:
+        if d_end:
             unix_end = _date_to_unix(d_end)
             end_html = f'<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>' if unix_end else d_end
-            lbl_dt = "Срок действия" if lang == "ru" else "Жарамдылығы"
-            rows.append(f"<tr><td><b>{lbl_dt}</b></td><td>{d_start} – {end_html}</td></tr>")
-        elif d_end:
-            unix_end = _date_to_unix(d_end)
-            end_html = f'<tg-time unix="{unix_end}" format="D">{d_end}</tg-time>' if unix_end else d_end
-            lbl_dt = "Действителен до" if lang == "ru" else "Жарамдылығы"
-            rows.append(f"<tr><td><b>{lbl_dt}</b></td><td>{end_html}</td></tr>")
+            if lang == "ru":
+                val_dt = f"до {end_html}"
+                lbl_dt = "Действителен"
+            else:
+                val_dt = f"{end_html} дейін"
+                lbl_dt = "Жарамдылығы"
+            rows.append(f"<tr><td><b>{lbl_dt}</b></td><td>{val_dt}</td></tr>")
 
         primary_addr, extra_branches = _split_address_branches(item.get('address', ''))
         if primary_addr:
@@ -395,18 +413,9 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
                     if lang == "ru"
                     else f"Барлық филиалдар ({count_all})"
                 )
-                branches_html = "<p>" + "<br/>".join(
-                    html.escape(b, quote=False) for b in extra_branches
-                ) + "</p>"
+                li_items = "".join(f"<li>{html.escape(b, quote=False)}</li>" for b in extra_branches)
+                branches_html = f"<ul>{li_items}</ul>"
             parts.append(f"<details><summary>{summary_lbl}</summary>{branches_html}</details>")
-
-        # Белсенді мекемеде координат бар болса — кіріктірілген карта (<tg-map>)
-        if item.get('map_link') and "Белсенді" in item['status']:
-            from search_logic import extract_coords
-            coords = extract_coords(item['map_link'])
-            if coords:
-                lat, lon = coords
-                parts.append(f'<tg-map lat="{lat}" long="{lon}" zoom="15"/>')
 
     else:
         if "Рұқсат" in item['status']:
@@ -428,8 +437,9 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
                 else "Қоспаның мәртебесі шығу тегіне байланысты (күдікті)."
             )
 
-        parts.append(f"<h3>{clean_title}</h3>")
+        parts.append(f"<h2>{clean_title}</h2>")
         parts.append(f"<p>{lead}</p>")
+        parts.append("<hr/>")
 
         lbl_sci = "Научное название" if lang == "ru" else "Ғылыми атауы"
         lbl_st = "Статус" if lang == "ru" else "Мәртебесі"
@@ -449,6 +459,5 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
         if quote:
             parts.append(quote)
 
-    parts.append(f"<footer>{footer_text}</footer>")
     return "\n".join(parts)
 

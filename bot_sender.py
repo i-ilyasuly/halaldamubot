@@ -151,6 +151,33 @@ def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
     )
 
 
+def edit_rich_message(chat_id, message_id, rich_html, fallback_text, reply_markup=None):
+    """
+    Bot API 10.1 — Rich Message хабарламасын пагинация кезінде жаңарту (editMessageText + rich_message).
+    Егер Telegram API қабылдамаса, кәдімгі edit_message-ге fallback жасайды.
+    """
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
+    payload = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "rich_message": {"html": rich_html},
+    }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        resp = requests.post(url, json=payload).json()
+        if resp.get("ok"):
+            return True
+        desc = resp.get("description", "").lower()
+        if "message is not modified" in desc:
+            return True
+        print(f"[edit_rich_message] Қате: {desc}")
+    except Exception as e:
+        print(f"[edit_rich_message] Желі қатесі: {e}")
+
+    return edit_message(chat_id, message_id, fallback_text, reply_markup=reply_markup)
+
+
 def send_message_draft(chat_id, text, draft_id, message_thread_id=None, can_stop=False, keep_on_stop=False):
     """
     Bot API 9.5 / 10.0 / 10.3 — streaming AI жауабы үшін.

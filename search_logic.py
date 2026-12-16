@@ -60,23 +60,49 @@ def get_nearby_items_raw(user_lat, user_lon, max_dist_km=50, active_only=True, l
 
 
 _CATEGORY_RU_TO_KZ = {
-    "общественное питание": "Тамақтану орындары",
-    "мясопереработка": "Ет өңдеу",
+    "общественное питание": "Тамақтану орны",
+    "тамақтану орындары": "Тамақтану орны",
+    "мясопереработка": "Ет өнімдері",
     "птицефабрика": "Құс фабрикасы",
     "птицеводство": "Құс шаруашылығы",
-    "кондитерские изделия": "Кондитерлік өнімдер",
-    "молочная продукция": "Сүт өнімдері",
-    "полуфабрикаты": "Жартылай фабрикаттар",
-    "колбасные изделия": "Шұжық өнімдері",
-    "хлебобулочные изделия": "Нан-тоқаш өнімдері",
-    "напитки": "Сусындар",
+    "кондитерские изделия": "Кондитерлік өнім",
+    "кондитерлік өнімдері": "Кондитерлік өнім",
+    "кондитерлік өнімдер": "Кондитерлік өнім",
+    "молочная продукция": "Сүт өнімі",
+    "полуфабрикаты": "Жартылай фабрикат",
+    "колбасные изделия": "Шұжық өнімі",
+    "хлебобулочные изделия": "Нан-тоқаш өнімі",
+    "напитки": "Сусын",
     "фастфуд": "Фастфуд",
     "фаст-фуд": "Фастфуд",
     "кафе": "Дәмхана",
     "ресторан": "Мейрамхана",
 }
 
-_CATEGORY_KZ_TO_RU = {v.lower(): k.capitalize() for k, v in _CATEGORY_RU_TO_KZ.items()}
+_CATEGORY_KZ_TO_RU = {
+    "тамақтану орындары": "Общественное питание",
+    "тамақтану орны": "Общественное питание",
+    "ет өңдеу": "Мясопереработка",
+    "ет өнімдері": "Мясная продукция",
+    "құс фабрикасы": "Птицефабрика",
+    "құс шаруашылығы": "Птицеводство",
+    "кондитерлік өнім": "Кондитерская",
+    "кондитерлік өнімдер": "Кондитерская",
+    "кондитерлік өнімдері": "Кондитерская",
+    "сүт өнімдері": "Молочная продукция",
+    "сүт өнімі": "Молочная продукция",
+    "жартылай фабрикаттар": "Полуфабрикаты",
+    "жартылай фабрикат": "Полуфабрикаты",
+    "шұжық өнімдері": "Колбасные изделия",
+    "шұжық өнімі": "Колбасные изделия",
+    "нан-тоқаш өнімдері": "Выпечка",
+    "нан-тоқаш өнімі": "Выпечка",
+    "сусындар": "Напитки",
+    "сусын": "Напитки",
+    "фастфуд": "Фастфуд",
+    "дәмхана": "Кафе",
+    "мейрамхана": "Ресторан",
+}
 
 
 def _localize_category(cat: str, lang: str) -> str:
@@ -89,8 +115,12 @@ def _localize_category(cat: str, lang: str) -> str:
     return _CATEGORY_KZ_TO_RU.get(low, cleaned)
 
 
-def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
-    from formatters import clean_display_title
+def get_nearby_companies_rich(user_lat, user_lon, page=1, lang="kz"):
+    """
+    Жақын маңдағы халал мекемелерді Rich HTML (<h2>, <h4>, <hr/>, <footer>) + fallback HTML
+    және бір қатардағы статус түсті сандық карта батырмалары + түссіз пагинациямен қайтарады.
+    """
+    from formatters import clean_display_title, format_short_address, status_button_style
     load_cache()
     nearby_by_key = {}
     default_cat = "Заведение" if lang == "ru" else "Тамақтану орны"
@@ -113,7 +143,8 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
                 elif isinstance(raw_cat, str):
                     cat = raw_cat
                 cat = _localize_category(cat, lang) or default_cat
-                address = c.get("address", "") or c.get("legal_address", default_addr)
+                raw_addr = c.get("address", "") or c.get("legal_address", default_addr)
+                address = format_short_address(raw_addr, lang=lang) or default_addr
                 raw_title = c.get("title") or c.get("legal_name", default_title)
                 clean_title = clean_display_title(raw_title) or default_title
                 entry = {
@@ -123,8 +154,6 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
                     "date_end": c.get("certificate_date_end", ""),
                     "status": c.get("certificate_status", "active")
                 }
-                # Бір мекеменің (атауы мен координаты бірдей) дубликаттарын сүзу:
-                # сертификат күні бар әрі белсенді жазбаға басымдық береміз
                 dedup_key = (clean_text(clean_title), round(c_lat, 4), round(c_lon, 4))
                 existing = nearby_by_key.get(dedup_key)
                 if not existing:
@@ -144,7 +173,8 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     total_items = len(nearby)
     if total_items == 0:
         from translations import t
-        return t("location_not_found", lang), None
+        nf = t("location_not_found", lang)
+        return f"<p>{nf}</p>", nf, None
 
     per_page = 3
     total_pages = math.ceil(total_items / per_page)
@@ -153,46 +183,71 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
     items_to_show = nearby[start_idx:start_idx + per_page]
 
     from translations import t
-    text = t("location_header", lang, page=page, total_pages=total_pages, total=total_items)
-    inline_keyboard = []
+    fallback_text = t("location_header", lang, page=page, total_pages=total_pages, total=total_items)
+    header_title = (
+        "Халяльные заведения рядом с вами"
+        if lang == "ru"
+        else "Сіздің жаныңыздағы халал мекемелер"
+    )
+    meta_line = (
+        f"{page}/{total_pages} стр. · {total_items} заведений"
+        if lang == "ru"
+        else f"{page}/{total_pages} бет · {total_items} мекеме"
+    )
+    rich_parts = [f"<h2>{header_title}</h2>", f"<footer>{meta_line}</footer>", "<hr/>"]
 
-    map_suffix = "Карта"
-    cert_label = "Сертификат"
-
-    for idx, item in enumerate(items_to_show, start=start_idx + 1):
-        dist_str = f"{item['dist']:.2f} км" if item['dist'] >= 1 else f"{int(item['dist']*1000)} м"
+    num_row = []
+    for i, item in enumerate(items_to_show):
+        idx = start_idx + i + 1
+        dist_str = f"{item['dist']:.1f} км" if item['dist'] >= 1 else f"{int(item['dist']*1000)} м"
         clean_title = item['title']
         safe_title = html.escape(clean_title, quote=False)
         safe_cat = html.escape(str(item['category']), quote=False)
         safe_addr = html.escape(str(item['address']), quote=False)
         cert_status = str(item['status']).strip().lower()
+        d_end = item['date_end']
+
         if cert_status == "active":
-            icon = "✅"
             st = "Активен" if lang == "ru" else "Белсенді"
+            if d_end:
+                cert_note = f"Сертификат до {d_end}" if lang == "ru" else f"Сертификат {d_end} дейін жарамды"
+            else:
+                cert_note = ""
         elif cert_status == "expired":
-            icon = "⚠️"
             st = "Срок истёк" if lang == "ru" else "Мерзімі аяқталған"
+            if d_end:
+                cert_note = f"Срок истёк {d_end}" if lang == "ru" else f"Мерзімі {d_end} аяқталған"
+            else:
+                cert_note = ""
         elif cert_status == "revoked":
-            icon = "🚫"
             st = "Отозван" if lang == "ru" else "Қайтарып алынған"
+            cert_note = "Сертификат отозван" if lang == "ru" else "Сертификат қайтарып алынған"
         else:
-            icon = "⚠️"
             st = html.escape(cert_status, quote=False)
+            cert_note = f"до {d_end}" if (d_end and lang == "ru") else (f"{d_end} дейін" if d_end else "")
 
-        d_start, d_end = item['date_start'], item['date_end']
-        if d_start and d_end:
-            date_line = f"\n   {cert_label}: {d_start} – {d_end}"
-        elif d_end:
-            date_line = f"\n   {cert_label}: до {d_end}" if lang == "ru" else f"\n   {cert_label}: {d_end} дейін"
-        else:
-            date_line = ""
+        if i > 0:
+            rich_parts.append("<hr/>")
 
-        text += (
-            f"{icon} <b>{idx}. {safe_title}</b> — {st}\n"
-            f"   {safe_cat} · {dist_str}\n"
-            f"   {safe_addr}{date_line}\n\n"
-        )
-        inline_keyboard.append([{"text": f"{idx}. {clean_title} · {map_suffix}", "url": item['link']}])
+        rich_parts.append(f"<h4>{idx}. {safe_title} · {dist_str}</h4>")
+        rich_parts.append(f"<p>{safe_cat} · {st}<br/>{safe_addr}</p>")
+        if cert_note:
+            rich_parts.append(f"<footer>{cert_note}</footer>")
+
+        fallback_text += f"<b>{idx}. {safe_title} · {dist_str}</b>\n{safe_cat} · {st}\n{safe_addr}"
+        if cert_note:
+            fallback_text += f"\n<i>{cert_note}</i>"
+        fallback_text += "\n\n"
+
+        num_row.append({
+            "text": str(idx),
+            "url": item['link'],
+            "style": status_button_style(cert_status)
+        })
+
+    inline_keyboard = []
+    if num_row:
+        inline_keyboard.append(num_row)
 
     nav_buttons = []
     if page > 1:
@@ -201,7 +256,13 @@ def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
         nav_buttons.append({"text": t("btn_next", lang), "callback_data": f"loc:{page+1}:{round(user_lat,4)}:{round(user_lon,4)}"})
     if nav_buttons:
         inline_keyboard.append(nav_buttons)
-    return text, {"inline_keyboard": inline_keyboard}
+
+    return "\n".join(rich_parts), fallback_text, {"inline_keyboard": inline_keyboard}
+
+
+def get_nearby_companies(user_lat, user_lon, page=1, lang="kz"):
+    _, fallback_text, markup = get_nearby_companies_rich(user_lat, user_lon, page=page, lang=lang)
+    return fallback_text, markup
 
 
 # ════════════════════════════════════════════════════════════════
@@ -366,7 +427,9 @@ def search_data(query_text):
         if results:
             return results[:20]
 
-    # ── МЕКЕМЕЛЕР ІЗДЕУ (title + legal_name екеуін де тексереміз) ─────────
+    # ── МЕКЕМЕЛЕР ІЗДЕУ (title + legal_name екеуін де тексереміз, дубликатсыз) ─
+    from formatters import clean_display_title
+    seen_companies = {}
     for c in CACHE["companies"]:
         title = c.get("title", "") or ""
         legal = c.get("legal_name", "") or ""
@@ -378,7 +441,23 @@ def search_data(query_text):
         if confidence != 'none':
             item = format_item_dict(c, "Мекеме")
             item['confidence'] = confidence
-            results.append(item)
+            dedup_key = (
+                clean_text(clean_display_title(item['title'])),
+                clean_text(item.get('address', ''))[:60]
+            )
+            existing = seen_companies.get(dedup_key)
+            if not existing:
+                seen_companies[dedup_key] = item
+            else:
+                new_score = (1 if confidence == 'exact' else 0,
+                             1 if "Белсенді" in item.get('status', '') else 0,
+                             1 if item.get('date_end') else 0)
+                old_score = (1 if existing.get('confidence') == 'exact' else 0,
+                             1 if "Белсенді" in existing.get('status', '') else 0,
+                             1 if existing.get('date_end') else 0)
+                if new_score > old_score:
+                    seen_companies[dedup_key] = item
+    results.extend(seen_companies.values())
 
     # ── ҚОСПАЛАР ІЗДЕУ ───────────────────────────────────────────────────
     seen_ingredient_titles = set()

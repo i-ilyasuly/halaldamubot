@@ -163,9 +163,9 @@ class TestGroupHandlers(unittest.TestCase):
         ]
         text, kb = _build_search_results_page(items, 1, 5, session_id="test_sess", header_text="Custom Header Text")
         self.assertTrue(text.startswith("Custom Header Text"))
-        self.assertEqual(len(kb), 2)  # 2 item buttons
-        # Ресми байсалды дизайн: тізім батырмалары орынсыз боялмайды
-        self.assertIsNone(kb[0][0].get("style"))
+        self.assertEqual(len(kb), 1)  # 1 horizontal row of numbered buttons
+        self.assertEqual([b["text"] for b in kb[0]], ["1", "2"])
+        self.assertEqual(kb[0][0].get("style"), "success")
 
 
 class TestThreadedMode(unittest.TestCase):
@@ -444,10 +444,11 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "status": "✅ Белсенді"
         }
         rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
-        self.assertIn("<h3>Altyn &amp; Buta</h3>", rich_html)
+        self.assertIn("<h2>Altyn &amp; Buta</h2>", rich_html)
+        self.assertIn("<hr/>", rich_html)
         self.assertIn("<table>", rich_html)
-        self.assertIn('<tg-map lat="43.25" long="76.92" zoom="15"/>', rich_html)
-        self.assertIn("<footer>", rich_html)
+        self.assertNotIn("<tg-map", rich_html)
+        self.assertNotIn("<footer>", rich_html)
 
     def test_rich_html_ingredient_with_details(self):
         item = {
@@ -459,10 +460,11 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "status": "🚫 Харам"
         }
         rich_html = formatters.format_detail_rich_html(item, lang="ru", tier="free")
-        self.assertIn("<h3>E120</h3>", rich_html)
+        self.assertIn("<h2>E120</h2>", rich_html)
+        self.assertIn("<hr/>", rich_html)
         self.assertIn("<table>", rich_html)
         self.assertIn("<details><summary>Подробная информация</summary>", rich_html)
-        self.assertIn("Официальная база ДУМК", rich_html)
+        self.assertNotIn("<footer>", rich_html)
 
     def test_send_rich_message_success_and_fallback(self):
         import bot_sender
@@ -558,6 +560,11 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
     def test_clean_display_title_and_multibranch_address_details(self):
         self.assertEqual(formatters.clean_display_title("«Hani» Karagandy"), "Hani Karagandy")
         self.assertEqual(formatters.clean_display_title("«Karak Home» Karagandy»"), "Karak Home Karagandy")
+        self.assertEqual(formatters.clean_display_title("&#171;Hani Bakery&#187;"), "Hani Bakery")
+        self.assertEqual(
+            formatters.format_short_address("Қарағанды, Тәттімбет 10/5 * 1. Шахтеров 52 * 2. Республика 13", lang="kz"),
+            "Қарағанды, Тәттімбет 10/5 (+2 филиал)"
+        )
 
         item = {
             "id": "h1",
@@ -571,10 +578,14 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             "status": "✅ Белсенді"
         }
         rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="free")
-        self.assertIn("<h3>Hani Karagandy</h3>", rich_html)
+        self.assertIn("<h2>Hani Karagandy</h2>", rich_html)
+        self.assertIn("<hr/>", rich_html)
         self.assertIn("<td>Қарағанды, Тәттімбет 10/5</td>", rich_html)
-        self.assertIn("<details><summary>Барлық филиалдар (3)</summary>", rich_html)
-        self.assertIn("1. Шахтеров 52", rich_html)
+        self.assertIn("<details><summary>Барлық филиалдар (3)</summary><ul><li>1. Шахтеров 52</li>", rich_html)
+
+        _, markup = formatters.format_detail_message(item, lang="kz", tier="free")
+        fb_row = markup["inline_keyboard"][-1]
+        self.assertEqual([b["text"] for b in fb_row], ["👍", "👎"])
 
     def test_nearby_dedup_and_kz_category_localization(self):
         db_core.CACHE["loaded"] = True
@@ -599,11 +610,33 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
                 "certificate_date_end": "04.03.2026",
             }
         ]
-        text, markup = search_logic.get_nearby_companies(49.8000, 73.1000, page=1, lang="kz")
+        rich_html, text, markup = search_logic.get_nearby_companies_rich(49.8000, 73.1000, page=1, lang="kz")
         self.assertEqual(text.count("Karak Home Karagandy"), 1)
-        self.assertIn("Тамақтану орындары", text)
-        self.assertIn("05.05.2025 – 04.03.2026", text)
-        self.assertIsNone(markup["inline_keyboard"][0][0].get("style"))
+        self.assertIn("Тамақтану орны", text)
+        self.assertIn("04.03.2026 дейін жарамды", text)
+        self.assertIn("<h2>", rich_html)
+        self.assertIn("<h4>1. Karak Home Karagandy · 0 м</h4>", rich_html)
+        self.assertEqual(markup["inline_keyboard"][0][0]["text"], "1")
+        self.assertEqual(markup["inline_keyboard"][0][0]["style"], "success")
+
+    def test_search_rich_list_dividers_and_uncolored_nav(self):
+        from handlers_message import _build_search_results_page_rich
+        items = [
+            {"type": "Мекеме", "title": "Hani 1", "address": "Абай 1 * Фил 2", "status": "✅ Белсенді", "id": "1"},
+            {"type": "Мекеме", "title": "Hani 2", "address": "Абай 2", "status": "❌ Мерзімі аяқталған", "id": "2"},
+            {"type": "Мекеме", "title": "Hani 3", "address": "Абай 3", "status": "✅ Белсенді", "id": "3"},
+        ]
+        rich_html, _, kb = _build_search_results_page_rich(items, 1, 2, session_id="s1", lang="kz")
+        self.assertIn("<h2>", rich_html)
+        self.assertIn("<h4>1. Hani 1</h4>", rich_html)
+        self.assertIn("(+1 филиал)", rich_html)
+        self.assertNotIn("*", rich_html)
+        self.assertGreaterEqual(rich_html.count("<hr/>"), 2)
+        # Row 1: status-colored numbers; Row 2: uncolored pagination
+        self.assertEqual([b["text"] for b in kb[0]], ["1", "2"])
+        self.assertEqual(kb[0][0]["style"], "success")
+        self.assertEqual(kb[0][1]["style"], "danger")
+        self.assertIsNone(kb[1][0].get("style"))
 
     def test_send_rich_message_draft_and_fallback(self):
         import bot_sender
@@ -630,6 +663,14 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             )
             self.assertTrue(ok)
             self.assertTrue(mock_post.call_args_list[1][0][0].endswith("/sendMessageDraft"))
+
+        # edit_rich_message success
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": {"message_id": 10}}
+            ok = bot_sender.edit_rich_message(12345, 10, "<h2>Page 2</h2>", "Page 2")
+            self.assertTrue(ok)
+            self.assertTrue(mock_post.call_args[0][0].endswith("/editMessageText"))
+            self.assertEqual(mock_post.call_args[1]["json"]["rich_message"]["html"], "<h2>Page 2</h2>")
 
 
 if __name__ == '__main__':

@@ -249,13 +249,15 @@ def handle_message(msg):
         clear_state(chat_id)
         send_chat_action(chat_id, "find_location")
         lat, lon = msg["location"]["latitude"], msg["location"]["longitude"]
-        text, markup = get_nearby_companies(lat, lon, page=1, lang=lang)
+        from search_logic import get_nearby_companies_rich
+        rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
         effect = EFFECT_HALAL if tier in ["premium", "VIP"] else None
         if tier in ["premium", "VIP"]:
             quote = get_quote("location", lang)
             if quote:
                 text += f"\n\n{quote}"
-        bot_msg_id = send_message(chat_id, text, reply_markup=markup, message_effect_id=effect)
+                rich_html += f"\n{quote}"
+        bot_msg_id = send_rich_message(chat_id, rich_html, text, reply_markup=markup, message_effect_id=effect)
         if tier in ["premium", "VIP"] and bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "⚡")
         city = _get_city(lat, lon)
@@ -588,18 +590,11 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
             elif confidence == 'fuzzy':
                 reaction = "🤔"
 
-        image_url = found_items[0].get("image_url", "")
-        has_map = bool(found_items[0].get("map_link") and extract_coords(found_items[0].get("map_link")))
-        if image_url and not has_map:
-            bot_msg_id = send_photo_message(chat_id, image_url, reply_text,
-                                            reply_markup=markup, message_effect_id=effect,
-                                            reply_to_message_id=user_msg_id)
-        else:
-            rich_html = format_detail_rich_html(found_items[0], confidence=confidence,
-                                                query_text=original_text, lang=lang, tier=tier)
-            bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
-                                           reply_markup=markup, message_effect_id=effect,
-                                           reply_to_message_id=user_msg_id)
+        rich_html = format_detail_rich_html(found_items[0], confidence=confidence,
+                                            query_text=original_text, lang=lang, tier=tier)
+        bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
+                                       reply_markup=markup, message_effect_id=effect,
+                                       reply_to_message_id=user_msg_id)
         if reaction and bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, reaction)
 
@@ -614,11 +609,12 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
         all_items = exact_items + fuzzy_items
         from db_core import save_search_session
         session_id = save_search_session(chat_id, all_items)
-        reply_text, keyboard = _build_search_results_page(all_items, 1, 5,
-                                                          session_id=session_id, lang=lang)
-        bot_msg_id = send_message(chat_id, reply_text,
-                                  reply_markup={"inline_keyboard": keyboard},
-                                  reply_to_message_id=user_msg_id)
+        rich_html, reply_text, keyboard = _build_search_results_page_rich(
+            all_items, 1, 5, session_id=session_id, lang=lang
+        )
+        bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
+                                       reply_markup={"inline_keyboard": keyboard},
+                                       reply_to_message_id=user_msg_id)
         if tier in ["premium", "VIP"] and bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "🤔")
         save_chat_history(chat_id, "user", original_text)
@@ -672,39 +668,75 @@ def _handle_username_confirm(chat_id, user_msg_id, text, lang='kz'):
 
 # ── ІЗДЕУ НӘТИЖЕЛЕРІ ПАГИНАЦИЯСЫ ───────────────────────────────────────────
 
-def _build_search_results_page(all_items, page, per_page, session_id=None, query_text="", lang="kz", header_text=None):
+def _build_search_results_page_rich(all_items, page, per_page, session_id=None, query_text="", lang="kz", header_text=None):
+    """
+    Көп нәтиже табылғанда Rich HTML (<h2>, <h4>, <hr/>, <footer>) + fallback HTML
+    және бір қатардағы статус түсті сандық батырмалар + түссіз пагинация қайтарады.
+    """
     import math
+    import html as _html
+    from formatters import format_short_address, status_button_style
+
     total = len(all_items)
-    total_pages = math.ceil(total / per_page)
+    total_pages = math.ceil(total / per_page) if total > 0 else 1
     if page > total_pages: page = total_pages
     if page < 1: page = 1
     start = (page - 1) * per_page
     items = all_items[start:start + per_page]
 
     if header_text:
-        reply_text = header_text
+        fallback_text = header_text
+        rich_parts = [f"<p>{header_text.strip()}</p>"]
     else:
-        reply_text = t("search_results_header", lang, total=total, page=page, total_pages=total_pages)
-    keyboard = []
+        fallback_text = t("search_results_header", lang, total=total, page=page, total_pages=total_pages)
+        title_lbl = f"Найденные варианты ({total})" if lang == "ru" else f"Табылған нұсқалар ({total})"
+        page_lbl = f"{page}/{total_pages} стр." if lang == "ru" else f"{page}/{total_pages} бет"
+        rich_parts = [f"<h2>{title_lbl}</h2>", f"<footer>{page_lbl}</footer>"]
 
-    import html as _html
-    for idx, item in enumerate(items, start=start + 1):
+    rich_parts.append("<hr/>")
+
+    num_row = []
+    for i, item in enumerate(items):
+        idx = start + i + 1
         confidence = item.get('confidence', 'exact')
         prefix = "❓ " if confidence == 'fuzzy' else ""
         clean_title = clean_display_title(item['title'])
         safe_title = _html.escape(clean_title, quote=False)
+
         if item['type'] == 'Мекеме':
-            desc_text = _html.escape(str(item.get('address', '')), quote=False)
+            short_addr = format_short_address(item.get('address', ''), lang=lang)
+            desc_text = _html.escape(short_addr, quote=False) if short_addr else ""
         else:
-            desc_text = _html.escape(str(item.get('desc', '')), quote=False)
-        reply_text += f"<b>{idx}. {prefix}{safe_title}</b>\n{desc_text}\n"
+            desc_text = _html.escape(_html.unescape(str(item.get('desc', ''))), quote=False)
+
+        if i > 0:
+            rich_parts.append("<hr/>")
+
+        rich_parts.append(f"<h4>{idx}. {prefix}{safe_title}</h4>")
+        if desc_text:
+            rich_parts.append(f"<p>{desc_text}</p>")
         if confidence == 'fuzzy':
-            reply_text += t("search_fuzzy_note", lang)
-        reply_text += "\n"
+            fuzzy_txt = "Похожий результат (не точное совпадение)" if lang == "ru" else "Ұқсас нәтиже (нақты сәйкес емес)"
+            rich_parts.append(f"<footer>{fuzzy_txt}</footer>")
+
+        fallback_text += f"<b>{idx}. {prefix}{safe_title}</b>\n"
+        if desc_text:
+            fallback_text += f"{desc_text}\n"
+        if confidence == 'fuzzy':
+            fallback_text += t("search_fuzzy_note", lang)
+        fallback_text += "\n"
 
         t_code = "c" if item['type'] == "Мекеме" else "i"
-        keyboard.append([{"text": f"{idx}. {prefix}{clean_title}",
-                          "callback_data": f"itm:{t_code}:{item['id']}"}])
+        btn_style = status_button_style(item.get('status', ''), confidence=confidence)
+        num_row.append({
+            "text": str(idx),
+            "callback_data": f"itm:{t_code}:{item['id']}",
+            "style": btn_style
+        })
+
+    keyboard = []
+    if num_row:
+        keyboard.append(num_row)
 
     if session_id:
         nav = []
@@ -717,7 +749,15 @@ def _build_search_results_page(all_items, page, per_page, session_id=None, query
         if nav:
             keyboard.append(nav)
 
-    return reply_text, keyboard
+    return "\n".join(rich_parts), fallback_text, keyboard
+
+
+def _build_search_results_page(all_items, page, per_page, session_id=None, query_text="", lang="kz", header_text=None):
+    _, fallback_text, keyboard = _build_search_results_page_rich(
+        all_items, page, per_page, session_id=session_id,
+        query_text=query_text, lang=lang, header_text=header_text
+    )
+    return fallback_text, keyboard
 
 
 def handle_my_chat_member(my_chat_member):

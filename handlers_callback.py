@@ -1,4 +1,4 @@
-from bot_sender import send_message, send_rich_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
+from bot_sender import send_message, send_rich_message, edit_rich_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
 from db_core import set_user_gender, log_to_bigquery, get_item_by_id, check_access, get_search_session, get_user_language, set_user_language
 from translations import t
 from search_logic import get_nearby_companies, extract_coords
@@ -255,52 +255,15 @@ def handle_callback(cb):
             dt_items = time.perf_counter() - t_items
             print(f"[srch callback] Элементтерді базадан/кэштен жүктеу уақыты: {dt_items:.3f}с")
 
-            per_page = 5
-            total = len(all_items)
-            total_pages = math.ceil(total / per_page) if total > 0 else 1
-            if page > total_pages: page = total_pages
-            if page < 1: page = 1
-            start = (page - 1) * per_page
-            items = all_items[start:start + per_page]
+            from handlers_message import _build_search_results_page_rich
+            rich_html, reply_text, keyboard = _build_search_results_page_rich(
+                all_items, page, 5, session_id=session_id, lang=lang
+            )
 
-            reply_text = t("search_results_header", lang,
-                           total=total, page=page, total_pages=total_pages)
-            keyboard = []
-
-            for idx, item in enumerate(items, start=start + 1):
-                confidence = item.get('confidence', 'exact')
-                prefix = "❓ " if confidence == 'fuzzy' else ""
-                clean_title = clean_display_title(item['title'])
-                safe_title = _html.escape(clean_title, quote=False)
-                if item['type'] == 'Мекеме':
-                    desc_text = _html.escape(str(item.get('address', '')), quote=False)
-                else:
-                    desc_text = _html.escape(str(item.get('desc', '')), quote=False)
-                reply_text += f"<b>{idx}. {prefix}{safe_title}</b>\n{desc_text}\n"
-                if confidence == 'fuzzy':
-                    reply_text += t("search_fuzzy_note", lang)
-                reply_text += "\n"
-
-                t_code = "c" if item['type'] == "Мекеме" else "i"
-                keyboard.append([{
-                    "text": f"{idx}. {prefix}{clean_title}",
-                    "callback_data": f"itm:{t_code}:{item['id']}"
-                }])
-
-            nav = []
-            if page > 1:
-                nav.append({"text": t("btn_back", lang),
-                            "callback_data": f"srch:{page-1}:{session_id}"})
-            if page < total_pages:
-                nav.append({"text": t("btn_next", lang),
-                            "callback_data": f"srch:{page+1}:{session_id}"})
-            if nav:
-                keyboard.append(nav)
-            
             t_edit = time.perf_counter()
-            edit_message(chat_id, message_id, reply_text, {"inline_keyboard": keyboard})
+            edit_rich_message(chat_id, message_id, rich_html, reply_text, {"inline_keyboard": keyboard})
             dt_edit = time.perf_counter() - t_edit
-            print(f"[srch callback] edit_message орындалу уақыты: {dt_edit:.3f}с")
+            print(f"[srch callback] edit_rich_message орындалу уақыты: {dt_edit:.3f}с")
             print(f"[srch callback] ЖАЛПЫ уақыт: {time.perf_counter() - t0:.3f}с")
         except Exception as e:
             print(f"[srch callback] Қате: {e}")
@@ -309,10 +272,12 @@ def handle_callback(cb):
         import threading
         threading.Thread(target=answer_callback, args=(cb["id"],)).start()
         try:
+            from search_logic import get_nearby_companies_rich
             _, page_str, lat_str, lon_str = data.split(":", 3)
-            text, markup = get_nearby_companies(float(lat_str), float(lon_str),
-                                                int(page_str), lang=lang)
-            edit_message(chat_id, message_id, text, markup)
+            rich_html, text, markup = get_nearby_companies_rich(
+                float(lat_str), float(lon_str), int(page_str), lang=lang
+            )
+            edit_rich_message(chat_id, message_id, rich_html, text, markup)
         except Exception as e:
             print(f"[loc callback] Қате: {e}, data={data}")
 
@@ -362,35 +327,25 @@ def handle_callback(cb):
                     reaction = "👎"
 
             t_send = time.perf_counter()
-            image_url = item.get("image_url", "")
-            
             # Топтық чаттарда пайдаланушының бастапқы сұранысына тікелей жауап ретінде (reply) жіберу
             reply_to_id = None
             if chat_id != user_id:
                 msg_obj = cb.get("message") or {}
                 reply_to_id = (msg_obj.get("reply_to_message") or {}).get("message_id") or msg_obj.get("message_id")
                 from bot_sender import send_chat_action
-                # send_chat_action-ды фонында жібереміз, басты ағынды күттірмейді
                 threading.Thread(
                     target=send_chat_action,
-                    args=(chat_id, "upload_photo" if image_url else "typing")
+                    args=(chat_id, "typing")
                 ).start()
 
-            has_map = bool(item.get("map_link") and extract_coords(item.get("map_link")))
-            if image_url and not has_map:
-                bot_msg_id = send_photo_message(chat_id, image_url, text,
-                                                reply_markup=markup,
-                                                message_effect_id=effect,
-                                                reply_to_message_id=reply_to_id)
-            else:
-                rich_html = format_detail_rich_html(item, confidence='exact',
-                                                    lang=lang, tier=tier)
-                bot_msg_id = send_rich_message(chat_id, rich_html, text,
-                                               reply_markup=markup,
-                                               message_effect_id=effect,
-                                               reply_to_message_id=reply_to_id)
+            rich_html = format_detail_rich_html(item, confidence='exact',
+                                                lang=lang, tier=tier)
+            bot_msg_id = send_rich_message(chat_id, rich_html, text,
+                                           reply_markup=markup,
+                                           message_effect_id=effect,
+                                           reply_to_message_id=reply_to_id)
             dt_send = time.perf_counter() - t_send
-            print(f"[itm callback] send_message/photo орындалу уақыты: {dt_send:.3f}с (bot_msg_id={bot_msg_id})")
+            print(f"[itm callback] send_rich_message орындалу уақыты: {dt_send:.3f}с (bot_msg_id={bot_msg_id})")
 
             # Реакция жіберуді фонда асинхронды жібереміз (бұғаттамайды)
             if reaction and bot_msg_id:
