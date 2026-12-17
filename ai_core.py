@@ -1,3 +1,4 @@
+import os
 import vertexai
 from vertexai.generative_models import GenerativeModel, Part, Content
 from google.cloud import storage
@@ -13,6 +14,131 @@ from bot_sender import edit_message
 
 vertexai.init(project=PROJECT_ID, location="global")
 storage_client = storage.Client()
+
+PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
+FALLBACK_CHAT_MODEL = "gemini-3.8-flash"
+VERTEX_FALLBACK_CHAT_MODEL = "gemini-2.5-flash"
+CHAT_MODEL_COOLDOWN_SECONDS = 300  # 5 минут (429/лимит кезінде бос күтпеу үшін)
+_CHAT_MODEL_COOLDOWN_UNTIL = {}
+_GENAI_CHAT_CLIENT = None
+_GENAI_CHAT_CLIENT_KEY = None
+
+
+def _get_genai_chat_client():
+    """AI Studio (google-genai) клиентін қайтарады (GEMINI_API_KEY болса)."""
+    global _GENAI_CHAT_CLIENT, _GENAI_CHAT_CLIENT_KEY
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    if _GENAI_CHAT_CLIENT is not None and _GENAI_CHAT_CLIENT_KEY == api_key:
+        return _GENAI_CHAT_CLIENT
+    try:
+        from google import genai
+        _GENAI_CHAT_CLIENT = genai.Client(api_key=api_key)
+        _GENAI_CHAT_CLIENT_KEY = api_key
+        return _GENAI_CHAT_CLIENT
+    except Exception as e:
+        print(f"[chat_with_ai] google-genai client init failed: {e}")
+        return None
+
+
+def _is_quota_or_rate_limit_error(err):
+    msg = str(err).lower()
+    return any(tok in msg for tok in ("429", "resource_exhausted", "quota", "rate limit", "too many requests"))
+
+
+def _build_genai_contents(history_pairs, user_text):
+    from google.genai import types as gtypes
+    contents = []
+    for role, msg_text in history_pairs:
+        contents.append(gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_text)]))
+    contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=user_text)]))
+    return contents
+
+
+def _iter_genai_stream(client, model_name, system_instruction, history_pairs, user_text):
+    """
+    google-genai арқылы стриминг жауап ашады.
+    Алғашқы мәтін бөлігін бірден тексеріп алады, сондықтан 429/503 қатесі
+    стриминг басталмай тұрып ұсталып, тыныш қана келесі моделге ауысады.
+    """
+    from google.genai import types as gtypes
+    contents = _build_genai_contents(history_pairs, user_text)
+    config = gtypes.GenerateContentConfig(
+        system_instruction=system_instruction,
+        thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
+    )
+    raw_stream = client.models.generate_content_stream(
+        model=model_name,
+        contents=contents,
+        config=config,
+    )
+    first_chunk_text = None
+    iterator = iter(raw_stream)
+    for chunk in iterator:
+        txt = getattr(chunk, "text", None)
+        if txt:
+            first_chunk_text = txt
+            break
+    if not first_chunk_text:
+        raise RuntimeError(f"Empty stream response from {model_name}")
+
+    def _gen():
+        yield first_chunk_text
+        for chunk in iterator:
+            txt = getattr(chunk, "text", None)
+            if txt:
+                yield txt
+
+    return _gen()
+
+
+def _open_chat_text_stream(system_instruction, history_pairs, user_text):
+    """
+    3 деңгейлі қауіпсіз чат ағыны:
+    1) gemini-4-hydrogen (AI Studio)
+    2) gemini-3.8-flash (AI Studio — 4-hydrogen лимиті біткенде не іркілгенде тыныш ауысу)
+    3) gemini-2.5-flash (Vertex AI — соңғы резервтік қабат)
+    """
+    client = _get_genai_chat_client()
+    now = time.time()
+    if client is not None:
+        for model_name in (PRIMARY_CHAT_MODEL, FALLBACK_CHAT_MODEL):
+            cooldown_until = _CHAT_MODEL_COOLDOWN_UNTIL.get(model_name, 0.0)
+            if now < cooldown_until:
+                continue
+            try:
+                return _iter_genai_stream(client, model_name, system_instruction, history_pairs, user_text), model_name
+            except Exception as err:
+                if _is_quota_or_rate_limit_error(err):
+                    _CHAT_MODEL_COOLDOWN_UNTIL[model_name] = now + CHAT_MODEL_COOLDOWN_SECONDS
+                print(f"[chat_with_ai] {model_name} іркілді ({type(err).__name__}: {err}), келесі моделге тыныш ауысуда...")
+
+    # Резервтік қабат: Vertex AI gemini-2.5-flash
+    vertex_model = GenerativeModel(VERTEX_FALLBACK_CHAT_MODEL)
+    history_contents = [
+        Content(role=role, parts=[Part.from_text(msg_text)])
+        for role, msg_text in history_pairs
+    ]
+    try:
+        chat = vertex_model.start_chat(history=history_contents)
+    except Exception as hist_err:
+        print(f"[chat_with_ai] Vertex тарих қатесі, бос тарихпен жалғасады: {hist_err}")
+        chat = vertex_model.start_chat(history=[])
+    full_prompt = f"НҰСҚАУЛЫҚ (ҚАТАҢ САҚТА): {system_instruction}\n\nҚОЛДАНУШЫНЫҢ СҰРАҒЫ: {user_text}"
+    response = chat.send_message(full_prompt, stream=True)
+
+    def _vertex_gen():
+        if hasattr(response, "text"):
+            if response.text:
+                yield response.text
+            return
+        for chunk in response:
+            txt = getattr(chunk, "text", None)
+            if txt:
+                yield txt
+
+    return _vertex_gen(), f"vertex:{VERTEX_FALLBACK_CHAT_MODEL}"
 
 def clean_json_string(raw_text):
     cleaned = re.sub(r"```json\s*", "", raw_text)
@@ -240,8 +366,6 @@ def is_draft_stopped(chat_id, draft_id):
 # ════════════════════════════════════════════════════════════════
 
 def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeholder_id=None, draft_id=None, lang="kz", suppress_promo=False):
-    model = GenerativeModel('gemini-2.5-flash')
-
     if is_symbat:
         system_instruction = (
             "Сен осы ботты жасаған бағдарламашы жігіттің ең сүйікті, жалғыз қызы — СЫМБАТПЕН сөйлесіп тұрсың! "
@@ -331,7 +455,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
             system_instruction += "\n\nМАҢЫЗДЫ: Пайдаланушы шағымданып немесе ренжіп тұр. Ешқандай Premium жарнамасы мен артық ұсыныс жасама — тек сабырлы, сыпайы әрі нақты көмектес."
 
     history = get_chat_history(user_id)
-    formatted_history = []
+    history_pairs = []
     for h in history:
         try:
             role = h.get("role") if isinstance(h, dict) else getattr(h, "role", None)
@@ -351,27 +475,19 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                 or "Мен бірнеше нұсқа таптым" in msg_content
             ):
                 continue
-            # Vertex AI requires alternating user/model Content objects
-            if formatted_history and formatted_history[-1][0] == role:
+            # Gemini/Vertex AI requires alternating user/model turns
+            if history_pairs and history_pairs[-1][0] == role:
                 continue
-            formatted_history.append((role, Content(role=role, parts=[Part.from_text(msg_content)])))
+            history_pairs.append((role, msg_content))
         except Exception:
             continue
-    # Тарих 'model' рөлімен басталса — Vertex AI қате береді, сондықтан тазалаймыз
-    while formatted_history and formatted_history[0][0] != "user":
-        formatted_history.pop(0)
-    if formatted_history and formatted_history[-1][0] == "user":
-        formatted_history.pop()
-    history_contents = [c for _, c in formatted_history]
+    # Тарих 'model' рөлімен басталса — тазалаймыз
+    while history_pairs and history_pairs[0][0] != "user":
+        history_pairs.pop(0)
+    if history_pairs and history_pairs[-1][0] == "user":
+        history_pairs.pop()
 
     try:
-        try:
-            chat = model.start_chat(history=history_contents)
-        except Exception as hist_err:
-            print(f"[chat_with_ai] Тарих қатесі, бос тарихпен жалғасады: {hist_err}")
-            chat = model.start_chat(history=[])
-        full_prompt = f"НҰСҚАУЛЫҚ (ҚАТАҢ САҚТА): {system_instruction}\n\nҚОЛДАНУШЫНЫҢ СҰРАҒЫ: {text}"
-
         # Жеке чаттарда: Bot API 10.1–10.3 ресми sendRichMessageDraft (<tg-thinking> + can_stop + keep_on_stop)
         if chat_id and chat_id > 0:
             from bot_sender import send_rich_message_draft, delete_message
@@ -388,18 +504,19 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                 fallback_text="",
             )
 
-            response = chat.send_message(full_prompt, stream=True)
+            text_stream, used_model = _open_chat_text_stream(system_instruction, history_pairs, text)
+            print(f"[chat_with_ai] model={used_model} chat_id={chat_id}")
             full_text = ""
             last_draft_time = 0
 
             try:
-                for chunk in response:
+                for chunk_text in text_stream:
                     if is_draft_stopped(chat_id, active_draft_id):
                         print(f"[chat_with_ai] Қолданушы генерацияны тоқтатты: chat_id={chat_id}, draft_id={active_draft_id}")
                         _STOPPED_DRAFTS.pop((int(chat_id), int(active_draft_id)), None)
                         break
-                    if hasattr(chunk, 'text') and chunk.text:
-                        full_text += chunk.text
+                    if chunk_text:
+                        full_text += chunk_text
                         current_time = time.time()
                         if current_time - last_draft_time >= 0.35 and full_text:
                             formatted = format_ai_text(full_text)
@@ -413,7 +530,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                             )
                             last_draft_time = current_time
             except Exception as stream_error:
-                print(f"[chat_with_ai] Streaming қатесі: {stream_error}")
+                print(f"[chat_with_ai] Streaming қатесі ({used_model}): {stream_error}")
 
             if full_text:
                 # Тұрақты хабарлама ретінде жіберу үшін форматталған мәтінді қайтарамыз
@@ -430,14 +547,15 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                     _random.choice(["🔬", "👀", "🤔", "✨", "🔍"]),
                     reply_to_message_id=message_id
                 )
-            response = chat.send_message(full_prompt, stream=True)
+            text_stream, used_model = _open_chat_text_stream(system_instruction, history_pairs, text)
+            print(f"[chat_with_ai] model={used_model} group_chat_id={chat_id}")
             full_text = ""
             last_edit_time = 0
 
             try:
-                for chunk in response:
-                    if hasattr(chunk, 'text') and chunk.text:
-                        full_text += chunk.text
+                for chunk_text in text_stream:
+                    if chunk_text:
+                        full_text += chunk_text
                         current_time = time.time()
                         if current_time - last_edit_time >= 1.0 and full_text and placeholder_id:
                             try:
@@ -446,7 +564,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                                 pass
                             last_edit_time = current_time
             except Exception as stream_error:
-                print(f"[chat_with_ai] Streaming қатесі: {stream_error}")
+                print(f"[chat_with_ai] Streaming қатесі ({used_model}): {stream_error}")
                 if full_text:
                     if placeholder_id:
                         edit_message(chat_id, placeholder_id, format_ai_text(full_text))
@@ -467,8 +585,10 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
                                  "Кешіріңіз, жауап алу кезінде іркіліс болды. Қайта сұрап көресіз бе? 🔄")
                 return None
         else:
-            response = chat.send_message(full_prompt)
-            return format_ai_text(response.text)
+            text_stream, used_model = _open_chat_text_stream(system_instruction, history_pairs, text)
+            print(f"[chat_with_ai] model={used_model} (non-stream)")
+            full_text = "".join(chunk_text for chunk_text in text_stream if chunk_text)
+            return format_ai_text(full_text) if full_text else "Кешіріңіз, жауап алу кезінде іркіліс болды. Қайта сұрап көресіз бе? 🔄"
 
     except Exception as e:
         print(f"[chat_with_ai] Жалпы қате: {e}")

@@ -1005,7 +1005,8 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             {"role": "user", "parts": ["Сәлем"]},
             {"role": "model", "parts": ["Сәлеметсіз бе!"]},
         ]
-        with mock.patch.object(ai_core, "GenerativeModel", return_value=fake_model), \
+        with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=None), \
+             mock.patch.object(ai_core, "GenerativeModel", return_value=fake_model), \
              mock.patch.object(ai_core, "get_chat_history", return_value=raw_hist):
             reply = ai_core.chat_with_ai(123, "Халал деген не?", is_symbat=False)
             self.assertIn("Сәлем", reply)
@@ -1090,6 +1091,63 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
                 "message": {"chat": {"id": 123}, "message_id": 50},
             })
             mock_ans.assert_called_once_with("cb_fb1")
+
+    def test_10_chat_with_ai_hydrogen_to_38_flash_fallback(self):
+        import ai_core
+
+        ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
+        called_models = []
+
+        # Case 1: Primary gemini-4-hydrogen succeeds
+        fake_client = mock.Mock()
+        def _ok_stream(model, contents, config):
+            called_models.append(model)
+            return iter([self._ns(text="Ассалаумағалейкүм! "), self._ns(text="Халал ас — адал ас.")])
+        fake_client.models.generate_content_stream.side_effect = _ok_stream
+
+        with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=fake_client), \
+             mock.patch.object(ai_core, "get_chat_history", return_value=[]):
+            ans = ai_core.chat_with_ai(101, "Сәлем", is_symbat=False)
+            self.assertEqual(called_models, ["gemini-4-hydrogen"])
+            self.assertIn("Халал ас", ans)
+
+        # Case 2: gemini-4-hydrogen hits 429 RESOURCE_EXHAUSTED -> silent fallback to gemini-3.8-flash + cooldown
+        called_models.clear()
+        ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
+        def _quota_then_38(model, contents, config):
+            called_models.append(model)
+            if model == "gemini-4-hydrogen":
+                raise RuntimeError("429 RESOURCE_EXHAUSTED: Free tier quota exceeded")
+            return iter([self._ns(text="3.8 Flash арқылы тыныш жауап!")])
+        fake_client.models.generate_content_stream.side_effect = _quota_then_38
+
+        with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=fake_client), \
+             mock.patch.object(ai_core, "get_chat_history", return_value=[]):
+            ans2 = ai_core.chat_with_ai(101, "Халал деген не?", is_symbat=False)
+            self.assertEqual(called_models, ["gemini-4-hydrogen", "gemini-3.8-flash"])
+            self.assertIn("3.8 Flash", ans2)
+            self.assertIn("gemini-4-hydrogen", ai_core._CHAT_MODEL_COOLDOWN_UNTIL)
+
+            # Next call within cooldown goes directly to gemini-3.8-flash (zero wasted latency)
+            called_models.clear()
+            ans3 = ai_core.chat_with_ai(101, "Тағы сұрақ", is_symbat=False)
+            self.assertEqual(called_models, ["gemini-3.8-flash"])
+            self.assertIn("3.8 Flash", ans3)
+
+        # Case 3: Both AI Studio models fail -> silent fallback to Vertex AI without crashing
+        ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
+        fake_client.models.generate_content_stream.side_effect = RuntimeError("503 UNAVAILABLE")
+        fake_chat = mock.Mock()
+        fake_chat.send_message.return_value = self._ns(text="Vertex AI резервтік жауап")
+        fake_vertex = mock.Mock()
+        fake_vertex.start_chat.return_value = fake_chat
+
+        with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=fake_client), \
+             mock.patch.object(ai_core, "GenerativeModel", return_value=fake_vertex), \
+             mock.patch.object(ai_core, "get_chat_history", return_value=[]):
+            ans4 = ai_core.chat_with_ai(101, "Көмектес", is_symbat=False)
+            self.assertIn("Vertex AI резервтік жауап", ans4)
+        ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
 
 
 if __name__ == '__main__':
