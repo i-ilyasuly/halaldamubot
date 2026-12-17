@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 
 from agent_tools import AgentToolContext, build_agent_tools
 
-AGENT_PRIMARY_MODEL = "gemini-4-hydrogen"
-AGENT_FALLBACK_MODEL = "gemini-3.8-flash"
+AGENT_PRIMARY_MODEL = "gemini-3.8-flash"
+AGENT_FALLBACK_MODEL = "gemini-4-hydrogen"
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
+MAX_AGENT_SECONDS = 25.0  # Бот ешқашан 300с таймаутқа ілінбеуі үшін қатаң шек
 
 _AGENT_MODEL_COOLDOWN = {}
 _AGENT_CLIENT = None
@@ -58,7 +59,7 @@ def _get_agent_client():
         return _AGENT_CLIENT
     try:
         from google import genai
-        _AGENT_CLIENT = genai.Client(api_key=api_key)
+        _AGENT_CLIENT = genai.Client(api_key=api_key, http_options={"timeout": 15000})
         _AGENT_CLIENT_KEY = api_key
         return _AGENT_CLIENT
     except Exception as e:
@@ -320,9 +321,12 @@ def run_halal_agent(
         gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=text)])
     )
 
-    now = time.time()
+    started_at = time.time()
     for model_name in (AGENT_PRIMARY_MODEL, AGENT_FALLBACK_MODEL):
-        if now < _AGENT_MODEL_COOLDOWN.get(model_name, 0.0):
+        if time.time() - started_at > MAX_AGENT_SECONDS:
+            print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exceeded, falling back to classic")
+            break
+        if started_at < _AGENT_MODEL_COOLDOWN.get(model_name, 0.0):
             continue
         contents = list(base_contents)
         config = gtypes.GenerateContentConfig(
@@ -337,6 +341,8 @@ def run_halal_agent(
                 if stop_check and stop_check():
                     print(f"[agent_core] User stopped generation (chat_id={user_id})")
                     return None
+                if time.time() - started_at > MAX_AGENT_SECONDS:
+                    raise TimeoutError(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exceeded")
 
                 resp = client.models.generate_content(
                     model=model_name,

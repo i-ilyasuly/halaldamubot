@@ -15,8 +15,8 @@ from bot_sender import edit_message
 vertexai.init(project=PROJECT_ID, location="global")
 storage_client = storage.Client()
 
-PRIMARY_CHAT_MODEL = "gemini-4-hydrogen"
-FALLBACK_CHAT_MODEL = "gemini-3.8-flash"
+PRIMARY_CHAT_MODEL = "gemini-3.8-flash"
+FALLBACK_CHAT_MODEL = "gemini-4-hydrogen"
 VERTEX_FALLBACK_CHAT_MODEL = "gemini-2.5-flash"
 CHAT_MODEL_COOLDOWN_SECONDS = 300  # 5 минут (429/лимит кезінде бос күтпеу үшін)
 _CHAT_MODEL_COOLDOWN_UNTIL = {}
@@ -25,7 +25,7 @@ _GENAI_CHAT_CLIENT_KEY = None
 
 
 def _get_genai_chat_client():
-    """AI Studio (google-genai) клиентін қайтарады (GEMINI_API_KEY болса)."""
+    """AI Studio (google-genai) клиентін қайтарады (GEMINI_API_KEY болса, 15с таймаутпен)."""
     global _GENAI_CHAT_CLIENT, _GENAI_CHAT_CLIENT_KEY
     api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not api_key:
@@ -34,7 +34,7 @@ def _get_genai_chat_client():
         return _GENAI_CHAT_CLIENT
     try:
         from google import genai
-        _GENAI_CHAT_CLIENT = genai.Client(api_key=api_key)
+        _GENAI_CHAT_CLIENT = genai.Client(api_key=api_key, http_options={"timeout": 15000})
         _GENAI_CHAT_CLIENT_KEY = api_key
         return _GENAI_CHAT_CLIENT
     except Exception as e:

@@ -1092,13 +1092,13 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             })
             mock_ans.assert_called_once_with("cb_fb1")
 
-    def test_10_chat_with_ai_hydrogen_to_38_flash_fallback(self):
+    def test_10_chat_with_ai_38_flash_to_hydrogen_fallback(self):
         import ai_core
 
         ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
         called_models = []
 
-        # Case 1: Primary gemini-4-hydrogen succeeds
+        # Case 1: Primary gemini-3.8-flash succeeds
         fake_client = mock.Mock()
         def _ok_stream(model, contents, config):
             called_models.append(model)
@@ -1108,31 +1108,31 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
         with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=fake_client), \
              mock.patch.object(ai_core, "get_chat_history", return_value=[]):
             ans = ai_core.chat_with_ai(101, "Сәлем", is_symbat=False)
-            self.assertEqual(called_models, ["gemini-4-hydrogen"])
+            self.assertEqual(called_models, ["gemini-3.8-flash"])
             self.assertIn("Халал ас", ans)
 
-        # Case 2: gemini-4-hydrogen hits 429 RESOURCE_EXHAUSTED -> silent fallback to gemini-3.8-flash + cooldown
+        # Case 2: gemini-3.8-flash hits 429 RESOURCE_EXHAUSTED -> silent fallback to gemini-4-hydrogen + cooldown
         called_models.clear()
         ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
-        def _quota_then_38(model, contents, config):
+        def _quota_then_hydrogen(model, contents, config):
             called_models.append(model)
-            if model == "gemini-4-hydrogen":
+            if model == "gemini-3.8-flash":
                 raise RuntimeError("429 RESOURCE_EXHAUSTED: Free tier quota exceeded")
-            return iter([self._ns(text="3.8 Flash арқылы тыныш жауап!")])
-        fake_client.models.generate_content_stream.side_effect = _quota_then_38
+            return iter([self._ns(text="4 Hydrogen арқылы тыныш жауап!")])
+        fake_client.models.generate_content_stream.side_effect = _quota_then_hydrogen
 
         with mock.patch.object(ai_core, "_get_genai_chat_client", return_value=fake_client), \
              mock.patch.object(ai_core, "get_chat_history", return_value=[]):
             ans2 = ai_core.chat_with_ai(101, "Халал деген не?", is_symbat=False)
-            self.assertEqual(called_models, ["gemini-4-hydrogen", "gemini-3.8-flash"])
-            self.assertIn("3.8 Flash", ans2)
-            self.assertIn("gemini-4-hydrogen", ai_core._CHAT_MODEL_COOLDOWN_UNTIL)
+            self.assertEqual(called_models, ["gemini-3.8-flash", "gemini-4-hydrogen"])
+            self.assertIn("4 Hydrogen", ans2)
+            self.assertIn("gemini-3.8-flash", ai_core._CHAT_MODEL_COOLDOWN_UNTIL)
 
-            # Next call within cooldown goes directly to gemini-3.8-flash (zero wasted latency)
+            # Next call within cooldown goes directly to gemini-4-hydrogen (zero wasted latency)
             called_models.clear()
             ans3 = ai_core.chat_with_ai(101, "Тағы сұрақ", is_symbat=False)
-            self.assertEqual(called_models, ["gemini-3.8-flash"])
-            self.assertIn("3.8 Flash", ans3)
+            self.assertEqual(called_models, ["gemini-4-hydrogen"])
+            self.assertIn("4 Hydrogen", ans3)
 
         # Case 3: Both AI Studio models fail -> silent fallback to Vertex AI without crashing
         ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
@@ -1149,24 +1149,23 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             self.assertIn("Vertex AI резервтік жауап", ans4)
         ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
 
-    def test_11_group_chat_uses_compact_message_not_full_width_rich(self):
+    def test_11_group_chat_uses_same_rich_html_as_private(self):
         import bot_sender
 
         with mock.patch("requests.post") as mock_post:
             mock_post.return_value.json.return_value = {"ok": True, "result": {"message_id": 888}}
-            mid = bot_sender.send_rich_message(-100123456789, "<h2>Wide</h2><table><tr><td>X</td></tr></table>", "<b>Compact</b>")
+            mid = bot_sender.send_rich_message(-100123456789, "<h2>Hani</h2><table><tr><td>X</td></tr></table>", "<b>Compact</b>")
             self.assertEqual(mid, 888)
             url = mock_post.call_args[0][0]
-            self.assertTrue(url.endswith("/sendMessage"))
-            self.assertEqual(mock_post.call_args[1]["json"]["text"], "<b>Compact</b>")
+            self.assertTrue(url.endswith("/sendRichMessage"))
+            self.assertIn("<h2>Hani</h2>", mock_post.call_args[1]["json"]["rich_message"]["html"])
 
         with mock.patch("requests.post") as mock_post:
             mock_post.return_value.json.return_value = {"ok": True, "result": True}
-            bot_sender.edit_rich_message(-100123456789, 888, "<h2>Page 2</h2>", "<b>Page 2</b>")
-            mock_post.assert_called_once()
+            ok = bot_sender.edit_rich_message(-100123456789, 888, "<h2>Page 2</h2>", "<b>Page 2</b>")
+            self.assertTrue(ok)
             payload = mock_post.call_args[1]["json"]
-            self.assertNotIn("rich_message", payload)
-            self.assertEqual(payload["text"], "<b>Page 2</b>")
+            self.assertEqual(payload["rich_message"]["html"], "<h2>Page 2</h2>")
 
 
 class TestPhase1DataEnrichmentAndEmbedding(unittest.TestCase):
