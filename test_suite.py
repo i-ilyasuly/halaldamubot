@@ -1316,6 +1316,8 @@ class TestPhase2HalalAgent(unittest.TestCase):
         self.assertNotIn("<script>", rich)
         self.assertNotIn("<table>", compact)
         self.assertNotIn("<h4>", compact)
+        self.assertEqual(compact.count("<b>"), compact.count("</b>"))
+        self.assertIn("<b>Bahandi</b>", compact)
         self.assertIn("Bahandi", summary)
 
         # Group mode never injects <img>

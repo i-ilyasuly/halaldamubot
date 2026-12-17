@@ -145,7 +145,7 @@ def _convert_markdown_to_html(text: str) -> str:
 def _html_to_compact_telegram_html(rich_html: str) -> str:
     """
     Rich HTML-ді кәдімгі ықшам Telegram HTML-ге (топтық чат және fallback үшін) айналдырады.
-    Telegram sendMessage қолдайтын тегтер: <b>, <i>, <code>, <a href="...">, <blockquote>.
+    Telegram sendMessage қолдайтын тегтер: <b>, <i>, <u>, <s>, <code>, <pre>, <a href="...">, <blockquote>.
     """
     s = str(rich_html or "")
     # <img .../> алып тастаймыз
@@ -154,27 +154,41 @@ def _html_to_compact_telegram_html(rich_html: str) -> str:
     s = re.sub(r"<h[1-6][^>]*>(.*?)</h[1-6]>", r"\n<b>\1</b>\n", s, flags=re.IGNORECASE | re.DOTALL)
     # <hr/> -> сызықша
     s = re.sub(r"<hr\s*/?>", "\n──────────\n", s, flags=re.IGNORECASE)
-    # <table> -> ықшам жолдар
+    # <table> -> ықшам жолдар (кесте ұяшықтары арасындағы бос жолдарды жинақтаймыз)
+    def _format_tr(m):
+        cells = re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", m.group(1), flags=re.IGNORECASE | re.DOTALL)
+        cleaned_cells = [re.sub(r"\s+", " ", c).strip() for c in cells if c.strip()]
+        return ("\n• " + " — ".join(cleaned_cells)) if cleaned_cells else ""
+    s = re.sub(r"<tr[^>]*>(.*?)</tr>", _format_tr, s, flags=re.IGNORECASE | re.DOTALL)
     s = re.sub(r"</?(?:table|thead|tbody)[^>]*>", "\n", s, flags=re.IGNORECASE)
-    s = re.sub(r"<tr[^>]*>", "\n• ", s, flags=re.IGNORECASE)
-    s = re.sub(r"</tr>", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"</t[hd]>\s*<t[hd][^>]*>", " — ", s, flags=re.IGNORECASE)
-    s = re.sub(r"</?t[hd][^>]*>", "", s, flags=re.IGNORECASE)
-    # <details><summary> -> <blockquote>
-    s = re.sub(r"<summary[^>]*>(.*?)</summary>", r"<b>\1</b>\n", s, flags=re.IGNORECASE | re.DOTALL)
+    # <details><summary> -> тақырып + мәтін
+    s = re.sub(r"<summary[^>]*>(.*?)</summary>", r"\n<b>\1</b>\n", s, flags=re.IGNORECASE | re.DOTALL)
     s = re.sub(r"</?details[^>]*>", "\n", s, flags=re.IGNORECASE)
     # <p>, <li>, <ul>, <ol>, <br>
-    s = re.sub(r"<li[^>]*>", "• ", s, flags=re.IGNORECASE)
-    s = re.sub(r"</li>", "\n", s, flags=re.IGNORECASE)
+    s = re.sub(r"<li[^>]*>\s*", "• ", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*</li>", "\n", s, flags=re.IGNORECASE)
     s = re.sub(r"</?(?:ul|ol|p|div|span)[^>]*>", "\n", s, flags=re.IGNORECASE)
     s = re.sub(r"<br\s*/?>", "\n", s, flags=re.IGNORECASE)
-    # Басқа белгісіз тегтерді тазалаймыз (тек b, i, u, s, code, pre, a, blockquote қалады)
-    s = re.sub(
-        r"</?(?!(?:b|i|u|s|code|pre|a|blockquote)(?:\s|>|/))[^>]+>",
-        "",
-        s,
-        flags=re.IGNORECASE,
-    )
+
+    # Тек Telegram sendMessage қолдайтын тегтерді ғана сақтаймыз (ашылу/жабылу теңгерімімен!)
+    allowed_tags = {"b", "i", "u", "s", "code", "pre", "a", "blockquote"}
+    def _filter_tag(m):
+        slash, tag, attrs = m.group(1), m.group(2).lower(), m.group(3)
+        if tag not in allowed_tags:
+            return ""
+        if slash:
+            return f"</{tag}>"
+        if tag == "a":
+            href_m = re.search(r'href\s*=\s*"([^"]+)"', attrs, flags=re.IGNORECASE)
+            if href_m:
+                return f'<a href="{href_m.group(1)}">'
+            return ""
+        return f"<{tag}>"
+    s = re.sub(r"<(/?)([a-zA-Z0-9]+)([^>]*)>", _filter_tag, s)
+
+    # Артық бос орындар мен бос жолдарды реттейміз
+    lines = [ln.strip() for ln in s.splitlines()]
+    s = "\n".join(lines)
     s = re.sub(r"\n{3,}", "\n\n", s).strip()
     if len(s) > 3950:
         s = s[:3940] + "…"
