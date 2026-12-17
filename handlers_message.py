@@ -616,12 +616,104 @@ def handle_message(msg):
             # ── THINKING / PLACEHOLDER ───────────────────────────────────────
             # Жеке чатта: Bot API 10.1–10.3 ресми <tg-thinking> + «Тоқтату» (can_stop=True).
             # Топтық чатта: fallback эмодзи placeholder.
-            think_lbl = "Ищу в базе ДУМК..." if lang == "ru" else "ҚМДБ базасынан ізделуде..."
+            think_lbl = "Думаю..." if lang == "ru" else "Ойлануда..."
             placeholder_id, draft_id = _start_thinking_indicator(
                 chat_id, user_msg_id, is_group=is_group, label=think_lbl
             )
 
             import time as _t
+
+            # ── 100% ХАЛАЛ ЖИ АГЕНТ РЕЖИМІ (Phase 2: Gemini 4 Hydrogen → 3.8 Flash) ──
+            try:
+                from agent_core import is_agent_mode_enabled, run_halal_agent
+                if is_agent_mode_enabled() and not is_symbat:
+                    has_access, tier = check_access(chat_id, is_symbat)
+                    if not has_access:
+                        if placeholder_id:
+                            delete_message(chat_id, placeholder_id)
+                        _msg, _markup = _access_denied_msg(lang, tier)
+                        log_to_bigquery(chat_id, "limit_hit", "halal_agent", "Лимит бітті")
+                        send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
+                        return
+
+                    saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
+                    loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
+
+                    from ai_core import is_draft_stopped as _is_stopped
+                    agent_res = run_halal_agent(
+                        user_id=chat_id,
+                        text=text,
+                        lang=lang,
+                        is_group=is_group,
+                        user_location=loc_pair,
+                        status_callback=lambda lbl: _update_thinking_indicator(
+                            chat_id, draft_id, lbl, placeholder_id=placeholder_id
+                        ),
+                        stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
+                    )
+                    if agent_res is not None:
+                        if placeholder_id:
+                            delete_message(chat_id, placeholder_id)
+
+                        if agent_res.needs_location_button and not is_group:
+                            one_time_loc_kb = {
+                                "keyboard": [[{"text": t("btn_location", lang), "request_location": True}]],
+                                "resize_keyboard": True,
+                                "one_time_keyboard": True,
+                            }
+                            send_message(
+                                chat_id,
+                                agent_res.fallback_html,
+                                reply_markup=one_time_loc_kb,
+                                reply_to_message_id=user_msg_id,
+                            )
+                        else:
+                            btn_rows = []
+                            for m_title, m_url in (agent_res.map_links or [])[:2]:
+                                m_lbl = (
+                                    f"📍 {m_title[:28]}" if len(agent_res.map_links) > 1
+                                    else t("btn_map", lang)
+                                )
+                                btn_rows.append([{"text": m_lbl, "url": m_url}])
+                            btn_rows.append([
+                                {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                                {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},
+                            ])
+                            markup = {"inline_keyboard": btn_rows}
+
+                            eff = None
+                            if tier in ("premium", "VIP"):
+                                if agent_res.effect_hint == "halal":
+                                    eff = EFFECT_HALAL
+                                elif agent_res.effect_hint == "expired":
+                                    eff = EFFECT_EXPIRED
+
+                            bot_msg_id = send_rich_message(
+                                chat_id,
+                                agent_res.rich_html,
+                                agent_res.fallback_html,
+                                reply_markup=markup,
+                                message_effect_id=eff,
+                                reply_to_message_id=user_msg_id,
+                            )
+                            if tier in ("premium", "VIP") and bot_msg_id:
+                                react = agent_res.reaction_hint or "👨‍💻"
+                                set_message_reaction(chat_id, bot_msg_id, react)
+
+                        save_chat_history(chat_id, "user", text)
+                        save_chat_history(chat_id, "model", agent_res.plain_summary)
+                        log_to_bigquery(
+                            chat_id,
+                            "halal_agent",
+                            text,
+                            f"{agent_res.model_used} tools={','.join(agent_res.tools_called) or 'none'}",
+                            is_premium=(tier in ("premium", "VIP")),
+                            result_count=len(agent_res.tools_called),
+                        )
+                        increment_usage(chat_id)
+                        return
+            except Exception as agent_err:
+                print(f"[handle_message] Halal Agent іркілді, классикалық режимге ауысуда: {agent_err}")
 
             # ── #6 ШТРИХ-КОД (МӘТІНМЕН ЖІБЕРІЛГЕН 8–14 САН) ──────────────────
             if re.fullmatch(r'\d{8,14}', text.strip()):

@@ -1281,6 +1281,87 @@ class TestPhase1DataEnrichmentAndEmbedding(unittest.TestCase):
         self.assertIn("01.01.2027", rich)
 
 
+class TestPhase2HalalAgent(unittest.TestCase):
+    def test_agent_tools_all_10_and_qmdb_30_official_sites(self):
+        import agent_tools
+
+        self.assertGreaterEqual(len(agent_tools.QMDB_OFFICIAL_DOMAINS), 30)
+        self.assertIn("fatua.kz", agent_tools.QMDB_OFFICIAL_DOMAINS)
+        self.assertIn("muftyat.kz", agent_tools.QMDB_OFFICIAL_DOMAINS)
+        self.assertIn("halaldamu.kz", agent_tools.QMDB_OFFICIAL_DOMAINS)
+
+        ctx = agent_tools.AgentToolContext(chat_id=123, lang="kz", user_location=None)
+        tools = agent_tools.build_agent_tools(ctx)
+        self.assertEqual(len(tools), 10)
+
+        # find_nearby_halal without location -> sets needs_location_button=True
+        nb = tools["find_nearby_halal"]()
+        self.assertTrue(nb["needs_location"])
+        self.assertTrue(ctx.needs_location_button)
+
+        # get_qmdb_digital_resources -> contains 1511 & fatua.kz
+        res = tools["get_qmdb_digital_resources"]("пәтуа")
+        self.assertEqual(res["resources"]["call_center"]["phone"], "1511")
+        self.assertEqual(res["resources"]["fatua"]["url"], "https://fatua.kz")
+
+    def test_agent_html_sanitizer_private_and_group(self):
+        import agent_core
+
+        raw = "<h4>Bahandi</h4><p>**Белсенді** сертификат</p><table><tr><td>Статус</td><td>Халал</td></tr></table><script>alert(1)</script>"
+        rich, compact, summary = agent_core.sanitize_agent_html(
+            raw, primary_image_url="https://halaldamu.kz/img/bahandi.jpg", is_group=False
+        )
+        self.assertIn('<img src="https://halaldamu.kz/img/bahandi.jpg"/>', rich)
+        self.assertIn("<b>Белсенді</b>", rich)
+        self.assertNotIn("<script>", rich)
+        self.assertNotIn("<table>", compact)
+        self.assertNotIn("<h4>", compact)
+        self.assertIn("Bahandi", summary)
+
+        # Group mode never injects <img>
+        rich_g, _, _ = agent_core.sanitize_agent_html(
+            raw, primary_image_url="https://halaldamu.kz/img/bahandi.jpg", is_group=True
+        )
+        self.assertNotIn("<img ", rich_g)
+
+    def test_agent_handler_dispatch_and_fallback_safety(self):
+        import agent_core
+        import handlers_message
+
+        fake_res = agent_core.AgentResult(
+            rich_html="<h4>Bahandi</h4><p>Белсенді халал</p>",
+            fallback_html="<b>Bahandi</b>\nБелсенді халал",
+            plain_summary="Bahandi — белсенді халал",
+            model_used="gemini-4-hydrogen",
+            tools_called=["search_qmdb_companies"],
+            map_links=[("Bahandi", "https://2gis.kz/almaty/geo/43.25,76.92")],
+            reaction_hint="🎉",
+            effect_hint="halal",
+        )
+        msg = {
+            "chat": {"id": 55555, "type": "private", "first_name": "Isakhan"},
+            "message_id": 77,
+            "text": "Bahandi халал ма?",
+        }
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, "premium")), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_rich_message", return_value=900) as mock_send, \
+             mock.patch("handlers_message.set_message_reaction") as mock_react, \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_send.assert_called_once()
+            self.assertIn("Bahandi", mock_send.call_args[0][1])
+            markup = mock_send.call_args[1]["reply_markup"]
+            urls = [b.get("url") for row in markup["inline_keyboard"] for b in row if b.get("url")]
+            self.assertIn("https://2gis.kz/almaty/geo/43.25,76.92", urls)
+            mock_react.assert_called_once_with(55555, 900, "🎉")
+
+
 if __name__ == '__main__':
     unittest.main()
 
