@@ -92,12 +92,13 @@ def load_cache():
             d["id"] = doc.id
         return d
 
-    # Оңтайландыру: Тек іздеуге және тізімге қажетті өрістерді ғана таңдап оқимыз (.select())
+    # Оңтайландыру: Іздеуге, тізімге және ЖИ құралдарына қажетті барлық маңызды өрістерді оқимыз
     comps = db.collection("companies").select([
         "title", "legal_name", "map_link", "address", "legal_address",
-        "categories", "category",
-        "certificate_date_start", "certificate_date_end", "certificate_status",
-        "featured_image"
+        "categories", "category", "category_type", "region", "phone",
+        "certificate", "certificate_date_start", "certificate_date_end",
+        "certificate_status", "is_stopped", "featured_image", "logo_image",
+        "lat", "lon", "is_archived"
     ]).stream()
     CACHE["companies"] = [_with_doc_id(c) for c in comps]
 

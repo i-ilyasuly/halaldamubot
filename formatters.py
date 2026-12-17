@@ -64,25 +64,39 @@ def _localize_status(status, lang):
 
 def format_item_dict(data, type_name):
     if type_name == "Мекеме":
-        d_start = data.get("certificate_date_start", "")
-        d_end = data.get("certificate_date_end", "")
-        cert_status = str(data.get("certificate_status", "active")).strip().lower()
+        from data_enrichment import extract_certificate_dates, compute_live_status, _clean_title_value
+        _issued_iso, expires_iso, d_start, d_end, _cert_num = extract_certificate_dates(data)
+        cert_status, _is_live = compute_live_status(data, expires_iso)
         if cert_status == "active": st = "✅ Белсенді"
         elif cert_status == "expired": st = "❌ Мерзімі аяқталған"
         elif cert_status == "revoked": st = "🚫 Қайтарып алынған"
         else: st = f"⚠️ {cert_status}"
 
         image_url = ""
-        fi = data.get("featured_image")
-        if isinstance(fi, dict):
-            image_url = fi.get("medium", "") or fi.get("full", "") or fi.get("thumbnail", "") or ""
+        for img_key in ("featured_image", "logo_image"):
+            fi = data.get(img_key)
+            if isinstance(fi, dict):
+                image_url = fi.get("medium", "") or fi.get("full", "") or fi.get("thumbnail", "") or ""
+                if image_url:
+                    break
+
+        region_name = ""
+        reg = data.get("region")
+        if isinstance(reg, dict):
+            region_name = str(reg.get("name") or "").strip()
+
+        legal_name = data.get("legal_name", "")
+        clean_title = _clean_title_value(data.get("title"), legal_name)
 
         return {
             "id": str(data.get("id") or ""),
             "type": "Мекеме",
-            "title": data.get("title") or data.get("legal_name", "Белгісіз"),
-            "desc": data.get("legal_name", ""),
+            "title": clean_title,
+            "desc": legal_name,
             "categories": data.get("categories") or [],
+            "category_type": str(data.get("category_type") or "other").strip().lower(),
+            "region": region_name,
+            "phone": str(data.get("phone") or "").strip(),
             "address": data.get("address") or data.get("legal_address", "Мекенжай көрсетілмеген"),
             "map_link": data.get("map_link", ""),
             "date_start": d_start,
@@ -414,6 +428,11 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
         if primary_addr:
             lbl_addr = "Адрес" if lang == "ru" else "Мекенжайы"
             rows.append(f"<tr><td><b>{lbl_addr}</b></td><td>{html.escape(primary_addr, quote=False)}</td></tr>")
+
+        phone_val = str(item.get('phone') or '').strip()
+        if phone_val:
+            lbl_phone = "Телефон" if lang == "ru" else "Байланыс"
+            rows.append(f"<tr><td><b>{lbl_phone}</b></td><td>{html.escape(phone_val, quote=False)}</td></tr>")
 
         parts.append(f"<table>{''.join(rows)}</table>")
 

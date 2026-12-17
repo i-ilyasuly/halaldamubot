@@ -42,8 +42,8 @@ class TestFormatters(unittest.TestCase):
             "legal_name": "Test Legal LLC",
             "address": "123 Main St",
             "map_link": "http://maps.google.com/?q=43.25,76.92",
-            "certificate_date_start": "01.01.2025",
-            "certificate_date_end": "31.12.2025",
+            "certificate_date_start": "01.01.2026",
+            "certificate_date_end": "31.12.2027",
             "certificate_status": "active",
             "featured_image": {"thumbnail": "thumb.jpg"}
         }
@@ -1167,6 +1167,118 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             payload = mock_post.call_args[1]["json"]
             self.assertNotIn("rich_message", payload)
             self.assertEqual(payload["text"], "<b>Page 2</b>")
+
+
+class TestPhase1DataEnrichmentAndEmbedding(unittest.TestCase):
+    def test_silver_company_normalization_and_live_expiry(self):
+        import data_enrichment as de
+
+        raw = {
+            "id": 16605,
+            "title": "–",
+            "legal_name": "«ЭМИЛЬ» ЖШС",
+            "phone": "+7 7232 60 2119",
+            "region": {"id": 1728, "name": "Өскемен қ.", "base_slug": "g-ust-kamenogorsk"},
+            "category_type": "manufacturer",
+            "categories": [{"name": "Сүт өнімдері"}],
+            "certificate": {"issued_at": "2026-06-05", "expires_at": "2027-06-04", "number": None},
+            "certificate_status": "active",
+            "address": "ШҚО, Өскемен қаласы, Протозанов көшесі, 5",
+            "map_link": "https://2gis.kz/ust-kamenogorsk/geo/49.9482,82.6285",
+            "desc": "Молоко 2.5% " * 80,
+            "website": None,
+            "products": [],
+        }
+        silver = de.normalize_company_silver(raw, today_iso="2026-12-17")
+        self.assertEqual(silver["title"], "«ЭМИЛЬ» ЖШС")
+        self.assertEqual(silver["certificate_date_end"], "04.06.2027")
+        self.assertEqual(silver["region_name"], "Өскемен қ.")
+        self.assertEqual(silver["phone"], "+7 7232 60 2119")
+        self.assertEqual(silver["category_type"], "manufacturer")
+        self.assertTrue(silver["is_active_live"])
+        self.assertIsNotNone(silver["lat"])
+        self.assertIsNotNone(silver["lon"])
+
+        # Live expiration check: if today > expires_at, status becomes expired automatically
+        expired_silver = de.normalize_company_silver(raw, today_iso="2028-01-01")
+        self.assertEqual(expired_silver["status"], "expired")
+        self.assertFalse(expired_silver["is_active_live"])
+
+        # Canonical card omits empty fields (no "website", no "None") and merges overrides
+        card = de.build_canonical_company_card(silver, overrides={"delivery": "Wolt, Glovo", "aliases": ["Emil", "сүт"]})
+        self.assertIn("Сүт өнімдері", card)
+        self.assertIn("айран", card)
+        self.assertIn("Wolt, Glovo", card)
+        self.assertNotIn("website", card.lower())
+        self.assertNotIn("None", card)
+
+        # Product chunking for long desc
+        chunks = de.build_company_product_chunks(silver, chunk_chars=300)
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertIn("«ЭМИЛЬ» ЖШС", chunks[0])
+
+    def test_silver_ingredient_and_brand_group_and_hybrid_rrf(self):
+        import data_enrichment as de
+
+        # Ingredient normalization (Cyrillic Е -> Latin E, HTML stripped, leading space trimmed)
+        ing = de.normalize_ingredient_silver({
+            "id": 10,
+            "title": "Е476",
+            "name": "Полиглицерин",
+            "category": "Эмульгатор",
+            "status": {"id": 2, "name": "Сомнительно", "title": " Сомнительные"},
+            "desc": "<p>Өсімдік не <b>жануар</b> майынан</p>",
+        })
+        self.assertEqual(ing["code"], "E476")
+        self.assertEqual(ing["status_code"], "suspicious")
+        self.assertNotIn("<p>", ing["desc_clean"])
+
+        # Multi-branch brand grouping
+        self.assertEqual(
+            de.make_brand_group_id("«Shaurma Food»"),
+            de.make_brand_group_id("“SF | Shaurma Food”"),
+        )
+
+        # Hybrid search: metadata pre-filter + keyword + vector RRF
+        docs = [
+            {
+                "id": "1", "title": "Almaty Cafe", "legal_name": "ТОО А", "region_name": "Алматы",
+                "address": "Алматы, Абай 10", "category_type": "restaurant", "is_active_live": True,
+                "canonical_card": "Мекеме: Almaty Cafe | Санаты: Фастфуд | бургер донер",
+                "embedding": [1.0, 0.0, 0.0],
+            },
+            {
+                "id": "2", "title": "Astana Expired", "legal_name": "ТОО Б", "region_name": "Астана",
+                "address": "Астана", "category_type": "restaurant", "is_active_live": False,
+                "canonical_card": "Мекеме: Astana Expired | бургер",
+                "embedding": [1.0, 0.0, 0.0],
+            },
+        ]
+        res = de.hybrid_search_enriched(
+            "бургер", docs, city="Алматы", category_type="restaurant",
+            active_only=True, query_vector=[1.0, 0.0, 0.0]
+        )
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["id"], "1")
+
+    def test_formatter_reads_certificate_expires_at_and_phone(self):
+        item = formatters.format_item_dict({
+            "id": "99",
+            "title": "–",
+            "legal_name": "«Адал Сүт» ЖШС",
+            "phone": "+7 701 111 22 33",
+            "region": {"name": "Алматы"},
+            "category_type": "manufacturer",
+            "certificate": {"issued_at": "2026-01-01", "expires_at": "2027-01-01"},
+            "certificate_status": "active",
+            "address": "Алматы, Абай 50",
+        }, "Мекеме")
+        self.assertEqual(item["title"], "«Адал Сүт» ЖШС")
+        self.assertEqual(item["date_end"], "01.01.2027")
+        self.assertEqual(item["phone"], "+7 701 111 22 33")
+        rich = formatters.format_detail_rich_html(item, lang="kz", tier="free")
+        self.assertIn("+7 701 111 22 33", rich)
+        self.assertIn("01.01.2027", rich)
 
 
 if __name__ == '__main__':

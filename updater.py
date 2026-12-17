@@ -87,7 +87,19 @@ def update_database():
         print(f"[updater] ҚАТЕ (Қоспалар): {e}")
         result_text += f"ҚАТЕ (Қоспалар): {e}\n"
 
-    # 3. КЭШ ЖАҢАРТУ УАҚЫТЫН ЖАЗ
+    # 3. SILVER/GOLD + GEMINI-EMBEDDING-2 ИНКРЕМЕНТАЛДЫ БАЙЫТУ
+    try:
+        from data_enrichment import run_enrichment_pipeline
+        enrich_stats = run_enrichment_pipeline(db, embed=True, max_embed_per_run=500)
+        result_text += (
+            f"- Silver/Gold байыту: {enrich_stats.get('companies_processed', 0)} мекеме "
+            f"({enrich_stats.get('companies_embedded', 0)} векторланды), "
+            f"{enrich_stats.get('ingredients_processed', 0)} қоспа.\n"
+        )
+    except Exception as enrich_err:
+        print(f"[updater] Silver/Gold байыту іркілісі (негізгі база зардап шеккен жоқ): {enrich_err}")
+
+    # 4. КЭШ ЖАҢАРТУ УАҚЫТЫН ЖАЗ
     try:
         db.collection("cache_meta").document("last_updated").set({
             "updated_at": firestore.SERVER_TIMESTAMP
