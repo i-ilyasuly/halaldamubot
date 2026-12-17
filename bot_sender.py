@@ -98,11 +98,28 @@ def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
                       message_effect_id=None, reply_to_message_id=None,
                       message_thread_id=None, media=None):
     """
-    Bot API 10.1–10.3 — құрылымдалған Rich Message (кесте, кіріктірілген <tg-map>, <details>, <footer>).
+    Bot API 10.1–10.3 — құрылымдалған Rich Message (кесте, <details>, <h2>, <hr/>, <img>).
+    Топтық чаттарда (chat_id < 0) экранның толық енін алып кетпеуі үшін кәдімгі ықшам
+    send_message (HTML) форматы қолданылады.
     Егер Telegram API қандай да бір себеппен қабылдамаса — бірден кәдімгі send_message-ге ауысады (fallback).
     """
     if message_thread_id is None:
         message_thread_id = message_thread_id_var.get()
+
+    # Топтық чаттарда (chat_id < 0) толық енді Rich Message орнына ықшам хабарлама жібереміз
+    try:
+        if int(chat_id) < 0:
+            return send_message(
+                chat_id,
+                fallback_text,
+                reply_markup=reply_markup,
+                message_effect_id=message_effect_id,
+                reply_to_message_id=reply_to_message_id,
+                message_thread_id=message_thread_id,
+            )
+    except (TypeError, ValueError):
+        pass
+
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendRichMessage"
     rich_msg = {"html": rich_html}
     if media:
@@ -162,8 +179,15 @@ def send_rich_message(chat_id, rich_html, fallback_text, reply_markup=None,
 def edit_rich_message(chat_id, message_id, rich_html, fallback_text, reply_markup=None):
     """
     Bot API 10.1 — Rich Message хабарламасын пагинация кезінде жаңарту (editMessageText + rich_message).
+    Топтық чаттарда (chat_id < 0) ықшам edit_message қолданылады.
     Егер Telegram API қабылдамаса, кәдімгі edit_message-ге fallback жасайды.
     """
+    try:
+        if int(chat_id) < 0:
+            return edit_message(chat_id, message_id, fallback_text, reply_markup=reply_markup)
+    except (TypeError, ValueError):
+        pass
+
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/editMessageText"
     payload = {
         "chat_id": chat_id,

@@ -1149,6 +1149,25 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             self.assertIn("Vertex AI резервтік жауап", ans4)
         ai_core._CHAT_MODEL_COOLDOWN_UNTIL.clear()
 
+    def test_11_group_chat_uses_compact_message_not_full_width_rich(self):
+        import bot_sender
+
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": {"message_id": 888}}
+            mid = bot_sender.send_rich_message(-100123456789, "<h2>Wide</h2><table><tr><td>X</td></tr></table>", "<b>Compact</b>")
+            self.assertEqual(mid, 888)
+            url = mock_post.call_args[0][0]
+            self.assertTrue(url.endswith("/sendMessage"))
+            self.assertEqual(mock_post.call_args[1]["json"]["text"], "<b>Compact</b>")
+
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.return_value = {"ok": True, "result": True}
+            bot_sender.edit_rich_message(-100123456789, 888, "<h2>Page 2</h2>", "<b>Page 2</b>")
+            mock_post.assert_called_once()
+            payload = mock_post.call_args[1]["json"]
+            self.assertNotIn("rich_message", payload)
+            self.assertEqual(payload["text"], "<b>Page 2</b>")
+
 
 if __name__ == '__main__':
     unittest.main()
