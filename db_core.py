@@ -2,6 +2,8 @@ from google.cloud import firestore, bigquery
 from datetime import datetime, timezone
 from formatters import format_item_dict
 import uuid
+import html
+import re
 
 db = firestore.Client()
 bq_client = bigquery.Client()
@@ -239,6 +241,19 @@ def get_search_session(session_id):
 # ҚАРА ТІЗІМ — ҚМДБ логотипін заңсыз пайдаланғандар (illegal_logo_violators)
 # ════════════════════════════════════════════════════════════════
 
+def _normalize_brand_text(text):
+    """Кіші әріп, әріп/сан емес таңбалардың орнына бос орын."""
+    return " ".join(re.sub(r"[\W_]+", " ", (text or "").lower()).split())
+
+
+def _brand_matches(brand, product_name):
+    """Бренд өнім атауында тұтас сөз(дер) ретінде кездессе ғана True.
+    Мысалы: "Mars" → "Mars chocolate" сәйкес, "Marsala" сәйкес емес."""
+    b = _normalize_brand_text(brand)
+    n = _normalize_brand_text(product_name)
+    return bool(b) and f" {b} " in f" {n} "
+
+
 def check_violators_db(product_name, lang="kz"):
     """
     ҚМДБ Халал логотипін заңсыз пайдаланған мекемелер мен брендтерді тексереді.
@@ -248,24 +263,24 @@ def check_violators_db(product_name, lang="kz"):
             .where("certified_at", "==", None).stream()
         for doc in results:
             data = doc.to_dict()
-            brand = (data.get("brand_name") or "").lower()
-            if brand and brand in product_name.lower():
-                confirmed_at = data.get("confirmed_at", "")
+            if _brand_matches(data.get("brand_name"), product_name):
+                brand_html = html.escape(str(data.get("brand_name") or ""), quote=False)
+                confirmed_at = html.escape(str(data.get("confirmed_at") or ""), quote=False)
                 if lang == "ru":
                     return (
                         f"🚫 <b>ВНИМАНИЕ!</b>\n\n"
-                        f"«{data.get('brand_name')}» — уличён в <b>незаконном использовании</b> "
+                        f"«{brand_html}» — уличён в <b>незаконном использовании</b> "
                         f"логотипа ДУМК Халал Даму.\n\n"
                         f"📅 Дата: {confirmed_at}\n"
-                        f"✅ Сертификат ДУМК: <b>ОТСУТСТВУЕТ</b>\n\n"
+                        f"❌ Сертификат ДУМК: <b>ОТСУТСТВУЕТ</b>\n\n"
                         f"Не можем подтвердить халяльность."
                     )
                 return (
                     f"🚫 <b>НАЗАР АУДАРЫҢЫЗ!</b>\n\n"
-                    f"«{data.get('brand_name')}» — ҚМДБ Халал Даму логотипін "
+                    f"«{brand_html}» — ҚМДБ Халал Даму логотипін "
                     f"<b>ЗАҢСЫЗ пайдаланғаны</b> анықталған.\n\n"
                     f"📅 Анықталған: {confirmed_at}\n"
-                    f"✅ Ресми ҚМДБ сертификаты: <b>ЖОҚ</b>\n\n"
+                    f"❌ Ресми ҚМДБ сертификаты: <b>ЖОҚ</b>\n\n"
                     f"Бұл өнімнің халал екендігіне кепілдік бере алмаймыз."
                 )
         return None

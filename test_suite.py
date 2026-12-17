@@ -1355,6 +1355,27 @@ class TestPhase2HalalAgent(unittest.TestCase):
             mock_react.assert_called_once_with(55555, 900, "🎉")
 
 
+class TestViolatorsBlacklist(unittest.TestCase):
+    """ҚМДБ логотипін заңсыз пайдаланғандар тізімін тексеру."""
+
+    def test_brand_matches_whole_words_only(self):
+        self.assertTrue(db_core._brand_matches("Mars", "Mars chocolate"))
+        self.assertTrue(db_core._brand_matches("Altyn Buta", "ALTYN-BUTA шұжық"))
+        self.assertFalse(db_core._brand_matches("Mars", "Marsala"))
+        self.assertFalse(db_core._brand_matches("", "Mars"))
+
+    def test_warning_escapes_html_and_is_negative(self):
+        doc = mock.MagicMock()
+        doc.to_dict.return_value = {"brand_name": "H&M <Food>", "confirmed_at": "01.01.2026"}
+        with mock.patch.object(db_core, "db") as mock_db:
+            mock_db.collection.return_value.where.return_value.stream.return_value = [doc]
+            msg = db_core.check_violators_db("H&M <Food> sausage", lang="kz")
+            self.assertIsNone(db_core.check_violators_db("Marsala", lang="kz"))
+        self.assertIn("H&amp;M &lt;Food&gt;", msg)
+        self.assertNotIn("<Food>", msg)
+        self.assertNotIn("✅", msg)
+
+
 if __name__ == '__main__':
     unittest.main()
 
