@@ -1376,6 +1376,23 @@ class TestViolatorsBlacklist(unittest.TestCase):
         self.assertNotIn("✅", msg)
 
 
+class TestAgentHardDisabled(unittest.TestCase):
+    """Агент толық дайын болғанша қатаң өшірулі тұруы керек."""
+
+    def test_agent_off_even_when_env_says_on(self):
+        import os
+        import agent_core
+        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
+            self.assertTrue(agent_core.AGENT_HARD_DISABLED)
+            self.assertFalse(agent_core.is_agent_mode_enabled())
+
+    def test_run_halal_agent_returns_none_when_hard_disabled(self):
+        import os
+        import agent_core
+        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
+            self.assertIsNone(agent_core.run_halal_agent(55555, "Bahandi халал ма?"))
+
+
 if __name__ == '__main__':
     unittest.main()
 
