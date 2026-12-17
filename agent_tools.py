@@ -231,7 +231,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         """
         ctx.tools_called.append("search_by_category")
         ctx.notify("Санат бойынша тізім ізделуде...", "Ищу по категории...")
-        from search_logic import detect_category_key_for_item, extract_city_from_text, search_companies_by_category
+        from search_logic import detect_category_key_for_item, extract_city_from_text
+        from search_logic import search_by_category as search_companies_by_category
         cat_key = detect_category_key_for_item(category) or category.strip().lower()
         city_stems = None
         if city:
@@ -357,9 +358,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         try:
             from google import genai
             from google.genai import types as gtypes
-            client = genai.Client(api_key=api_key)
+            from agent_core import get_available_agent_model
+            # 10 секундтық шек: бұл құрал агенттің 25 секундтық бюджетін жеп қоймауы үшін
+            client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
             resp = client.models.generate_content(
-                model="gemini-3.8-flash",
+                model=get_available_agent_model(),
                 contents=scoped_prompt,
                 config=gtypes.GenerateContentConfig(
                     tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],

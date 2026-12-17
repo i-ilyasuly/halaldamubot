@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 import sys
+import os
 
 # Mock GCP client libraries before importing modules that initialize them
 sys.modules['google.cloud'] = MagicMock()
@@ -1353,6 +1354,238 @@ class TestPhase2HalalAgent(unittest.TestCase):
             urls = [b.get("url") for row in markup["inline_keyboard"] for b in row if b.get("url")]
             self.assertIn("https://2gis.kz/almaty/geo/43.25,76.92", urls)
             mock_react.assert_called_once_with(55555, 900, "🎉")
+
+
+class _FakeGTypes:
+    """google.genai.types-тің агент тесттеріне жететін ықшам алмастырғышы."""
+
+    class _Obj:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class Content(_Obj):
+        pass
+
+    class GenerateContentConfig(_Obj):
+        pass
+
+    class AutomaticFunctionCallingConfig(_Obj):
+        pass
+
+    class ThinkingConfig(_Obj):
+        pass
+
+    class HttpOptions(_Obj):
+        pass
+
+    class Part(_Obj):
+        @staticmethod
+        def from_text(text):
+            return _FakeGTypes.Part(text=text)
+
+        @staticmethod
+        def from_function_response(name, response):
+            return _FakeGTypes.Part(name=name, response=response)
+
+
+class _FakeApiError(Exception):
+    def __init__(self, code, msg=""):
+        super().__init__(f"{code} {msg}")
+        self.code = code
+
+
+class TestAgentStability(unittest.TestCase):
+    """ИИ агенттің тұрақтылығы: бұзық модельді шеттету, уақыт бюджеті, сәтсіздік логы."""
+
+    def setUp(self):
+        import agent_core
+        self.agent_core = agent_core
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._AGENT_FAILURE_STREAK.clear()
+        fake_genai = mock.MagicMock()
+        fake_genai.types = _FakeGTypes
+        self._mods = mock.patch.dict(sys.modules, {"google.genai": fake_genai, "google.genai.types": _FakeGTypes})
+        self._mods.start()
+        self._env = mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1"})
+        self._env.start()
+        for k in ("AGENT_PRIMARY_MODEL", "AGENT_FALLBACK_MODEL"):
+            os.environ.pop(k, None)
+        self._hist = mock.patch("agent_core._load_recent_history_pairs", return_value=[])
+        self._hist.start()
+
+    def tearDown(self):
+        self._hist.stop()
+        self._env.stop()
+        self._mods.stop()
+        self.agent_core._AGENT_MODEL_COOLDOWN.clear()
+        self.agent_core._AGENT_FAILURE_STREAK.clear()
+
+    def _client(self, behaviour):
+        """behaviour(model, config) -> response немесе Exception көтереді."""
+        client = mock.MagicMock()
+        calls = []
+
+        def _gen(model, contents, config):
+            calls.append((model, config))
+            return behaviour(model, config)
+
+        client.models.generate_content.side_effect = _gen
+        return client, calls
+
+    @staticmethod
+    def _text_resp(text):
+        return mock.MagicMock(function_calls=[], text=text, candidates=[])
+
+    def test_models_from_env_and_dedup(self):
+        ac = self.agent_core
+        self.assertEqual(ac.get_agent_models(), (ac.AGENT_PRIMARY_MODEL, ac.AGENT_FALLBACK_MODEL))
+        with mock.patch.dict(os.environ, {"AGENT_PRIMARY_MODEL": "m-fast", "AGENT_FALLBACK_MODEL": "m-fast"}):
+            self.assertEqual(ac.get_agent_models(), ("m-fast",))
+        with mock.patch.dict(os.environ, {"AGENT_PRIMARY_MODEL": "a", "AGENT_FALLBACK_MODEL": "b"}):
+            self.assertEqual(ac.get_agent_models(), ("a", "b"))
+
+    def test_error_classification(self):
+        ac = self.agent_core
+        self.assertEqual(ac._classify_agent_error(_FakeApiError(429, "RESOURCE_EXHAUSTED")), "quota")
+        self.assertEqual(ac._classify_agent_error(_FakeApiError(404, "models/x is not found")), "unavailable")
+        self.assertEqual(ac._classify_agent_error(_FakeApiError(403, "PERMISSION_DENIED")), "unavailable")
+        self.assertEqual(ac._classify_agent_error(TimeoutError("timed out")), "timeout")
+        self.assertEqual(ac._classify_agent_error(_FakeApiError(503, "UNAVAILABLE")), "server")
+        self.assertEqual(ac._classify_agent_error(ac._AgentBudgetExceeded("x")), "budget")
+        self.assertEqual(ac._classify_agent_error(ValueError("bad")), "error")
+        self.assertEqual(ac._err_label(_FakeApiError(404)), "_FakeApiError(404)")
+
+    def test_unavailable_primary_is_skipped_on_next_request(self):
+        ac = self.agent_core
+        primary, fallback = ac.get_agent_models()
+
+        def behaviour(model, config):
+            if model == primary:
+                raise _FakeApiError(404, "model not found")
+            return self._text_resp("<b>Жауап</b>")
+
+        client, calls = self._client(behaviour)
+        with mock.patch("agent_core._get_agent_client", return_value=client):
+            diag = {}
+            res = ac.run_halal_agent(1, "Bahandi халал ма?", diagnostics=diag)
+            self.assertIsNotNone(res)
+            self.assertEqual(res.model_used, fallback)
+            self.assertTrue(diag["attempts"][0].startswith(f"{primary}=unavailable"))
+            self.assertTrue(ac.is_model_cooling_down(primary))
+
+            calls.clear()
+            diag2 = {}
+            res2 = ac.run_halal_agent(1, "тағы", diagnostics=diag2)
+            self.assertEqual(res2.model_used, fallback)
+            self.assertEqual([c[0] for c in calls], [fallback])  # бұзық модель енді шақырылмайды
+            self.assertEqual(diag2["attempts"][0], f"{primary}=skipped_cooldown")
+            self.assertEqual(ac.get_available_agent_model(), fallback)
+
+    def test_repeated_timeouts_put_model_on_cooldown(self):
+        ac = self.agent_core
+        primary, _ = ac.get_agent_models()
+
+        def behaviour(model, config):
+            if model == primary:
+                raise TimeoutError("read timed out")
+            return self._text_resp("ok")
+
+        client, _ = self._client(behaviour)
+        with mock.patch("agent_core._get_agent_client", return_value=client):
+            ac.run_halal_agent(1, "a")
+            self.assertFalse(ac.is_model_cooling_down(primary))  # бір timeout әлі шеттетпейді
+            ac.run_halal_agent(1, "b")
+            self.assertTrue(ac.is_model_cooling_down(primary))   # екіншісі шеттетеді
+
+    def test_per_call_timeout_respects_total_budget(self):
+        ac = self.agent_core
+        primary, fallback = ac.get_agent_models()
+        clock = {"now": 1000.0}
+
+        def behaviour(model, config):
+            if model == primary:
+                clock["now"] += 20.0  # негізгі модель 20 секунд жеп, timeout береді
+                raise TimeoutError("read timed out")
+            return self._text_resp("ok")
+
+        client, calls = self._client(behaviour)
+        with mock.patch("agent_core._get_agent_client", return_value=client), \
+             mock.patch("agent_core.time.time", side_effect=lambda: clock["now"]):
+            diag = {}
+            res = ac.run_halal_agent(1, "a", diagnostics=diag)
+        self.assertIsNotNone(res)
+        first_timeout = calls[0][1].http_options.timeout
+        second_timeout = calls[1][1].http_options.timeout
+        self.assertEqual(first_timeout, int(ac.PER_CALL_TIMEOUT_SECONDS * 1000))
+        self.assertLessEqual(second_timeout, int((ac.MAX_AGENT_SECONDS - 20.0) * 1000))
+
+    def test_no_new_call_when_budget_nearly_spent(self):
+        ac = self.agent_core
+        primary, fallback = ac.get_agent_models()
+        clock = {"now": 1000.0}
+
+        def behaviour(model, config):
+            clock["now"] += ac.MAX_AGENT_SECONDS - 1.0
+            raise TimeoutError("read timed out")
+
+        client, calls = self._client(behaviour)
+        with mock.patch("agent_core._get_agent_client", return_value=client), \
+             mock.patch("agent_core.time.time", side_effect=lambda: clock["now"]):
+            diag = {}
+            res = ac.run_halal_agent(1, "a", diagnostics=diag)
+        self.assertIsNone(res)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(diag["attempts"][-1], f"{fallback}=skipped_budget")
+        line = ac.format_agent_diagnostics(diag)
+        self.assertIn(f"{primary}=timeout", line)
+        self.assertIn("t=", line)
+
+    def test_sanitize_empty_returns_three_parts(self):
+        self.assertEqual(self.agent_core.sanitize_agent_html(""), ("", "", ""))
+
+    def test_category_tool_uses_existing_search(self):
+        import agent_tools
+        ctx = agent_tools.AgentToolContext(chat_id=1, lang="kz")
+        tools = agent_tools.build_agent_tools(ctx)
+        fake_items = [{"id": "1", "type": "Мекеме", "title": "Адал Сүт", "status": "Белсенді"}]
+        with mock.patch("search_logic.search_by_category", return_value=fake_items) as m:
+            res = tools["search_by_category"]("сүт", city="")
+        m.assert_called_once()
+        self.assertEqual(res["total_found"], 1)
+        self.assertEqual(res["items"][0]["title"], "Адал Сүт")
+
+    def test_handler_logs_agent_failure(self):
+        import handlers_message
+
+        def fake_agent(**kw):
+            kw["diagnostics"]["attempts"] = ["gemini-3.8-flash=timeout:ReadTimeout:15.0s"]
+            kw["diagnostics"]["elapsed"] = 15.0
+            return None
+
+        msg = {
+            "chat": {"id": 55556, "type": "private", "first_name": "Isakhan"},
+            "message_id": 78,
+            "text": "Bahandi халал ма?",
+        }
+
+        class _Stop(Exception):
+            pass
+
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", side_effect=fake_agent), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message._get_fresh_entry", side_effect=[None, _Stop()]), \
+             mock.patch("handlers_message.log_to_bigquery") as mock_log:
+            # Сәтсіздік жазылғаннан кейін классикалық іздеуді бұл тестте тоқтатамыз
+            try:
+                handlers_message.handle_message(msg)
+            except _Stop:
+                pass
+        fail_calls = [c for c in mock_log.call_args_list if c[0][1] == "halal_agent_fail"]
+        self.assertEqual(len(fail_calls), 1)
+        self.assertIn("gemini-3.8-flash=timeout", fail_calls[0][0][3])
 
 
 class TestViolatorsBlacklist(unittest.TestCase):

@@ -15,11 +15,17 @@ from agent_tools import AgentToolContext, build_agent_tools
 
 AGENT_PRIMARY_MODEL = "gemini-3.8-flash"
 AGENT_FALLBACK_MODEL = "gemini-4-hydrogen"
-AGENT_COOLDOWN_SECONDS = 300
+AGENT_COOLDOWN_SECONDS = 300               # 429 / квота таусылса
+AGENT_UNAVAILABLE_COOLDOWN_SECONDS = 1800  # модель табылмаса (404) не рұқсат жоқ (403)
+AGENT_FAILURE_COOLDOWN_SECONDS = 120       # қатарынан бірнеше timeout / 5xx / басқа қате
+AGENT_FAILURE_STREAK_LIMIT = 2
 MAX_TOOL_ROUNDS = 4
 MAX_AGENT_SECONDS = 25.0  # Бот ешқашан 300с таймаутқа ілінбеуі үшін қатаң шек
+PER_CALL_TIMEOUT_SECONDS = 15.0
+MIN_CALL_SECONDS = 3.0    # Бюджеттен осыдан аз қалса, жаңа модель шақыруын бастамаймыз
 
 _AGENT_MODEL_COOLDOWN = {}
+_AGENT_FAILURE_STREAK = {}
 _AGENT_CLIENT = None
 _AGENT_CLIENT_KEY = None
 
@@ -67,9 +73,103 @@ def _get_agent_client():
         return None
 
 
+def get_agent_models() -> tuple:
+    """
+    Агент модельдерінің ретін қайтарады. Cloud Function айнымалыларымен
+    (AGENT_PRIMARY_MODEL, AGENT_FALLBACK_MODEL) кодты өзгертпей ауыстыруға болады.
+    """
+    primary = (os.environ.get("AGENT_PRIMARY_MODEL") or AGENT_PRIMARY_MODEL).strip()
+    fallback = (os.environ.get("AGENT_FALLBACK_MODEL") or AGENT_FALLBACK_MODEL).strip()
+    models = []
+    for m in (primary, fallback):
+        if m and m not in models:
+            models.append(m)
+    return tuple(models)
+
+
+def is_model_cooling_down(model_name: str, now: float = None) -> bool:
+    now = time.time() if now is None else now
+    return now < _AGENT_MODEL_COOLDOWN.get(model_name, 0.0)
+
+
+def get_available_agent_model() -> str:
+    """Қазір cooldown-да емес бірінші модель (бәрі cooldown-да болса — негізгісі)."""
+    models = get_agent_models()
+    for m in models:
+        if not is_model_cooling_down(m):
+            return m
+    return models[0] if models else AGENT_PRIMARY_MODEL
+
+
+class _AgentBudgetExceeded(Exception):
+    """Агенттің жалпы уақыт бюджеті таусылды (модельдің кінәсі емес)."""
+
+
 def _is_quota_err(err) -> bool:
+    if getattr(err, "code", None) == 429:
+        return True
     msg = str(err).lower()
     return any(tok in msg for tok in ("429", "resource_exhausted", "quota", "rate limit", "too many requests"))
+
+
+def _classify_agent_error(err) -> str:
+    """
+    Модель қатесін түріне бөледі:
+    quota | unavailable | timeout | server | budget | error
+    """
+    if isinstance(err, _AgentBudgetExceeded):
+        return "budget"
+    if _is_quota_err(err):
+        return "quota"
+    code = getattr(err, "code", None)
+    if not isinstance(code, int):
+        code = getattr(err, "status_code", None)
+    if code in (403, 404):
+        return "unavailable"
+    msg = str(err).lower()
+    if re.search(r"\b(404|403)\b", msg) or any(
+        tok in msg for tok in ("not_found", "not found", "permission_denied", "is not supported for generatecontent")
+    ):
+        return "unavailable"
+    name = type(err).__name__.lower()
+    if isinstance(err, TimeoutError) or "timeout" in name or "timed out" in msg or "deadline" in msg:
+        return "timeout"
+    if isinstance(code, int) and code >= 500:
+        return "server"
+    if re.search(r"\b(500|502|503|504)\b", msg) or "unavailable" in msg or "internal" in msg:
+        return "server"
+    return "error"
+
+
+def _register_model_failure(model_name: str, kind: str, now: float = None) -> None:
+    """Сәтсіздікке қарай модельді уақытша шеттетеді, сонда әр сұрау бұзық модельді күтпейді."""
+    now = time.time() if now is None else now
+    if kind == "quota":
+        _AGENT_MODEL_COOLDOWN[model_name] = now + AGENT_COOLDOWN_SECONDS
+        _AGENT_FAILURE_STREAK[model_name] = 0
+    elif kind == "unavailable":
+        _AGENT_MODEL_COOLDOWN[model_name] = now + AGENT_UNAVAILABLE_COOLDOWN_SECONDS
+        _AGENT_FAILURE_STREAK[model_name] = 0
+    elif kind in ("timeout", "server", "error"):
+        streak = _AGENT_FAILURE_STREAK.get(model_name, 0) + 1
+        if streak >= AGENT_FAILURE_STREAK_LIMIT:
+            _AGENT_MODEL_COOLDOWN[model_name] = now + AGENT_FAILURE_COOLDOWN_SECONDS
+            streak = 0
+        _AGENT_FAILURE_STREAK[model_name] = streak
+    # "budget" — модельдің кінәсі емес, ештеңе өзгертпейміз
+
+
+def _register_model_success(model_name: str) -> None:
+    _AGENT_FAILURE_STREAK[model_name] = 0
+
+
+def _err_label(err) -> str:
+    """BigQuery-ге жазылатын қысқа, қауіпсіз белгі: тек қате түрі мен HTTP коды (хабар мәтінісіз)."""
+    code = getattr(err, "code", None)
+    if not isinstance(code, int):
+        code = getattr(err, "status_code", None)
+    name = type(err).__name__
+    return f"{name}({code})" if isinstance(code, int) else name
 
 
 def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = False, is_group: bool = False) -> str:
@@ -202,7 +302,7 @@ def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bo
     """
     cleaned = _convert_markdown_to_html(raw_text)
     if not cleaned:
-        return "", ""
+        return "", "", ""
 
     # Қауіпсіздік: <script>, <style>, <iframe> жою
     cleaned = re.sub(r"<(script|style|iframe)[^>]*>.*?</\1>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
@@ -273,6 +373,28 @@ def _execute_tool_call(tools_map: dict, name: str, args: dict) -> dict:
         return {"error": str(e)}
 
 
+def _build_generate_config(gtypes, system_instruction, tool_callables, timeout_ms: int):
+    return gtypes.GenerateContentConfig(
+        system_instruction=system_instruction,
+        tools=tool_callables,
+        automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True),
+        thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
+        http_options=gtypes.HttpOptions(timeout=int(timeout_ms)),
+    )
+
+
+def format_agent_diagnostics(diagnostics: dict) -> str:
+    """BigQuery status өрісіне арналған қысқа жол, мысалы: 'gemini-3.8-flash=timeout:ReadTimeout | ... t=15.2s'."""
+    if not diagnostics:
+        return ""
+    parts = [str(a) for a in (diagnostics.get("attempts") or [])]
+    elapsed = diagnostics.get("elapsed")
+    line = " | ".join(parts) if parts else "no_attempt"
+    if elapsed is not None:
+        line += f" t={float(elapsed):.1f}s"
+    return line[:300]
+
+
 def run_halal_agent(
     user_id: int,
     text: str,
@@ -282,22 +404,33 @@ def run_halal_agent(
     user_location=None,
     status_callback=None,
     stop_check=None,
+    diagnostics: dict = None,
 ):
     """
-    100% Халал ЖИ Агент циклін орындайды (`gemini-4-hydrogen` → `gemini-3.8-flash`).
+    100% Халал ЖИ Агент циклін орындайды (негізгі модель → резерв модель).
     Сәтті болса `AgentResult`, ал егер екі модель де қолжетімсіз болса `None` қайтарады
     (сонда `handlers_message.py` ескі сенімді жүйеге үздіксіз ауысады).
+
+    `diagnostics` сөздігі берілсе, әр модель әрекетінің қысқа нәтижесі
+    (`attempts`), жалпы уақыт (`elapsed`) және тоқтатылғаны (`stopped`) жазылады.
+    Қате хабарының мәтіні жазылмайды, тек қате түрі мен HTTP коды.
     """
+    diag = diagnostics if diagnostics is not None else {}
+    diag.setdefault("attempts", [])
+    diag["stopped"] = False
+
     if not is_agent_mode_enabled():
         return None
     client = _get_agent_client()
     if client is None:
+        diag["attempts"].append("client=unavailable")
         return None
 
     try:
         from google.genai import types as gtypes
     except Exception as e:
         print(f"[agent_core] google.genai.types import failed: {e}")
+        diag["attempts"].append("types=import_failed")
         return None
 
     ctx = AgentToolContext(
@@ -322,28 +455,38 @@ def run_halal_agent(
     )
 
     started_at = time.time()
-    for model_name in (AGENT_PRIMARY_MODEL, AGENT_FALLBACK_MODEL):
-        if time.time() - started_at > MAX_AGENT_SECONDS:
-            print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exceeded, falling back to classic")
+
+    def _finish():
+        diag["elapsed"] = round(time.time() - started_at, 2)
+
+    for model_name in get_agent_models():
+        remaining = MAX_AGENT_SECONDS - (time.time() - started_at)
+        if remaining < MIN_CALL_SECONDS:
+            print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exhausted, falling back to classic")
+            diag["attempts"].append(f"{model_name}=skipped_budget")
             break
-        if started_at < _AGENT_MODEL_COOLDOWN.get(model_name, 0.0):
+        if is_model_cooling_down(model_name):
+            diag["attempts"].append(f"{model_name}=skipped_cooldown")
             continue
         contents = list(base_contents)
-        config = gtypes.GenerateContentConfig(
-            system_instruction=system_instruction,
-            tools=tool_callables,
-            automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True),
-            thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
-        )
+        model_started = time.time()
         try:
             final_text = ""
             for round_idx in range(MAX_TOOL_ROUNDS + 1):
                 if stop_check and stop_check():
                     print(f"[agent_core] User stopped generation (chat_id={user_id})")
+                    diag["stopped"] = True
+                    _finish()
                     return None
-                if time.time() - started_at > MAX_AGENT_SECONDS:
-                    raise TimeoutError(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exceeded")
+                remaining = MAX_AGENT_SECONDS - (time.time() - started_at)
+                if remaining < MIN_CALL_SECONDS:
+                    raise _AgentBudgetExceeded(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exhausted")
 
+                # Әр шақыру қалған бюджеттен аспайды: бот енді 25 секундтан ұзақ күтпейді
+                call_timeout_s = min(PER_CALL_TIMEOUT_SECONDS, remaining)
+                config = _build_generate_config(
+                    gtypes, system_instruction, tool_callables, int(call_timeout_s * 1000)
+                )
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=contents,
@@ -380,9 +523,12 @@ def run_halal_agent(
                 primary_image_url=ctx.primary_image_url if len(ctx.tools_called) <= 2 else "",
                 is_group=is_group,
             )
+            _register_model_success(model_name)
+            diag["attempts"].append(f"{model_name}=ok:{time.time() - model_started:.1f}s")
+            _finish()
             print(
                 f"[agent_core] OK model={model_name} chat_id={user_id} "
-                f"tools={ctx.tools_called} len={len(fallback_html)}"
+                f"tools={ctx.tools_called} len={len(fallback_html)} t={diag['elapsed']}s"
             )
             return AgentResult(
                 rich_html=rich_html,
@@ -398,9 +544,18 @@ def run_halal_agent(
             )
 
         except Exception as err:
-            if _is_quota_err(err):
-                _AGENT_MODEL_COOLDOWN[model_name] = time.time() + AGENT_COOLDOWN_SECONDS
-            print(f"[agent_core] {model_name} іркілді ({type(err).__name__}: {err}), келесі моделге ауысуда...")
+            kind = _classify_agent_error(err)
+            _register_model_failure(model_name, kind)
+            diag["attempts"].append(
+                f"{model_name}={kind}:{_err_label(err)}:{time.time() - model_started:.1f}s"
+            )
+            print(
+                f"[agent_core] {model_name} іркілді [{kind}] ({type(err).__name__}: {err}), "
+                f"келесі моделге ауысуда..."
+            )
+            if kind == "budget":
+                break
             continue
 
+    _finish()
     return None

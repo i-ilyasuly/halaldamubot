@@ -509,6 +509,7 @@ def handle_message(msg):
                     loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
 
                     from ai_core import is_draft_stopped as _is_stopped
+                    agent_diag = {}
                     agent_res = run_halal_agent(
                         user_id=chat_id,
                         text=text,
@@ -519,7 +520,15 @@ def handle_message(msg):
                             chat_id, draft_id, lbl, placeholder_id=placeholder_id
                         ),
                         stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
+                        diagnostics=agent_diag,
                     )
+                    if agent_res is None and agent_diag.get("attempts") and not agent_diag.get("stopped"):
+                        # Агенттің сәтсіздігі енді BigQuery-де де көрінеді (бұрын тек сәттісі жазылатын)
+                        try:
+                            from agent_core import format_agent_diagnostics
+                            log_to_bigquery(chat_id, "halal_agent_fail", text, format_agent_diagnostics(agent_diag))
+                        except Exception as diag_err:
+                            print(f"[handle_message] halal_agent_fail логы жазылмады: {diag_err}")
                     if agent_res is not None:
                         if placeholder_id:
                             delete_message(chat_id, placeholder_id)
