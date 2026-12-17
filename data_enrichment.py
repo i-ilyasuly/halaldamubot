@@ -472,18 +472,21 @@ def embed_texts_gemini2(texts: list, task_type: str = "RETRIEVAL_DOCUMENT",
             task_type=task_type,
             output_dimensionality=output_dimensionality,
         )
+        wrap_content = lambda t: gtypes.Content(parts=[gtypes.Part.from_text(text=str(t))])
     except Exception:
         config = {"task_type": task_type, "output_dimensionality": output_dimensionality}
+        wrap_content = lambda t: {"parts": [{"text": str(t)}]}
 
     all_vecs = []
     for i in range(0, len(texts), EMBEDDING_BATCH_SIZE):
         batch = texts[i : i + EMBEDDING_BATCH_SIZE]
+        batch_contents = [wrap_content(t) for t in batch]
         last_err = None
         for attempt in range(3):
             try:
                 resp = client.models.embed_content(
                     model=EMBEDDING_MODEL,
-                    contents=batch,
+                    contents=batch_contents,
                     config=config,
                 )
                 for emb in resp.embeddings:
