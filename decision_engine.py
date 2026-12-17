@@ -24,15 +24,15 @@ import os
 import time
 from config import GEMINI_API_KEY
 
-MODEL_NAME = "gemini-decision-1"
+MODEL_NAME = os.environ.get("DECISION_MODEL_NAME", "gemini-decision-2")
 
-# ── ОРТАЛЫҚТАНДЫРЫЛҒАН КАЛИБРЛЕУ ШЕКТЕРІ (DECISION THRESHOLDS) ───────────────
-# ЕСКЕРТУ: Бұл мәндер бастапқы консервативті стандарттар.
-# Жарамды AI Studio GEMINI_API_KEY қосылған соң `calibrate_decision_1.py`
-# бенчмаркімен нақты эмпирикалық статистика бойынша жаңартылады.
+# ── ОРТАЛЫҚТАНДЫРЫЛҒАН КАЛИБРЛЕУ ШЕКТЕРІ (DECISION THRESHOLDS — gemini-decision-2) ─
+# ЕСКЕРТУ: gemini-decision-2 толық [0, 1] noul ауқымын және spread-aware score.confidence
+# қайтарады (Decision 1-дегі [0.01, 0.99] емес). Жарамды AI Studio GEMINI_API_KEY
+# қосылған соң калибрлеу бенчмаркімен нақты эмпирикалық статистика бойынша бекітіледі.
 DECISION_THRESHOLDS = {
     "intent_confidence": 0.75,           # Мәтін ниетін (intent) автоматты бағыттау шегі
-    "needs_extraction_noul": 0.55,       # Атауды сөйлемнен бөліп алу керек пе (noul)
+    "needs_extraction_noul": 0.55,       # Атауды сөйлемнен бөліп алу керек пе (noul, [0..1])
     "frustration_suppress_upsell": 1.50, # 0..3 шкаласында >=1.5 болса жарнама/ұсыныс өшіріледі
     "group_photo_halal_noul": 0.70,      # Топтағы суретті халал тексеруге жіберу шегі
     "photo_blurry_score_max": 0.70,      # 0..2 шкаласында <=0.70 болса сурет бұлыңғыр саналады
@@ -43,6 +43,7 @@ DECISION_THRESHOLDS = {
     "pdf_cert_noul": 0.70,               # PDF-тің халал сертификат екеніне сенімділік
     "voice_halal_noul": 0.65,            # Дауыстық хабарламаның халал сұрау екеніне сенімділік
     "feedback_severity_alert": 2.00,     # 0..3 шкаласында >=2.0 болса админге маңызды сигнал
+    "min_score_confidence": 0.60,        # gemini-decision-2 spread-aware score.confidence төменгі шегі
 }
 
 _CLIENT = None
@@ -167,6 +168,7 @@ def decide_text_intent(text):
     frust_ans = answers.get("user_frustration")
 
     frust_score = float(getattr(frust_ans, "score", 0.0) or 0.0)
+    frust_conf = float(getattr(frust_ans, "confidence", 1.0) if getattr(frust_ans, "confidence", None) is not None else 1.0)
     return {
         "ok": True,
         "intent": getattr(intent_ans, "choice", "product_search"),
@@ -176,7 +178,11 @@ def decide_text_intent(text):
         "needs_name_extraction": float(getattr(ext_ans, "noul", 0.0) or 0.0) >= DECISION_THRESHOLDS["needs_extraction_noul"],
         "needs_name_extraction_prob": float(getattr(ext_ans, "noul", 0.0) or 0.0),
         "user_frustration": frust_score,
-        "suppress_promo": frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"],
+        "user_frustration_confidence": frust_conf,
+        "suppress_promo": (
+            frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"]
+            and frust_conf >= DECISION_THRESHOLDS["min_score_confidence"]
+        ),
     }
 
 
@@ -249,7 +255,9 @@ def screen_photo(image_bytes, mime_type="image/jpeg", high_res=True):
         return {"ok": False}
 
     ptype = getattr(answers["photo_type"], "choice", "product_packaging")
-    readability = float(getattr(answers.get("readability"), "score", 2.0) or 0.0)
+    read_ans = answers.get("readability")
+    readability = float(getattr(read_ans, "score", 2.0) or 0.0)
+    read_conf = float(getattr(read_ans, "confidence", 1.0) if getattr(read_ans, "confidence", None) is not None else 1.0)
     halal_check_prob = float(getattr(answers.get("is_halal_check_photo"), "noul", 1.0) or 0.0)
     qmdb_logo_prob = float(getattr(answers.get("has_qmdb_halal_logo"), "noul", 0.0) or 0.0)
     other_logo_prob = float(getattr(answers.get("has_other_halal_logo"), "noul", 0.0) or 0.0)
@@ -261,7 +269,12 @@ def screen_photo(image_bytes, mime_type="image/jpeg", high_res=True):
         "photo_type": ptype,
         "photo_type_confidence": float(getattr(answers["photo_type"], "confidence", 0.0) or 0.0),
         "readability": readability,
-        "is_blurry": readability <= DECISION_THRESHOLDS["photo_blurry_score_max"] and ptype != "not_relevant",
+        "readability_confidence": read_conf,
+        "is_blurry": (
+            readability <= DECISION_THRESHOLDS["photo_blurry_score_max"]
+            and read_conf >= DECISION_THRESHOLDS["min_score_confidence"]
+            and ptype != "not_relevant"
+        ),
         "is_halal_check_photo": halal_check_prob >= DECISION_THRESHOLDS["group_photo_halal_noul"],
         "is_halal_check_prob": halal_check_prob,
         "has_qmdb_halal_logo": qmdb_logo_prob >= DECISION_THRESHOLDS["photo_halal_logo_noul"],
@@ -470,10 +483,16 @@ def triage_feedback(reason_code, context_text="", bot_reply_excerpt=""):
     if not answers or "category" not in answers:
         return {"ok": False}
 
-    sev = float(getattr(answers.get("severity"), "score", 0.0) or 0.0)
+    sev_ans = answers.get("severity")
+    sev = float(getattr(sev_ans, "score", 0.0) or 0.0)
+    sev_conf = float(getattr(sev_ans, "confidence", 1.0) if getattr(sev_ans, "confidence", None) is not None else 1.0)
     return {
         "ok": True,
         "category": getattr(answers["category"], "choice", "user_mistake"),
         "severity": sev,
-        "needs_admin_alert": sev >= DECISION_THRESHOLDS["feedback_severity_alert"],
+        "severity_confidence": sev_conf,
+        "needs_admin_alert": (
+            sev >= DECISION_THRESHOLDS["feedback_severity_alert"]
+            and sev_conf >= DECISION_THRESHOLDS["min_score_confidence"]
+        ),
     }

@@ -917,10 +917,11 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             mock_send.assert_called_once()
             self.assertIn("ҚМДБ «Халал Даму» ресми сертификаты", mock_send.call_args[0][1])
 
-        # Feedback triage critical alert
+        # Feedback triage critical alert + gemini-decision-2 spread-aware confidence
+        self.assertEqual(decision_engine.MODEL_NAME, "gemini-decision-2")
         fake_client.decisions.create.return_value = self._ns(answers={
             "category": self._ns(choice="fake_halal_logo"),
-            "severity": self._ns(score=2.85),
+            "severity": self._ns(score=2.85, confidence=0.92),
         })
         with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
              mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
@@ -928,6 +929,25 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             self.assertTrue(tr["ok"])
             self.assertEqual(tr["category"], "fake_halal_logo")
             self.assertTrue(tr["needs_admin_alert"])
+
+        # Low spread-aware confidence on readability does NOT falsely reject photo as blurry,
+        # and full [0, 1] noul values (0.002 / 0.998) work cleanly without clamping
+        fake_client.decisions.create.return_value = self._ns(answers={
+            "photo_type": self._ns(choice="product_packaging", confidence=0.91),
+            "readability": self._ns(score=0.65, confidence=0.35),
+            "is_halal_check_photo": self._ns(noul=0.998),
+            "has_qmdb_halal_logo": self._ns(noul=0.002),
+            "has_other_halal_logo": self._ns(noul=0.001),
+            "has_haram_ingredient_text": self._ns(noul=0.004),
+            "is_suspicious_fake_logo": self._ns(noul=0.0005),
+        })
+        with mock.patch.dict("os.environ", {"DECISION_API_ENABLED": "1", "GEMINI_API_KEY": "test_key"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            ps = decision_engine.screen_photo(b"img_bytes")
+            self.assertTrue(ps["ok"])
+            self.assertFalse(ps["is_blurry"])
+            self.assertTrue(ps["is_halal_check_photo"])
+            self.assertAlmostEqual(ps["is_halal_check_prob"], 0.998)
 
 
 if __name__ == '__main__':
