@@ -1,5 +1,5 @@
 import vertexai
-from vertexai.generative_models import GenerativeModel, Part
+from vertexai.generative_models import GenerativeModel, Part, Content
 from google.cloud import storage
 import json
 import uuid
@@ -333,13 +333,43 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
     history = get_chat_history(user_id)
     formatted_history = []
     for h in history:
-        msg_content = str(h["parts"])
-        if "батырмадан таңдаңыз" not in msg_content and "Міне, мен мыналарды таптым" not in msg_content and "Мен бірнеше нұсқа таптым" not in msg_content:
-            formatted_history.append({"role": h["role"], "parts": h["parts"]})
-
-    chat = model.start_chat(history=formatted_history)
+        try:
+            role = h.get("role") if isinstance(h, dict) else getattr(h, "role", None)
+            if role not in ("user", "model"):
+                continue
+            raw_parts = h.get("parts") if isinstance(h, dict) else getattr(h, "parts", None)
+            if isinstance(raw_parts, list):
+                part_texts = [str(p) for p in raw_parts if p is not None and str(p).strip()]
+                msg_content = "\n".join(part_texts)
+            else:
+                msg_content = str(raw_parts or "").strip()
+            if not msg_content:
+                continue
+            if (
+                "батырмадан таңдаңыз" in msg_content
+                or "Міне, мен мыналарды таптым" in msg_content
+                or "Мен бірнеше нұсқа таптым" in msg_content
+            ):
+                continue
+            # Vertex AI requires alternating user/model Content objects
+            if formatted_history and formatted_history[-1][0] == role:
+                continue
+            formatted_history.append((role, Content(role=role, parts=[Part.from_text(msg_content)])))
+        except Exception:
+            continue
+    # Тарих 'model' рөлімен басталса — Vertex AI қате береді, сондықтан тазалаймыз
+    while formatted_history and formatted_history[0][0] != "user":
+        formatted_history.pop(0)
+    if formatted_history and formatted_history[-1][0] == "user":
+        formatted_history.pop()
+    history_contents = [c for _, c in formatted_history]
 
     try:
+        try:
+            chat = model.start_chat(history=history_contents)
+        except Exception as hist_err:
+            print(f"[chat_with_ai] Тарих қатесі, бос тарихпен жалғасады: {hist_err}")
+            chat = model.start_chat(history=[])
         full_prompt = f"НҰСҚАУЛЫҚ (ҚАТАҢ САҚТА): {system_instruction}\n\nҚОЛДАНУШЫНЫҢ СҰРАҒЫ: {text}"
 
         # Жеке чаттарда: Bot API 10.1–10.3 ресми sendRichMessageDraft (<tg-thinking> + can_stop + keep_on_stop)
@@ -547,24 +577,30 @@ KFC вывескасы ("KFC" деп жазылған)            → {"product_
 
 def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
     """
-    Telegram дауыстық хабарламасынан (OGG/Opus) пайдаланушы сұрауын мәтінге айналдырады.
+    Telegram дауыстық хабарламасынан (1 секундтық болса да) пайдаланушы сұрауын мәтінге айналдырады.
+    Қазақша/орысша Халал Даму контекстімен дәл таниды.
     """
     if not audio_bytes:
         return None
-    try:
-        model = GenerativeModel('gemini-2.5-flash')
-        audio_part = Part.from_data(data=audio_bytes, mime_type=mime_type)
-        prompt = (
-            "Бұл дауыстық хабарламаны дәл сөзбе-сөз мәтінге айналдыр (қазақша немесе орысша). "
-            "Тек айтылған мәтінді ғана қайтар, ешқандай түсіндірме қоспа. "
-            "Егер түсініксіз немесе үнсіз болса, бос жол қайтар."
-        )
-        resp = model.generate_content([audio_part, prompt])
-        text = (resp.text or "").strip().strip('"\'')
-        return text if len(text) >= 2 else None
-    except Exception as e:
-        print(f"[transcribe_voice_query] Қате: {e}")
-        return None
+    audio_part = Part.from_data(data=audio_bytes, mime_type=mime_type)
+    prompt = (
+        "Бұл Қазақстандағы ҚМДБ «Халал Даму» Telegram-ботына жіберілген дауыстық хабарлама. "
+        "Пайдаланушы әдетте өнім/бренд атауын, дәмхананы, E-қоспаны немесе халал санатты сұрайды "
+        "(жиі кездесетін сөздер: халал, харам, тәттілер, шұжық, тауық, сүт, балмұздақ, дәмхана, "
+        "кафе, мейрамхана, жақын орындар, өнім, сертификат, ҚМДБ, E471, E120). "
+        "Аудионы дәл сөзбе-сөз қазақша немесе орысша мәтінге айналдыр. "
+        "Тек айтылған мәтінді ғана қайтар, түсіндірме қоспа. Егер мүлдем дыбыс жоқ болса бос жол қайтар."
+    )
+    for model_name in ("gemini-3.6-flash", "gemini-2.5-flash"):
+        try:
+            model = GenerativeModel(model_name)
+            resp = model.generate_content([audio_part, prompt])
+            text = (resp.text or "").strip().strip('"\'')
+            if len(text) >= 1:
+                return text
+        except Exception as e:
+            print(f"[transcribe_voice_query] {model_name} қате: {e}")
+    return None
 
 
 def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on_progress=None, photo_screen=None):

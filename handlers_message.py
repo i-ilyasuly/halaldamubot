@@ -208,43 +208,56 @@ def handle_message(msg):
                     send_message(chat_id, reply, reply_to_message_id=user_msg_id)
                     return
 
-    # ── ДАУЫСТЫҚ ХАБАРЛАМА (ЖЕКЕ ЧАТТА ТІКЕЛЕЙ ТРАНСКРИПЦИЯ, ТОПТА СҮЗГІ) ─
+    # ── ДАУЫСТЫҚ ХАБАРЛАМА (ЖЕКЕ ЧАТТА КЕЗ КЕЛГЕН ГОЛОС — 1 СЕК БОЛСА ДА) ──
     voice = msg.get("voice")
     if isinstance(voice, dict) and voice.get("file_id") and not msg.get("text"):
         file_size = voice.get("file_size") or 0
-        if file_size <= 10_000_000:
+        if file_size <= 20_000_000:
             v_placeholder = None
-            if not is_group:
-                v_lbl = "Слушаю голосовое сообщение..." if lang == "ru" else "Дауыстық хабарлама тыңдалуда..."
-                v_placeholder, _ = _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label=v_lbl)
-            audio_bytes = download_photo(voice["file_id"])
-            if audio_bytes:
-                mime_t = voice.get("mime_type") or "audio/ogg"
-                if is_group:
-                    try:
-                        from decision_engine import screen_voice_message
-                        v_screen = screen_voice_message(audio_bytes, mime_type=mime_t)
-                    except Exception as e:
-                        print(f"[voice_handler] screen_voice_message қате: {e}")
-                        v_screen = {"ok": False}
-                    print(f"[voice_handler] group screen: ok={v_screen.get('ok')} halal={v_screen.get('is_halal_query')} prob={v_screen.get('is_halal_prob')}")
-                    if not v_screen.get("ok") or not v_screen.get("is_halal_query"):
-                        return
+            try:
+                if not is_group:
+                    v_lbl = "Слушаю голосовое сообщение..." if lang == "ru" else "Дауыстық хабарлама тыңдалуда..."
+                    v_placeholder, _ = _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label=v_lbl)
+                audio_bytes = download_photo(voice["file_id"])
+                if audio_bytes:
+                    mime_t = voice.get("mime_type") or "audio/ogg"
+                    if is_group:
+                        try:
+                            from decision_engine import screen_voice_message
+                            v_screen = screen_voice_message(audio_bytes, mime_type=mime_t)
+                        except Exception as e:
+                            print(f"[voice_handler] screen_voice_message қате: {e}")
+                            v_screen = {"ok": False}
+                        print(f"[voice_handler] group screen: ok={v_screen.get('ok')} halal={v_screen.get('is_halal_query')} prob={v_screen.get('is_halal_prob')}")
+                        if not v_screen.get("ok") or not v_screen.get("is_halal_query"):
+                            return
 
-                spoken_text = transcribe_voice_query(audio_bytes, mime_type=mime_t)
-                print(f"[voice_handler] transcribed: {spoken_text!r}")
-                if not spoken_text:
-                    if v_placeholder:
-                        delete_message(chat_id, v_placeholder)
-                    if not is_group:
-                        reply = (
-                            "Не удалось разобрать голосовое сообщение. Попробуйте сказать чётче или напишите текстом 🎙️"
-                            if lang == "ru"
-                            else "Дауыстық хабарламаны анық есту мүмкін болмады. Анығырақ айтып немесе мәтінмен жазып көріңіз 🎙️"
-                        )
-                        send_message(chat_id, reply, reply_to_message_id=user_msg_id)
-                    return
-                msg["text"] = spoken_text
+                    spoken_text = transcribe_voice_query(audio_bytes, mime_type=mime_t)
+                    print(f"[voice_handler] transcribed (dur={voice.get('duration')}s): {spoken_text!r}")
+                    if not spoken_text:
+                        if v_placeholder:
+                            delete_message(chat_id, v_placeholder)
+                        if not is_group:
+                            reply = (
+                                "Не удалось разобрать голосовое сообщение. Попробуйте сказать чётче или напишите текстом 🎙️"
+                                if lang == "ru"
+                                else "Дауыстық хабарламаны анық есту мүмкін болмады. Анығырақ айтып немесе мәтінмен жазып көріңіз 🎙️"
+                            )
+                            send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                        return
+                    msg["text"] = spoken_text
+            except Exception as ve:
+                print(f"[voice_handler] Жалпы қате: {ve}")
+                if v_placeholder:
+                    delete_message(chat_id, v_placeholder)
+                if not is_group:
+                    reply = (
+                        "Произошла ошибка при обработке голосового сообщения. Попробуйте ещё раз 🎙️"
+                        if lang == "ru"
+                        else "Дауыстық хабарламаны өңдеуде уақытша іркіліс болды. Қайта жіберіп көріңіз 🎙️"
+                    )
+                    send_message(chat_id, reply, reply_to_message_id=user_msg_id)
+                return
 
     if photo_file_id:
         import time

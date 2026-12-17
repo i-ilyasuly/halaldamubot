@@ -992,6 +992,45 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             self.assertFalse(payload["has_topics_enabled"])
             self.assertFalse(payload["has_topic_sidebar"])
 
+    def test_8_chat_with_ai_content_history_and_1sec_voice(self):
+        import ai_core
+        import handlers_message
+
+        # 1. chat_with_ai converts dict history into Vertex AI Content objects (never raw dicts!)
+        fake_chat = mock.Mock()
+        fake_chat.send_message.return_value = self._ns(text="Сәлем! Қалай көмектесейін?")
+        fake_model = mock.Mock()
+        fake_model.start_chat.return_value = fake_chat
+        raw_hist = [
+            {"role": "user", "parts": ["Сәлем"]},
+            {"role": "model", "parts": ["Сәлеметсіз бе!"]},
+        ]
+        with mock.patch.object(ai_core, "GenerativeModel", return_value=fake_model), \
+             mock.patch.object(ai_core, "get_chat_history", return_value=raw_hist):
+            reply = ai_core.chat_with_ai(123, "Халал деген не?", is_symbat=False)
+            self.assertIn("Сәлем", reply)
+            passed_history = fake_model.start_chat.call_args[1]["history"]
+            self.assertEqual(len(passed_history), 2)
+            self.assertNotIsInstance(passed_history[0], dict)
+            self.assertNotIsInstance(passed_history[1], dict)
+
+        # 2. 1-second private voice note flows cleanly into search without crashing
+        voice_msg = {
+            "chat": {"id": 12345, "type": "private", "first_name": "Aibek"},
+            "message_id": 99,
+            "voice": {"file_id": "v1sec", "duration": 1, "mime_type": "audio/ogg", "file_size": 3200},
+        }
+        with mock.patch("handlers_message.download_photo", return_value=b"OggS..."), \
+             mock.patch("handlers_message.transcribe_voice_query", return_value="Altyn Buta"), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, "free")), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.search_data", return_value=[{"id": "c1", "type": "Мекеме", "title": "Altyn Buta", "status": "✅ Белсенді"}]), \
+             mock.patch("handlers_message._send_search_results") as mock_res, \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(voice_msg)
+            mock_res.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
