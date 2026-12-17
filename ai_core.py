@@ -416,7 +416,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
 - 📍 Локациямен іздеу — орнын жіберсе, 50 км шеңберіндегі халал мекемелер
 - 🧪 Е-қоспаларды тексеру — E471, E120 сияқты кодтарды базадан табады
 - 💬 Inline режим — кез келген чатта @halaldamu_bot деп жазып іздеуге болады
-- ⭐ Premium мүмкіндік — шексіз іздеу, реакциялар, карта батырмасы
+- 🆓 Бот барлығына тегін — барлық мүмкіндіктер ашық
 
 ═══════════════════════════════════════════
 3. ТАҚЫРЫП ШЕКТЕУЛЕРІ
@@ -460,7 +460,7 @@ def chat_with_ai(user_id, text, is_symbat, chat_id=None, message_id=None, placeh
 - HTML тегтерін қолданба — тек қарапайым мәтін жаз
 - Ботты жарнамалама — егер контекст өздігінен туындаса ғана мүмкіндіктерді атай аласың"""
         if suppress_promo:
-            system_instruction += "\n\nМАҢЫЗДЫ: Пайдаланушы шағымданып немесе ренжіп тұр. Ешқандай Premium жарнамасы мен артық ұсыныс жасама — тек сабырлы, сыпайы әрі нақты көмектес."
+            system_instruction += "\n\nМАҢЫЗДЫ: Пайдаланушы шағымданып немесе ренжіп тұр. Ешқандай жарнама мен артық ұсыныс жасама — тек сабырлы, сыпайы әрі нақты көмектес."
 
     history = get_chat_history(user_id)
     history_pairs = []
@@ -955,7 +955,7 @@ def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
     return None
 
 
-def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on_progress=None, photo_screen=None):
+def handle_photo_rich(image_bytes, chat_id, username, lang="kz", on_progress=None, photo_screen=None):
     """
     Сурет арқылы іздеуді толық жаңа Rich HTML стилінде орындайды (жеке чат пен топқа ортақ).
     Қайтарады: (rich_html, fallback_text, markup)
@@ -1032,30 +1032,13 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             haram_warning_html = f"\n<hr/>\n<p><b>{warn}</b></p>"
             haram_warning_plain = f"\n\n<b>{warn}</b>"
 
-    # vision_collector импорты — қате болса бот тоқтамайды
-    try:
-        from vision_collector import process_image_for_training, check_violators_db
-        _vision_ok = True
-    except Exception as e:
-        print(f"[handle_photo] vision_collector импорт қате: {e}")
-        _vision_ok = False
-
-    # ── ПРОЦЕСС A — бренд атауын және штрих-кодты шығару ─────────────────
+    # ── Бренд атауын және штрих-кодты шығару ─────────────────
     t_ai = time.perf_counter()
     ai_result = process_image_with_ai(image_bytes)
     dt_ai = time.perf_counter() - t_ai
     print(f"[handle_photo] process_image_with_ai (Vertex AI Gemini) орындалу уақыты: {dt_ai:.3f}с")
 
-    # ── ПРОЦЕСС B — фонда жұмыс жасайды, жауапты күтпейді ───────────────
-    if _vision_ok:
-        try:
-            bg_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            bg_executor.submit(process_image_for_training, image_bytes, chat_id)
-            bg_executor.shutdown(wait=False)
-        except Exception as e:
-            print(f"[handle_photo] Process B қате: {e}")
-
-    # ── ПРОЦЕСС A нәтижесін өңдеу ────────────────────────────────────────
+    # ── Нәтижені өңдеу ────────────────────────────────────────
     product_names = list(ai_result.get("product_names") or [])
     detected_barcode = str(ai_result.get("barcode") or "").strip()
 
@@ -1083,7 +1066,8 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
     # ── Мәңгілік бан базасын тексеру (іздемес бұрын) ─────────────────────
     t_viol = time.perf_counter()
     try:
-        violator_reply = check_violators_db(product_names[0], lang) if _vision_ok else None
+        from db_core import check_violators_db
+        violator_reply = check_violators_db(product_names[0], lang)
     except Exception as e:
         print(f"[handle_photo] check_violators_db қате: {e}")
         violator_reply = None
@@ -1117,10 +1101,10 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             item0 = items_list[0]
             conf0 = item0.get('confidence', 'exact')
             text, markup = format_detail_message(
-                item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
+                item0, confidence=conf0, query_text=recognized_name, lang=lang
             )
             rich_card = format_detail_rich_html(
-                item0, confidence=conf0, query_text=recognized_name, lang=lang, tier=tier
+                item0, confidence=conf0, query_text=recognized_name, lang=lang
             )
             return rich_card + haram_warning_html, text + haram_warning_plain, markup
         else:

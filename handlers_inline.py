@@ -51,65 +51,15 @@ def handle_inline(inline_query):
     
     user_info = inline_query["from"]
     user_id = user_info["id"]
-    first_name = user_info.get("first_name", "Досым")
     lang = get_user_language(user_id)
     
-    # --- ЖАҢА: СЫЙЛЫҚ ҚОРАБЫН ИНЛАЙН ЖІБЕРУ ---
-    if query_text.startswith("giftbox_"):
-        gift_code = query_text.replace("giftbox_", "")
-        from config import get_bot_username
-        bot_username = get_bot_username()
-
-        # Firestore-дан тариф атауын аламыз
-        gift_label_kz = "30 күн"
-        gift_label_ru = "30 дней"
-        try:
-            from db_core import db as _db
-            from tariffs import get_tariff_by_id as _get_tariff
-            _gdoc = _db.collection("draft_gifts").document(gift_code).get()
-            if _gdoc.exists:
-                _tariff_id = _gdoc.to_dict().get("tariff_id", "premium_30_days")
-                _tariff = _get_tariff(_tariff_id)
-                if _tariff:
-                    gift_label_kz = _tariff["label"]
-                    gift_label_ru = _tariff.get("label_ru", _tariff["label"])
-        except Exception:
-            pass
-
-        gift_result = [{
-            "type": "article",
-            "id": str(uuid.uuid4()),
-            "title": f"🎁 Premium Сыйлық ({gift_label_kz})",
-            "description": "Осыны басып, досыңыздың чатына сыйлықты жіберіңіз!",
-            "thumbnail_url": "https://em-content.zobj.net/source/apple/354/wrapped-gift_1f381.png",
-            "thumbnail_width": 128,
-            "thumbnail_height": 128,
-            "input_message_content": {
-                "message_text": (
-                    f"🎁 <b>{first_name}</b> сізге / вам "
-                    f"<b>{gift_label_kz} / {gift_label_ru} Premium</b> сыйлады / подарил!\n\n"
-                    f"🇰🇿 Сыйлықты ашу үшін төмендегі батырманы басыңыз 👇\n"
-                    f"🇷🇺 Нажмите кнопку ниже, чтобы открыть подарок 👇"
-                ),
-                "parse_mode": "HTML"
-            },
-            "reply_markup": {
-                "inline_keyboard": [[
-                    {"text": t("btn_open_gift", lang), "url": f"https://t.me/{bot_username}?start={gift_code}", "style": "success"}
-                ]]
-            }
-        }]
-
-        answer_inline_query(inline_query_id, gift_result)
-        return
-
     prompt_button = {"text": t("btn_inline_prompt", lang), "start_parameter": "search_help"}
     is_group_chat = inline_query.get("chat_type") in ["group", "supergroup"]
 
     if len(query_text) >= 3:
-        has_access, tier = check_access(user_id, user_id == SYMBAT_ID)
+        has_access, access_reason = check_access(user_id, user_id == SYMBAT_ID)
         if not has_access:
-            answer_inline_query(inline_query_id, [], button={"text": t("btn_inline_limit", lang), "start_parameter": "buy_premium"})
+            answer_inline_query(inline_query_id, [], button={"text": t("btn_inline_limit", lang), "start_parameter": "search_help"})
             return
         
         found_items = search_data(query_text)

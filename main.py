@@ -3,7 +3,6 @@ import time
 from config import CRON_SECRET
 from updater import update_database
 from db_core import clear_cache, load_cache
-from payments import process_pre_checkout
 
 from handlers_callback import handle_callback
 from handlers_inline import handle_inline
@@ -54,7 +53,6 @@ def telegram_webhook(request):
         if "message" in update: req_type = "message"
         elif "callback_query" in update: req_type = f"callback:{update['callback_query'].get('data', '')}"
         elif "inline_query" in update: req_type = "inline"
-        elif "pre_checkout_query" in update: req_type = "pre_checkout"
         elif "my_chat_member" in update: req_type = "my_chat_member"
         elif "stopped_message_generation" in update: req_type = "stopped_message_generation"
         elif "guest_message" in update: req_type = "guest_message"
@@ -106,9 +104,6 @@ def telegram_webhook(request):
             elif "guest_message" in update:
                 from handlers_guest import handle_guest_message
                 handle_guest_message(update["guest_message"])
-
-            elif "pre_checkout_query" in update:
-                process_pre_checkout(update)
 
             elif "callback_query" in update:
                 handle_callback(update["callback_query"])

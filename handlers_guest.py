@@ -92,9 +92,9 @@ def handle_guest_message(msg):
     is_symbat = (user_id == SYMBAT_ID)
     lang = get_user_language(user_id) if (user_id and not is_symbat) else "kz"
 
-    has_access, tier = check_access(user_id, is_symbat) if user_id else (True, "premium")
+    has_access, access_reason = check_access(user_id, is_symbat) if user_id else (True, None)
     if not has_access:
-        limit_text = t("spam_protection", lang) if tier == "SPAM_LIMIT" else t("limit_hit", lang)
+        limit_text = t("spam_protection", lang)
         answer_guest_query(guest_query_id, limit_text, reply_markup={"inline_keyboard": [_open_bot_button(lang)]})
         return
 
@@ -119,8 +119,7 @@ def handle_guest_message(msg):
         )
         if user_id:
             increment_usage(user_id)
-            log_to_bigquery(user_id, "guest_photo", "Сурет", "Тексерілді",
-                            is_premium=(tier in ["premium", "VIP"]), platform="guest_mode")
+            log_to_bigquery(user_id, "guest_photo", "Сурет", "Тексерілді", platform="guest_mode")
         return
 
     # ── 2. МӘТІН СҰРАУЫ ──────────────────────────────────────────────────────
@@ -165,8 +164,7 @@ def handle_guest_message(msg):
         )
         if user_id:
             increment_usage(user_id)
-            log_to_bigquery(user_id, "guest_chat", cleaned_text, "Guest AI chat",
-                            is_premium=(tier in ["premium", "VIP"]), platform="guest_mode")
+            log_to_bigquery(user_id, "guest_chat", cleaned_text, "Guest AI chat", platform="guest_mode")
         return
 
     found_items = search_data(search_query)
@@ -188,15 +186,14 @@ def handle_guest_message(msg):
             )
             if user_id:
                 increment_usage(user_id)
-                log_to_bigquery(user_id, "guest_not_found", cleaned_text, "Табылмады",
-                                is_premium=(tier in ["premium", "VIP"]), result_count=0, platform="guest_mode")
+                log_to_bigquery(user_id, "guest_not_found", cleaned_text, "Табылмады", result_count=0, platform="guest_mode")
             return
 
     if len(found_items) == 1:
         item = found_items[0]
         confidence = item.get("confidence", "exact")
         reply_text, markup = format_detail_message(
-            item, confidence=confidence, query_text=cleaned_text, lang=lang, tier=tier
+            item, confidence=confidence, query_text=cleaned_text, lang=lang
         )
         answer_guest_query(
             guest_query_id,
@@ -210,6 +207,5 @@ def handle_guest_message(msg):
 
     if user_id:
         increment_usage(user_id)
-        log_to_bigquery(user_id, "guest_search", cleaned_text, f"Табылды ({len(found_items)})",
-                        is_premium=(tier in ["premium", "VIP"]), result_count=len(found_items),
+        log_to_bigquery(user_id, "guest_search", cleaned_text, f"Табылды ({len(found_items)})", result_count=len(found_items),
                         platform="guest_mode")

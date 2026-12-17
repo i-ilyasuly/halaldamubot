@@ -1,10 +1,9 @@
 import re
 import random
 import requests as _requests
-from bot_sender import send_message, send_rich_message, send_rich_message_draft, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, send_invoice, send_gift_invoice, delete_message
+from bot_sender import send_message, send_rich_message, send_rich_message_draft, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, delete_message
 from db_core import (add_user, save_chat_history, log_to_bigquery, check_access,
-                     increment_usage, revoke_premium, get_user_gender, redeem_gift_code,
-                     get_pending_gift_for_username, delete_pending_gift, grant_premium,
+                     increment_usage, get_user_gender,
                      get_user_language, set_user_language)
 from translations import t
 from search_logic import search_data, get_nearby_companies, extract_coords
@@ -12,9 +11,6 @@ from formatters import format_detail_message, format_detail_rich_html, clean_dis
 from quotes import get_quote
 from ai_core import handle_photo, handle_photo_rich, chat_with_ai, extract_search_term, get_not_found_reply, transcribe_voice_query
 from classifier import classify_query, classify_query_rich, should_classify
-from payments import process_successful_payment, get_premium_keyboard
-from gift_state import (set_awaiting_username, is_awaiting_username,
-                        set_confirm_username, get_pending_username, clear_state)
 
 SYMBAT_ID = 1042456426
 
@@ -102,17 +98,9 @@ def _get_city(lat, lon):
 EFFECT_HALAL = "5046509860389126442"
 EFFECT_EXPIRED = "5104858069142078462"
 
-def _access_denied_msg(lang, tier):
-    from translations import t
-    from payments import get_premium_keyboard
-    if tier == "SPAM_LIMIT":
-        return t("spam_protection", lang), None
-    return t("limit_hit", lang), get_premium_keyboard(lang)
-
-USERNAME_RE = re.compile(r'^@[a-zA-Z0-9_]{5,32}$')
-
-def _has_cyrillic(text):
-    return bool(re.search(r'[а-яёА-ЯЁәіңғүұқөһӘІҢҒҮҰҚӨҺ]', text))
+def _access_denied_msg(lang, access_reason=None):
+    """Күнделікті спам-қорғаныс шегі (100 сұрау) асқанда жіберілетін хабарлама."""
+    return t("spam_protection", lang), None
 
 def _main_keyboard(lang='kz'):
     return {
@@ -170,14 +158,6 @@ def handle_message(msg):
 
             msg["text"] = cleaned_text  # Төмендегі іздеу блоктары үшін мәтінді жаңарту
 
-    if "successful_payment" in msg:
-        process_successful_payment(msg)
-        return
-
-    if "refunded_payment" in msg:
-        revoke_premium(chat_id)
-        send_message(chat_id, t("refund_text", lang), reply_to_message_id=user_msg_id)
-        return
 
     # ── PDF СЕРТИФИКАТТЫ ТЕКСЕРУ (gemini-decision-1) ──────────────────────
     doc = msg.get("document")
@@ -298,17 +278,16 @@ def handle_message(msg):
                 return
 
         t_access = time.perf_counter()
-        has_access, tier = check_access(chat_id, is_symbat)
+        has_access, access_reason = check_access(chat_id, is_symbat)
         dt_access = time.perf_counter() - t_access
         print(f"[photo search] check_access орындалу уақыты: {dt_access:.3f}с")
 
         if not has_access:
-            _msg, _markup = _access_denied_msg(lang, tier)
+            _msg, _markup = _access_denied_msg(lang, access_reason)
             log_to_bigquery(chat_id, "limit_hit", "photo_search", "Лимит бітті")
             send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
             return
 
-        clear_state(chat_id)
         dl_lbl = "Загружаю фото..." if lang == "ru" else "Сурет жүктелуде..."
         placeholder_id, photo_draft_id = _start_thinking_indicator(
             chat_id, user_msg_id, is_group=is_group, label=dl_lbl
@@ -330,7 +309,6 @@ def handle_message(msg):
                     chat_id,
                     username,
                     lang=lang,
-                    tier=tier,
                     on_progress=lambda lbl: _update_thinking_indicator(
                         chat_id, photo_draft_id, lbl, placeholder_id=placeholder_id
                     ),
@@ -346,15 +324,14 @@ def handle_message(msg):
 
             effect = None
             reaction = None
-            if tier in ["premium", "VIP"]:
-                if "✅" in result_msg:
-                    effect = EFFECT_HALAL
-                    reaction = "🎉"
-                elif "⚠️" in result_msg or "🚫" in result_msg or "Қайтарып" in result_msg:
-                    effect = EFFECT_EXPIRED
-                    reaction = "👎"
-                else:
-                    reaction = "🤔"
+            if "✅" in result_msg:
+                effect = EFFECT_HALAL
+                reaction = "🎉"
+            elif "⚠️" in result_msg or "🚫" in result_msg or "Қайтарып" in result_msg:
+                effect = EFFECT_EXPIRED
+                reaction = "👎"
+            else:
+                reaction = "🤔"
 
             # Топтағы placeholder-ді нәтижеден бұрын жоямыз
             if placeholder_id:
@@ -382,8 +359,7 @@ def handle_message(msg):
 
             save_chat_history(chat_id, "user", "Мен саған бір сурет жібердім")
             save_chat_history(chat_id, "model", result_msg)
-            log_to_bigquery(chat_id, "photo_search", "Сурет", "Тексерілді",
-                            is_premium=(tier in ["premium", "VIP"]))
+            log_to_bigquery(chat_id, "photo_search", "Сурет", "Тексерілді")
             increment_usage(chat_id)
             print(f"[photo search] ЖАЛПЫ орындалу уақыты: {time.perf_counter() - t0:.3f}с")
         else:
@@ -392,14 +368,13 @@ def handle_message(msg):
             send_message(chat_id, t("photo_download_error", lang), reply_to_message_id=user_msg_id)
 
     elif "location" in msg:
-        has_access, tier = check_access(chat_id, is_symbat)
+        has_access, access_reason = check_access(chat_id, is_symbat)
         if not has_access:
-            _msg, _markup = _access_denied_msg(lang, tier)
+            _msg, _markup = _access_denied_msg(lang, access_reason)
             log_to_bigquery(chat_id, "limit_hit", "location_search", "Лимит бітті")
             send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
             return
 
-        clear_state(chat_id)
         loc_step1 = "Определяю ваше местоположение..." if lang == "ru" else "Орналасқан жеріңіз анықталуда..."
         loc_placeholder_id, loc_draft_id = _start_thinking_indicator(
             chat_id, user_msg_id, is_group=is_group, label=loc_step1
@@ -438,119 +413,41 @@ def handle_message(msg):
         else:
             from search_logic import get_nearby_companies_rich
             rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
-        effect = EFFECT_HALAL if tier in ["premium", "VIP"] else None
-        if tier in ["premium", "VIP"]:
-            quote_plain = get_quote("location", lang, rich=False)
-            quote_rich = get_quote("location", lang, rich=True)
-            if quote_plain:
-                text += f"\n\n{quote_plain}"
-            if quote_rich:
-                rich_html += f"\n{quote_rich}"
+        effect = EFFECT_HALAL
+        quote_plain = get_quote("location", lang, rich=False)
+        quote_rich = get_quote("location", lang, rich=True)
+        if quote_plain:
+            text += f"\n\n{quote_plain}"
+        if quote_rich:
+            rich_html += f"\n{quote_rich}"
         if loc_placeholder_id:
             delete_message(chat_id, loc_placeholder_id)
         bot_msg_id = send_rich_message(
             chat_id, rich_html, text, reply_markup=markup,
             message_effect_id=effect, reply_to_message_id=user_msg_id
         )
-        if tier in ["premium", "VIP"] and bot_msg_id:
+        if bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "⚡")
         city = _get_city(lat, lon)
-        log_to_bigquery(chat_id, "location_search", f"{lat}, {lon}", "Тізім берілді",
-                        is_premium=(tier in ["premium", "VIP"]), platform=city)
+        log_to_bigquery(chat_id, "location_search", f"{lat}, {lon}", "Тізім берілді", platform=city)
         increment_usage(chat_id)
 
     elif "text" in msg:
         text = msg["text"]
 
-        # ── USERNAME ЕНГІЗУ РЕЖИМІ ──────────────────────────────────────────
-        if is_awaiting_username(chat_id):
-            _handle_username_input(chat_id, user_msg_id, text, lang)
-            return
-
-        # ── USERNAME РАСТАУ РЕЖИМІ ──────────────────────────────────────────
-        if get_pending_username(chat_id) is not None:
-            _handle_username_confirm(chat_id, user_msg_id, text, lang)
-            return
-
         # ── БАТЫРМАЛАР ─────────────────────────────────────────────────────
         if text in ("⚙️ Баптаулар", "⚙️ Настройки"):
             send_chat_action(chat_id, "typing")
-            prem_text = t("settings_free_for_all", lang)
-            settings_text = t('settings_title', lang, name=first_name, premium=prem_text)
+            access_text = t("settings_free_for_all", lang)
+            settings_text = t('settings_title', lang, name=first_name, access=access_text)
             settings_btns = [[{"text": t('btn_change_language', lang),
                                 "callback_data": "settings:language"}]]
             send_message(chat_id, settings_text, reply_markup={"inline_keyboard": settings_btns},
                          reply_to_message_id=user_msg_id)
             return
 
-        elif text in ("🎁 Premium сыйлау", "🎁 Подарить Premium"):
-            send_chat_action(chat_id, "typing")
-            gift_markup = {
-                "inline_keyboard": [
-                    [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link"}],
-                    [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline"}],
-                    [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username"}]
-                ]
-            }
-            gift_text = t("gift_menu_text", lang)
-            quote = get_quote("gift_received", lang)
-            if quote:
-                gift_text += f"\n\n{quote}"
-            bot_msg_id = send_message(chat_id, gift_text,
-                                      reply_markup=gift_markup, reply_to_message_id=user_msg_id)
-            if bot_msg_id:
-                set_message_reaction(chat_id, bot_msg_id, "🤔")
-            return
-
-        elif text in ("⭐️ Premium алу", "⭐️ Купить Premium"):
-            send_chat_action(chat_id, "typing")
-            from tariffs import get_tariff_keyboard
-            buy_text = t("premium_buy_text", lang)
-            quote = get_quote("payment", lang)
-            if quote:
-                buy_text += f"\n\n{quote}"
-            send_message(chat_id, buy_text,
-                         reply_markup=get_tariff_keyboard("buy", lang=lang),
-                         reply_to_message_id=user_msg_id)
-            return
-
         elif text.startswith("/start"):
             send_chat_action(chat_id, "typing")
-            parts = text.split(" ")
-            if len(parts) > 1 and parts[1].startswith("gift_"):
-                gift_code = parts[1]
-                success, buyer_name, gift_days = redeem_gift_code(gift_code, chat_id)
-                if success:
-                    from tariffs import TARIFFS
-                    gift_label = next(
-                        (tariff["label_ru"] if lang == "ru" else tariff["label"]
-                         for tariff in TARIFFS if tariff["days"] == gift_days),
-                        f"{gift_days} күн"
-                    )
-                    gift_msg = t("gift_received", lang, buyer=buyer_name, label=gift_label)
-                    quote = get_quote("gift_received", lang)
-                    if quote:
-                        gift_msg += f"\n\n{quote}"
-                    bot_msg_id = send_message(chat_id, gift_msg, reply_markup=_main_keyboard(lang),
-                                              reply_to_message_id=user_msg_id,
-                                              message_effect_id=EFFECT_HALAL)
-                    set_message_reaction(chat_id, user_msg_id, "❤")
-                    if bot_msg_id:
-                        set_message_reaction(chat_id, bot_msg_id, "🎉")
-                    add_user(chat_id, first_name, username)
-                    save_chat_history(chat_id, "user", text)
-                    save_chat_history(chat_id, "model", gift_msg)
-                    log_to_bigquery(chat_id, "redeem_gift", gift_code, "Сыйлықты алды")
-                    return
-                else:
-                    from db_core import db as _db
-                    _doc = _db.collection("draft_gifts").document(gift_code).get()
-                    if _doc.exists and str(_doc.to_dict().get("buyer_id", "")) == str(chat_id):
-                        err_msg = t("gift_self_redeem", lang)
-                    else:
-                        err_msg = t("gift_invalid", lang)
-                    send_message(chat_id, err_msg, reply_to_message_id=user_msg_id)
-
             if is_symbat:
                 welcome_text = ("Сәлем, Ботам! ❤️\n\nБұл сенің сүйікті жігітің жасаған ҚМДБ Халал боты ғой. "
                                 "Маған кез келген өнімнің атын жаз немесе суретін жібер, "
@@ -565,34 +462,6 @@ def handle_message(msg):
                 save_chat_history(chat_id, "model", welcome_text)
                 log_to_bigquery(chat_id, "start", "/start", "Сымбат кірді")
             else:
-                if username and username != "жоқ":
-                    gift_code, buyer_name = get_pending_gift_for_username(username)
-                    if gift_code:
-                        success, _, gift_days = redeem_gift_code(gift_code, chat_id)
-                        if success:
-                            delete_pending_gift(username)
-                            from tariffs import TARIFFS
-                            gift_label = next(
-                                (tariff["label_ru"] if lang == "ru" else tariff["label"]
-                                 for tariff in TARIFFS if tariff["days"] == gift_days),
-                                f"{gift_days} күн"
-                            )
-                            gift_msg = t("gift_pending_received", lang, buyer=buyer_name, label=gift_label)
-                            quote = get_quote("gift_received", lang)
-                            if quote:
-                                gift_msg += f"\n\n{quote}"
-                            bot_msg_id = send_message(chat_id, gift_msg, reply_markup=_main_keyboard(lang),
-                                                      reply_to_message_id=user_msg_id,
-                                                      message_effect_id=EFFECT_HALAL)
-                            set_message_reaction(chat_id, user_msg_id, "❤")
-                            if bot_msg_id:
-                                set_message_reaction(chat_id, bot_msg_id, "🎉")
-                            add_user(chat_id, first_name, username)
-                            save_chat_history(chat_id, "user", text)
-                            save_chat_history(chat_id, "model", gift_msg)
-                            log_to_bigquery(chat_id, "redeem_pending_gift", gift_code, "Pending сыйлық алды")
-                            return
-
                 current_gender = get_user_gender(chat_id)
                 if not current_gender:
                     lang_markup = {"inline_keyboard": [[
@@ -627,11 +496,11 @@ def handle_message(msg):
             try:
                 from agent_core import is_agent_mode_enabled, run_halal_agent
                 if is_agent_mode_enabled() and not is_symbat:
-                    has_access, tier = check_access(chat_id, is_symbat)
+                    has_access, access_reason = check_access(chat_id, is_symbat)
                     if not has_access:
                         if placeholder_id:
                             delete_message(chat_id, placeholder_id)
-                        _msg, _markup = _access_denied_msg(lang, tier)
+                        _msg, _markup = _access_denied_msg(lang, access_reason)
                         log_to_bigquery(chat_id, "limit_hit", "halal_agent", "Лимит бітті")
                         send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                         return
@@ -682,11 +551,10 @@ def handle_message(msg):
                             markup = {"inline_keyboard": btn_rows}
 
                             eff = None
-                            if tier in ("premium", "VIP"):
-                                if agent_res.effect_hint == "halal":
-                                    eff = EFFECT_HALAL
-                                elif agent_res.effect_hint == "expired":
-                                    eff = EFFECT_EXPIRED
+                            if agent_res.effect_hint == "halal":
+                                eff = EFFECT_HALAL
+                            elif agent_res.effect_hint == "expired":
+                                eff = EFFECT_EXPIRED
 
                             bot_msg_id = send_rich_message(
                                 chat_id,
@@ -696,7 +564,7 @@ def handle_message(msg):
                                 message_effect_id=eff,
                                 reply_to_message_id=user_msg_id,
                             )
-                            if tier in ("premium", "VIP") and bot_msg_id:
+                            if bot_msg_id:
                                 react = agent_res.reaction_hint or "👨‍💻"
                                 set_message_reaction(chat_id, bot_msg_id, react)
 
@@ -707,7 +575,6 @@ def handle_message(msg):
                             "halal_agent",
                             text,
                             f"{agent_res.model_used} tools={','.join(agent_res.tools_called) or 'none'}",
-                            is_premium=(tier in ("premium", "VIP")),
                             result_count=len(agent_res.tools_called),
                         )
                         increment_usage(chat_id)
@@ -739,10 +606,10 @@ def handle_message(msg):
                 }
                 picked_idx = next((idx for kw, idx in ord_map.items() if kw in low_t), None)
                 if picked_idx is not None and prev_ctx.get("items") and picked_idx < len(prev_ctx["items"]):
-                    has_access, tier = check_access(chat_id, is_symbat)
+                    has_access, access_reason = check_access(chat_id, is_symbat)
                     if has_access:
                         _send_search_results(
-                            chat_id, user_msg_id, [prev_ctx["items"][picked_idx]], text, lang, tier,
+                            chat_id, user_msg_id, [prev_ctx["items"][picked_idx]], text, lang,
                             log_action="followup_pick", placeholder_id=placeholder_id
                         )
                         increment_usage(chat_id)
@@ -789,11 +656,11 @@ def handle_message(msg):
 
             # ── #5 САЛЫСТЫРУ РЕЖИМІ («X пе, әлде Y пе?») ─────────────────────
             if go_to_compare:
-                has_access, tier = check_access(chat_id, is_symbat)
+                has_access, access_reason = check_access(chat_id, is_symbat)
                 if not has_access:
                     if placeholder_id:
                         delete_message(chat_id, placeholder_id)
-                    _msg, _markup = _access_denied_msg(lang, tier)
+                    _msg, _markup = _access_denied_msg(lang, access_reason)
                     send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                     return
 
@@ -813,16 +680,16 @@ def handle_message(msg):
                     )
                     save_chat_history(chat_id, "user", text)
                     save_chat_history(chat_id, "model", comp_plain)
-                    log_to_bigquery(chat_id, "compare", text, " vs ".join(entities), is_premium=(tier in ["premium", "VIP"]))
+                    log_to_bigquery(chat_id, "compare", text, " vs ".join(entities))
                     increment_usage(chat_id)
                     return
 
             if go_to_category:
-                has_access, tier = check_access(chat_id, is_symbat)
+                has_access, access_reason = check_access(chat_id, is_symbat)
                 if not has_access:
                     if placeholder_id:
                         delete_message(chat_id, placeholder_id)
-                    _msg, _markup = _access_denied_msg(lang, tier)
+                    _msg, _markup = _access_denied_msg(lang, access_reason)
                     log_to_bigquery(chat_id, "limit_hit", "category_search", "Лимит бітті")
                     send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                     return
@@ -863,8 +730,7 @@ def handle_message(msg):
                     save_chat_history(chat_id, "user", text)
                     save_chat_history(chat_id, "model", reply_text)
                     log_to_bigquery(
-                        chat_id, "category_search", text, f"{go_to_category} ({len(cat_items)})",
-                        is_premium=(tier in ["premium", "VIP"]), result_count=len(cat_items),
+                        chat_id, "category_search", text, f"{go_to_category} ({len(cat_items)})", result_count=len(cat_items),
                     )
                     increment_usage(chat_id)
                     return
@@ -874,7 +740,7 @@ def handle_message(msg):
                 saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
                 if saved_loc:
                     lat_s, lon_s, _ = saved_loc
-                    has_access, tier = check_access(chat_id, is_symbat)
+                    has_access, access_reason = check_access(chat_id, is_symbat)
                     if has_access:
                         from search_logic import get_nearby_companies_by_category, get_nearby_companies_rich, get_category_display_title
                         from db_core import save_search_session
@@ -930,11 +796,11 @@ def handle_message(msg):
                 return
 
             if go_to_chat:
-                has_access, tier = check_access(chat_id, is_symbat)
+                has_access, access_reason = check_access(chat_id, is_symbat)
                 if not has_access:
                     if placeholder_id:
                         delete_message(chat_id, placeholder_id)
-                    _msg, _markup = _access_denied_msg(lang, tier)
+                    _msg, _markup = _access_denied_msg(lang, access_reason)
                     log_to_bigquery(chat_id, "limit_hit", "ai_chat", "Лимит бітті")
                     send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                     return
@@ -951,12 +817,11 @@ def handle_message(msg):
                 if ai_reply is not None:
                     bot_msg_id = send_message(chat_id, ai_reply, reply_markup=keys,
                                               reply_to_message_id=user_msg_id)
-                    if tier in ["premium", "VIP"] and bot_msg_id:
+                    if bot_msg_id:
                         set_message_reaction(chat_id, bot_msg_id, "👨‍💻")
                 save_chat_history(chat_id, "user", text)
                 save_chat_history(chat_id, "model", ai_reply or "")
-                log_to_bigquery(chat_id, "ai_chat", text, "Классификатор: чат",
-                                is_premium=(tier in ["premium", "VIP"]), result_count=0)
+                log_to_bigquery(chat_id, "ai_chat", text, "Классификатор: чат", result_count=0)
                 increment_usage(chat_id)
                 return
 
@@ -965,26 +830,26 @@ def handle_message(msg):
 
             if found_items:
                 # Базадан тікелей табылды ✅
-                has_access, tier = check_access(chat_id, is_symbat)
+                has_access, access_reason = check_access(chat_id, is_symbat)
                 if not has_access:
                     if placeholder_id:
                         delete_message(chat_id, placeholder_id)
-                    _msg, _markup = _access_denied_msg(lang, tier)
+                    _msg, _markup = _access_denied_msg(lang, access_reason)
                     log_to_bigquery(chat_id, "limit_hit", "text_search", "Лимит бітті")
                     send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                     return
 
-                _send_search_results(chat_id, user_msg_id, found_items, text, lang, tier,
+                _send_search_results(chat_id, user_msg_id, found_items, text, lang,
                                      log_action="text_search", placeholder_id=placeholder_id)
                 increment_usage(chat_id)
 
             else:
                 # ── AI #1: Іздеу терминін нормализациялау ────────────────────
-                has_access, tier = check_access(chat_id, is_symbat)
+                has_access, access_reason = check_access(chat_id, is_symbat)
                 if not has_access:
                     if placeholder_id:
                         delete_message(chat_id, placeholder_id)
-                    _msg, _markup = _access_denied_msg(lang, tier)
+                    _msg, _markup = _access_denied_msg(lang, access_reason)
                     send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
                     return
 
@@ -998,7 +863,7 @@ def handle_message(msg):
                     second_found = search_data(normalized_query)
 
                 if second_found:
-                    _send_search_results(chat_id, user_msg_id, second_found, text, lang, tier,
+                    _send_search_results(chat_id, user_msg_id, second_found, text, lang,
                                          log_action="text_search_normalized",
                                          log_status=f"AI нормализациямен: {normalized_query}",
                                          placeholder_id=placeholder_id)
@@ -1022,12 +887,11 @@ def handle_message(msg):
                         if ai_reply is not None:
                             bot_msg_id = send_message(chat_id, ai_reply, reply_markup=keys,
                                                       reply_to_message_id=user_msg_id)
-                            if tier in ["premium", "VIP"] and bot_msg_id:
+                            if bot_msg_id:
                                 set_message_reaction(chat_id, bot_msg_id, "👨‍💻")
                         save_chat_history(chat_id, "user", text)
                         save_chat_history(chat_id, "model", ai_reply or "")
-                        log_to_bigquery(chat_id, "ai_chat", text, "4D: classify→chat",
-                                        is_premium=(tier in ["premium", "VIP"]), result_count=0)
+                        log_to_bigquery(chat_id, "ai_chat", text, "4D: classify→chat", result_count=0)
                         increment_usage(chat_id)
 
                     else:
@@ -1035,10 +899,9 @@ def handle_message(msg):
                         prep_lbl = "Готовлю ответ..." if lang == "ru" else "Жауап дайындалуда..."
                         _update_thinking_indicator(chat_id, draft_id, prep_lbl, placeholder_id=placeholder_id)
                         not_found_reply = get_not_found_reply(search_query, normalized_query, lang=lang)
-                        if tier in ["premium", "VIP"]:
-                            quote = get_quote("not_found", lang)
-                            if quote:
-                                not_found_reply += f"\n\n{quote}"
+                        quote = get_quote("not_found", lang)
+                        if quote:
+                            not_found_reply += f"\n\n{quote}"
                         nf_rows = []
                         try:
                             from search_logic import detect_category_key_for_item
@@ -1060,14 +923,13 @@ def handle_message(msg):
                         save_chat_history(chat_id, "user", text)
                         save_chat_history(chat_id, "model", not_found_reply)
                         log_to_bigquery(chat_id, "not_found", text,
-                                        f"4D: classify→search, табылмады (normalized: {normalized_query})",
-                                        is_premium=(tier in ["premium", "VIP"]), result_count=0)
+                                        f"4D: classify→search, табылмады (normalized: {normalized_query})", result_count=0)
                         increment_usage(chat_id)
 
 
 # ── ІЗДЕУ НӘТИЖЕЛЕРІН ЖІБЕРУ (ортақ хелпер) ───────────────────────────────
 
-def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang, tier,
+def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
                           log_action="text_search", log_status=None, placeholder_id=None):
     """1 немесе бірнеше нәтижені форматтап жіберетін ортақ функция"""
     # Placeholder-ді нәтижеден бұрын жоямыз — жаңа хабарламада эффект ойнау үшін
@@ -1088,22 +950,21 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     if len(found_items) == 1:
         confidence = found_items[0].get('confidence', 'exact')
         reply_text, markup = format_detail_message(found_items[0], confidence=confidence,
-                                                   query_text=original_text, lang=lang, tier=tier)
+                                                   query_text=original_text, lang=lang)
         effect = None
         reaction = None
-        if tier in ["premium", "VIP"]:
-            status_text = found_items[0].get("status", "")
-            if "Белсенді" in status_text or "Рұқсат" in status_text:
-                effect = EFFECT_HALAL
-                reaction = "🎉"
-            elif "Мерзімі" in status_text or "⚠️" in status_text or "Қайтарып" in status_text or "🚫" in status_text:
-                effect = EFFECT_EXPIRED
-                reaction = "👎"
-            elif confidence == 'fuzzy':
-                reaction = "🤔"
+        status_text = found_items[0].get("status", "")
+        if "Белсенді" in status_text or "Рұқсат" in status_text:
+            effect = EFFECT_HALAL
+            reaction = "🎉"
+        elif "Мерзімі" in status_text or "⚠️" in status_text or "Қайтарып" in status_text or "🚫" in status_text:
+            effect = EFFECT_EXPIRED
+            reaction = "👎"
+        elif confidence == 'fuzzy':
+            reaction = "🤔"
 
         rich_html = format_detail_rich_html(found_items[0], confidence=confidence,
-                                            query_text=original_text, lang=lang, tier=tier)
+                                            query_text=original_text, lang=lang)
         bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
                                        reply_markup=markup, message_effect_id=effect,
                                        reply_to_message_id=user_msg_id)
@@ -1113,8 +974,7 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
         save_chat_history(chat_id, "user", original_text)
         save_chat_history(chat_id, "model", reply_text)
         log_to_bigquery(chat_id, log_action, original_text,
-                        log_status or f"Табылды (1/{confidence})",
-                        is_premium=(tier in ["premium", "VIP"]), result_count=1, confidence=confidence)
+                        log_status or f"Табылды (1/{confidence})", result_count=1, confidence=confidence)
     else:
         import time as _t
         exact_items = [i for i in found_items if i.get('confidence') == 'exact']
@@ -1129,55 +989,12 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
         bot_msg_id = send_rich_message(chat_id, rich_html, reply_text,
                                        reply_markup={"inline_keyboard": keyboard},
                                        reply_to_message_id=user_msg_id)
-        if tier in ["premium", "VIP"] and bot_msg_id:
+        if bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "🤔")
         save_chat_history(chat_id, "user", original_text)
         save_chat_history(chat_id, "model", reply_text)
         log_to_bigquery(chat_id, log_action, original_text,
-                        log_status or f"Табылды (Көп/{len(all_items)})",
-                        is_premium=(tier in ["premium", "VIP"]), result_count=len(all_items))
-
-
-# ── USERNAME ӨҢДЕУШІЛЕРІ ────────────────────────────────────────────────────
-
-def _handle_username_input(chat_id, user_msg_id, text, lang='kz'):
-    raw = text.strip()
-    cancel_markup = {"inline_keyboard": [[
-        {"text": "❌ Бас тарту", "callback_data": "gift_username_cancel", "style": "danger"}
-    ]]}
-    if _has_cyrillic(raw):
-        send_message(chat_id, t("username_cyrillic_error", lang),
-                     reply_markup=cancel_markup, reply_to_message_id=user_msg_id)
-        return
-    if not raw.startswith("@"):
-        send_message(chat_id, t("username_no_at_error", lang, raw=raw),
-                     reply_markup=cancel_markup, reply_to_message_id=user_msg_id)
-        return
-    if not USERNAME_RE.match(raw):
-        send_message(chat_id, t("username_format_error", lang, raw=raw),
-                     reply_markup=cancel_markup, reply_to_message_id=user_msg_id)
-        return
-
-    clean = raw.lstrip("@")
-    set_confirm_username(chat_id, clean)
-    confirm_markup = {
-        "inline_keyboard": [
-            [{"text": t("username_confirm_yes", lang, clean=clean),
-              "callback_data": f"gift_username_confirm:{clean}", "style": "success"}],
-            [{"text": t("username_confirm_no", lang),
-              "callback_data": "gift_username_retry", "style": "primary"}],
-            [{"text": t("btn_cancel", lang),
-              "callback_data": "gift_username_cancel", "style": "danger"}]
-        ]
-    }
-    send_message(chat_id, t("username_confirm_text", lang, clean=clean),
-                 reply_markup=confirm_markup, reply_to_message_id=user_msg_id)
-
-def _handle_username_confirm(chat_id, user_msg_id, text, lang='kz'):
-    pending = get_pending_username(chat_id)
-    if pending:
-        send_message(chat_id, t("username_pending", lang, pending=pending),
-                     reply_to_message_id=user_msg_id)
+                        log_status or f"Табылды (Көп/{len(all_items)})", result_count=len(all_items))
 
 
 # ── ІЗДЕУ НӘТИЖЕЛЕРІ ПАГИНАЦИЯСЫ ───────────────────────────────────────────
