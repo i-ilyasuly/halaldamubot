@@ -38,12 +38,20 @@ class AgentResult:
     effect_hint: str = None
 
 
+# ИИ агент толық дайын болғанша қатаң өшірулі (иесінің шешімі, 2026-12-18).
+# Бұл тұрғанда AGENT_MODE_ENABLED=1 болса да агент іске қосылмайды,
+# мәтін бірден қарапайым іздеуге кетеді. Агентті қайта қосу үшін False қойыңыз.
+AGENT_HARD_DISABLED = True
+
+
 def is_agent_mode_enabled() -> bool:
     """
     AGENT_MODE_ENABLED орта айнымалысын тексереді.
-    Әдепкі күйде GEMINI_API_KEY бар болса қосулы ('1').
-    Қажет кезде Cloud Run-да AGENT_MODE_ENABLED=0 деп 1 секундта өшіруге болады.
+    AGENT_HARD_DISABLED тұрса, әрқашан False қайтарады.
+    Әйтпесе: әдепкі күйде GEMINI_API_KEY бар болса қосулы ('1').
     """
+    if AGENT_HARD_DISABLED:
+        return False
     raw = os.environ.get("AGENT_MODE_ENABLED")
     if raw is not None:
         return raw.strip().lower() in ("1", "true", "yes", "on")
