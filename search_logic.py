@@ -479,3 +479,116 @@ def search_data(query_text):
     # Алдымен exact нәтижелерді жоғары шығарып, содан кейін ғана 20-ға шектейміз
     results.sort(key=lambda x: 0 if x.get('confidence') == 'exact' else 1)
     return results[:20]
+
+
+# ── САНАТ БОЙЫНША ХАЛАЛ ІЗДЕУ («Қандай халал [санат] бар?») ──────────────────
+
+_CATEGORY_KEYWORDS = {
+    "sausage": ["колбас", "шұжық", "сосиск", "сардельк", "деликатес", "шұжықтар"],
+    "poultry": ["птицефабр", "птицевод", "құс", "тауық", "куриц", "цыплен", "бройлер", "яйц", "жұмыртқа"],
+    "meat": ["мясоперераб", "мясн", "ет өңдеу", "ет өнім", "қасап", "убой", "мясо", "говядин", "баранин"],
+    "dairy": ["молочн", "сүт", "морожен", "балмұздақ", "сыр", "ірімшік", "йогурт", "айран", "кефир", "творог", "масло слив"],
+    "catering": ["общественное питание", "тамақтану", "кафе", "ресторан", "дәмхана", "мейрамхана", "фастфуд", "фаст-фуд", "донер", "суши", "пицц", "бургер", "асхана"],
+    "confectionery": ["кондитер", "торт", "шоколад", "конфет", "кәмпит", "тәтті", "печенье", "выпечк", "десерт"],
+    "bakery": ["хлебобулоч", "нан", "тоқаш", "пекарн", "наубайхана", "хлеб", "батон", "лаваш"],
+    "semifinished": ["полуфабрикат", "жартылай фабрикат", "пельмен", "манты", "тұшпара", "котлет", "вареник", "хинкал"],
+    "drinks": ["напитк", "сусын", "сок", "шырын", "чай", "шай", "вода", "лимонад", "компот"],
+}
+
+_CATEGORY_LABELS = {
+    "sausage": ("Халал шұжық өнімдері", "Халяль колбасные изделия"),
+    "poultry": ("Халал құс еті және фабрикалар", "Халяль птицефабрики и мясо птицы"),
+    "meat": ("Халал ет өнімдері", "Халяль мясная продукция"),
+    "dairy": ("Халал сүт өнімдері", "Халяль молочная продукция"),
+    "catering": ("Халал тамақтану орындары", "Халяль заведения и кафе"),
+    "confectionery": ("Халал кондитерлік өнімдер", "Халяль кондитерские изделия"),
+    "bakery": ("Халал нан-тоқаш өнімдері", "Халяль хлебобулочные изделия"),
+    "semifinished": ("Халал жартылай фабрикаттар", "Халяль полуфабрикаты"),
+    "drinks": ("Халал сусындар", "Халяль напитки"),
+}
+
+_CITY_PATTERNS = [
+    ("Алматы", ["алмат"]),
+    ("Астана", ["астан", "нұр-сұлтан", "нур-султан"]),
+    ("Шымкент", ["шымкент", "чимкент"]),
+    ("Қарағанды", ["қарағанд", "караганд"]),
+    ("Ақтөбе", ["ақтөб", "актоб"]),
+    ("Атырау", ["атырау"]),
+    ("Ақтау", ["ақтау", "актау"]),
+    ("Тараз", ["тараз"]),
+    ("Павлодар", ["павлодар"]),
+    ("Өскемен", ["өскемен", "усть-каменогорск"]),
+    ("Семей", ["семей", "семипалатинск"]),
+    ("Қостанай", ["қостанай", "костанай"]),
+    ("Қызылорда", ["қызылорд", "кызылорд"]),
+    ("Орал", ["орал", "уральск"]),
+    ("Түркістан", ["түркістан", "туркестан"]),
+    ("Петропавл", ["петропавл"]),
+    ("Көкшетау", ["көкшетау", "кокшетау"]),
+    ("Талдықорған", ["талдықорған", "талдыкорган"]),
+]
+
+
+def extract_city_from_text(text):
+    """Сұрауда Қазақстан қаласы аталса, оның ресми атауы мен іздеу түбірлерін қайтарады."""
+    low = (text or "").lower()
+    for display_name, stems in _CITY_PATTERNS:
+        if any(st in low for st in stems):
+            return display_name, stems
+    return None, None
+
+
+def get_category_display_title(category_key, lang="kz"):
+    kz, ru = _CATEGORY_LABELS.get(category_key, ("Халал өнімдер мен мекемелер", "Халяль продукция и заведения"))
+    return ru if lang == "ru" else kz
+
+
+def search_by_category(category_key, city_stems=None, active_only=True, limit=30):
+    """
+    ҚМДБ базасынан берілген санат бойынша (және қала бойынша, егер көрсетілсе)
+    белсенді халал мекемелер мен өндірушілер тізімін қайтарады.
+    """
+    load_cache()
+    keywords = _CATEGORY_KEYWORDS.get(category_key)
+    if not keywords:
+        return []
+
+    from formatters import clean_display_title
+    seen = {}
+    for c in CACHE["companies"]:
+        if active_only:
+            st = str(c.get("certificate_status", "active")).strip().lower()
+            if st != "active":
+                continue
+
+        # Қала сүзгісі (егер пайдаланушы қаланы атаса)
+        addr_raw = (c.get("address") or "").lower()
+        title_raw = (c.get("title") or "").lower()
+        if city_stems and not any(st in addr_raw or st in title_raw for st in city_stems):
+            continue
+
+        # Санат + атау + сипаттама бойынша тексеру
+        cat_names = []
+        for cat in (c.get("categories") or []):
+            cat_names.append((cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower())
+        cat_blob = " ".join(cat_names)
+        desc_blob = f"{title_raw} {(c.get('legal_name') or '').lower()} {(c.get('products') or '').lower()}"
+
+        in_cat = any(kw in cat_blob for kw in keywords)
+        in_desc = any(kw in desc_blob for kw in keywords)
+        if not (in_cat or in_desc):
+            continue
+
+        item = format_item_dict(c, "Мекеме")
+        item["confidence"] = "exact" if in_cat else "fuzzy"
+        dedup_key = clean_text(clean_display_title(item["title"]))
+        if not dedup_key:
+            continue
+        prev = seen.get(dedup_key)
+        if not prev or (in_cat and prev.get("confidence") != "exact"):
+            seen[dedup_key] = item
+
+    items = list(seen.values())
+    items.sort(key=lambda x: (0 if x.get("confidence") == "exact" else 1, x.get("title", "")))
+    return items[:limit]
+

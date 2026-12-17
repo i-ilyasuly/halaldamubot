@@ -98,6 +98,20 @@ def classify_query_rich(text):
         frustration = float(dec.get("user_frustration", 0.0))
         detected_lang = dec.get("language", "kz")
 
+        if intent == "category_search":
+            food_cat = dec.get("food_category", "none")
+            if food_cat and food_cat != "none":
+                return {
+                    "action": "category",
+                    "intent": intent,
+                    "food_category": food_cat,
+                    "query": text.strip(),
+                    "confidence": dec["confidence"],
+                    "language": detected_lang,
+                    "user_frustration": frustration,
+                    "suppress_promo": suppress_promo,
+                    "source": "decision_api",
+                }
         if intent == "nearby_request":
             return {
                 "action": "nearby",
@@ -160,18 +174,28 @@ def classify_query(text):
     """
     res = classify_query_rich(text)
     action = res["action"]
-    if action == "nearby":
+    if action in ("nearby", "category"):
         return "chat", ""
     return action, res.get("query", "")
 
 
+_INTENT_TRIGGER_WORDS = (
+    "қандай", "какие", "какой", "жақын", "қасымда", "рядом", "ближайш",
+    "қайда", "где ", "тізім", "список",
+)
+
+
 def should_classify(text):
     """
-    4+ сөз болса классификатор шақырылады.
-    1-3 сөз — тікелей іздеу.
-    Ескерту: 1-3 сөзді chat хабарлар (сәлем, қалайсың)
-    search_data табылмай, 4D арқылы classify_query-ге барады.
+    4+ сөз немесе санат/жақын орын сұрақ сөздері болса классификатор шақырылады.
+    1-3 сөзді нақты бренд атаулары — тікелей іздеуге барады.
     """
-    words = text.strip().split()
-    return len(words) >= 4
+    low = text.strip().lower()
+    words = low.split()
+    if len(words) >= 4:
+        return True
+    if len(words) >= 2 and any(w in low for w in _INTENT_TRIGGER_WORDS):
+        return True
+    return False
+
 

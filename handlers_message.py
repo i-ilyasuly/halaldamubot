@@ -208,43 +208,39 @@ def handle_message(msg):
                     send_message(chat_id, reply, reply_to_message_id=user_msg_id)
                     return
 
-    # ── ДАУЫСТЫҚ ХАБАРЛАМА (VOICE → SCREEN → TRANSCRIBE → SEARCH) ────────
+    # ── ДАУЫСТЫҚ ХАБАРЛАМА (ЖЕКЕ ЧАТТА ТІКЕЛЕЙ ТРАНСКРИПЦИЯ, ТОПТА СҮЗГІ) ─
     voice = msg.get("voice")
     if isinstance(voice, dict) and voice.get("file_id") and not msg.get("text"):
         file_size = voice.get("file_size") or 0
         if file_size <= 10_000_000:
+            v_placeholder = None
+            if not is_group:
+                v_lbl = "Слушаю голосовое сообщение..." if lang == "ru" else "Дауыстық хабарлама тыңдалуда..."
+                v_placeholder, _ = _start_thinking_indicator(chat_id, user_msg_id, is_group=False, label=v_lbl)
             audio_bytes = download_photo(voice["file_id"])
             if audio_bytes:
                 mime_t = voice.get("mime_type") or "audio/ogg"
-                try:
-                    from decision_engine import screen_voice_message
-                    v_screen = screen_voice_message(audio_bytes, mime_type=mime_t)
-                except Exception as e:
-                    print(f"[voice_handler] screen_voice_message қате: {e}")
-                    v_screen = {"ok": False}
-
-                if v_screen.get("ok") and not v_screen.get("is_halal_query"):
-                    if is_group:
+                if is_group:
+                    try:
+                        from decision_engine import screen_voice_message
+                        v_screen = screen_voice_message(audio_bytes, mime_type=mime_t)
+                    except Exception as e:
+                        print(f"[voice_handler] screen_voice_message қате: {e}")
+                        v_screen = {"ok": False}
+                    print(f"[voice_handler] group screen: ok={v_screen.get('ok')} halal={v_screen.get('is_halal_query')} prob={v_screen.get('is_halal_prob')}")
+                    if not v_screen.get("ok") or not v_screen.get("is_halal_query"):
                         return
-                    reply = (
-                        "Не удалось распознать вопрос о халяль-продукте в голосовом сообщении. Попробуйте сказать название чётче или напишите текстом 🎙️"
-                        if lang == "ru"
-                        else "Дауыстық хабарламадан халал өнім/мекеме туралы сұрақ анықталмады. Атауын анығырақ айтып немесе мәтінмен жазып көріңіз 🎙️"
-                    )
-                    send_message(chat_id, reply, reply_to_message_id=user_msg_id)
-                    return
-
-                # Топта Decisions API өшірулі болса дауыстық хабарламаны елемейміз (шу болмауы үшін)
-                if is_group and not v_screen.get("ok"):
-                    return
 
                 spoken_text = transcribe_voice_query(audio_bytes, mime_type=mime_t)
+                print(f"[voice_handler] transcribed: {spoken_text!r}")
                 if not spoken_text:
+                    if v_placeholder:
+                        delete_message(chat_id, v_placeholder)
                     if not is_group:
                         reply = (
-                            "Не удалось разобрать голосовое сообщение. Попробуйте ещё раз или напишите текстом 🎙️"
+                            "Не удалось разобрать голосовое сообщение. Попробуйте сказать чётче или напишите текстом 🎙️"
                             if lang == "ru"
-                            else "Дауыстық хабарламаны түсіну мүмкін болмады. Қайта жіберіңіз немесе мәтінмен жазыңыз 🎙️"
+                            else "Дауыстық хабарламаны анық есту мүмкін болмады. Анығырақ айтып немесе мәтінмен жазып көріңіз 🎙️"
                         )
                         send_message(chat_id, reply, reply_to_message_id=user_msg_id)
                     return
@@ -571,6 +567,7 @@ def handle_message(msg):
             search_query = text
             go_to_chat = False
             go_to_nearby = False
+            go_to_category = None
             suppress_promo = False
 
             if should_classify(text):
@@ -578,12 +575,60 @@ def handle_message(msg):
                 action = cls_res.get("action", "search")
                 extracted_query = cls_res.get("query", "")
                 suppress_promo = bool(cls_res.get("suppress_promo", False))
-                if action == "nearby":
+                if action == "category" and cls_res.get("food_category"):
+                    go_to_category = cls_res.get("food_category")
+                elif action == "nearby":
                     go_to_nearby = True
                 elif action == "chat":
                     go_to_chat = True
                 elif extracted_query:
                     search_query = extracted_query
+
+            if go_to_category:
+                has_access, tier = check_access(chat_id, is_symbat)
+                if not has_access:
+                    if placeholder_id:
+                        delete_message(chat_id, placeholder_id)
+                    _msg, _markup = _access_denied_msg(lang, tier)
+                    log_to_bigquery(chat_id, "limit_hit", "category_search", "Лимит бітті")
+                    send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
+                    return
+
+                from search_logic import search_by_category, extract_city_from_text, get_category_display_title
+                from db_core import save_search_session
+
+                city_name, city_stems = extract_city_from_text(text)
+                cat_items = search_by_category(go_to_category, city_stems=city_stems, active_only=True, limit=30)
+                if not cat_items and city_stems:
+                    # Егер нақты қала бойынша табылмаса — бүкіл Қазақстан бойынша іздейміз
+                    city_name = None
+                    cat_items = search_by_category(go_to_category, city_stems=None, active_only=True, limit=30)
+
+                if placeholder_id:
+                    delete_message(chat_id, placeholder_id)
+
+                if cat_items:
+                    cat_title = get_category_display_title(go_to_category, lang=lang)
+                    if city_name:
+                        cat_title = f"{cat_title} — {city_name}"
+                    header = f"{cat_title} ({len(cat_items)})"
+                    session_id = save_search_session(chat_id, cat_items)
+                    rich_html, reply_text, keyboard = _build_search_results_page_rich(
+                        cat_items, 1, 5, session_id=session_id, lang=lang, header_text=header
+                    )
+                    send_rich_message(
+                        chat_id, rich_html, reply_text,
+                        reply_markup={"inline_keyboard": keyboard},
+                        reply_to_message_id=user_msg_id,
+                    )
+                    save_chat_history(chat_id, "user", text)
+                    save_chat_history(chat_id, "model", reply_text)
+                    log_to_bigquery(
+                        chat_id, "category_search", text, f"{go_to_category} ({len(cat_items)})",
+                        is_premium=(tier in ["premium", "VIP"]), result_count=len(cat_items),
+                    )
+                    increment_usage(chat_id)
+                    return
 
             if go_to_nearby:
                 if placeholder_id:
@@ -597,11 +642,16 @@ def handle_message(msg):
                     send_message(chat_id, loc_msg, reply_to_message_id=user_msg_id)
                 else:
                     loc_msg = (
-                        "📍 Нажмите кнопку «Отправить локацию» ниже — я покажу ближайшие халяль-заведения рядом с вами."
+                        "📍 Отправьте вашу геолокацию (кнопкой ниже или через 📎 → Геопозиция) — сразу покажу ближайшие халяль-заведения."
                         if lang == "ru"
-                        else "📍 Төмендегі «Орнымды жіберу» батырмасын басыңыз — қасыңыздағы жақын халал мекемелерді бірден көрсетемін."
+                        else "📍 Геолокацияңызды жіберіңіз (төмендегі батырмамен немесе 📎 → Геопозиция арқылы) — қасыңыздағы жақын халал мекемелерді бірден көрсетемін."
                     )
-                    send_message(chat_id, loc_msg, reply_markup=_main_keyboard(lang), reply_to_message_id=user_msg_id)
+                    one_time_loc_kb = {
+                        "keyboard": [[{"text": t("btn_location", lang), "request_location": True}]],
+                        "resize_keyboard": True,
+                        "one_time_keyboard": True,
+                    }
+                    send_message(chat_id, loc_msg, reply_markup=one_time_loc_kb, reply_to_message_id=user_msg_id)
                 log_to_bigquery(chat_id, "nearby_prompt", text, "Классификатор: nearby")
                 return
 

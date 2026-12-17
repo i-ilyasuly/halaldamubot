@@ -635,6 +635,8 @@ def sync_bot_settings():
             needs_inline_query_location=False,
             can_join_groups=True,
             can_read_all_group_messages=True,
+            has_topics_enabled=False,
+            has_topic_sidebar=False,
         )
         scopes = [
             None,
@@ -658,6 +660,7 @@ def sync_bot_settings():
             f"inline_loc={info.get('needs_inline_query_location')}",
             f"groups={info.get('can_join_groups')}",
             f"read_all_group={info.get('can_read_all_group_messages')}",
+            f"topics={info.get('has_topics_enabled')}",
             f"commands_left={cmds_count}",
         )
         return bool(res.get("ok"))

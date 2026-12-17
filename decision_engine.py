@@ -115,11 +115,28 @@ _TEXT_INTENT_QUESTIONS = {
         "criteria": {
             "product_search": "User asks to check a specific food product, brand, store, cafe, or restaurant for halal status.",
             "e_code_search": "User asks about a specific E-number food additive (e.g., E471, E120, E150c, E322).",
+            "category_search": "User asks for a list of halal brands, products, or places in a general category (e.g., 'Қандай халал шұжық бар?', 'Қандай халал дәмханалар бар?', 'Какие халяль колбасы или кафе есть?').",
             "nearby_request": "User asks to find nearby halal restaurants, cafes, or places near their current location.",
-            "general_halal_question": "General question about halal rules, QMDB certification process, general ingredients (like gelatin), or how to use the bot — without naming a specific brand/company.",
+            "general_halal_question": "General question about halal rules, QMDB certification process, general ingredients (like gelatin), or how to use the bot — without naming a specific brand/company or asking for a category list.",
             "greeting_smalltalk": "Greeting, thanks, farewell, or casual small talk with no halal query.",
             "bug_or_complaint": "User reports wrong data, expired certificate error, bot malfunction, billing complaint, or frustration with the bot.",
             "offtopic_spam": "Spam, ads, selling items, weather, sports, or completely unrelated topics.",
+        },
+    },
+    "food_category": {
+        "type": "choice",
+        "instructions": "If the user is asking for halal brands/products/places in a category, choose the closest category; otherwise choose `none`.",
+        "criteria": {
+            "sausage": "Sausages, wieners, frankfurters (шұжық, сосиска, колбаса).",
+            "poultry": "Chicken, poultry farms, eggs (тауық, құс еті, құс фабрикасы, курица, птицефабрика).",
+            "meat": "Meat processing, beef, lamb, butcher shops (ет, ет өнімдері, мясо, мясопереработка, қасапхана).",
+            "dairy": "Milk, cheese, yogurt, butter, ice cream (сүт, ірімшік, айран, балмұздақ, молочная продукция, мороженое).",
+            "catering": "Cafes, restaurants, fast food, doner, sushi, pizza, dining (дәмхана, кафе, мейрамхана, фастфуд, донер, суши, пицца, тамақтану орны).",
+            "confectionery": "Sweets, cakes, chocolate, candy, cookies (тәттілер, торт, шоколад, кәмпит, кондитерлік өнім).",
+            "bakery": "Bread, pastries, baked goods (нан, тоқаш, бәліш, хлебобулочные изделия, выпечка).",
+            "semifinished": "Frozen dumplings, manty, pelmeni, semi-finished foods (жартылай фабрикат, тұшпара, манты, пельмени, полуфабрикаты).",
+            "drinks": "Drinks, juices, water, tea, beverages (сусын, шырын, шай, напитки, сок).",
+            "none": "Not a category list request.",
         },
     },
     "language": {
@@ -153,7 +170,7 @@ _TEXT_INTENT_QUESTIONS = {
 
 def decide_text_intent(text):
     """
-    Мәтіндік сұрау бойынша 4 калибрленген шешімді бір сұрауда есептейді.
+    Мәтіндік сұрау бойынша 5 калибрленген шешімді бір сұрауда есептейді.
     """
     if not text or not text.strip():
         return {"ok": False}
@@ -162,6 +179,7 @@ def decide_text_intent(text):
         return {"ok": False}
 
     intent_ans = answers["intent"]
+    cat_ans = answers.get("food_category")
     lang_ans = answers.get("language")
     ext_ans = answers.get("needs_name_extraction")
     frust_ans = answers.get("user_frustration")
@@ -173,6 +191,8 @@ def decide_text_intent(text):
         "intent": getattr(intent_ans, "choice", "product_search"),
         "confidence": float(getattr(intent_ans, "confidence", 0.0) or 0.0),
         "probabilities": dict(getattr(intent_ans, "probabilities", {}) or {}),
+        "food_category": getattr(cat_ans, "choice", "none") if cat_ans else "none",
+        "food_category_confidence": float(getattr(cat_ans, "confidence", 0.0) or 0.0) if cat_ans else 0.0,
         "language": getattr(lang_ans, "choice", "kz") if lang_ans else "kz",
         "needs_name_extraction": float(getattr(ext_ans, "noul", 0.0) or 0.0) >= DECISION_THRESHOLDS["needs_extraction_noul"],
         "needs_name_extraction_prob": float(getattr(ext_ans, "noul", 0.0) or 0.0),

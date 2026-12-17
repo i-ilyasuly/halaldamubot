@@ -949,6 +949,49 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             self.assertTrue(ps["is_halal_check_photo"])
             self.assertAlmostEqual(ps["is_halal_check_prob"], 0.998)
 
+    def test_7_category_search_topics_disabled_and_private_voice(self):
+        import search_logic
+        import classifier
+        import bot_sender
+
+        # 1. Category search with city filter
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [
+            {
+                "id": "s1", "title": "Беккер Халал", "categories": [{"name": "Колбасные изделия"}],
+                "address": "Алматы, Абай 10", "certificate_status": "active",
+            },
+            {
+                "id": "s2", "title": "Астана Шұжық", "categories": [{"name": "Колбасные изделия"}],
+                "address": "Астана, Тұран 5", "certificate_status": "active",
+            },
+            {
+                "id": "s3", "title": "Ескі Шұжық", "categories": [{"name": "Колбасные изделия"}],
+                "address": "Алматы", "certificate_status": "expired",
+            },
+        ]
+        city_name, stems = search_logic.extract_city_from_text("Алматыда қандай халал шұжық бар?")
+        self.assertEqual(city_name, "Алматы")
+        items = search_logic.search_by_category("sausage", city_stems=stems, active_only=True)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Беккер Халал")
+
+        # 2. Short category query triggers should_classify
+        self.assertTrue(classifier.should_classify("Қандай халал шұжық?"))
+        self.assertFalse(classifier.should_classify("Altyn Buta"))
+
+        # 3. sync_bot_settings disables topics
+        with mock.patch.object(bot_sender, "BOT_TOKEN", "dummy"), \
+             mock.patch("requests.post") as mock_post, \
+             mock.patch("requests.get") as mock_get:
+            mock_post.return_value.json.return_value = {"ok": True, "result": True}
+            mock_get.return_value.json.return_value = {"ok": True, "result": {"has_topics_enabled": False}}
+            bot_sender.sync_bot_settings()
+            payload = mock_post.call_args_list[0][1]["json"]
+            self.assertFalse(payload["has_topics_enabled"])
+            self.assertFalse(payload["has_topic_sidebar"])
+
 
 if __name__ == '__main__':
     unittest.main()
