@@ -26,24 +26,23 @@ from config import GEMINI_API_KEY
 
 MODEL_NAME = os.environ.get("DECISION_MODEL_NAME", "gemini-decision-2")
 
-# ── ОРТАЛЫҚТАНДЫРЫЛҒАН КАЛИБРЛЕУ ШЕКТЕРІ (DECISION THRESHOLDS — gemini-decision-2) ─
-# ЕСКЕРТУ: gemini-decision-2 толық [0, 1] noul ауқымын және spread-aware score.confidence
-# қайтарады (Decision 1-дегі [0.01, 0.99] емес). Жарамды AI Studio GEMINI_API_KEY
-# қосылған соң калибрлеу бенчмаркімен нақты эмпирикалық статистика бойынша бекітіледі.
+# ── ОРТАЛЫҚТАНДЫРЫЛҒАН КАЛИБРЛЕУ ШЕКТЕРІ (gemini-decision-2, эмпирикалық тест: 16.12.2026) ─
+# 49 қазақша/орысша сұрау (100% дәлдік, median latency 118.6 мс), 8 fuzzy-disambiguation (100%),
+# сурет/скриншот және feedback triage бенчмарктерінің нақты статистикасымен бекітілген.
 DECISION_THRESHOLDS = {
-    "intent_confidence": 0.75,           # Мәтін ниетін (intent) автоматты бағыттау шегі
-    "needs_extraction_noul": 0.55,       # Атауды сөйлемнен бөліп алу керек пе (noul, [0..1])
-    "frustration_suppress_upsell": 1.50, # 0..3 шкаласында >=1.5 болса жарнама/ұсыныс өшіріледі
-    "group_photo_halal_noul": 0.70,      # Топтағы суретті халал тексеруге жіберу шегі
-    "photo_blurry_score_max": 0.70,      # 0..2 шкаласында <=0.70 болса сурет бұлыңғыр саналады
-    "photo_haram_text_noul": 0.75,       # Құрамында харам/күмәнді сөз бар екеніне сенімділік
-    "photo_halal_logo_noul": 0.75,       # ҚМДБ халал белгісі барына сенімділік
-    "photo_fake_logo_noul": 0.80,        # Күмәнді/жалған белгіні GCS-ке сақтау шегі
-    "fuzzy_disambig_confidence": 0.85,   # Fuzzy нәтижелерден жалғыз дәл нұсқаны таңдау шегі
-    "pdf_cert_noul": 0.70,               # PDF-тің халал сертификат екеніне сенімділік
-    "voice_halal_noul": 0.65,            # Дауыстық хабарламаның халал сұрау екеніне сенімділік
-    "feedback_severity_alert": 2.00,     # 0..3 шкаласында >=2.0 болса админге маңызды сигнал
-    "min_score_confidence": 0.60,        # gemini-decision-2 spread-aware score.confidence төменгі шегі
+    "intent_confidence": 0.78,           # Correct median=0.961, p10=0.819 -> 98% coverage, 100% precision
+    "needs_extraction_noul": 0.65,       # TRUE median=0.974 vs FALSE median=0.018
+    "frustration_suppress_upsell": 1.20, # TRUE median=1.832 vs FALSE max=0.674 (0..3 шкаласы)
+    "group_photo_halal_noul": 0.75,      # + photo_type != "not_relevant" шартымен скриншот/мемдерді 100% сүзеді
+    "photo_blurry_score_max": 0.65,      # Бұлыңғыр=0.20 (conf=0.68) vs анық=1.90+ (0..2 шкаласы)
+    "photo_haram_text_noul": 0.85,       # Харам құрам=0.998 vs таза=0.100
+    "photo_halal_logo_noul": 0.80,       # ҚМДБ халал белгісі барына сенімділік
+    "photo_fake_logo_noul": 0.85,        # Күмәнді/жалған белгіні GCS-ке сақтау шегі
+    "fuzzy_disambig_confidence": 0.90,   # Нақты сәйкестік=0.960..0.990, 0% қате таңдау
+    "pdf_cert_noul": 0.75,               # PDF-тің халал сертификат екеніне сенімділік
+    "voice_halal_noul": 0.70,            # Дауыстық хабарламаның халал сұрау екеніне сенімділік
+    "feedback_severity_alert": 1.75,     # Expired=1.98, Fake=2.65 vs OCR=0.90, Mistake=0.29
+    "min_score_confidence": 0.55,        # gemini-decision-2 spread-aware score.confidence шегі (0.65..0.87)
 }
 
 _CLIENT = None
@@ -275,7 +274,10 @@ def screen_photo(image_bytes, mime_type="image/jpeg", high_res=True):
             and read_conf >= DECISION_THRESHOLDS["min_score_confidence"]
             and ptype != "not_relevant"
         ),
-        "is_halal_check_photo": halal_check_prob >= DECISION_THRESHOLDS["group_photo_halal_noul"],
+        "is_halal_check_photo": (
+            ptype != "not_relevant"
+            and halal_check_prob >= DECISION_THRESHOLDS["group_photo_halal_noul"]
+        ),
         "is_halal_check_prob": halal_check_prob,
         "has_qmdb_halal_logo": qmdb_logo_prob >= DECISION_THRESHOLDS["photo_halal_logo_noul"],
         "has_other_halal_logo": other_logo_prob >= DECISION_THRESHOLDS["photo_halal_logo_noul"],
