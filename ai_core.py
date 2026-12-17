@@ -48,12 +48,17 @@ def _is_quota_or_rate_limit_error(err):
 
 
 def _build_genai_contents(history_pairs, user_text):
-    from google.genai import types as gtypes
-    contents = []
-    for role, msg_text in history_pairs:
-        contents.append(gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_text)]))
-    contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=user_text)]))
-    return contents
+    try:
+        from google.genai import types as gtypes
+        contents = []
+        for role, msg_text in history_pairs:
+            contents.append(gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_text)]))
+        contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=user_text)]))
+        return contents
+    except Exception:
+        contents = [{"role": role, "parts": [{"text": msg_text}]} for role, msg_text in history_pairs]
+        contents.append({"role": "user", "parts": [{"text": user_text}]})
+        return contents
 
 
 def _iter_genai_stream(client, model_name, system_instruction, history_pairs, user_text):
@@ -62,12 +67,15 @@ def _iter_genai_stream(client, model_name, system_instruction, history_pairs, us
     Алғашқы мәтін бөлігін бірден тексеріп алады, сондықтан 429/503 қатесі
     стриминг басталмай тұрып ұсталып, тыныш қана келесі моделге ауысады.
     """
-    from google.genai import types as gtypes
     contents = _build_genai_contents(history_pairs, user_text)
-    config = gtypes.GenerateContentConfig(
-        system_instruction=system_instruction,
-        thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
-    )
+    try:
+        from google.genai import types as gtypes
+        config = gtypes.GenerateContentConfig(
+            system_instruction=system_instruction,
+            thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
+        )
+    except Exception:
+        config = {"system_instruction": system_instruction}
     raw_stream = client.models.generate_content_stream(
         model=model_name,
         contents=contents,
