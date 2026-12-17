@@ -592,3 +592,100 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
     items.sort(key=lambda x: (0 if x.get("confidence") == "exact" else 1, x.get("title", "")))
     return items[:limit]
 
+
+def detect_category_key_for_item(item_or_text):
+    """Мекеме/өнім dict-інен немесе мәтіннен ең жақын санат кілтін (sausage, catering, т.б.) анықтайды."""
+    if isinstance(item_or_text, dict):
+        cat_str = ""
+        if isinstance(item_or_text.get("categories"), list):
+            cat_str = " ".join(
+                (c.get("name", "") if isinstance(c, dict) else str(c)) for c in item_or_text["categories"]
+            )
+        blob = f"{cat_str} {item_or_text.get('category', '')} {item_or_text.get('title', '')} {item_or_text.get('desc', '')}".lower()
+    else:
+        blob = str(item_or_text or "").lower()
+
+    for key, keywords in _CATEGORY_KEYWORDS.items():
+        if any(kw in blob for kw in keywords):
+            return key
+    return None
+
+
+def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_dist_km=50, lang="kz"):
+    """
+    Локация + Санат комбинациясы: берілген санаттағы (мыс. catering/meat/dairy)
+    жақын маңдағы белсенді халал мекемелерді табады.
+    """
+    load_cache()
+    keywords = _CATEGORY_KEYWORDS.get(category_key) if category_key else None
+    nearby = []
+    seen = set()
+    from formatters import clean_display_title
+
+    for c in CACHE["companies"]:
+        st = str(c.get("certificate_status", "active")).strip().lower()
+        if st != "active":
+            continue
+        coords = extract_coords(c.get("map_link", ""))
+        if not coords:
+            continue
+        dist = get_distance(user_lat, user_lon, coords[0], coords[1])
+        if dist > max_dist_km:
+            continue
+
+        if keywords:
+            cat_names = [
+                (cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower()
+                for cat in (c.get("categories") or [])
+            ]
+            blob = f"{' '.join(cat_names)} {(c.get('title') or '').lower()} {(c.get('legal_name') or '').lower()}"
+            if not any(kw in blob for kw in keywords):
+                continue
+
+        item = format_item_dict(c, "Мекеме")
+        dedup_key = clean_text(clean_display_title(item["title"]))
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        item["dist"] = dist
+        nearby.append(item)
+
+    nearby.sort(key=lambda x: x["dist"])
+    return nearby[:25]
+
+
+def lookup_barcode_openfoodfacts(barcode):
+    """
+    EAN-8 / EAN-13 / UPC штрих-кодын OpenFoodFacts ашық базасынан іздейді (API кілтсіз, 3 сек таймаут).
+    Қайтарады: {"found": bool, "product_name": str, "brands": str, "ingredients_text": str}
+    """
+    clean_code = re.sub(r"\D+", "", str(barcode or ""))
+    if not (8 <= len(clean_code) <= 14):
+        return {"found": False}
+    try:
+        import requests
+        url = (
+            f"https://world.openfoodfacts.org/api/v2/product/{clean_code}.json"
+            "?fields=product_name,product_name_ru,brands,ingredients_text,ingredients_text_ru"
+        )
+        resp = requests.get(url, timeout=3.5, headers={"User-Agent": "HalalDamuBot/1.0"}).json()
+        if resp.get("status") != 1 or not isinstance(resp.get("product"), dict):
+            return {"found": False, "barcode": clean_code}
+        p = resp["product"]
+        name = (p.get("product_name_ru") or p.get("product_name") or "").strip()
+        brands = (p.get("brands") or "").strip()
+        ing = (p.get("ingredients_text_ru") or p.get("ingredients_text") or "").strip()
+        if not name and not brands:
+            return {"found": False, "barcode": clean_code}
+        return {
+            "found": True,
+            "barcode": clean_code,
+            "product_name": name,
+            "brands": brands,
+            "ingredients_text": ing,
+        }
+    except Exception as e:
+        print(f"[lookup_barcode_openfoodfacts] Қате ({clean_code}): {e}")
+        return {"found": False, "barcode": clean_code}
+
+

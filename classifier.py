@@ -98,6 +98,17 @@ def classify_query_rich(text):
         frustration = float(dec.get("user_frustration", 0.0))
         detected_lang = dec.get("language", "kz")
 
+        if intent == "compare_items":
+            return {
+                "action": "compare",
+                "intent": intent,
+                "query": text.strip(),
+                "confidence": dec["confidence"],
+                "language": detected_lang,
+                "user_frustration": frustration,
+                "suppress_promo": suppress_promo,
+                "source": "decision_api",
+            }
         if intent == "category_search":
             food_cat = dec.get("food_category", "none")
             if food_cat and food_cat != "none":
@@ -113,9 +124,11 @@ def classify_query_rich(text):
                     "source": "decision_api",
                 }
         if intent == "nearby_request":
+            food_cat = dec.get("food_category", "none")
             return {
                 "action": "nearby",
                 "intent": intent,
+                "food_category": food_cat if food_cat != "none" else None,
                 "query": "",
                 "confidence": dec["confidence"],
                 "language": detected_lang,
@@ -174,14 +187,14 @@ def classify_query(text):
     """
     res = classify_query_rich(text)
     action = res["action"]
-    if action in ("nearby", "category"):
+    if action in ("nearby", "category", "compare"):
         return "chat", ""
     return action, res.get("query", "")
 
 
 _INTENT_TRIGGER_WORDS = (
     "қандай", "какие", "какой", "жақын", "қасымда", "рядом", "ближайш",
-    "қайда", "где ", "тізім", "список",
+    "қайда", "где ", "тізім", "список", "қайсысы", "әлде", "немесе", "или ", " vs ",
 )
 
 

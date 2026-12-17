@@ -18,6 +18,24 @@ from gift_state import (set_awaiting_username, is_awaiting_username,
 
 SYMBAT_ID = 1042456426
 
+# ── ДИАЛОГ КОНТЕКСТІ МЕН ЛОКАЦИЯ КЭШІ (Follow-up Memory + Location+Category) ──
+_LAST_USER_LOCATION = {}       # chat_id -> (lat, lon, ts) — 30 мин TTL
+_PENDING_NEARBY_CATEGORY = {}  # chat_id -> (category_key, ts) — 10 мин TTL
+_LAST_SEARCH_CONTEXT = {}      # chat_id -> {"type": ..., "category": ..., "items": ..., "ts": ...} — 15 мин TTL
+
+
+def _get_fresh_entry(store, chat_id, ttl_sec):
+    import time as _t
+    val = store.get(chat_id)
+    if not val:
+        return None
+    ts = val["ts"] if isinstance(val, dict) else val[-1]
+    if _t.time() - ts > ttl_sec:
+        store.pop(chat_id, None)
+        return None
+    return val
+
+
 # Топтық чаттар үшін fallback placeholder эмодзилер (жеке чатта sendRichMessageDraft қолданылады)
 LOADING_EMOJIS = ["🔬", "👀", "🤔", "✨", "🔍"]
 
@@ -136,7 +154,6 @@ def handle_message(msg):
                 return  # Бот аталмаған топтық хабарламаларды елемейміз
 
             # Бот логинін мәтіннен алып тастаймыз
-            import re
             cleaned_text = re.sub(r'(?i)@halaldamu_bot', '', text).strip()
 
             if not cleaned_text:
@@ -387,12 +404,40 @@ def handle_message(msg):
         loc_placeholder_id, loc_draft_id = _start_thinking_indicator(
             chat_id, user_msg_id, is_group=is_group, label=loc_step1
         )
+        import time as _t
         lat, lon = msg["location"]["latitude"], msg["location"]["longitude"]
+        _LAST_USER_LOCATION[chat_id] = (lat, lon, _t.time())
+        pending_cat_entry = _get_fresh_entry(_PENDING_NEARBY_CATEGORY, chat_id, 600)
+        pending_cat = pending_cat_entry[0] if pending_cat_entry else None
+        if pending_cat:
+            _PENDING_NEARBY_CATEGORY.pop(chat_id, None)
+
         loc_step2 = "Ищу ближайшие халяльные заведения..." if lang == "ru" else "Жақын халал мекемелер ізделуде..."
         _update_thinking_indicator(chat_id, loc_draft_id, loc_step2, placeholder_id=loc_placeholder_id)
 
-        from search_logic import get_nearby_companies_rich
-        rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
+        if pending_cat:
+            from search_logic import get_nearby_companies_by_category, get_category_display_title
+            from db_core import save_search_session
+            cat_nearby = get_nearby_companies_by_category(lat, lon, category_key=pending_cat, lang=lang)
+            if cat_nearby:
+                cat_title = get_category_display_title(pending_cat, lang=lang)
+                header = (
+                    f"Жақын маңдағы: {cat_title} ({len(cat_nearby)})"
+                    if lang == "kz"
+                    else f"Рядом: {cat_title} ({len(cat_nearby)})"
+                )
+                session_id = save_search_session(chat_id, cat_nearby)
+                rich_html, text, keyboard = _build_search_results_page_rich(
+                    cat_nearby, 1, 5, session_id=session_id, lang=lang, header_text=header
+                )
+                markup = {"inline_keyboard": keyboard}
+                _LAST_SEARCH_CONTEXT[chat_id] = {"type": "nearby", "category": pending_cat, "items": cat_nearby, "ts": _t.time()}
+            else:
+                from search_logic import get_nearby_companies_rich
+                rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
+        else:
+            from search_logic import get_nearby_companies_rich
+            rich_html, text, markup = get_nearby_companies_rich(lat, lon, page=1, lang=lang)
         effect = EFFECT_HALAL if tier in ["premium", "VIP"] else None
         if tier in ["premium", "VIP"]:
             quote_plain = get_quote("location", lang, rich=False)
@@ -576,26 +621,109 @@ def handle_message(msg):
                 chat_id, user_msg_id, is_group=is_group, label=think_lbl
             )
 
+            import time as _t
+
+            # ── #6 ШТРИХ-КОД (МӘТІНМЕН ЖІБЕРІЛГЕН 8–14 САН) ──────────────────
+            if re.fullmatch(r'\d{8,14}', text.strip()):
+                from search_logic import lookup_barcode_openfoodfacts
+                bc_info = lookup_barcode_openfoodfacts(text.strip())
+                if bc_info.get("found"):
+                    bc_query = bc_info.get("brands") or bc_info.get("product_name") or ""
+                    if bc_query:
+                        text = bc_query
+                    # Егер құрамда E-кодтар болса және базадан табылмаса кейін пайдаланамыз
+
+            # ── #3 ДИАЛОГ КОНТЕКСТІ (FOLLOW-UP MEMORY) ────────────────────────
+            prev_ctx = _get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 900)
+            if prev_ctx:
+                low_t = text.strip().lower()
+                # 3a) Реттік нөмірмен сұрау («біріншісі», «екіншісі», «үшіншісі», «первый», «второй»)
+                ord_map = {
+                    "бірінші": 0, "1-ші": 0, "первый": 0, "первое": 0, "первая": 0,
+                    "екінші": 1, "2-ші": 1, "второй": 1, "второе": 1, "вторая": 1,
+                    "үшінші": 2, "3-ші": 2, "третий": 2, "третье": 2, "третья": 2,
+                    "төртінші": 3, "4-ші": 3, "четвертый": 3, "четвёртый": 3,
+                    "бесінші": 4, "5-ші": 4, "пятый": 4,
+                }
+                picked_idx = next((idx for kw, idx in ord_map.items() if kw in low_t), None)
+                if picked_idx is not None and prev_ctx.get("items") and picked_idx < len(prev_ctx["items"]):
+                    has_access, tier = check_access(chat_id, is_symbat)
+                    if has_access:
+                        _send_search_results(
+                            chat_id, user_msg_id, [prev_ctx["items"][picked_idx]], text, lang, tier,
+                            log_action="followup_pick", placeholder_id=placeholder_id
+                        )
+                        increment_usage(chat_id)
+                        return
+
+                # 3b) Санаттан кейін қаламен нақтылау («Ал Алматыдағылары ше?», «Астанадағысы бар ма?»)
+                if prev_ctx.get("category") and len(low_t.split()) <= 5:
+                    from search_logic import extract_city_from_text
+                    f_city, f_stems = extract_city_from_text(text)
+                    if f_city and not any(w in low_t for w in ("халал ма", "харам ба", "e4", "e1", "e3")):
+                        go_to_category_followup = (prev_ctx["category"], f_city, f_stems)
+                    else:
+                        go_to_category_followup = None
+                else:
+                    go_to_category_followup = None
+            else:
+                go_to_category_followup = None
+
             # ── КЛАССИФИКАТОР ────────────────────────────────────────────────
             search_query = text
             go_to_chat = False
             go_to_nearby = False
-            go_to_category = None
+            nearby_category = None
+            go_to_category = go_to_category_followup[0] if go_to_category_followup else None
+            go_to_compare = False
             suppress_promo = False
 
-            if should_classify(text):
+            if not go_to_category and should_classify(text):
                 cls_res = classify_query_rich(text)
                 action = cls_res.get("action", "search")
                 extracted_query = cls_res.get("query", "")
                 suppress_promo = bool(cls_res.get("suppress_promo", False))
-                if action == "category" and cls_res.get("food_category"):
+                if action == "compare":
+                    go_to_compare = True
+                elif action == "category" and cls_res.get("food_category"):
                     go_to_category = cls_res.get("food_category")
                 elif action == "nearby":
                     go_to_nearby = True
+                    nearby_category = cls_res.get("food_category")
                 elif action == "chat":
                     go_to_chat = True
                 elif extracted_query:
                     search_query = extracted_query
+
+            # ── #5 САЛЫСТЫРУ РЕЖИМІ («X пе, әлде Y пе?») ─────────────────────
+            if go_to_compare:
+                has_access, tier = check_access(chat_id, is_symbat)
+                if not has_access:
+                    if placeholder_id:
+                        delete_message(chat_id, placeholder_id)
+                    _msg, _markup = _access_denied_msg(lang, tier)
+                    send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
+                    return
+
+                from ai_core import extract_comparison_entities, format_comparison_rich
+                entities = extract_comparison_entities(text)
+                if len(entities) >= 2:
+                    if placeholder_id:
+                        delete_message(chat_id, placeholder_id)
+                    comp_rich, comp_plain = format_comparison_rich(entities, lang=lang)
+                    fb_keys = {"inline_keyboard": [[
+                        {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                        {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},
+                    ]]}
+                    send_rich_message(
+                        chat_id, comp_rich, comp_plain,
+                        reply_markup=fb_keys, reply_to_message_id=user_msg_id
+                    )
+                    save_chat_history(chat_id, "user", text)
+                    save_chat_history(chat_id, "model", comp_plain)
+                    log_to_bigquery(chat_id, "compare", text, " vs ".join(entities), is_premium=(tier in ["premium", "VIP"]))
+                    increment_usage(chat_id)
+                    return
 
             if go_to_category:
                 has_access, tier = check_access(chat_id, is_symbat)
@@ -610,7 +738,10 @@ def handle_message(msg):
                 from search_logic import search_by_category, extract_city_from_text, get_category_display_title
                 from db_core import save_search_session
 
-                city_name, city_stems = extract_city_from_text(text)
+                if go_to_category_followup:
+                    city_name, city_stems = go_to_category_followup[1], go_to_category_followup[2]
+                else:
+                    city_name, city_stems = extract_city_from_text(text)
                 cat_items = search_by_category(go_to_category, city_stems=city_stems, active_only=True, limit=30)
                 if not cat_items and city_stems:
                     # Егер нақты қала бойынша табылмаса — бүкіл Қазақстан бойынша іздейміз
@@ -626,6 +757,9 @@ def handle_message(msg):
                         cat_title = f"{cat_title} — {city_name}"
                     header = f"{cat_title} ({len(cat_items)})"
                     session_id = save_search_session(chat_id, cat_items)
+                    _LAST_SEARCH_CONTEXT[chat_id] = {
+                        "type": "category", "category": go_to_category, "items": cat_items, "ts": _t.time()
+                    }
                     rich_html, reply_text, keyboard = _build_search_results_page_rich(
                         cat_items, 1, 5, session_id=session_id, lang=lang, header_text=header
                     )
@@ -644,6 +778,41 @@ def handle_message(msg):
                     return
 
             if go_to_nearby:
+                # #4 ЛОКАЦИЯ + САНАТ: соңғы 30 минуттағы локация сақталса — бірден нәтиже көрсетеміз!
+                saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
+                if saved_loc:
+                    lat_s, lon_s, _ = saved_loc
+                    has_access, tier = check_access(chat_id, is_symbat)
+                    if has_access:
+                        from search_logic import get_nearby_companies_by_category, get_nearby_companies_rich, get_category_display_title
+                        from db_core import save_search_session
+                        if placeholder_id:
+                            delete_message(chat_id, placeholder_id)
+                        if nearby_category:
+                            cat_nearby = get_nearby_companies_by_category(lat_s, lon_s, category_key=nearby_category, lang=lang)
+                            if cat_nearby:
+                                cat_title = get_category_display_title(nearby_category, lang=lang)
+                                header = (
+                                    f"Жақын маңдағы: {cat_title} ({len(cat_nearby)})"
+                                    if lang == "kz"
+                                    else f"Рядом: {cat_title} ({len(cat_nearby)})"
+                                )
+                                session_id = save_search_session(chat_id, cat_nearby)
+                                _LAST_SEARCH_CONTEXT[chat_id] = {"type": "nearby", "category": nearby_category, "items": cat_nearby, "ts": _t.time()}
+                                rich_html, reply_text, keyboard = _build_search_results_page_rich(
+                                    cat_nearby, 1, 5, session_id=session_id, lang=lang, header_text=header
+                                )
+                                send_rich_message(chat_id, rich_html, reply_text, reply_markup={"inline_keyboard": keyboard}, reply_to_message_id=user_msg_id)
+                                increment_usage(chat_id)
+                                return
+                        rich_html, reply_text, markup = get_nearby_companies_rich(lat_s, lon_s, page=1, lang=lang)
+                        send_rich_message(chat_id, rich_html, reply_text, reply_markup=markup, reply_to_message_id=user_msg_id)
+                        increment_usage(chat_id)
+                        return
+
+                if nearby_category:
+                    _PENDING_NEARBY_CATEGORY[chat_id] = (nearby_category, _t.time())
+
                 if placeholder_id:
                     delete_message(chat_id, placeholder_id)
                 if is_group:
@@ -665,7 +834,7 @@ def handle_message(msg):
                         "one_time_keyboard": True,
                     }
                     send_message(chat_id, loc_msg, reply_markup=one_time_loc_kb, reply_to_message_id=user_msg_id)
-                log_to_bigquery(chat_id, "nearby_prompt", text, "Классификатор: nearby")
+                log_to_bigquery(chat_id, "nearby_prompt", text, f"Классификатор: nearby ({nearby_category or 'all'})")
                 return
 
             if go_to_chat:
@@ -778,10 +947,20 @@ def handle_message(msg):
                             quote = get_quote("not_found", lang)
                             if quote:
                                 not_found_reply += f"\n\n{quote}"
-                        keys = {"inline_keyboard": [[
+                        nf_rows = []
+                        try:
+                            from search_logic import detect_category_key_for_item
+                            nf_cat = detect_category_key_for_item(text)
+                            if nf_cat:
+                                alt_lbl = "🔄 Активные халяль-альтернативы" if lang == "ru" else "🔄 Белсенді халал баламалар"
+                                nf_rows.append([{"text": alt_lbl, "callback_data": f"alt:{nf_cat}"}])
+                        except Exception:
+                            pass
+                        nf_rows.append([
                             {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
                             {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"}
-                        ]]}
+                        ])
+                        keys = {"inline_keyboard": nf_rows}
                         if placeholder_id:
                             delete_message(chat_id, placeholder_id)
                         send_message(chat_id, not_found_reply, reply_markup=keys,
@@ -803,7 +982,7 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     if placeholder_id:
         delete_message(chat_id, placeholder_id)
 
-    # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-1 арқылы нақтылау
+    # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-2 арқылы нақтылау
     if 2 <= len(found_items) <= 5 and all(i.get("confidence") != "exact" for i in found_items):
         try:
             from decision_engine import disambiguate_search_candidates
@@ -845,11 +1024,13 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
                         log_status or f"Табылды (1/{confidence})",
                         is_premium=(tier in ["premium", "VIP"]), result_count=1, confidence=confidence)
     else:
+        import time as _t
         exact_items = [i for i in found_items if i.get('confidence') == 'exact']
         fuzzy_items = [i for i in found_items if i.get('confidence') == 'fuzzy']
         all_items = exact_items + fuzzy_items
         from db_core import save_search_session
         session_id = save_search_session(chat_id, all_items)
+        _LAST_SEARCH_CONTEXT[chat_id] = {"type": "search", "category": None, "items": all_items, "ts": _t.time()}
         rich_html, reply_text, keyboard = _build_search_results_page_rich(
             all_items, 1, 5, session_id=session_id, lang=lang
         )

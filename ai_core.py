@@ -544,25 +544,25 @@ def process_image_with_ai(image_bytes):
 Міндетті түрде ТЕК мынадай JSON форматында жауап бер, басқа ештеңе жазба:
 
 Өнім/мекеме табылса:
-{"product_names": ["БрендАтауы", "ӨндірушіАтауы"]}
+{"product_names": ["БрендАтауы", "ӨндірушіАтауы"], "barcode": "4870001234567"}
 
-Өндіруші анық көрінбесе:
-{"product_names": ["БрендАтауы"]}
+Штрих-код көрінбесе `"barcode": ""` деп жаз. Өндіруші анық көрінбесе:
+{"product_names": ["БрендАтауы"], "barcode": ""}
 
 Сурет өнім/мекеме емес болса немесе мүлдем оқылмаса:
-{"product_names": []}
+{"product_names": [], "barcode": ""}
 
 ═══════════════════════════════════════════
 МЫСАЛДАР
 ═══════════════════════════════════════════
 
-Снікерс батончигі ("Snickers" деп жазылған)  → {"product_names": ["Snickers", "Mars"]}
-Ülker печеньесі ("Ülker" деп жазылған)        → {"product_names": ["Ülker"]}
-KFC вывескасы ("KFC" деп жазылған)            → {"product_names": ["KFC"]}
-АЙС айраны ("айс" деп кириллмен жазылған)    → {"product_names": ["айс"]}
-ПРОСТОКВАШИНО ("ПРОСТОКВАШИНО" деп жазылған) → {"product_names": ["ПРОСТОКВАШИНО"]}
-Адамның суреті                                → {"product_names": []}
-Бұлыңғыр сурет                               → {"product_names": []}"""
+Снікерс батончигі ("Snickers" деп жазылған)  → {"product_names": ["Snickers", "Mars"], "barcode": ""}
+Ülker печеньесі ("Ülker" деп жазылған)        → {"product_names": ["Ülker"], "barcode": ""}
+KFC вывескасы ("KFC" деп жазылған)            → {"product_names": ["KFC"], "barcode": ""}
+АЙС айраны ("айс" деп кириллмен жазылған)    → {"product_names": ["айс"], "barcode": ""}
+Штрих-код анық көрінсе                        → {"product_names": ["Бренд"], "barcode": "4870001234567"}
+Адамның суреті                                → {"product_names": [], "barcode": ""}
+Бұлыңғыр сурет                               → {"product_names": [], "barcode": ""}"""
 
     try:
         response = model.generate_content(
@@ -572,7 +572,231 @@ KFC вывескасы ("KFC" деп жазылған)            → {"product_
         return json.loads(result_text)
     except Exception as e:
         print(f"[process_image_with_ai] Қате: {e}")
-        return {"product_names": [f"ҚАТЕ_МӘТІНІ: {str(e)}"]}
+        return {"product_names": [f"ҚАТЕ_МӘТІНІ: {str(e)}"], "barcode": ""}
+
+
+# ════════════════════════════════════════════════════════════════
+# 1. ҚҰРАМ СКАНЕРІ (INGREDIENTS LABEL → ҚМДБ E-КОДТАР КЕСТЕСІ)
+# ════════════════════════════════════════════════════════════════
+
+def analyze_ingredients_image_with_ai(image_bytes):
+    """
+    Өнімнің артқы жағындағы құрам суретінен барлық E-қоспаларды және
+    күмәнді/харам ингредиенттерді (желатин, кармин, шошқа майы, спирт, т.б.) шығарады.
+    """
+    image_part = Part.from_data(data=image_bytes, mime_type="image/jpeg")
+    prompt = """Сен — азық-түлік қаптамасының құрамын (состав / ingredients) оқитын мамансың.
+Суреттегі құрам мәтінін мұқият оқып, ТЕК мынадай JSON қайтар:
+{
+  "brand": "егер өнім/өндіруші аты көрінсе, әйтпесе бос жол",
+  "e_codes": ["E471", "E120", "E322"],
+  "suspicious_words": ["желатин", "кармин", "свиной жир", "спирт"]
+}
+Ережелер:
+- e_codes: құрамдағы БАРЛЫҚ E-қоспа кодтарын латынша 'E' әрпімен жаз (мыс. "Е471" -> "E471", "E150c").
+- suspicious_words: тек халал тұрғысынан күмәнді немесе харам болуы мүмкін нақты ингредиенттерді ғана жаз (желатин, кармин, шошқа майы/еті, шпик, спирт/алкоголь, сычужный фермент, глицерин, моно- и диглицериды). Таза қант/ұн/су/тұз жазба!
+- Басқа ешқандай мәтін жазба, ТЕК JSON."""
+    for model_name in ("gemini-3.6-flash", "gemini-2.5-flash"):
+        try:
+            model = GenerativeModel(model_name)
+            resp = model.generate_content([prompt, image_part])
+            data = json.loads(clean_json_string(resp.text))
+            if isinstance(data, dict):
+                return data
+        except Exception as e:
+            print(f"[analyze_ingredients_image] {model_name} қате: {e}")
+    return {"brand": "", "e_codes": [], "suspicious_words": []}
+
+
+def format_ingredients_analysis_rich(extracted, lang="kz"):
+    """
+    Шығарылған E-қоспалар мен күмәнді ингредиенттерді ҚМДБ базасымен салыстырып,
+    ресми Rich HTML кесте және fallback мәтін құрастырады.
+    """
+    import html as _html
+
+    e_codes = [str(c).strip().upper().replace("Е", "E") for c in (extracted.get("e_codes") or []) if str(c).strip()]
+    susp_words = [str(w).strip() for w in (extracted.get("suspicious_words") or []) if str(w).strip()]
+    brand = str(extracted.get("brand") or "").strip()
+
+    # Дубликаттарды алып тастау
+    seen_codes = []
+    for c in e_codes:
+        if c not in seen_codes:
+            seen_codes.append(c)
+
+    rows_html = []
+    rows_plain = []
+    haram_cnt = 0
+    susp_cnt = 0
+    halal_cnt = 0
+
+    for code in seen_codes[:15]:
+        matches = search_data(code)
+        ing_match = next((m for m in matches if m.get("type") == "Қоспа"), None)
+        if ing_match:
+            st = ing_match.get("status", "")
+            desc = ing_match.get("desc") or ""
+            if "Харам" in st:
+                haram_cnt += 1
+                st_disp = "❌ Харам"
+            elif "Рұқсат" in st:
+                halal_cnt += 1
+                st_disp = "✅ Рұқсат" if lang == "kz" else "✅ Разрешено"
+            else:
+                susp_cnt += 1
+                st_disp = "⚠️ Күмәнді" if lang == "kz" else "⚠️ Сомнительно"
+            safe_code = _html.escape(code, quote=False)
+            safe_desc = _html.escape(desc[:60], quote=False)
+            rows_html.append(f"<tr><td><b>{safe_code}</b></td><td>{st_disp}</td><td>{safe_desc}</td></tr>")
+            rows_plain.append(f"• <b>{safe_code}</b> — {st_disp}" + (f" ({safe_desc})" if safe_desc else ""))
+        else:
+            safe_code = _html.escape(code, quote=False)
+            st_disp = "❓ Базада жоқ" if lang == "kz" else "❓ Нет в базе"
+            rows_html.append(f"<tr><td><b>{safe_code}</b></td><td>{st_disp}</td><td>—</td></tr>")
+            rows_plain.append(f"• <b>{safe_code}</b> — {st_disp}")
+
+    for w in susp_words[:8]:
+        low = w.lower()
+        if any(k in low for k in ("шошқа", "свин", "шпик", "кармин", "спирт", "алкогол", "pork", "lard")):
+            haram_cnt += 1
+            st_disp = "❌ Харам"
+        else:
+            susp_cnt += 1
+            st_disp = "⚠️ Күмәнді" if lang == "kz" else "⚠️ Сомнительно"
+        safe_w = _html.escape(w, quote=False)
+        note = "Шығу тегін нақтылау қажет" if lang == "kz" else "Требуется уточнение происхождения"
+        rows_html.append(f"<tr><td><b>{safe_w}</b></td><td>{st_disp}</td><td>{note}</td></tr>")
+        rows_plain.append(f"• <b>{safe_w}</b> — {st_disp}")
+
+    if not rows_html:
+        if lang == "ru":
+            msg = "В видимом составе не обнаружено E-добавок или сомнительных ингредиентов. Для полной уверенности проверьте наличие сертификата ДУМК по названию бренда."
+        else:
+            msg = "Көрінген құрамнан E-қоспалар мен күмәнді ингредиенттер байқалмады. Толық сенімділік үшін өнімнің бренд атауын ҚМДБ базасынан тексеріңіз."
+        return f"<p>{msg}</p>", msg
+
+    title = "Құрам талдауы" if lang == "kz" else "Анализ состава"
+    if brand:
+        title += f": {_html.escape(brand, quote=False)}"
+
+    if haram_cnt > 0:
+        summary = (
+            f"Құрамнан {haram_cnt} харам/рұқсат етілмеген қоспа анықталды."
+            if lang == "kz"
+            else f"В составе обнаружено {haram_cnt} запрещённых (харам) компонентов."
+        )
+    elif susp_cnt > 0:
+        summary = (
+            f"Құрамнан {susp_cnt} күмәнді қоспа табылды — өндірушінің халал сертификатын тексеріңіз."
+            if lang == "kz"
+            else f"Обнаружено {susp_cnt} сомнительных компонентов — проверьте халяль-сертификат производителя."
+        )
+    else:
+        summary = (
+            f"Барлық тексерілген қоспалар ({halal_cnt}) ҚМДБ базасында рұқсат етілген."
+            if lang == "kz"
+            else f"Все проверенные добавки ({halal_cnt}) разрешены в базе ДУМК."
+        )
+
+    th1 = "Қоспа" if lang == "kz" else "Компонент"
+    th2 = "Статус"
+    th3 = "Түсіндірме" if lang == "kz" else "Примечание"
+
+    rich_html = (
+        f"<h2>{title}</h2>\n"
+        f"<p>{summary}</p>\n"
+        f"<hr/>\n"
+        f"<table><tr><th>{th1}</th><th>{th2}</th><th>{th3}</th></tr>"
+        f"{''.join(rows_html)}</table>"
+    )
+    plain = f"<b>{title}</b>\n{summary}\n\n" + "\n".join(rows_plain)
+    return rich_html, plain
+
+
+# ════════════════════════════════════════════════════════════════
+# 5. САЛЫСТЫРУ РЕЖИМІ («X пе, әлде Y пе?»)
+# ════════════════════════════════════════════════════════════════
+
+def extract_comparison_entities(text):
+    """
+    Салыстыру сұрауынан 2-3 нысан атауын шығарады:
+    мыс. 'Баханди мен Бургер Кингтің қайсысы халал?' -> ['Баханди', 'Бургер Кинг']
+    """
+    # 1. Алдымен E-кодтарды жылдам тексеру
+    ecodes = re.findall(r'(?i)[eе]\s*[-]?\s*\d{3,4}[a-zа-я]?', text or "")
+    if len(ecodes) >= 2:
+        cleaned = []
+        for c in ecodes[:3]:
+            norm = re.sub(r'\s+', '', c).replace('е', 'E').replace('Е', 'E').upper()
+            if norm not in cleaned:
+                cleaned.append(norm)
+        if len(cleaned) >= 2:
+            return cleaned
+
+    # 2. Gemini арқылы дәл 2-3 атауды JSON-мен шығару
+    prompt = f"""Пайдаланушының салыстыру сұрауынан салыстырылып отырған 2 немесе 3 нақты бренд/мекеме/өнім/E-қоспа атауын шығар.
+ТЕК JSON массивін қайтар, басқа ештеңе жазба.
+Мысал: "Баханди мен Бургер Кингтің қайсысы халал?" -> ["Bahandi", "Burger King"]
+Мысал: "KFC или Bahandi?" -> ["KFC", "Bahandi"]
+Мысал: "Рахат пен Баян Сұлу халал ма?" -> ["Рахат", "Баян Сұлу"]
+
+Сұрау: "{text}"
+JSON:"""
+    try:
+        model = GenerativeModel("gemini-2.5-flash")
+        resp = model.generate_content(prompt)
+        arr = json.loads(clean_json_string(resp.text))
+        if isinstance(arr, list):
+            return [str(x).strip() for x in arr if str(x).strip()][:3]
+    except Exception as e:
+        print(f"[extract_comparison_entities] Қате: {e}")
+
+    # 3. Қарапайым regex fallback
+    parts = re.split(r'\s+(?:мен|бен|пен|және|немесе|әлде|и|или|vs|против)\s+', text or "", flags=re.I)
+    return [p.strip(" ?!,.") for p in parts if len(p.strip()) >= 2][:3]
+
+
+def format_comparison_rich(entities, lang="kz"):
+    """
+    2-3 нысанды ҚМДБ базасынан іздеп, бір Rich HTML салыстыру кестесінде көрсетеді.
+    """
+    import html as _html
+    from formatters import clean_display_title
+
+    rows_html = []
+    rows_plain = []
+    for ent in entities[:3]:
+        found = search_data(ent)
+        safe_ent = _html.escape(ent, quote=False)
+        if found:
+            best = found[0]
+            name = _html.escape(clean_display_title(best.get("title") or ent), quote=False)
+            status = _html.escape(best.get("status") or "", quote=False)
+            extra = best.get("date_end") or best.get("desc") or "—"
+            if best.get("date_end"):
+                extra = f"{best['date_end']} дейін" if lang == "kz" else f"до {best['date_end']}"
+            safe_extra = _html.escape(str(extra)[:55], quote=False)
+            rows_html.append(f"<tr><td><b>{name}</b></td><td>{status}</td><td>{safe_extra}</td></tr>")
+            rows_plain.append(f"• <b>{name}</b> — {status} ({safe_extra})")
+        else:
+            nf = "❓ Базада жоқ" if lang == "kz" else "❓ Нет в базе"
+            rows_html.append(f"<tr><td><b>{safe_ent}</b></td><td>{nf}</td><td>—</td></tr>")
+            rows_plain.append(f"• <b>{safe_ent}</b> — {nf}")
+
+    title = "ҚМДБ базасы бойынша салыстыру" if lang == "kz" else "Сравнение по базе ДУМК"
+    th1 = "Атауы" if lang == "kz" else "Название"
+    th2 = "Статус"
+    th3 = "Мерзімі / Мәлімет" if lang == "kz" else "Срок / Детали"
+
+    rich_html = (
+        f"<h2>{title}</h2>\n"
+        f"<hr/>\n"
+        f"<table><tr><th>{th1}</th><th>{th2}</th><th>{th3}</th></tr>"
+        f"{''.join(rows_html)}</table>"
+    )
+    plain = f"<b>{title}</b>\n\n" + "\n".join(rows_plain)
+    return rich_html, plain
 
 
 def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
@@ -659,6 +883,18 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             )
             return f"<p>{msg}</p>", msg, None
 
+        # #1 ҚҰРАМ СКАНЕРІ: егер пайдаланушы өнімнің құрамы жазылған жағын түсірсе
+        if photo_screen.get("photo_type") == "ingredients_label":
+            _notify("Құрамындағы E-қоспалар талдануда...", "Анализирую E-добавки в составе...")
+            extracted_ing = analyze_ingredients_image_with_ai(image_bytes)
+            if extracted_ing.get("e_codes") or extracted_ing.get("suspicious_words"):
+                ing_rich, ing_plain = format_ingredients_analysis_rich(extracted_ing, lang=lang)
+                fb_markup = {"inline_keyboard": [[
+                    {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                    {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},
+                ]]}
+                return ing_rich, ing_plain, fb_markup
+
         if photo_screen.get("has_haram_ingredient_text"):
             warn = (
                 "⚠️ На упаковке замечены упоминания сомнительных/нехаляльных ингредиентов (например, свинина, желатин, кармин E120 или спирт). Внимательно проверьте состав!"
@@ -676,7 +912,7 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
         print(f"[handle_photo] vision_collector импорт қате: {e}")
         _vision_ok = False
 
-    # ── ПРОЦЕСС A — бренд атауын шығару ─────────────────────────────────
+    # ── ПРОЦЕСС A — бренд атауын және штрих-кодты шығару ─────────────────
     t_ai = time.perf_counter()
     ai_result = process_image_with_ai(image_bytes)
     dt_ai = time.perf_counter() - t_ai
@@ -692,7 +928,17 @@ def handle_photo_rich(image_bytes, chat_id, username, lang="kz", tier="free", on
             print(f"[handle_photo] Process B қате: {e}")
 
     # ── ПРОЦЕСС A нәтижесін өңдеу ────────────────────────────────────────
-    product_names = ai_result.get("product_names", [])
+    product_names = list(ai_result.get("product_names") or [])
+    detected_barcode = str(ai_result.get("barcode") or "").strip()
+
+    # #6 ШТРИХ-КОД: егер бренд аты шықпаса немесе штрих-код көрінсе OpenFoodFacts-тен толықтырамыз
+    if detected_barcode and (not product_names or "ҚАТЕ_МӘТІНІ:" not in product_names[0]):
+        from search_logic import lookup_barcode_openfoodfacts
+        bc_info = lookup_barcode_openfoodfacts(detected_barcode)
+        if bc_info.get("found"):
+            for cand in (bc_info.get("brands"), bc_info.get("product_name")):
+                if cand and cand not in product_names:
+                    product_names.append(cand)
 
     if not product_names:
         print(f"[handle_photo] Өнім атауы табылмады. Жалпы уақыт: {time.perf_counter() - t_start:.3f}с")

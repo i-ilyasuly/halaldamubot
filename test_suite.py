@@ -1031,6 +1031,66 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
             handlers_message.handle_message(voice_msg)
             mock_res.assert_called_once()
 
+    def test_9_smart_features_1_to_6_and_silent_feedback(self):
+        import ai_core
+        import formatters
+        import search_logic
+        import handlers_callback
+
+        # 1. Ingredient Label Scanner (E-codes + suspicious words -> Rich HTML table)
+        db_core.CACHE["loaded"] = True
+        db_core.CACHE["loaded_at"] = db_core._now()
+        db_core.CACHE["companies"] = [
+            {"id": "c1", "title": "Bahandi", "categories": [{"name": "Фастфуд"}], "address": "Алматы", "certificate_status": "active", "certificate_date_end": "31.12.2026"},
+            {"id": "c2", "title": "OldSausage", "categories": [{"name": "Колбасные изделия"}], "address": "Алматы", "certificate_status": "expired"},
+            {"id": "c3", "title": "HalalSausage", "categories": [{"name": "Колбасные изделия"}], "address": "Алматы", "map_link": "https://2gis.kz/geo/43.2389,76.8897", "certificate_status": "active"},
+        ]
+        db_core.CACHE["ingredients"] = [
+            {"id": "i1", "title": "E120", "name": "Кармин", "status": "Харам", "type": "Қоспа"},
+            {"id": "i2", "title": "E322", "name": "Лецитин", "status": "Рұқсат етілген", "type": "Қоспа"},
+        ]
+        ing_rich, ing_plain = ai_core.format_ingredients_analysis_rich(
+            {"brand": "TestSnack", "e_codes": ["E120", "E322"], "suspicious_words": ["желатин"]}, lang="kz"
+        )
+        self.assertIn("<table>", ing_rich)
+        self.assertIn("E120", ing_rich)
+        self.assertIn("Харам", ing_rich)
+        self.assertIn("E322", ing_rich)
+        self.assertIn("желатин", ing_plain)
+
+        # 2. Smart Halal Alternatives button on expired company card
+        expired_item = formatters.format_item_dict(db_core.CACHE["companies"][1], "Мекеме")
+        _, markup = formatters.format_detail_message(expired_item, lang="kz", tier="free")
+        flat_cb = [b.get("callback_data", "") for row in markup["inline_keyboard"] for b in row]
+        self.assertIn("alt:sausage", flat_cb)
+
+        # 4. Location + Category filter
+        nearby_sausage = search_logic.get_nearby_companies_by_category(43.2389, 76.8897, category_key="sausage", lang="kz")
+        self.assertEqual(len(nearby_sausage), 1)
+        self.assertEqual(nearby_sausage[0]["title"], "HalalSausage")
+
+        # 5. Side-by-side comparison Rich HTML table
+        comp_rich, comp_plain = ai_core.format_comparison_rich(["Bahandi", "Burger King"], lang="kz")
+        self.assertIn("<table>", comp_rich)
+        self.assertIn("Bahandi", comp_rich)
+        self.assertIn("Burger King", comp_plain)
+
+        # 6. Barcode lookup validation (rejects too-short input cleanly)
+        self.assertFalse(search_logic.lookup_barcode_openfoodfacts("123")["found"])
+
+        # Silent feedback callback (no toast/alert text passed to answer_callback!)
+        with mock.patch("handlers_callback.answer_callback") as mock_ans, \
+             mock.patch("handlers_callback.edit_reply_markup"), \
+             mock.patch("handlers_callback.log_to_bigquery"), \
+             mock.patch("handlers_callback.get_user_language", return_value="kz"):
+            handlers_callback.handle_callback({
+                "id": "cb_fb1",
+                "from": {"id": 123},
+                "data": "fb:good:ai",
+                "message": {"chat": {"id": 123}, "message_id": 50},
+            })
+            mock_ans.assert_called_once_with("cb_fb1")
+
 
 if __name__ == '__main__':
     unittest.main()

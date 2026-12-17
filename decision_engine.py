@@ -115,6 +115,7 @@ _TEXT_INTENT_QUESTIONS = {
         "criteria": {
             "product_search": "User asks to check a specific food product, brand, store, cafe, or restaurant for halal status.",
             "e_code_search": "User asks about a specific E-number food additive (e.g., E471, E120, E150c, E322).",
+            "compare_items": "User compares 2 or more specific brands, cafes, products, or E-numbers (e.g., 'Баханди мен Бургер Кингтің қайсысы халал?', 'E471 мен E322 айырмашылығы не?', 'Что халяльнее: KFC или Bahandi?').",
             "category_search": "User asks for a list of halal brands, products, or places in a general category (e.g., 'Қандай халал шұжық бар?', 'Қандай халал дәмханалар бар?', 'Какие халяль колбасы или кафе есть?').",
             "nearby_request": "User asks to find nearby halal restaurants, cafes, or places near their current location.",
             "general_halal_question": "General question about halal rules, QMDB certification process, general ingredients (like gelatin), or how to use the bot — without naming a specific brand/company or asking for a category list.",

@@ -367,9 +367,41 @@ def handle_callback(cb):
             except Exception:
                 pass
 
+    # --- ХАЛАЛ БАЛАМАЛАР (SMART HALAL ALTERNATIVES) ---
+    elif data.startswith("alt:"):
+        answer_callback(cb["id"])
+        cat_key = data.split(":", 1)[1].strip()
+        try:
+            from search_logic import search_by_category, get_category_display_title
+            from handlers_message import _build_search_results_page_rich
+            from db_core import save_search_session
+
+            alt_items = search_by_category(cat_key, active_only=True, limit=25)
+            if alt_items:
+                cat_title = get_category_display_title(cat_key, lang=lang)
+                header = (
+                    f"Белсенді халал баламалар — {cat_title} ({len(alt_items)})"
+                    if lang == "kz"
+                    else f"Активные халяль-альтернативы — {cat_title} ({len(alt_items)})"
+                )
+                session_id = save_search_session(chat_id, alt_items)
+                rich_html, reply_text, keyboard = _build_search_results_page_rich(
+                    alt_items, 1, 5, session_id=session_id, lang=lang, header_text=header
+                )
+                send_rich_message(chat_id, rich_html, reply_text, reply_markup={"inline_keyboard": keyboard})
+            else:
+                msg_empty = (
+                    "Бұл санатта белсенді сертификаты бар баламалар табылмады."
+                    if lang == "kz"
+                    else "В этой категории активных альтернатив не найдено."
+                )
+                send_message(chat_id, msg_empty)
+        except Exception as e:
+            print(f"[alt callback] Қате: {e}")
+
     # --- AI FEEDBACK ---
     elif data == "fb:good:ai":
-        answer_callback(cb["id"], text=t("feedback_thanks", lang))
+        answer_callback(cb["id"])
         done_btn = [{"text": f"✓ {t('feedback_thanks', lang)}", "disabled": {}}]
         edit_reply_markup(chat_id, message_id, {"inline_keyboard": [done_btn]}, inline_msg_id)
         log_to_bigquery(user_id, "feedback", "👍 AI жауабы пайдалы", "Кері байланыс")
@@ -385,7 +417,7 @@ def handle_callback(cb):
 
     # --- ӨНІМ FEEDBACK ---
     elif data.startswith("fb:good"):
-        answer_callback(cb["id"], text=t("feedback_thanks", lang))
+        answer_callback(cb["id"])
         new_kb = []
         if not is_inline:
             existing_kb = cb["message"].get("reply_markup", {}).get("inline_keyboard", [])
@@ -435,7 +467,7 @@ def handle_callback(cb):
         reason_text = ("Қате ақпарат" if reason_code == "info"
                        else "ЖИ қатесі" if reason_code == "ai"
                        else "Басқа")
-        answer_callback(cb["id"], text=t("feedback_fixed", lang), show_alert=True)
+        answer_callback(cb["id"])
         new_kb = []
         if not is_inline:
             existing_kb = cb["message"].get("reply_markup", {}).get("inline_keyboard", [])

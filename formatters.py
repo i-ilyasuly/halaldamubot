@@ -82,6 +82,7 @@ def format_item_dict(data, type_name):
             "type": "Мекеме",
             "title": data.get("title") or data.get("legal_name", "Белгісіз"),
             "desc": data.get("legal_name", ""),
+            "categories": data.get("categories") or [],
             "address": data.get("address") or data.get("legal_address", "Мекенжай көрсетілмеген"),
             "map_link": data.get("map_link", ""),
             "date_start": d_start,
@@ -275,6 +276,15 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
         keys = []
         if item.get('map_link') and "Белсенді" in item['status']:
             keys.append([{"text": t('btn_map', lang), "url": item['map_link']}])
+        elif "Белсенді" not in item['status']:
+            try:
+                from search_logic import detect_category_key_for_item
+                alt_cat = detect_category_key_for_item(item)
+                if alt_cat:
+                    alt_lbl = "🔄 Активные халяль-альтернативы" if lang == "ru" else "🔄 Белсенді халал баламалар"
+                    keys.append([{"text": alt_lbl, "callback_data": f"alt:{alt_cat}"}])
+            except Exception:
+                pass
         t_code = "c"
         keys.append([
             {"text": t('btn_good', lang), "callback_data": f"fb:good:itm:{t_code}:{item['id']}"},
