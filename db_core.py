@@ -1,8 +1,6 @@
 from google.cloud import firestore, bigquery
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from formatters import format_item_dict
-import string
-import random
 import uuid
 
 db = firestore.Client()
@@ -43,8 +41,7 @@ def _invalidate_user_cache(user_id):
     USER_CACHE.pop(str(user_id), None)
 
 def log_to_bigquery(user_id, action, query_text, status,
-                    is_premium=None, result_count=None,
-                    confidence=None, stars_spent=None, platform=None, gender=None):
+                    result_count=None, confidence=None, platform=None, gender=None):
     try:
         table_id = f"{bq_client.project}.bot_statistics.usage_logs"
         row = {
@@ -54,14 +51,10 @@ def log_to_bigquery(user_id, action, query_text, status,
             "query": query_text[:200] if query_text else "",
             "status": status,
         }
-        if is_premium is not None:
-            row["is_premium"] = is_premium
         if result_count is not None:
             row["result_count"] = result_count
         if confidence is not None:
             row["confidence"] = confidence
-        if stars_spent is not None:
-            row["stars_spent"] = stars_spent
         if platform is not None:
             row["platform"] = platform
         if gender is not None:
@@ -169,7 +162,7 @@ def check_access(user_id, is_symbat):
     if is_symbat:
         return True, "VIP"
 
-    # Бот барлығына тегін — әр пайдаланушы "premium" тиер алады.
+    # Бот барлығына тегін, барлық мүмкіндіктер ашық.
     # Жалғыз шектеу: спам қорғаныс үшін күніне 100 сұрау.
     data = _get_user_data(user_id)  # Firestore емес, кэштен! ✅
     today_str = _now().strftime("%Y-%m-%d")
@@ -182,7 +175,7 @@ def check_access(user_id, is_symbat):
     if usage >= 100:
         return False, "SPAM_LIMIT"
 
-    return True, "premium"
+    return True, None
 
 def increment_usage(user_id):
     doc_ref = db.collection("users").document(str(user_id))
@@ -205,43 +198,6 @@ def increment_usage(user_id):
         }, merge=True)
     _invalidate_user_cache(user_id)  # Деректер өзгерді — кэшті тазала ✅
 
-def grant_premium(user_id, days=30):
-    """
-    Premium мерзімін қосады.
-    Белсенді тариф болса — соның үстіне қосады (жазып тастамайды).
-    Мысалы: 20 күн қалған + 30 күн = 50 күн болады.
-    """
-    doc_ref = db.collection("users").document(str(user_id))
-    doc = doc_ref.get()
-
-    base = _now()
-    if doc.exists:
-        prem_until = doc.to_dict().get("premium_until")
-        if prem_until:
-            if isinstance(prem_until, datetime) and prem_until.tzinfo is None:
-                prem_until = prem_until.replace(tzinfo=timezone.utc)
-            # Белсенді тариф болса — соның аяғынан қосамыз
-            if isinstance(prem_until, datetime) and prem_until > base:
-                base = prem_until
-
-    new_date = base + timedelta(days=days)
-    doc_ref.set({"premium_until": new_date}, merge=True)
-    _invalidate_user_cache(user_id)  # Деректер өзгерді — кэшті тазала ✅
-
-def revoke_premium(user_id):
-    db.collection("users").document(str(user_id)).set({"premium_until": None}, merge=True)
-    _invalidate_user_cache(user_id)
-
-def record_payment(user_id, username, amount, payload, charge_id):
-    db.collection("payments_history").document(str(charge_id)).set({
-        "user_id": str(user_id),
-        "username": username,
-        "amount_stars": amount,
-        "payload": payload,
-        "telegram_charge_id": charge_id,
-        "timestamp": firestore.SERVER_TIMESTAMP
-    }, merge=True)
-
 def get_user_gender(user_id):
     data = _get_user_data(user_id)
     return data.get("gender")
@@ -259,67 +215,6 @@ def set_user_language(user_id, lang):
     """Қолданушының тілін сақтау. lang: 'kz' немесе 'ru'"""
     db.collection("users").document(str(user_id)).set({"language": lang}, merge=True)
     _invalidate_user_cache(user_id)  # Деректер өзгерді — кэшті тазала ✅
-
-def create_gift_code(buyer_id, buyer_name, recipient_username=None, tariff_id=None):
-    """Сыйлық кодын генерациялап, draft_gifts базасына сақтайды"""
-    code = "gift_" + "".join(random.choices(string.ascii_uppercase + string.digits, k=6))
-    data = {
-        "buyer_id": str(buyer_id),
-        "buyer_name": buyer_name,
-        "status": "active",
-        "tariff_id": tariff_id or "premium_30_days",
-        "created_at": firestore.SERVER_TIMESTAMP
-    }
-    if recipient_username:
-        clean = recipient_username.lstrip("@").lower()
-        data["recipient_username"] = clean
-        # pending_gifts колекциясына да жазамыз — алушы /start жазғанда табу үшін
-        db.collection("pending_gifts").document(clean).set({
-            "gift_code": code,
-            "buyer_name": buyer_name,
-            "created_at": firestore.SERVER_TIMESTAMP
-        })
-    db.collection("draft_gifts").document(code).set(data)
-    return code
-
-def get_pending_gift_for_username(username):
-    """Пайдаланушының күтіп тұрған сыйлығын табу (алғаш /start жазғанда)"""
-    clean = username.lstrip("@").lower()
-    doc = db.collection("pending_gifts").document(clean).get()
-    if doc.exists:
-        data = doc.to_dict()
-        return data.get("gift_code"), data.get("buyer_name")
-    return None, None
-
-def delete_pending_gift(username):
-    """Сыйлық қабылданған соң pending_gifts-тен өшіру"""
-    clean = username.lstrip("@").lower()
-    db.collection("pending_gifts").document(clean).delete()
-
-def redeem_gift_code(code, user_id):
-    """Сыйлық кодын қолдану (Premium беру)"""
-    doc_ref = db.collection("draft_gifts").document(code)
-    doc = doc_ref.get()
-
-    if doc.exists:
-        data = doc.to_dict()
-        if data.get("status") == "active":
-            # Сыйлықты жасаған адам өзі ала алмайды
-            if str(data.get("buyer_id", "")) == str(user_id):
-                return False, None, 0
-            doc_ref.set({
-                "status": "used",
-                "used_by": str(user_id),
-                "used_at": firestore.SERVER_TIMESTAMP
-            }, merge=True)
-            # Тарифке сәйкес күн санын аламыз
-            from tariffs import get_tariff_by_id
-            tariff_id = data.get("tariff_id", "premium_30_days")
-            t = get_tariff_by_id(tariff_id) or {"days": 30}
-            grant_premium(user_id, days=t["days"])
-            return True, data.get("buyer_name", "Жасырын адам"), t["days"]
-
-    return False, None, 0
 
 def save_search_session(user_id, items):
     """Іздеу нәтижелерін уақытша сақтау (пагинация үшін)"""
@@ -339,31 +234,41 @@ def get_search_session(session_id):
         return doc.to_dict().get("items", [])
     return []
 
+
 # ════════════════════════════════════════════════════════════════
-# USER STATE — Firestore-да сақтау (gift_state үшін)
+# ҚАРА ТІЗІМ — ҚМДБ логотипін заңсыз пайдаланғандар (illegal_logo_violators)
 # ════════════════════════════════════════════════════════════════
 
-def set_user_state(user_id, data: dict):
-    """Қолданушы күйін Firestore-ға жазу"""
-    db.collection("user_states").document(str(user_id)).set({
-        **data,
-        "updated_at": firestore.SERVER_TIMESTAMP
-    })
-
-def get_user_state(user_id):
-    """Қолданушы күйін Firestore-дан оқу"""
-    doc = db.collection("user_states").document(str(user_id)).get()
-    if doc.exists:
-        return doc.to_dict()
-    return None
-
-def get_user_state_field(user_id, field: str):
-    """Күйдің бір өрісін алу"""
-    state = get_user_state(user_id)
-    if state:
-        return state.get(field)
-    return None
-
-def clear_user_state(user_id):
-    """Қолданушы күйін Firestore-дан өшіру"""
-    db.collection("user_states").document(str(user_id)).delete()
+def check_violators_db(product_name, lang="kz"):
+    """
+    ҚМДБ Халал логотипін заңсыз пайдаланған мекемелер мен брендтерді тексереді.
+    """
+    try:
+        results = db.collection("illegal_logo_violators") \
+            .where("certified_at", "==", None).stream()
+        for doc in results:
+            data = doc.to_dict()
+            brand = (data.get("brand_name") or "").lower()
+            if brand and brand in product_name.lower():
+                confirmed_at = data.get("confirmed_at", "")
+                if lang == "ru":
+                    return (
+                        f"🚫 <b>ВНИМАНИЕ!</b>\n\n"
+                        f"«{data.get('brand_name')}» — уличён в <b>незаконном использовании</b> "
+                        f"логотипа ДУМК Халал Даму.\n\n"
+                        f"📅 Дата: {confirmed_at}\n"
+                        f"✅ Сертификат ДУМК: <b>ОТСУТСТВУЕТ</b>\n\n"
+                        f"Не можем подтвердить халяльность."
+                    )
+                return (
+                    f"🚫 <b>НАЗАР АУДАРЫҢЫЗ!</b>\n\n"
+                    f"«{data.get('brand_name')}» — ҚМДБ Халал Даму логотипін "
+                    f"<b>ЗАҢСЫЗ пайдаланғаны</b> анықталған.\n\n"
+                    f"📅 Анықталған: {confirmed_at}\n"
+                    f"✅ Ресми ҚМДБ сертификаты: <b>ЖОҚ</b>\n\n"
+                    f"Бұл өнімнің халал екендігіне кепілдік бере алмаймыз."
+                )
+        return None
+    except Exception as e:
+        print(f"[violators] check_violators_db қате: {e}")
+        return None

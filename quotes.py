@@ -7,8 +7,7 @@
 #   quote_block = get_quote("halal", lang="kz")
 #   msg += "\n\n" + quote_block
 #
-# Санаттар: halal, haram, expired, suspicious, not_found,
-#            location, payment, gift_received
+# Санаттар: halal, haram, expired, suspicious, not_found, location
 # ════════════════════════════════════════════════════════════════════════════
 
 import random
@@ -19,7 +18,7 @@ from quotes_kazakh import KAZAKH_QUOTES
 _POOL: dict[str, list] = {}
 
 for _cat in ("halal", "haram", "expired", "suspicious",
-             "not_found", "location", "payment", "gift_received"):
+             "not_found", "location"):
     _quran  = QURAN_QUOTES.get(_cat, [])
     _kazakh = KAZAKH_QUOTES.get(_cat, [])
     _POOL[_cat] = _quran + _kazakh

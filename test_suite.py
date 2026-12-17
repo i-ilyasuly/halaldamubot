@@ -234,16 +234,12 @@ class TestModuleImportsAndSmoke(unittest.TestCase):
         import bot_sender
         import classifier
         import config
-        import gift_state
         import handlers_callback
         import handlers_inline
         import handlers_message
-        import payments
         import quotes
-        import tariffs
         import translations
         import updater
-        import vision_collector
 
         # Сыни функциялар мен константалардың бар екенін растау
         self.assertTrue(callable(main.telegram_webhook))
@@ -334,12 +330,8 @@ class TestFixesAndLocalization(unittest.TestCase):
         self.assertIn("Активен", text)
         self.assertIn("до 31.12.2026", text)
 
-    def test_russian_tariff_and_spam_limit_text(self):
-        import tariffs
+    def test_spam_limit_text(self):
         import translations
-        desc_ru = tariffs.get_tariff_description("premium_90_days", lang="ru")
-        self.assertIn("экономия", desc_ru)
-        self.assertNotIn("үнемдеу", desc_ru)
         self.assertIn("100", translations.t("spam_protection", "kz"))
         self.assertIn("100", translations.t("spam_protection", "ru"))
 
@@ -443,7 +435,7 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "date_end": "31.12.2026",
             "status": "✅ Белсенді"
         }
-        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
+        rich_html = formatters.format_detail_rich_html(item, lang="kz")
         self.assertIn("<h2>Altyn &amp; Buta</h2>", rich_html)
         self.assertIn("<hr/>", rich_html)
         self.assertIn("<table>", rich_html)
@@ -459,7 +451,7 @@ class TestBotApi10Phase2RichMessages(unittest.TestCase):
             "info": "Қоңыздан алынады <br/> харам",
             "status": "🚫 Харам"
         }
-        rich_html = formatters.format_detail_rich_html(item, lang="ru", tier="free")
+        rich_html = formatters.format_detail_rich_html(item, lang="ru")
         self.assertIn("<h2>E120</h2>", rich_html)
         self.assertIn("<hr/>", rich_html)
         self.assertIn("<table>", rich_html)
@@ -507,7 +499,7 @@ class TestBotApi10Phase3GuestMode(unittest.TestCase):
 
     @mock.patch("handlers_guest.log_to_bigquery")
     @mock.patch("handlers_guest.increment_usage")
-    @mock.patch("handlers_guest.check_access", return_value=(True, "premium"))
+    @mock.patch("handlers_guest.check_access", return_value=(True, None))
     @mock.patch("handlers_guest.get_user_language", return_value="kz")
     @mock.patch("handlers_guest.get_bot_username", return_value="halaldamu_bot")
     @mock.patch("handlers_guest.answer_guest_query")
@@ -577,13 +569,13 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             "date_end": "",
             "status": "✅ Белсенді"
         }
-        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="free")
+        rich_html = formatters.format_detail_rich_html(item, lang="kz")
         self.assertIn("<h2>Hani Karagandy</h2>", rich_html)
         self.assertIn("<hr/>", rich_html)
         self.assertIn("<td>Қарағанды, Тәттімбет 10/5</td>", rich_html)
         self.assertIn("<details><summary>Барлық филиалдар (3)</summary><ul><li>1. Шахтеров 52</li>", rich_html)
 
-        _, markup = formatters.format_detail_message(item, lang="kz", tier="free")
+        _, markup = formatters.format_detail_message(item, lang="kz")
         fb_row = markup["inline_keyboard"][-1]
         self.assertEqual([b["text"] for b in fb_row], ["👍", "👎"])
 
@@ -691,7 +683,7 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
         steps = []
         with mock.patch.object(ai_core, "process_image_with_ai", return_value={"product_names": ["Altyn"]}):
             rich_html, fallback, markup = ai_core.handle_photo_rich(
-                b"fake_jpg", 12345, "user", lang="kz", tier="free",
+                b"fake_jpg", 12345, "user", lang="kz",
                 on_progress=lambda lbl: steps.append(lbl)
             )
         self.assertIn("<h2>Altyn Cafe</h2>", rich_html)
@@ -747,7 +739,7 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             "status": "✅ Белсенді",
             "date_end": "27.08.2026"
         }
-        rich_html = formatters.format_detail_rich_html(item, lang="kz", tier="premium")
+        rich_html = formatters.format_detail_rich_html(item, lang="kz")
         img_pos = rich_html.find('<img src="https://halaldamu.kz/img/stobar.jpg"/>')
         h2_pos = rich_html.find("<h2>Stobar</h2>")
         self.assertGreaterEqual(img_pos, 0)
@@ -1061,7 +1053,7 @@ class TestGeminiDecisionEngineAll7Features(unittest.TestCase):
 
         # 2. Smart Halal Alternatives button on expired company card
         expired_item = formatters.format_item_dict(db_core.CACHE["companies"][1], "Мекеме")
-        _, markup = formatters.format_detail_message(expired_item, lang="kz", tier="free")
+        _, markup = formatters.format_detail_message(expired_item, lang="kz")
         flat_cb = [b.get("callback_data", "") for row in markup["inline_keyboard"] for b in row]
         self.assertIn("alt:sausage", flat_cb)
 
@@ -1275,7 +1267,7 @@ class TestPhase1DataEnrichmentAndEmbedding(unittest.TestCase):
         self.assertEqual(item["title"], "«Адал Сүт» ЖШС")
         self.assertEqual(item["date_end"], "01.01.2027")
         self.assertEqual(item["phone"], "+7 701 111 22 33")
-        rich = formatters.format_detail_rich_html(item, lang="kz", tier="free")
+        rich = formatters.format_detail_rich_html(item, lang="kz")
         self.assertIn("+7 701 111 22 33", rich)
         self.assertIn("01.01.2027", rich)
 
@@ -1347,7 +1339,7 @@ class TestPhase2HalalAgent(unittest.TestCase):
         with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
              mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
              mock.patch("handlers_message.get_user_language", return_value="kz"), \
-             mock.patch("handlers_message.check_access", return_value=(True, "premium")), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
              mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
              mock.patch("handlers_message.send_rich_message", return_value=900) as mock_send, \
              mock.patch("handlers_message.set_message_reaction") as mock_react, \

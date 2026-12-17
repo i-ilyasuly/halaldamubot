@@ -1,41 +1,11 @@
 from bot_sender import send_message, send_rich_message, edit_rich_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
-from db_core import set_user_gender, log_to_bigquery, get_item_by_id, check_access, get_search_session, get_user_language, set_user_language
+from db_core import set_user_gender, log_to_bigquery, get_item_by_id, get_search_session, get_user_language, set_user_language
 from translations import t
 from search_logic import get_nearby_companies, extract_coords
 from formatters import format_detail_message, format_detail_rich_html
-from payments import handle_buy_premium_callback
-from gift_state import (set_awaiting_username, clear_state, get_pending_username,
-                        set_pending_anon, get_pending_anon)
-
-from config import SYMBAT_ID
 
 EFFECT_HALAL = "5046509860389126442"
 EFFECT_EXPIRED = "5104858069142078462"
-
-def _ask_tariff_for_gift(chat_id, message_id, gift_type, recipient_username=None, lang='kz'):
-    from tariffs import TARIFFS
-    r = recipient_username or ""
-    title_text = t("gift_tariff_title", lang)
-    keyboard = []
-    for tariff in TARIFFS:
-        label = tariff["label_ru"] if lang == "ru" else tariff["label"]
-        if tariff["discount"] > 0:
-            btn_text = f"{tariff['emoji']} {label} — {tariff['stars']} ⭐ ({tariff['kzt']} ₸, -{tariff['discount']}%)"
-        else:
-            btn_text = f"{tariff['emoji']} {label} — {tariff['stars']} ⭐ ({tariff['kzt']} ₸)"
-        keyboard.append([{"text": btn_text, "callback_data": f"gift_tariff:{tariff['id']}:{gift_type}:{r}", "style": "success"}])
-    edit_message(chat_id, message_id, title_text, {"inline_keyboard": keyboard})
-
-def _ask_anon(chat_id, message_id, gift_type, tariff_id, recipient_username=None, lang='kz'):
-    text = t("gift_ask_anon", lang)
-    r = recipient_username or ""
-    markup = {
-        "inline_keyboard": [
-            [{"text": t("gift_btn_named", lang), "callback_data": f"gift_anon:named:{gift_type}:{tariff_id}:{r}", "style": "success"}],
-            [{"text": t("gift_btn_anon", lang), "callback_data": f"gift_anon:anon:{gift_type}:{tariff_id}:{r}", "style": "primary"}]
-        ]
-    }
-    edit_message(chat_id, message_id, text, markup)
 
 def handle_callback(cb):
     user_id = cb["from"]["id"]
@@ -91,104 +61,6 @@ def handle_callback(cb):
         from handlers_message import _main_keyboard
         from bot_sender import send_message as _send_msg
         _send_msg(chat_id, "👇", reply_markup=_main_keyboard(chosen_lang))
-
-    # --- ТАРИФ ТАҢДАУ (өзіне алу) ---
-    elif data.startswith("buy_tariff:"):
-        tariff_id = data.split(":", 1)[1]
-        answer_callback(cb["id"])
-        from tariffs import get_tariff_description
-        from bot_sender import send_tariff_invoice
-        confirm_text = t("buy_tariff_confirm", lang, tariff=get_tariff_description(tariff_id, lang=lang))
-        edit_message(chat_id, message_id, confirm_text)
-        send_tariff_invoice(chat_id, tariff_id)
-
-    # --- ТАРИФ ТАҢДАУ (сыйлық) ---
-    elif data.startswith("gift_tariff:"):
-        parts = data.split(":")
-        tariff_id = parts[1]
-        gift_type = parts[2]
-        recipient = parts[3] if len(parts) > 3 else ""
-        answer_callback(cb["id"])
-        _ask_anon(chat_id, message_id, gift_type, tariff_id,
-                  recipient_username=recipient if recipient else None, lang=lang)
-
-    elif data.startswith("gift_anon:"):
-        parts = data.split(":")
-        anon_type = parts[1]
-        gift_type = parts[2]
-        tariff_id = parts[3]
-        recipient = parts[4] if len(parts) > 4 else ""
-        answer_callback(cb["id"])
-        from tariffs import get_tariff_description
-        from bot_sender import send_gift_tariff_invoice
-        buyer_name_display = cb["from"].get("first_name", "Жанашыр") if anon_type == "named" else "Жасырын жанашыр"
-        if gift_type == "username" and recipient:
-            confirm_text = t("gift_confirm_username", lang,
-                             tariff=get_tariff_description(tariff_id, lang=lang),
-                             recipient=recipient, buyer=buyer_name_display)
-            edit_message(chat_id, message_id, confirm_text)
-            send_gift_tariff_invoice(chat_id, tariff_id, "username",
-                                     recipient_username=recipient, buyer_name=buyer_name_display)
-        else:
-            confirm_text = t("gift_confirm_other", lang,
-                             tariff=get_tariff_description(tariff_id, lang=lang),
-                             buyer=buyer_name_display)
-            edit_message(chat_id, message_id, confirm_text)
-            send_gift_tariff_invoice(chat_id, tariff_id, gift_type, buyer_name=buyer_name_display)
-
-    # --- USERNAME АРҚЫЛЫ СЫЙЛЫҚ: РАСТАУ ---
-    elif data.startswith("gift_username_confirm:"):
-        username_to_gift = data.split(":", 1)[1]
-        answer_callback(cb["id"])
-        clear_state(user_id)
-        _ask_tariff_for_gift(chat_id, message_id, "username",
-                             recipient_username=username_to_gift, lang=lang)
-
-    # --- USERNAME АРҚЫЛЫ СЫЙЛЫҚ: БАС ТАРТУ ---
-    elif data == "gift_username_cancel":
-        answer_callback(cb["id"])
-        clear_state(user_id)
-        gift_text = t("gift_menu_text", lang)
-        gift_markup = {
-            "inline_keyboard": [
-                [{"text": t("gift_btn_link", lang), "callback_data": "gift_type:link"}],
-                [{"text": t("gift_btn_inline", lang), "callback_data": "gift_type:inline"}],
-                [{"text": t("gift_btn_username", lang), "callback_data": "gift_type:username"}]
-            ]
-        }
-        edit_message(chat_id, message_id, gift_text, gift_markup)
-
-    # --- USERNAME ӨЗГЕРТУ ---
-    elif data == "gift_username_retry":
-        answer_callback(cb["id"])
-        clear_state(user_id)
-        set_awaiting_username(user_id)
-        retry_text = t("username_retry_text", lang)
-        cancel_markup = {
-            "inline_keyboard": [[
-                {"text": t("btn_cancel", lang), "callback_data": "gift_username_cancel", "style": "danger"}
-            ]]
-        }
-        edit_message(chat_id, message_id, retry_text, cancel_markup)
-
-    elif data == "buy_premium":
-        answer_callback(cb["id"])
-        handle_buy_premium_callback(chat_id, cb["id"])
-
-    elif data.startswith("gift_type:"):
-        gift_type = data.split(":")[1]
-        answer_callback(cb["id"])
-        if gift_type == "username":
-            set_awaiting_username(user_id)
-            prompt_text = t("username_prompt", lang)
-            cancel_markup = {
-                "inline_keyboard": [[
-                    {"text": t("btn_cancel", lang), "callback_data": "gift_username_cancel", "style": "danger"}
-                ]]
-            }
-            edit_message(chat_id, message_id, prompt_text, cancel_markup)
-        else:
-            _ask_tariff_for_gift(chat_id, message_id, gift_type, lang=lang)
 
     elif data.startswith("settings:"):
         action = data.split(":")[1]
@@ -303,28 +175,22 @@ def handle_callback(cb):
             if not item:
                 return
 
-            t_access = time.perf_counter()
-            has_access, tier = check_access(user_id, user_id == SYMBAT_ID)
-            dt_access = time.perf_counter() - t_access
-            print(f"[itm callback] check_access орындалу уақыты: {dt_access:.3f}с (tier={tier})")
-
             t_format = time.perf_counter()
             text, markup = format_detail_message(item, confidence='exact',
-                                                 lang=lang, tier=tier)
+                                                 lang=lang)
             dt_format = time.perf_counter() - t_format
             print(f"[itm callback] format_detail_message орындалу уақыты: {dt_format:.3f}с (хабарлама ұзындығы={len(text)})")
 
             effect = None
             reaction = None
-            if tier in ["premium", "VIP"]:
-                status_text = item.get("status", "")
-                if "Белсенді" in status_text or "Рұқсат" in status_text or "Разрешено" in status_text:
-                    effect = EFFECT_HALAL
-                    reaction = "🎉"
-                elif ("Мерзімі" in status_text or "⚠️" in status_text
-                      or "🚫" in status_text or "Қайтарып" in status_text):
-                    effect = EFFECT_EXPIRED
-                    reaction = "👎"
+            status_text = item.get("status", "")
+            if "Белсенді" in status_text or "Рұқсат" in status_text or "Разрешено" in status_text:
+                effect = EFFECT_HALAL
+                reaction = "🎉"
+            elif ("Мерзімі" in status_text or "⚠️" in status_text
+                  or "🚫" in status_text or "Қайтарып" in status_text):
+                effect = EFFECT_EXPIRED
+                reaction = "👎"
 
             t_send = time.perf_counter()
             # Топтық чаттарда пайдаланушының бастапқы сұранысына тікелей жауап ретінде (reply) жіберу
@@ -339,7 +205,7 @@ def handle_callback(cb):
                 ).start()
 
             rich_html = format_detail_rich_html(item, confidence='exact',
-                                                lang=lang, tier=tier)
+                                                lang=lang)
             bot_msg_id = send_rich_message(chat_id, rich_html, text,
                                            reply_markup=markup,
                                            message_effect_id=effect,

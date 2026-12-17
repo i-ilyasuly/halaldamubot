@@ -225,12 +225,12 @@ def _plain_status(status: str, lang: str) -> str:
 
 # ── Негізгі форматтаушы ──────────────────────────────────────────────────────
 
-def format_detail_message(item, confidence='exact', query_text='', lang='kz', tier='free'):
+def format_detail_message(item, confidence='exact', query_text='', lang='kz'):
     """
     Хабарлама форматы (fallback және фото-caption үшін):
       1. Статус мәтіні  — қалың мәтін (жай жол)
       2. Cert ақпараты  — <blockquote> ашық
-      3. Аят / мақал   — <blockquote expandable> (тек premium/VIP)
+      3. Аят / мақал   — <blockquote expandable>
     """
     clean_title = html.escape(clean_display_title(item['title']), quote=False)
     safe_query = html.escape(str(query_text), quote=False)
@@ -280,11 +280,10 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
         cert_block = "\n".join(cert_lines)
         msg += f"\n<blockquote>{cert_block}</blockquote>"
 
-        # 3. Дәйексөз — <blockquote expandable> (тек premium/VIP) ───────────
-        if tier in ("premium", "VIP"):
-            quote = get_quote(quote_category, lang)
-            if quote:
-                msg += f"\n{quote}"
+        # 3. Дәйексөз — <blockquote expandable> ───────────
+        quote = get_quote(quote_category, lang)
+        if quote:
+            msg += f"\n{quote}"
 
         # Батырмалар (байсалды, түссіз ресми стиль; лайк/дизлайк — тек таңбаша)
         keys = []
@@ -332,11 +331,10 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
         ingr_block = "\n".join(ingr_lines)
         msg += f"\n<blockquote>{ingr_block}</blockquote>"
 
-        # 3. Дәйексөз — <blockquote expandable> (тек premium/VIP) ───────────
-        if tier in ("premium", "VIP"):
-            quote = get_quote(quote_category, lang)
-            if quote:
-                msg += f"\n{quote}"
+        # 3. Дәйексөз — <blockquote expandable> ───────────
+        quote = get_quote(quote_category, lang)
+        if quote:
+            msg += f"\n{quote}"
 
         # Батырмалар (тек таңбаша) ───────────────────────────────────────────
         keys = []
@@ -348,7 +346,7 @@ def format_detail_message(item, confidence='exact', query_text='', lang='kz', ti
         return msg, {"inline_keyboard": keys}
 
 
-def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', tier='free'):
+def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz'):
     """
     Bot API 10.1–10.3 ресми, байсалды Rich HTML карточкасы:
       - <h2> басты атау (ірі шрифт)
@@ -488,10 +486,9 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz', 
             summary_lbl = "Подробная информация" if lang == "ru" else "Толық ақпарат"
             parts.append(f"<details><summary>{summary_lbl}</summary><p>{safe_info}</p></details>")
 
-    if tier in ("premium", "VIP"):
-        quote = get_quote(quote_category, lang, rich=True)
-        if quote:
-            parts.append(quote)
+    quote = get_quote(quote_category, lang, rich=True)
+    if quote:
+        parts.append(quote)
 
     return "\n".join(parts)
 
