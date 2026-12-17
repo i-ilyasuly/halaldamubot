@@ -722,8 +722,8 @@ class TestUiUxPolishAndRichDraft(unittest.TestCase):
             first_url = mock_post.call_args_list[0][0][0]
             first_payload = mock_post.call_args_list[0][1]["json"]
             self.assertTrue(first_url.endswith("/setMySettings"))
-            self.assertTrue(first_payload["supports_inline_queries"])
-            self.assertTrue(first_payload["needs_inline_query_location"])
+            self.assertFalse(first_payload["supports_inline_queries"])
+            self.assertFalse(first_payload["needs_inline_query_location"])
             self.assertTrue(first_payload["can_read_all_group_messages"])
             called_urls = [c[0][0] for c in mock_post.call_args_list]
             self.assertTrue(any(u.endswith("/deleteMyCommands") for u in called_urls))

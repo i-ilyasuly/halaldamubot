@@ -622,7 +622,8 @@ def set_chat_menu_button(menu_button=None):
 def sync_bot_settings():
     """
     Контейнер іске қосылғанда бір рет Telegram Bot API 10.5 баптауларын синхрондайды:
-      - Inline Mode + placeholder + inline location (топта @ жазғанда бот шығуы үшін)
+      - Inline Mode ӨШІРУЛІ (топта @halaldamu_bot таңдағанда инлайн терезе шықпай,
+        қолданушы кәдімгі хабарлама ретінде @halaldamu_bot <атау> жібере алуы үшін)
       - Group privacy mode өшірулі (топтағы суреттер мен локацияны оқу үшін)
       - «Мәзір» және «/» батырмаларын алып тастау (барлық scope пен тілдерде deleteMyCommands)
     """
@@ -630,9 +631,8 @@ def sync_bot_settings():
         return False
     try:
         res = set_my_settings(
-            supports_inline_queries=True,
-            inline_query_placeholder="Өнім, мекеме немесе E-код...",
-            needs_inline_query_location=True,
+            supports_inline_queries=False,
+            needs_inline_query_location=False,
             can_join_groups=True,
             can_read_all_group_messages=True,
         )
