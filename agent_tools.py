@@ -84,8 +84,7 @@ def _compact_item(item: dict) -> dict:
         out["certificate_valid_until"] = item["date_end"]
     if item.get("region"):
         out["region"] = item["region"]
-    if item.get("phone"):
-        out["phone"] = item["phone"]
+    # Мекеменің телефон нөмірі агентке берілмейді: жауапта көрсетілмеуі керек.
     if item.get("category_type"):
         out["category_type"] = item["category_type"]
     if item.get("address") and item.get("address") != "Мекенжай көрсетілмеген":
@@ -191,7 +190,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         }
 
     def get_company_details(company_id: str) -> dict:
-        """Нақты мекеменің ID нөмірі бойынша толық ресми ҚМДБ карточкасын (телефон, толық мекенжай, сертификат мерзімі, 2GIS сілтемесі) алады.
+        """Нақты мекеменің ID нөмірі бойынша толық ресми ҚМДБ карточкасын (толық мекенжай, сертификат мерзімі, 2GIS сілтемесі) алады.
 
         Args:
             company_id: Мекеменің ID нөмірі (мысалы: '16605').
