@@ -427,10 +427,8 @@ def format_detail_rich_html(item, confidence='exact', query_text='', lang='kz'):
             lbl_addr = "Адрес" if lang == "ru" else "Мекенжайы"
             rows.append(f"<tr><td><b>{lbl_addr}</b></td><td>{html.escape(primary_addr, quote=False)}</td></tr>")
 
-        phone_val = str(item.get('phone') or '').strip()
-        if phone_val:
-            lbl_phone = "Телефон" if lang == "ru" else "Байланыс"
-            rows.append(f"<tr><td><b>{lbl_phone}</b></td><td>{html.escape(phone_val, quote=False)}</td></tr>")
+        # Мекеменің телефон нөмірі жауапта көрсетілмейді (иесінің шешімі, 18.12.2026).
+        # Нөмір дерекқорда сақтала береді, тек пайдаланушыға шығарылмайды.
 
         parts.append(f"<table>{''.join(rows)}</table>")
 

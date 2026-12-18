@@ -1268,8 +1268,37 @@ class TestPhase1DataEnrichmentAndEmbedding(unittest.TestCase):
         self.assertEqual(item["date_end"], "01.01.2027")
         self.assertEqual(item["phone"], "+7 701 111 22 33")
         rich = formatters.format_detail_rich_html(item, lang="kz")
-        self.assertIn("+7 701 111 22 33", rich)
+        # Нөмір дерекқорда сақталады, бірақ жауапта көрсетілмейді
+        self.assertNotIn("+7 701 111 22 33", rich)
+        self.assertNotIn("Байланыс", rich)
         self.assertIn("01.01.2027", rich)
+
+
+class TestCompanyPhoneHidden(unittest.TestCase):
+    ITEM = {
+        "id": "7", "type": "Мекеме", "title": "Bereket.testo",
+        "desc": "«ҮСЕНҚҰЛОВ АЛМАС БАХЫТҰЛЫ» ЖК", "status": "✅ Белсенді",
+        "date_end": "28.09.2027", "address": "Жаңаөзен, Шерқала көшесі, 95",
+        "phone": "+7 701 861 0025", "map_link": "https://2gis.kz/x",
+    }
+
+    def test_rich_card_hides_phone_kz_and_ru(self):
+        for lang, label in (("kz", "Байланыс"), ("ru", "Телефон")):
+            rich = formatters.format_detail_rich_html(dict(self.ITEM), lang=lang)
+            self.assertNotIn("+7 701 861 0025", rich)
+            self.assertNotIn(label, rich)
+            self.assertIn("Шерқала", rich)
+
+    def test_plain_card_hides_phone(self):
+        for lang in ("kz", "ru"):
+            msg, _ = formatters.format_detail_message(dict(self.ITEM), lang=lang)
+            self.assertNotIn("+7 701 861 0025", msg)
+
+    def test_agent_tools_do_not_pass_company_phone(self):
+        import agent_tools
+        out = agent_tools._compact_item(dict(self.ITEM))
+        self.assertNotIn("phone", out)
+        self.assertNotIn("+7 701 861 0025", str(out))
 
 
 class TestPhase2HalalAgent(unittest.TestCase):
