@@ -513,22 +513,64 @@ def handle_message(msg):
         # ── БАТЫРМАЛАР ─────────────────────────────────────────────────────
         if text in ("⚙️ Баптаулар", "⚙️ Настройки"):
             send_chat_action(chat_id, "typing")
-            access_text = t("settings_free_for_all", lang)
-            settings_text = t('settings_title', lang, name=first_name, access=access_text)
             cur_city = get_user_city(chat_id) if not is_symbat else None
-            city_lbl = (
-                f"\n🏙 <b>Ваш город:</b> {cur_city or 'не указан'}"
-                if lang == "ru"
-                else f"\n🏙 <b>Қалаңыз:</b> {cur_city or 'көрсетілмеген'}"
+            if lang == "ru":
+                lang_val = "Русский"
+                city_val = cur_city or "Не указан"
+                rich_settings = (
+                    "<h3>Настройки</h3>\n"
+                    "<hr/>\n"
+                    "<table><tbody>"
+                    f"<tr><td><b>Язык</b></td><td>{lang_val}</td></tr>"
+                    f"<tr><td><b>Город</b></td><td>{city_val}</td></tr>"
+                    "</tbody></table>\n"
+                    "<hr/>\n"
+                    "<p><i>Выберите нужный параметр ниже, чтобы изменить настройки.</i></p>"
+                )
+                fallback_settings = (
+                    f"<b>Настройки</b>\n"
+                    f"──────────\n"
+                    f"<b>Язык:</b> {lang_val}\n"
+                    f"<b>Город:</b> {city_val}\n"
+                    f"──────────\n"
+                    f"<i>Выберите нужный параметр ниже.</i>"
+                )
+                settings_btns = [[
+                    {"text": "Изменить язык", "callback_data": "settings:language"},
+                    {"text": "Изменить город", "callback_data": "settings:city"},
+                ]]
+            else:
+                lang_val = "Қазақша"
+                city_val = cur_city or "Көрсетілмеген"
+                rich_settings = (
+                    "<h3>Баптаулар</h3>\n"
+                    "<hr/>\n"
+                    "<table><tbody>"
+                    f"<tr><td><b>Тіл</b></td><td>{lang_val}</td></tr>"
+                    f"<tr><td><b>Қала</b></td><td>{city_val}</td></tr>"
+                    "</tbody></table>\n"
+                    "<hr/>\n"
+                    "<p><i>Төмендегі батырмалар арқылы тіл мен қалаңызды өзгерте аласыз.</i></p>"
+                )
+                fallback_settings = (
+                    f"<b>Баптаулар</b>\n"
+                    f"──────────\n"
+                    f"<b>Тіл:</b> {lang_val}\n"
+                    f"<b>Қала:</b> {city_val}\n"
+                    f"──────────\n"
+                    f"<i>Төмендегі батырмалар арқылы тіл мен қалаңызды өзгерте аласыз.</i>"
+                )
+                settings_btns = [[
+                    {"text": "Тілді өзгерту", "callback_data": "settings:language"},
+                    {"text": "Қаланы өзгерту", "callback_data": "settings:city"},
+                ]]
+            send_rich_message(
+                chat_id,
+                rich_settings,
+                fallback_settings,
+                reply_markup={"inline_keyboard": settings_btns},
+                reply_to_message_id=user_msg_id,
             )
-            settings_text += city_lbl
-            city_btn_txt = "🏙 Изменить город" if lang == "ru" else "🏙 Қаланы өзгерту"
-            settings_btns = [
-                [{"text": t('btn_change_language', lang), "callback_data": "settings:language"}],
-                [{"text": city_btn_txt, "callback_data": "settings:city"}],
-            ]
-            send_message(chat_id, settings_text, reply_markup={"inline_keyboard": settings_btns},
-                         reply_to_message_id=user_msg_id)
             return
 
         elif text.startswith("/start"):
@@ -1170,6 +1212,63 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     # Placeholder-ді нәтижеден бұрын жоямыз — жаңа хабарламада эффект ойнау үшін
     if placeholder_id:
         delete_message(chat_id, placeholder_id)
+
+    # Қала сүзгісі (көп қалалы брендтер үшін: агент, жылдам жол, классикалық іздеу — барлығында бірдей!)
+    if log_action in ("text_search", "ai_normalized_search", "barcode_search") and chat_id and chat_id > 0:
+        companies_only = [i for i in found_items if i.get("type") == "Мекеме"]
+        if len(companies_only) >= 3:
+            try:
+                import time as _t
+                from search_logic import extract_city_from_text
+                from agent_tools import _detect_distinct_cities, _match_company_city
+                query_city, query_stems = extract_city_from_text(original_text)
+                saved_city = get_user_city(chat_id) if chat_id != SYMBAT_ID else None
+                eff_city = query_city or saved_city
+                distinct_cities = _detect_distinct_cities(companies_only)
+                if not eff_city and len(distinct_cities) >= 2:
+                    _PENDING_CITY_REQUERY[chat_id] = (original_text, _t.time())
+                    if lang == "ru":
+                        rich_ask = (
+                            "<h3>Укажите ваш город</h3>\n"
+                            "<p>У этого заведения есть филиалы в нескольких городах Казахстана.</p>\n"
+                            "<hr/>\n"
+                            "<p>Напишите название вашего города (например, <b>Астана</b> или <b>Алматы</b>) "
+                            "или выберите его кнопкой ниже — я сохраню город и буду показывать филиалы только в нём.</p>"
+                        )
+                        fb_ask = (
+                            "<b>Укажите ваш город</b>\n\n"
+                            "У этого заведения есть филиалы в нескольких городах.\n"
+                            "Напишите ваш город или выберите его ниже — я сохраню его и покажу только нужные филиалы."
+                        )
+                        city_btn = [[{"text": "Выбрать город", "callback_data": "settings:city"}]]
+                    else:
+                        rich_ask = (
+                            "<h3>Қалаңызды көрсетіңіз</h3>\n"
+                            "<p>Бұл мекеменің Қазақстанның бірнеше қаласында филиалдары бар.</p>\n"
+                            "<hr/>\n"
+                            "<p>Қай қалада тұратыныңызды жазып жіберіңіз (мысалы, <b>Астана</b> немесе <b>Алматы</b>) "
+                            "немесе төменнен таңдаңыз — қалаңызды сақтап алып, тек сіздің қалаңыздағы филиалдарын көрсетемін.</p>"
+                        )
+                        fb_ask = (
+                            "<b>Қалаңызды көрсетіңіз</b>\n\n"
+                            "Бұл мекеменің бірнеше қалада филиалдары бар.\n"
+                            "Қалаңызды жазып жіберіңіз немесе төменнен таңдаңыз — сақтап алып, тек сол қаладағы филиалдарын көрсетемін."
+                        )
+                        city_btn = [[{"text": "Қаланы таңдау", "callback_data": "settings:city"}]]
+                    send_rich_message(
+                        chat_id, rich_ask, fb_ask,
+                        reply_markup={"inline_keyboard": city_btn},
+                        reply_to_message_id=user_msg_id,
+                    )
+                    return
+                elif eff_city:
+                    _, eff_stems = extract_city_from_text(eff_city)
+                    eff_stems = eff_stems or [eff_city.lower()[:5]]
+                    city_matches = [i for i in companies_only if _match_company_city(i, eff_stems)]
+                    if city_matches:
+                        found_items = city_matches
+            except Exception as ce:
+                print(f"[_send_search_results] city filter қате: {ce}")
 
     # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-2 арқылы нақтылау
     if 2 <= len(found_items) <= 5 and all(i.get("confidence") != "exact" for i in found_items):

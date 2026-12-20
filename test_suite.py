@@ -2009,6 +2009,39 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             mock_set.assert_called_once_with(9001, "Астана")
             self.assertIn("Астана", mock_edit.call_args[0][2])
 
+    def test_q43_classic_search_asks_city_and_settings_rich_html(self):
+        import handlers_message
+
+        # 1. Classic search with multi-city brand & unknown city -> asks for city
+        multi_items = [
+            {"id": "1", "type": "Мекеме", "title": "Maki Maki Aktau", "address": "Ақтау", "status": "✅ Белсенді"},
+            {"id": "2", "type": "Мекеме", "title": "Maki Maki Oral", "address": "Орал", "status": "✅ Белсенді"},
+            {"id": "3", "type": "Мекеме", "title": "Maki Maki Zhanaozen", "address": "Жаңаөзен", "status": "✅ Белсенді"},
+        ]
+        with mock.patch("handlers_message.get_user_city", return_value=None), \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message._send_search_results(70001, 10, multi_items, "Маки халал ма", "kz")
+            mock_rich.assert_called_once()
+            self.assertIn("Қалаңызды көрсетіңіз", mock_rich.call_args[0][1])
+            self.assertIn(70001, handlers_message._PENDING_CITY_REQUERY)
+
+        # 2. Settings screen uses clean Rich HTML table without emoji spam
+        msg = {"chat": {"id": 70002, "type": "private", "first_name": "."}, "message_id": 11, "text": "⚙️ Баптаулар"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Астана"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("db_core.get_chat_history", return_value=[]), \
+             mock.patch("handlers_message.send_chat_action"), \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message.handle_message(msg)
+            mock_rich.assert_called_once()
+            rich_html = mock_rich.call_args[0][1]
+            self.assertIn("<h3>Баптаулар</h3>", rich_html)
+            self.assertIn("<table><tbody>", rich_html)
+            self.assertIn("Астана", rich_html)
+            self.assertNotIn("Есіміңіз", rich_html)
+            self.assertNotIn("💫", rich_html)
+
 
 if __name__ == '__main__':
     unittest.main()

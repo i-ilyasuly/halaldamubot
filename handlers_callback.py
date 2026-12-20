@@ -48,28 +48,28 @@ def handle_callback(cb):
     elif data == "settings:language":
         answer_callback(cb["id"])
         kz_btn = (
-            {"text": "🇰🇿 Қазақша ✓", "disabled": {}}
+            {"text": "Қазақша ✓", "disabled": {}}
             if lang == "kz"
-            else {"text": "🇰🇿 Қазақша", "callback_data": "lang_change:kz"}
+            else {"text": "Қазақша", "callback_data": "lang_change:kz"}
         )
         ru_btn = (
-            {"text": "🇷🇺 Русский ✓", "disabled": {}}
+            {"text": "Русский ✓", "disabled": {}}
             if lang == "ru"
-            else {"text": "🇷🇺 Русский", "callback_data": "lang_change:ru"}
+            else {"text": "Русский", "callback_data": "lang_change:ru"}
         )
         lang_markup = {"inline_keyboard": [[kz_btn, ru_btn]]}
-        edit_message(chat_id, message_id, "🌐 <b>Тілді таңдаңыз / Выберите язык:</b>", lang_markup)
+        edit_message(chat_id, message_id, "<b>Тілді таңдаңыз / Выберите язык</b>", lang_markup)
 
     elif data.startswith("lang_change:"):
         chosen_lang = data.split(":")[1]
         answer_callback(cb["id"])
         set_user_language(user_id, chosen_lang)
         lang = chosen_lang
-        ok_text = "✅ Тіл өзгертілді: Қазақша 🇰🇿" if chosen_lang == 'kz' else "✅ Язык изменён: Русский 🇷🇺"
+        ok_text = "✅ Тіл өзгертілді: <b>Қазақша</b>" if chosen_lang == 'kz' else "✅ Язык изменён: <b>Русский</b>"
         edit_message(chat_id, message_id, ok_text)
         from handlers_message import _main_keyboard
         from bot_sender import send_message as _send_msg
-        _send_msg(chat_id, "👇", reply_markup=_main_keyboard(chosen_lang))
+        _send_msg(chat_id, ok_text, reply_markup=_main_keyboard(chosen_lang))
 
     # --- БАПТАУЛАРДАН ҚАЛА ТАҢДАУ / ӨЗГЕРТУ ---
     elif data == "settings:city":
@@ -85,12 +85,12 @@ def handle_callback(cb):
                 row = []
         if row:
             rows.append(row)
-        clear_lbl = "🌐 Все города (сбросить)" if lang == "ru" else "🌐 Барлық қалалар (тазалау)"
+        clear_lbl = "Все города (сбросить)" if lang == "ru" else "Барлық қалалар (тазалау)"
         rows.append([{"text": clear_lbl, "callback_data": "city_change:clear"}])
         prompt = (
-            "🏙 <b>Выберите ваш город:</b>\n\nПосле выбора бот будет показывать филиалы именно в вашем городе."
+            "<b>Выберите ваш город</b>\n\nПосле выбора бот будет показывать филиалы только в вашем городе."
             if lang == "ru"
-            else "🏙 <b>Қалаңызды таңдаңыз:</b>\n\nТаңдаған соң бот алдағы барлық сұрауларда тек сіздің қалаңыздағы филиалдарды көрсетеді."
+            else "<b>Қалаңызды таңдаңыз</b>\n\nТаңдаған соң бот алдағы барлық сұрауларда тек сіздің қалаңыздағы филиалдарды көрсетеді."
         )
         edit_message(chat_id, message_id, prompt, {"inline_keyboard": rows})
 
@@ -100,16 +100,16 @@ def handle_callback(cb):
         if chosen == "clear":
             set_user_city(user_id, "")
             ok_text = (
-                "✅ Фильтр города сброшен. Бот будет показывать филиалы по всему Казахстану."
-                if lang == "ru"
-                else "✅ Қала сүзгісі тазартылды. Бот барлық қалалардағы филиалдарды көрсетеді."
+                "Қала сүзгісі тазартылды. Енді барлық қалалардағы филиалдар көрсетіледі."
+                if lang == "kz"
+                else "Фильтр города сброшен. Теперь будут показаны филиалы по всему Казахстану."
             )
         else:
             set_user_city(user_id, chosen)
             ok_text = (
-                f"✅ Ваш город сохранён: <b>{chosen}</b>.\nТеперь бот будет показывать филиалы именно в этом городе."
-                if lang == "ru"
-                else f"✅ Қалаңыз сақталды: <b>{chosen}</b>.\nЕнді бот алдағы сұрауларда тек осы қаладағы филиалдарды көрсетеді."
+                f"✅ Қалаңыз сақталды: <b>{chosen}</b>\n\nЕнді бот алдағы сұрауларда тек осы қаладағы филиалдарды көрсетеді."
+                if lang == "kz"
+                else f"✅ Ваш город сохранён: <b>{chosen}</b>\n\nТеперь бот будет показывать филиалы именно в этом городе."
             )
         edit_message(chat_id, message_id, ok_text)
 

@@ -806,7 +806,9 @@ def _stream_model_turn(
                 fcalls.extend(c_fcalls)
             cands = getattr(chunk, "candidates", None) or []
             if cands and getattr(cands[0], "content", None) and getattr(cands[0].content, "parts", None):
-                content_parts.extend(cands[0].content.parts)
+                for p in cands[0].content.parts:
+                    if getattr(p, "function_call", None) is not None or (getattr(p, "text", None) or ""):
+                        content_parts.append(p)
 
             if not fcalls:
                 c_txt = getattr(chunk, "text", None) or ""
@@ -833,7 +835,28 @@ def _stream_model_turn(
         return "".join(text_parts).strip(), fcalls, model_content, False
 
     rem_call = deadline - time.monotonic()
-    return _call_with_hard_timeout(_consume_stream, timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_call))
+    try:
+        return _call_with_hard_timeout(_consume_stream, timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_call))
+    except Exception as stream_err:
+        # Егер стриминг нақты ClientError берсе — non-stream generate_content-пен 1 рет қайталаймыз
+        if "timeout" in type(stream_err).__name__.lower():
+            raise
+        rem_retry = deadline - time.monotonic()
+        if rem_retry <= 2.0:
+            raise
+        print(f"[agent_core] stream fallback -> non-stream ({type(stream_err).__name__}: {str(stream_err)[:160]})")
+        resp = _call_with_hard_timeout(
+            lambda: client_obj.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            ),
+            timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_retry),
+        )
+        fcalls = getattr(resp, "function_calls", None) or []
+        txt = (getattr(resp, "text", None) or "").strip() if not fcalls else ""
+        content = resp.candidates[0].content if (getattr(resp, "candidates", None) and resp.candidates[0].content) else None
+        return txt, fcalls, content, False
 
 
 def _append_structured_ids_to_summary(plain_summary: str, items: list) -> str:
@@ -1075,7 +1098,8 @@ def run_halal_agent(
         except Exception as err:
             _record_model_failure(model_key, err)
             fail_reasons.append(f"{model_key}:{type(err).__name__}")
-            print(f"[agent_core] {model_key} іркілді ({type(err).__name__}), келесі моделге ауысуда...")
+            err_preview = re.sub(r"(?i)(api[_-]?key|token|bearer)\s*[=:]\s*\S+", r"\1=***", str(err))[:200]
+            print(f"[agent_core] {model_key} іркілді ({type(err).__name__}: {err_preview}), келесі моделге ауысуда...")
             continue
 
     if fail_reasons:
