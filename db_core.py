@@ -254,15 +254,37 @@ def _brand_matches(brand, product_name):
     return bool(b) and f" {b} " in f" {n} "
 
 
+_VIOLATORS_CACHE = {"ts": 0.0, "rows": None, "db_id": None}
+_VIOLATORS_CACHE_TTL = 600.0
+
+
+def _get_violators_rows():
+    import time as _t
+    now = _t.time()
+    cur_db_id = id(db)
+    if (
+        _VIOLATORS_CACHE["rows"] is not None
+        and _VIOLATORS_CACHE["db_id"] == cur_db_id
+        and (now - _VIOLATORS_CACHE["ts"]) < _VIOLATORS_CACHE_TTL
+    ):
+        return _VIOLATORS_CACHE["rows"]
+    rows = []
+    results = db.collection("illegal_logo_violators").where("certified_at", "==", None).stream()
+    for doc in results:
+        rows.append(doc.to_dict() or {})
+    _VIOLATORS_CACHE["rows"] = rows
+    _VIOLATORS_CACHE["ts"] = now
+    _VIOLATORS_CACHE["db_id"] = cur_db_id
+    return rows
+
+
 def check_violators_db(product_name, lang="kz"):
     """
-    ҚМДБ Халал логотипін заңсыз пайдаланған мекемелер мен брендтерді тексереді.
+    ҚМДБ Халал логотипін заңсыз пайдаланған мекемелер мен брендтерді тексереді (10 мин RAM кэшпен).
     """
     try:
-        results = db.collection("illegal_logo_violators") \
-            .where("certified_at", "==", None).stream()
-        for doc in results:
-            data = doc.to_dict()
+        rows = _get_violators_rows()
+        for data in rows:
             if _brand_matches(data.get("brand_name"), product_name):
                 brand_html = html.escape(str(data.get("brand_name") or ""), quote=False)
                 confirmed_at = html.escape(str(data.get("confirmed_at") or ""), quote=False)

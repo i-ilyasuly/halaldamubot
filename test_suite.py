@@ -1793,6 +1793,25 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         self.assertFalse(agent_tools._is_official_qmdb_url("https://fatua.kz.evil.com/phish"))
         self.assertFalse(agent_tools._is_official_qmdb_url("javascript:alert(1)"))
 
+    def test_q35_markdown_bullet_list_and_paragraphs_never_collapse_in_rich_html(self):
+        import agent_core
+        raw = (
+            "Уағалейкум ассалам! Иә, «Bahandi» белсенді.\n\n"
+            "Мәліметтер:\n"
+            "* **Атауы:** «Bahandi»\n"
+            "* **Мәртебесі:** ✅ Белсенді\n"
+            "* **Мерзімі:** 24.08.2027 дейін\n\n"
+            "---\n"
+            "Нақты қай филиалын тексергіңіз келеді?"
+        )
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<ul><li><b>Атауы:</b> «Bahandi»</li>", rich)
+        self.assertIn("<li><b>Мәртебесі:</b> ✅ Белсенді</li>", rich)
+        self.assertIn("<hr/>", rich)
+        self.assertIn("<p>Уағалейкум ассалам!", rich)
+        self.assertNotIn("* <b>", rich)
+        self.assertIn("• Атауы: «Bahandi»", compact.replace("<b>", "").replace("</b>", ""))
+
 
 if __name__ == '__main__':
     unittest.main()
