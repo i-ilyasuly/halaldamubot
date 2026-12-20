@@ -1,11 +1,20 @@
 from bot_sender import send_message, send_rich_message, edit_rich_message, send_photo_message, edit_message, edit_reply_markup, answer_callback, set_message_reaction
-from db_core import set_user_gender, log_to_bigquery, get_item_by_id, get_search_session, get_user_language, set_user_language
+from db_core import set_user_gender, log_to_bigquery, get_item_by_id, get_search_session, get_user_language, set_user_language, get_user_city, set_user_city
 from translations import t
 from search_logic import get_nearby_companies, extract_coords
 from formatters import format_detail_message, format_detail_rich_html
 
 EFFECT_HALAL = "5046509860389126442"
 EFFECT_EXPIRED = "5104858069142078462"
+
+_SETTINGS_CITIES = [
+    "Алматы", "Астана", "Шымкент",
+    "Қарағанды", "Ақтөбе", "Атырау",
+    "Ақтау", "Тараз", "Павлодар",
+    "Өскемен", "Семей", "Қостанай",
+    "Қызылорда", "Орал", "Түркістан",
+    "Петропавл", "Көкшетау", "Талдықорған",
+]
 
 def handle_callback(cb):
     user_id = cb["from"]["id"]
@@ -61,6 +70,48 @@ def handle_callback(cb):
         from handlers_message import _main_keyboard
         from bot_sender import send_message as _send_msg
         _send_msg(chat_id, "👇", reply_markup=_main_keyboard(chosen_lang))
+
+    # --- БАПТАУЛАРДАН ҚАЛА ТАҢДАУ / ӨЗГЕРТУ ---
+    elif data == "settings:city":
+        answer_callback(cb["id"])
+        cur_city = get_user_city(user_id) or ""
+        rows = []
+        row = []
+        for c_name in _SETTINGS_CITIES:
+            lbl = f"{c_name} ✓" if c_name == cur_city else c_name
+            row.append({"text": lbl, "callback_data": f"city_change:{c_name}"})
+            if len(row) == 3:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        clear_lbl = "🌐 Все города (сбросить)" if lang == "ru" else "🌐 Барлық қалалар (тазалау)"
+        rows.append([{"text": clear_lbl, "callback_data": "city_change:clear"}])
+        prompt = (
+            "🏙 <b>Выберите ваш город:</b>\n\nПосле выбора бот будет показывать филиалы именно в вашем городе."
+            if lang == "ru"
+            else "🏙 <b>Қалаңызды таңдаңыз:</b>\n\nТаңдаған соң бот алдағы барлық сұрауларда тек сіздің қалаңыздағы филиалдарды көрсетеді."
+        )
+        edit_message(chat_id, message_id, prompt, {"inline_keyboard": rows})
+
+    elif data.startswith("city_change:"):
+        chosen = data.split(":", 1)[1].strip()
+        answer_callback(cb["id"])
+        if chosen == "clear":
+            set_user_city(user_id, "")
+            ok_text = (
+                "✅ Фильтр города сброшен. Бот будет показывать филиалы по всему Казахстану."
+                if lang == "ru"
+                else "✅ Қала сүзгісі тазартылды. Бот барлық қалалардағы филиалдарды көрсетеді."
+            )
+        else:
+            set_user_city(user_id, chosen)
+            ok_text = (
+                f"✅ Ваш город сохранён: <b>{chosen}</b>.\nТеперь бот будет показывать филиалы именно в этом городе."
+                if lang == "ru"
+                else f"✅ Қалаңыз сақталды: <b>{chosen}</b>.\nЕнді бот алдағы сұрауларда тек осы қаладағы филиалдарды көрсетеді."
+            )
+        edit_message(chat_id, message_id, ok_text)
 
     elif data.startswith("settings:"):
         action = data.split(":")[1]

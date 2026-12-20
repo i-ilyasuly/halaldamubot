@@ -218,6 +218,20 @@ def set_user_language(user_id, lang):
     db.collection("users").document(str(user_id)).set({"language": lang}, merge=True)
     _invalidate_user_cache(user_id)  # Деректер өзгерді — кэшті тазала ✅
 
+
+def get_user_city(user_id):
+    """Қолданушының базада сақталған қаласын алу (жоқ болса None)."""
+    data = _get_user_data(user_id)
+    city = (data.get("city") or "").strip()
+    return city or None
+
+
+def set_user_city(user_id, city):
+    """Қолданушының қаласын базаға сақтау (немесе бос жолмен тазалау)."""
+    clean_city = str(city or "").strip()[:80]
+    db.collection("users").document(str(user_id)).set({"city": clean_city}, merge=True)
+    _invalidate_user_cache(user_id)
+
 def save_search_session(user_id, items):
     """Іздеу нәтижелерін уақытша сақтау (пагинация үшін)"""
     session_id = uuid.uuid4().hex[:12]

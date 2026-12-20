@@ -150,14 +150,16 @@ def _compact_item(item: dict) -> dict:
 class AgentToolContext:
     """Бір пайдаланушы сұрауы барысындағы құралдар контексті мен жанама әсерлері (батырмалар, сурет, реакция)."""
 
-    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None):
+    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = ""):
         self.chat_id = chat_id
         self.lang = lang
         self.user_location = user_location  # (lat, lon) немесе None
+        self.user_city = (user_city or "").strip()
         self.status_callback = status_callback
         self.needs_location_button = False
+        self.needs_city_clarification = False
         self.pending_nearby_category = None
-        self.last_items = []         # Соңғы табылған толық item-дар (_LAST_SEARCH_CONTEXT үшін)
+        self.last_items = []         # Соңғы табылған толық item-дар (_LAST_SEARCH_CONTEXT және 1,2,3 батырмалары үшін)
         self.last_category = None    # Соңғы санат кілті
         self.map_links = []          # [(title, url), ...]
         self.primary_image_url = ""
@@ -196,19 +198,63 @@ class AgentToolContext:
                 self.effect_hint = "expired"
 
 
+def _match_company_city(company: dict, city_stems: list) -> bool:
+    hay = " ".join([
+        str(company.get("region") or ""),
+        str(company.get("address") or ""),
+        str(company.get("title") or ""),
+    ]).lower()
+    return any(st in hay for st in city_stems)
+
+
+def _detect_distinct_cities(companies: list) -> list:
+    from search_logic import extract_city_from_text
+    found = []
+    for c in companies:
+        blob = f"{c.get('region') or ''} {c.get('title') or ''} {c.get('address') or ''}"
+        cname, _ = extract_city_from_text(blob)
+        if cname and cname not in found:
+            found.append(cname)
+    return found
+
+
 def build_agent_tools(ctx: AgentToolContext) -> dict:
     """
-    Агент шақыра алатын 10 функцияның сөздігін (`{name: callable}`) қайтарады.
+    Агент шақыра алатын 11 функцияның сөздігін (`{name: callable}`) қайтарады.
     `google-genai` SDK Python функцияларының docstring пен type annotations-ынан
     FunctionDeclaration схемасын автоматты түрде құрастырады.
     """
+
+    def save_user_city(city: str) -> dict:
+        """Пайдаланушы өз қаласын айтқан кезде оны Қазақстан қалалары бойынша тексеріп, базаға тұрақты бекітеді.
+
+        Args:
+            city: Пайдаланушы атаған қала атауы (мысалы: 'Алматы', 'Астана', 'Шымкент', 'Қарағанды').
+        """
+        ctx.tools_called.append("save_user_city")
+        clean_c = _safe_str(city, 80)
+        from search_logic import extract_city_from_text
+        canonical, _ = extract_city_from_text(clean_c)
+        if not canonical:
+            return {
+                "saved": False,
+                "message": "Қала атауы түсініксіз болды. Қазақстан қалаларының бірін нақты жазуды сұра (мысалы: Алматы, Астана, Шымкент, Қарағанды).",
+            }
+        try:
+            from db_core import set_user_city
+            set_user_city(ctx.chat_id, canonical)
+        except Exception as e:
+            print(f"[agent_tools] save_user_city error: {e}")
+        ctx.user_city = canonical
+        ctx.needs_city_clarification = False
+        return {"saved": True, "city": canonical}
 
     def search_qmdb_companies(query: str, city: str = "", active_only: bool = False, limit: int = 8) -> dict:
         """ҚМДБ Halal Damu ресми базасынан мекеме, бренд, кафе, мейрамхана, зауыт немесе өнім атауы бойынша іздейді.
 
         Args:
-            query: Ізделетін мекеме, бренд немесе өнім атауы (мысалы: 'Bahandi', 'Shaurma Food', 'Эмиль').
-            city: Қала немесе аймақ сүзгісі (міндетті емес, мысалы: 'Алматы', 'Астана', 'Шымкент').
+            query: Ізделетін мекеме, бренд немесе өнім атауы (мысалы: 'Bahandi', 'Maki Maki', 'Эмиль').
+            city: Қала немесе аймақ сүзгісі (міндетті емес; бос болса пайдаланушының базада сақталған қаласы автоматты қолданылады).
             active_only: True болса тек белсенді сертификаты бар мекемелерді қайтарады.
             limit: Қайтарылатын ең көп нәтиже саны (әдепкі 8).
         """
@@ -218,24 +264,58 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         clean_city = _safe_str(city, 80)
         safe_lim = _safe_limit(limit, default=8, lo=1, hi=15)
 
-        from search_logic import search_data
+        from search_logic import search_data, extract_city_from_text
         raw_items = search_data(clean_q) or []
         companies = [i for i in raw_items if i.get("type") == "Мекеме"]
-        if clean_city:
-            c_low = clean_city.lower()
-            city_filtered = [
-                i for i in companies
-                if c_low in str(i.get("region") or "").lower() or c_low in str(i.get("address") or "").lower()
-            ]
+        all_cities = _detect_distinct_cities(companies)
+
+        effective_city_raw = clean_city or ctx.user_city
+        effective_city = ""
+        city_stems = None
+        if effective_city_raw:
+            cname, stems = extract_city_from_text(effective_city_raw)
+            effective_city = cname or effective_city_raw
+            city_stems = stems or [effective_city_raw.lower()[:5]]
+
+        # Егер пайдаланушы қаласы белгісіз болса және бренд бірнеше қалада болса -> қаласын сұраймыз!
+        if not effective_city and len(all_cities) >= 2 and len(companies) >= 3:
+            ctx.needs_city_clarification = True
+            return {
+                "query": clean_q,
+                "needs_user_city": True,
+                "total_found_all_cities": len(companies),
+                "available_cities": all_cities[:10],
+                "instruction": (
+                    "Бұл мекеменің Қазақстанның бірнеше қаласында филиалдары бар, ал пайдаланушының қаласы әлі сақталмаған. "
+                    "Барлық қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын жазып жіберуін сыпайы сұра "
+                    "(қаласын айтса, базаға бекітіп, тек сол қаладағы филиалдарын көрсететінін ескерт)."
+                ),
+            }
+
+        other_cities_count = 0
+        if city_stems:
+            city_filtered = [i for i in companies if _match_company_city(i, city_stems)]
             if city_filtered:
+                other_cities_count = len(companies) - len(city_filtered)
                 companies = city_filtered
+            else:
+                # Сақталған қалада филиал табылмады — басқа қалаларда бар екенін нақты хабарлаймыз
+                return {
+                    "query": clean_q,
+                    "city_filter": effective_city,
+                    "total_found_in_city": 0,
+                    "total_found_other_cities": len(companies),
+                    "available_cities": all_cities[:8],
+                    "items": [],
+                }
+
         if active_only:
             companies = [i for i in companies if "Белсенді" in str(i.get("status") or "")]
 
         total = len(companies)
         active_cnt = sum(1 for i in companies if "Белсенді" in str(i.get("status") or ""))
         expired_cnt = total - active_cnt
-        shown = companies[:safe_lim]
+        shown = companies[: min(safe_lim, 5) if total > 1 else safe_lim]
         ctx.record_items_hints(shown)
 
         # Код деңгейінде міндетті түрде қара тізімді де тексереміз (модель ұмытып кетпеуі үшін!)
@@ -251,10 +331,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
 
         res = {
             "query": clean_q,
-            "city_filter": clean_city,
+            "city_filter": effective_city,
             "total_found": total,
+            "other_cities_count": other_cities_count,
             "active_count": active_cnt,
             "expired_or_other_count": expired_cnt,
+            "numbered_buttons_attached": len(shown) >= 2,
             "items": [_compact_item(i) for i in shown],
         }
         if blacklist_warning:
@@ -294,19 +376,19 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             return {"query": clean_q, "found": True, "items": [_compact_item(i) for i in ings[:6]]}
         return {"query": clean_q, "found": False, "items": []}
 
-    def search_by_category(category: str, city: str = "", limit: int = 8) -> dict:
+    def search_by_category(category: str, city: str = "", limit: int = 5) -> dict:
         """ҚМДБ базасынан нақты санат бойынша белсенді халал мекемелер мен өндірушілер тізімін табады.
 
         Args:
             category: Санат атауы немесе кілті (мысалы: 'шұжық', 'тәттілер', 'кафе', 'фастфуд', 'сүт', 'ет', 'құс еті', 'жартылай фабрикат', 'сусын', 'балмұздақ', 'нан').
-            city: Қала атауы (міндетті емес, мысалы: 'Алматы', 'Астана', 'Шымкент').
-            limit: Қайтарылатын ең көп нәтиже саны (әдепкі 8).
+            city: Қала атауы (міндетті емес; бос болса пайдаланушының сақталған қаласы қолданылады).
+            limit: Қайтарылатын ең көп нәтиже саны (әдепкі 5).
         """
         ctx.tools_called.append("search_by_category")
         ctx.notify("Санат бойынша тізім ізделуде...", "Ищу по категории...")
         clean_cat = _safe_str(category, 80)
-        clean_city = _safe_str(city, 80)
-        safe_lim = _safe_limit(limit, default=8, lo=1, hi=15)
+        clean_city = _safe_str(city, 80) or ctx.user_city
+        safe_lim = _safe_limit(limit, default=5, lo=1, hi=10)
 
         from search_logic import detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
         cat_key = detect_category_key_for_item(clean_cat) or clean_cat.lower()
@@ -316,12 +398,13 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             if not city_stems:
                 city_stems = [clean_city.lower()[:5]]
         items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=safe_lim)
-        ctx.record_items_hints(items, category=cat_key)
+        ctx.record_items_hints(items[:5], category=cat_key)
         return {
             "category_key": cat_key,
             "city": clean_city,
             "total_found": len(items),
-            "items": [_compact_item(i) for i in items],
+            "numbered_buttons_attached": len(items) >= 2,
+            "items": [_compact_item(i) for i in items[:5]],
         }
 
     def find_nearby_halal(category: str = "", limit: int = 6) -> dict:
@@ -514,6 +597,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         }
 
     return {
+        "save_user_city": save_user_city,
         "search_qmdb_companies": search_qmdb_companies,
         "get_company_details": get_company_details,
         "search_qmdb_ingredients": search_qmdb_ingredients,

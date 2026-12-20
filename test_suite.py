@@ -1312,7 +1312,7 @@ class TestPhase2HalalAgent(unittest.TestCase):
 
         ctx = agent_tools.AgentToolContext(chat_id=123, lang="kz", user_location=None)
         tools = agent_tools.build_agent_tools(ctx)
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 11)
 
         # find_nearby_halal without location -> sets needs_location_button=True
         nb = tools["find_nearby_halal"]()
@@ -1851,7 +1851,7 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             {"id": "1", "title": "Bahandi", "status": "✅ Белсенді", "date_end": "24.08.2027", "distance_km": 0.45},
             {"id": "2", "title": "Salam Bro", "status": "✅ Белсенді", "date_end": "15.05.2027", "distance_km": 1.3},
         ], lang="kz")
-        self.assertIn("<table><thead><tr><th>Атауы</th>", multi)
+        self.assertIn("<table><thead><tr><th>№</th><th>Филиал / Атауы</th>", multi)
         self.assertIn("450 м", multi)
         self.assertIn("1.3 км", multi)
 
@@ -1908,6 +1908,106 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             self.assertEqual(acc, (True, None))
             self.assertEqual(len(hist), 1)
             self.assertLess(dt, 0.28)
+
+    def test_q40_city_unknown_asks_city_and_saved_city_filters_branches(self):
+        import agent_tools
+        sample_branches = [
+            {"id": "101", "type": "Мекеме", "title": "«Maki Maki» Astana (Петров 24)", "region": "Астана", "status": "✅ Белсенді"},
+            {"id": "102", "type": "Мекеме", "title": "«Maki Maki» Astana (Петров 10)", "region": "Астана", "status": "✅ Белсенді"},
+            {"id": "103", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді"},
+            {"id": "104", "type": "Мекеме", "title": "«Maki Maki» Oral", "region": "Орал", "status": "✅ Белсенді"},
+        ]
+        # 1. City unknown -> asks for user city instead of dumping all cities
+        ctx_no_city = agent_tools.AgentToolContext(chat_id=801, lang="kz", user_city="")
+        tools1 = agent_tools.build_agent_tools(ctx_no_city)
+        with mock.patch("search_logic.search_data", return_value=sample_branches):
+            res1 = tools1["search_qmdb_companies"]("Maki Maki")
+            self.assertTrue(res1.get("needs_user_city"))
+            self.assertTrue(ctx_no_city.needs_city_clarification)
+            self.assertIn("Астана", res1["available_cities"])
+
+        # 2. Save city via tool -> filters ONLY Astana branches!
+        with mock.patch("db_core.set_user_city") as mock_set, \
+             mock.patch("search_logic.search_data", return_value=sample_branches), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            saved = tools1["save_user_city"]("астанадамын")
+            self.assertTrue(saved["saved"])
+            self.assertEqual(saved["city"], "Астана")
+            mock_set.assert_called_once_with(801, "Астана")
+
+            res2 = tools1["search_qmdb_companies"]("Maki Maki")
+            self.assertEqual(res2["city_filter"], "Астана")
+            self.assertEqual(res2["total_found"], 2)
+            self.assertTrue(res2["numbered_buttons_attached"])
+            self.assertTrue(all("Astana" in it["title"] for it in res2["items"]))
+
+    def test_q41_multi_branch_city_reply_shows_numbered_123_buttons(self):
+        import agent_core
+        import handlers_message
+
+        items = [
+            {"id": "101", "type": "Мекеме", "title": "Maki Maki 1", "status": "✅ Белсенді"},
+            {"id": "102", "type": "Мекеме", "title": "Maki Maki 2", "status": "❌ Мерзімі аяқталған"},
+            {"id": "103", "type": "Мекеме", "title": "Maki Maki 3", "status": "✅ Белсенді"},
+        ]
+        fake_res = agent_core.AgentResult(
+            rich_html="<h3>Maki Maki — Астана</h3>",
+            fallback_html="<b>Maki Maki — Астана</b>",
+            plain_summary="Maki Maki Астана",
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["search_qmdb_companies"],
+            items=items,
+            map_links=[("Zhanaozen", "https://2gis.kz/x")],
+        )
+        msg = {"chat": {"id": 60041, "type": "private", "first_name": "Ali"}, "message_id": 41, "text": "Maki Maki халал ма?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Астана"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_rich_message", return_value=941) as mock_rich, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            if handlers_message._LAST_BG_THREAD:
+                handlers_message._LAST_BG_THREAD.join(timeout=2.0)
+            kb = mock_rich.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["text"] for b in kb[0]], ["1", "2", "3"])
+            self.assertEqual([b["callback_data"] for b in kb[0]], ["itm:c:101", "itm:c:102", "itm:c:103"])
+            self.assertEqual(kb[0][0]["style"], "success")
+            self.assertEqual(kb[0][1]["style"], "danger")
+
+    def test_q42_settings_city_callback_saves_and_clears_city(self):
+        import handlers_callback
+        cb_open = {
+            "id": "cb1", "from": {"id": 9001},
+            "message": {"chat": {"id": 9001}, "message_id": 50},
+            "data": "settings:city",
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.get_user_city", return_value="Алматы"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.edit_message") as mock_edit:
+            handlers_callback.handle_callback(cb_open)
+            kb = mock_edit.call_args[0][3]["inline_keyboard"]
+            texts = [b["text"] for row in kb for b in row]
+            self.assertIn("Алматы ✓", texts)
+
+        cb_set = {
+            "id": "cb2", "from": {"id": 9001},
+            "message": {"chat": {"id": 9001}, "message_id": 50},
+            "data": "city_change:Астана",
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.set_user_city") as mock_set, \
+             mock.patch("handlers_callback.edit_message") as mock_edit:
+            handlers_callback.handle_callback(cb_set)
+            mock_set.assert_called_once_with(9001, "Астана")
+            self.assertIn("Астана", mock_edit.call_args[0][2])
 
 
 if __name__ == '__main__':

@@ -4,7 +4,8 @@ import requests as _requests
 from bot_sender import send_message, send_rich_message, send_rich_message_draft, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, delete_message
 from db_core import (add_user, save_chat_history, log_to_bigquery, check_access,
                      increment_usage, get_user_gender,
-                     get_user_language, set_user_language)
+                     get_user_language, set_user_language,
+                     get_user_city, set_user_city)
 from translations import t
 from search_logic import search_data, get_nearby_companies, extract_coords
 from formatters import format_detail_message, format_detail_rich_html, clean_display_title
@@ -14,9 +15,10 @@ from classifier import classify_query, classify_query_rich, should_classify
 
 SYMBAT_ID = 1042456426
 
-# ── ДИАЛОГ КОНТЕКСТІ МЕН ЛОКАЦИЯ КЭШІ (Follow-up Memory + Location+Category) ──
+# ── ДИАЛОГ КОНТЕКСТІ МЕН ЛОКАЦИЯ КЭШІ (Follow-up Memory + Location+Category + City) ──
 _LAST_USER_LOCATION = {}       # chat_id -> (lat, lon, ts) — 30 мин TTL
 _PENDING_NEARBY_CATEGORY = {}  # chat_id -> (category_key, ts) — 10 мин TTL
+_PENDING_CITY_REQUERY = {}     # chat_id -> (original_query, ts) — 10 мин TTL
 _LAST_SEARCH_CONTEXT = {}      # chat_id -> {"type": ..., "category": ..., "items": ..., "ts": ...} — 15 мин TTL
 
 
@@ -494,6 +496,14 @@ def handle_message(msg):
         if bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "⚡")
         city = _get_city(lat, lon)
+        if city and not is_symbat:
+            try:
+                from search_logic import extract_city_from_text
+                canonical_city, _ = extract_city_from_text(city)
+                if canonical_city:
+                    set_user_city(chat_id, canonical_city)
+            except Exception as ce:
+                print(f"[location_handler] set_user_city қате: {ce}")
         log_to_bigquery(chat_id, "location_search", f"{lat}, {lon}", "Тізім берілді", platform=city)
         increment_usage(chat_id)
 
@@ -505,8 +515,18 @@ def handle_message(msg):
             send_chat_action(chat_id, "typing")
             access_text = t("settings_free_for_all", lang)
             settings_text = t('settings_title', lang, name=first_name, access=access_text)
-            settings_btns = [[{"text": t('btn_change_language', lang),
-                                "callback_data": "settings:language"}]]
+            cur_city = get_user_city(chat_id) if not is_symbat else None
+            city_lbl = (
+                f"\n🏙 <b>Ваш город:</b> {cur_city or 'не указан'}"
+                if lang == "ru"
+                else f"\n🏙 <b>Қалаңыз:</b> {cur_city or 'көрсетілмеген'}"
+            )
+            settings_text += city_lbl
+            city_btn_txt = "🏙 Изменить город" if lang == "ru" else "🏙 Қаланы өзгерту"
+            settings_btns = [
+                [{"text": t('btn_change_language', lang), "callback_data": "settings:language"}],
+                [{"text": city_btn_txt, "callback_data": "settings:city"}],
+            ]
             send_message(chat_id, settings_text, reply_markup={"inline_keyboard": settings_btns},
                          reply_to_message_id=user_msg_id)
             return
@@ -608,6 +628,31 @@ def handle_message(msg):
                 except Exception:
                     pass
 
+            # ── ҚАЛА СҰРАҒАНЫНА ЖАУАП БЕРГЕНДЕ АВТО-САҚТАУ ЖӘНЕ ҚАЙТА ІЗДЕУ ──
+            user_city = ""
+            if not is_symbat:
+                try:
+                    user_city = get_user_city(chat_id) or ""
+                except Exception:
+                    user_city = ""
+
+            pending_city_entry = _get_fresh_entry(_PENDING_CITY_REQUERY, chat_id, 600)
+            if pending_city_entry and not is_symbat:
+                from search_logic import extract_city_from_text
+                detected_city, _ = extract_city_from_text(text)
+                if detected_city and len(text.strip().split()) <= 4:
+                    _PENDING_CITY_REQUERY.pop(chat_id, None)
+                    try:
+                        set_user_city(chat_id, detected_city)
+                    except Exception as ce:
+                        print(f"[handle_message] set_user_city error: {ce}")
+                    user_city = detected_city
+                    # Алдыңғы сұрауын автоматты түрде жаңа қаламен қайта іздейміз!
+                    orig_q = pending_city_entry[0]
+                    if orig_q and orig_q.lower() != text.strip().lower():
+                        text = orig_q
+                        _fast_path_hit = False
+
             # ── ХАЛАЛ ЖИ АГЕНТ РЕЖИМІ (күрделі/еркін сұрақтар үшін) ──
             if not _fast_path_hit:
                 try:
@@ -649,6 +694,7 @@ def handle_message(msg):
                             stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
                             stream_callback=stream_cb,
                             preloaded_history=preloaded_history,
+                            user_city=user_city,
                         )
                         if agent_res is not None:
                             if placeholder_id:
@@ -658,6 +704,10 @@ def handle_message(msg):
                             if getattr(agent_res, "stopped", False):
                                 print(f"[handle_message] Agent stopped by user (chat_id={chat_id}), suppressing fallback")
                                 return
+
+                            # Егер агент қала сұраған болса — алдыңғы сұрауын есте сақтаймыз
+                            if getattr(agent_res, "needs_city_clarification", False):
+                                _PENDING_CITY_REQUERY[chat_id] = (text, _t.time())
 
                             # Диалог контекстін сақтау (Item 11: _LAST_SEARCH_CONTEXT & _PENDING_NEARBY_CATEGORY)
                             if getattr(agent_res, "items", None):
@@ -692,12 +742,30 @@ def handle_message(msg):
                                 )
                             else:
                                 btn_rows = []
-                                for m_title, m_url in (agent_res.map_links or [])[:2]:
-                                    m_lbl = (
-                                        f"📍 {m_title[:28]}" if len(agent_res.map_links) > 1
-                                        else t("btn_map", lang)
-                                    )
-                                    btn_rows.append([{"text": m_lbl, "url": m_url}])
+                                res_items = list(getattr(agent_res, "items", None) or [])
+                                if getattr(agent_res, "needs_city_clarification", False):
+                                    pass  # Қала сұрап тұрғанда бөтен қалалардың карта батырмасын көрсетпейміз
+                                elif len(res_items) >= 2:
+                                    # Бір қалада 2+ филиал болса — статусына қарай боялған 1, 2, 3, 4, 5 батырмалары!
+                                    num_row = []
+                                    for idx, it in enumerate(res_items[:5], start=1):
+                                        iid = str(it.get("id") or "").strip()
+                                        if not iid:
+                                            continue
+                                        t_code = "c" if it.get("type") == "Мекеме" else "i"
+                                        st_str = str(it.get("status") or "")
+                                        btn = {"text": str(idx), "callback_data": f"itm:{t_code}:{iid}"}
+                                        if "Белсенді" in st_str or "Рұқсат" in st_str:
+                                            btn["style"] = "success"
+                                        elif "Мерзімі" in st_str or "Қайтарып" in st_str or "Харам" in st_str or "🚫" in st_str:
+                                            btn["style"] = "danger"
+                                        num_row.append(btn)
+                                    if num_row:
+                                        btn_rows.append(num_row)
+                                else:
+                                    for m_title, m_url in (agent_res.map_links or [])[:1]:
+                                        btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
+
                                 btn_rows.append([
                                     {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
                                     {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},

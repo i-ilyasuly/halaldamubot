@@ -57,6 +57,7 @@ class AgentResult:
     model_used: str
     tools_called: list = field(default_factory=list)
     needs_location_button: bool = False
+    needs_city_clarification: bool = False
     pending_nearby_category: str = None
     items: list = field(default_factory=list)
     last_category: str = None
@@ -519,11 +520,16 @@ def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bo
     return rich_html, fallback_html, plain_summary
 
 
-def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = False, is_group: bool = False) -> str:
+def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = False, is_group: bool = False, user_city: str = "") -> str:
     lang_rule = (
         "Негізгі тілің — таза, жатық, байсалды қазақ тілі (егер пайдаланушы орысша жазса — орысша жауап бер)."
         if lang == "kz"
         else "Основной язык ответа — грамотный, уважительный русский (если пользователь пишет на казахском — отвечай на казахском)."
+    )
+    city_line = (
+        f"Қолданушының базада сақталған қаласы: <b>{user_city}</b> (барлық филиалдарды ТЕК осы қала бойынша сүз!)."
+        if user_city
+        else "Қолданушының қаласы әлі БЕЛГІСІЗ (базада сақталмаған)."
     )
     group_note = (
         "\n- ТОПТЫҚ ЧАТ РЕЖИМІ: Жауабың өте ықшам, жинақы болсын (ұзақ кестелер жазба, 5–8 жолдан асырма)."
@@ -539,12 +545,16 @@ def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = Fal
     return f"""Сен — Қазақстандағы ҚМДБ «Халал Даму» базасы мен ҚМДБ-ның 30 ресми сайтына тікелей қосылған, білімді, байсалды әрі ресми Халал ЖИ Агентісің.
 
 {lang_rule}
+{city_line}
 
 ═══════════════════════════════════════════
 1. ҚАТАҢ АДАЛДЫҚ ЖӘНЕ ҚҰРАЛ ҚОЛДАНУ ЕРЕЖЕСІ
 ═══════════════════════════════════════════
 - ЕШҚАШАН ешбір брендті, мекемені, өнімді немесе Е-қоспаны есте сақтау бойынша «халал» немесе «харам» деп айтпа!
 - Кез келген бренд, кафе, зауыт, өнім атауы аталса → МІНДЕТТІ ТҮРДЕ `search_qmdb_companies` шақыр.
+- Пайдаланушы өз қаласын айтса («Мен Астанадамын», «Қарағанды» т.б.) → МІНДЕТТІ ТҮРДЕ `save_user_city` құралын шақырып базаға бекіт!
+- Егер `search_qmdb_companies` жауабында `needs_user_city: True` келсе → басқа қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын жазып жіберуін сыпайы сұра (мыс: *«Бұл желінің бірнеше қалада филиалдары бар. Қай қалада тұратыныңызды жазып жіберіңізші — қалаңызды сақтап алып, тек сіздің қалаңыздағы филиалдарын көрсетейін»*).
+- Егер `numbered_buttons_attached: True` келсе (бір қалада 2+ филиал) → оларды 1, 2, 3... деп нөмірлеп ықшам көрсет те, толық дерегін көру үшін төмендегі **1, 2, 3...** батырмаларының бірін басуды ұсын!
 - Егер `blacklist_warning` немесе қара тізім ескертуі келсе — оны МІНДЕТТІ ТҮРДЕ жауаптың басында `<blockquote>` ішінде анық көрсет!
 - Е-қоспа (E120, E476 т.б.) немесе ингредиент сұралса → `search_qmdb_ingredients` шақыр.
 - «Қандай халал шұжық/тәтті/кафе бар?» десе → `search_by_category` шақыр.
@@ -564,11 +574,11 @@ def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = Fal
 - Мекеменің телефон нөмірін ЖАЗБА.
 
 ═══════════════════════════════════════════
-3. TELEGRAM RICH HTML ҮЛГІСІ (МІНДЕТТІ!)
+3. TELEGRAM RICH HTML ҮЛГІСІ (МІНДЕТТІ! КЕСТЕ ЕҢ КӨБІ 3 БАҒАН!)
 ═══════════════════════════════════════════
-Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА! Тек төмендегідей таза HTML құрылымын қолдан:
+Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА! Кестеде 4 баған жасама (телефон экранында кесіліп кетеді) — ЕҢ КӨБІ 3 БАҒАН қолдан!
 
-1) БІР МЕКЕМЕ / БРЕНД ҮШІН ҮЛГІ:
+1) БІР МЕКЕМЕ / ФИЛИАЛ ҮШІН:
 <h3>«Bahandi»</h3>
 <p>ҚМДБ «Халал Даму» базасында тіркелген, сертификаты белсенді мекеме.</p>
 <hr/>
@@ -577,26 +587,23 @@ Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА! Тек тө
     <tr><td><b>Мәртебесі</b></td><td>✅ Белсенді</td></tr>
     <tr><td><b>Мерзімі</b></td><td>24.08.2027 дейін</td></tr>
     <tr><td><b>Заңды атауы</b></td><td>«ABDURAZZAK» ЖШС</td></tr>
-    <tr><td><b>Аймағы</b></td><td>Алматы қаласы</td></tr>
+    <tr><td><b>Аймағы</b></td><td>Алматы</td></tr>
   </tbody>
 </table>
-<details><summary>Филиалдар және мекенжай</summary><p>Бірнеше филиалы бар (Апорт, АДК, Азия Парк). ҚМДБ әр филиалға жеке сертификат береді.</p></details>
-<hr/>
-<p><i>Нақты қай филиалды тексергіңіз келетінін жазсаңыз, дәл дерегін көрсетемін.</i></p>
 
-2) БІРНЕШЕ МЕКЕМЕ / САЛЫСТЫРУ ҮШІН ҮЛГІ:
-<h3>Алматыдағы халал кафелер</h3>
+2) БІР ҚАЛАДАҒЫ БІРНЕШЕ ФИЛИАЛ (1, 2, 3 БАТЫРМАСЫМЕН):
+<h3>«Maki Maki» — Астана</h3>
 <table>
-  <thead><tr><th>Атауы</th><th>Мәртебесі</th><th>Мерзімі</th></tr></thead>
+  <thead><tr><th>№</th><th>Филиал</th><th>Мәртебесі</th></tr></thead>
   <tbody>
-    <tr><td><b>Bahandi</b></td><td>✅ Белсенді</td><td>24.08.2027</td></tr>
-    <tr><td><b>Salam Bro</b></td><td>✅ Белсенді</td><td>15.05.2027</td></tr>
+    <tr><td>1</td><td><b>А.Петров, 24а/1</b></td><td>✅ 05.04.2027</td></tr>
+    <tr><td>2</td><td><b>А.Петров, 10</b></td><td>✅ 11.03.2027</td></tr>
   </tbody>
 </table>
 <hr/>
-<p><i>Қайсысының мекенжайын немесе толық дерегін көрсетейін?</i></p>
+<p><i>Толық ақпарат пен картаны ашу үшін төмендегі реттік санды басыңыз.</i></p>
 
-3) ПӘТУА / Е-ҚОСПА ҮШІН ҮЛГІ:
+3) ПӘТУА / Е-ҚОСПА ҮШІН:
 <h3>E120 (Кармин)</h3>
 <blockquote>❌ ҚМДБ «Халал Даму» тізімінде рұқсат етілмеген (жәндіктен алынатын бояғыш).</blockquote>
 <p>Құрамында <code>E120</code> көрсетілген өнімдерден сақтану ұсынылады.</p>{group_note}{promo_note}"""
@@ -710,12 +717,12 @@ def _build_hybrid_data_card_html(items: list, lang: str = "kz", is_group: bool =
             card += f"\n<details><summary>{sum_lbl}</summary><p>{safe_addr}</p></details>"
         return card
 
-    h_name = "Название" if is_ru else "Атауы"
+    h_num = "№"
+    h_name = "Филиал / Название" if is_ru else "Филиал / Атауы"
     h_stat = "Статус" if is_ru else "Мәртебесі"
-    h_meta = "Срок / Регион" if is_ru else "Мерзімі / Аймақ"
     body = []
-    for it in shown:
-        title = _html.escape(str(it.get("title") or "").strip()[:55], quote=False)
+    for idx, it in enumerate(shown[:5], start=1):
+        title = _html.escape(str(it.get("title") or "").strip()[:48], quote=False)
         dist = it.get("distance_km")
         if dist is not None:
             try:
@@ -724,16 +731,13 @@ def _build_hybrid_data_card_html(items: list, lang: str = "kz", is_group: bool =
                 title = f"{title} · {d_str}"
             except (TypeError, ValueError):
                 pass
-        status = _html.escape(str(it.get("status") or "—").strip()[:35], quote=False)
-        meta_parts = []
-        if it.get("date_end"):
-            meta_parts.append(str(it["date_end"]).strip())
-        if it.get("region"):
-            meta_parts.append(str(it["region"]).strip()[:28])
-        meta = _html.escape(" · ".join(meta_parts) if meta_parts else "—", quote=False)
-        body.append(f"<tr><td><b>{title}</b></td><td>{status}</td><td>{meta}</td></tr>")
+        st_raw = str(it.get("status") or "—").strip()
+        icon = "✅" if "Белсенді" in st_raw or "Рұқсат" in st_raw else ("❌" if "Мерзімі" in st_raw or "Қайтарып" in st_raw else "⚠️")
+        date_end = str(it.get("date_end") or "").strip()
+        stat_cell = _html.escape(f"{icon} {date_end}" if date_end else st_raw[:24], quote=False)
+        body.append(f"<tr><td>{idx}</td><td><b>{title}</b></td><td>{stat_cell}</td></tr>")
     return (
-        f"<table><thead><tr><th>{h_name}</th><th>{h_stat}</th><th>{h_meta}</th></tr></thead>"
+        f"<table><thead><tr><th>{h_num}</th><th>{h_name}</th><th>{h_stat}</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table>"
     )
 
@@ -881,13 +885,14 @@ def run_halal_agent(
     stop_check=None,
     stream_callback=None,
     preloaded_history=None,
+    user_city: str = "",
 ):
     """
     3 деңгейлі Халал ЖИ Агент циклі:
       1) Vertex AI: gemini-2.5-flash (жылдам, thinking_budget=0, тұрақты стиль, кәсіби квота)
       2) AI Studio: gemini-3.8-flash (резерв)
       3) AI Studio: gemini-4-hydrogen (қосымша резерв)
-    Параллель құрал орындау, Live Streaming Draft, Hybrid Structured UI қолдайды.
+    Параллель құрал орындау, Live Streaming Draft, Hybrid Structured UI, қала сүзгісін қолдайды.
     """
     if not is_agent_mode_enabled():
         return None
@@ -917,6 +922,7 @@ def run_halal_agent(
         lang=lang,
         user_location=user_location,
         status_callback=status_callback,
+        user_city=user_city,
     )
     if auto_blacklist_warning:
         ctx.reaction_hint = "👎"
@@ -925,7 +931,7 @@ def run_halal_agent(
     tools_map = build_agent_tools(ctx)
     tool_callables = list(tools_map.values())
     system_instruction = _build_agent_system_instruction(
-        lang=lang, suppress_promo=suppress_promo, is_group=is_group
+        lang=lang, suppress_promo=suppress_promo, is_group=is_group, user_city=user_city
     )
     history_pairs = _load_recent_history_pairs(
         user_id, max_turns=6, preloaded_history=preloaded_history
@@ -1055,6 +1061,7 @@ def run_halal_agent(
                 model_used=model_key,
                 tools_called=list(ctx.tools_called),
                 needs_location_button=ctx.needs_location_button,
+                needs_city_clarification=ctx.needs_city_clarification,
                 pending_nearby_category=ctx.pending_nearby_category,
                 items=list(ctx.last_items),
                 last_category=ctx.last_category,
