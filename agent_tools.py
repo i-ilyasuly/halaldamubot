@@ -230,14 +230,14 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         """
         ctx.tools_called.append("search_by_category")
         ctx.notify("Санат бойынша тізім ізделуде...", "Ищу по категории...")
-        from search_logic import detect_category_key_for_item, extract_city_from_text, search_companies_by_category
+        from search_logic import detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
         cat_key = detect_category_key_for_item(category) or category.strip().lower()
         city_stems = None
         if city:
             _, city_stems = extract_city_from_text(city)
             if not city_stems:
                 city_stems = [city.strip().lower()[:5]]
-        items = search_companies_by_category(cat_key, city_stems=city_stems, active_only=True, limit=max(1, min(int(limit or 8), 15)))
+        items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=max(1, min(int(limit or 8), 15)))
         ctx.record_items_hints(items[:3])
         return {
             "category_key": cat_key,
@@ -356,15 +356,28 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         try:
             from google import genai
             from google.genai import types as gtypes
-            client = genai.Client(api_key=api_key)
-            resp = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=scoped_prompt,
-                config=gtypes.GenerateContentConfig(
-                    tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],
-                    thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
-                ),
-            )
+            resp = None
+            try:
+                client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
+                resp = client.models.generate_content(
+                    model="gemini-3.8-flash",
+                    contents=scoped_prompt,
+                    config=gtypes.GenerateContentConfig(
+                        tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],
+                        thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
+                    ),
+                )
+            except Exception as ai_err:
+                print(f"[agent_tools] search_qmdb_official_sites AI Studio іркілді ({type(ai_err).__name__}), Vertex резервіне өтуде...")
+                project_id = os.environ.get("PROJECT_ID", "momyn-t1")
+                v_client = genai.Client(vertexai=True, project=project_id, location="global", http_options={"timeout": 10000})
+                resp = v_client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=scoped_prompt,
+                    config=gtypes.GenerateContentConfig(
+                        tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],
+                    ),
+                )
             answer_text = (getattr(resp, "text", None) or "").strip()
             sources = []
             try:

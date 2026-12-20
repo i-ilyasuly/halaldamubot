@@ -1405,21 +1405,48 @@ class TestViolatorsBlacklist(unittest.TestCase):
         self.assertNotIn("✅", msg)
 
 
-class TestAgentHardDisabled(unittest.TestCase):
-    """Агент толық дайын болғанша қатаң өшірулі тұруы керек."""
+class TestTestBotAgentEnabledAndResilient(unittest.TestCase):
+    """antigravity/test-bot тармағында тест-бот агентінің қосылуы және 3-деңгейлі қорғанысы."""
 
-    def test_agent_off_even_when_env_says_on(self):
+    def test_agent_toggle_via_env_on_test_branch(self):
         import os
         import agent_core
         with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
-            self.assertTrue(agent_core.AGENT_HARD_DISABLED)
+            self.assertFalse(agent_core.AGENT_HARD_DISABLED)
+            self.assertTrue(agent_core.is_agent_mode_enabled())
+        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "0", "GEMINI_API_KEY": "test-key"}):
             self.assertFalse(agent_core.is_agent_mode_enabled())
-
-    def test_run_halal_agent_returns_none_when_hard_disabled(self):
-        import os
-        import agent_core
-        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
             self.assertIsNone(agent_core.run_halal_agent(55555, "Bahandi халал ма?"))
+
+    def test_html_balancer_and_smart_circuit_breaker(self):
+        import agent_core
+
+        # Unclosed tags are closed automatically so Telegram never rejects Rich HTML
+        balanced = agent_core._balance_html_tags("<h4>Bahandi</h4><b>Белсенді<blockquote>Ескерту")
+        self.assertTrue(balanced.endswith("</blockquote></b>"))
+
+        # Smart circuit breaker: 2 consecutive 504 -> 2 min cooldown; 429 PerDay -> 30 min cooldown
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._AGENT_CONSECUTIVE_FAILS.clear()
+        agent_core._record_model_failure("m1", RuntimeError("504 DEADLINE_EXCEEDED"))
+        self.assertNotIn("m1", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._record_model_failure("m1", RuntimeError("504 DEADLINE_EXCEEDED"))
+        self.assertIn("m1", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._record_model_failure("m2", RuntimeError("429 RESOURCE_EXHAUSTED PerDay"))
+        self.assertIn("m2", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._AGENT_CONSECUTIVE_FAILS.clear()
+
+    def test_agent_category_tool_uses_real_search_by_category(self):
+        import agent_tools
+
+        ctx = agent_tools.AgentToolContext(chat_id=123, lang="kz")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_by_category", return_value=[{"id": "1", "type": "Мекеме", "title": "Adal", "status": "✅ Белсенді"}]) as mock_cat:
+            res = tools["search_by_category"]("шұжық", city="Алматы", limit=5)
+            mock_cat.assert_called_once()
+            self.assertEqual(res["total_found"], 1)
+            self.assertEqual(res["items"][0]["title"], "Adal")
 
 
 if __name__ == '__main__':

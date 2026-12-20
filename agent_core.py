@@ -15,13 +15,16 @@ from agent_tools import AgentToolContext, build_agent_tools
 
 AGENT_PRIMARY_MODEL = "gemini-3.8-flash"
 AGENT_FALLBACK_MODEL = "gemini-4-hydrogen"
+AGENT_VERTEX_MODEL = "gemini-2.5-flash"
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
-MAX_AGENT_SECONDS = 25.0  # Бот ешқашан 300с таймаутқа ілінбеуі үшін қатаң шек
+MAX_AGENT_SECONDS = 22.0  # Барлық 3 деңгейдің жалпы шегі (ешқашан 300с таймаутқа ілінбейді)
 
 _AGENT_MODEL_COOLDOWN = {}
+_AGENT_CONSECUTIVE_FAILS = {}
 _AGENT_CLIENT = None
 _AGENT_CLIENT_KEY = None
+_AGENT_VERTEX_CLIENT = None
 
 
 @dataclass
@@ -38,17 +41,16 @@ class AgentResult:
     effect_hint: str = None
 
 
-# ИИ агент толық дайын болғанша қатаң өшірулі (иесінің шешімі, 2026-12-18).
-# Бұл тұрғанда AGENT_MODE_ENABLED=1 болса да агент іске қосылмайды,
-# мәтін бірден қарапайым іздеуге кетеді. Агентті қайта қосу үшін False қойыңыз.
-AGENT_HARD_DISABLED = True
+# antigravity/test-bot тармағында тест боты (momyn-test-bot) үшін қосулы;
+# негізгі main бұтағында AGENT_HARD_DISABLED = True күйінде қалады.
+AGENT_HARD_DISABLED = False
 
 
 def is_agent_mode_enabled() -> bool:
     """
     AGENT_MODE_ENABLED орта айнымалысын тексереді.
     AGENT_HARD_DISABLED тұрса, әрқашан False қайтарады.
-    Әйтпесе: әдепкі күйде GEMINI_API_KEY бар болса қосулы ('1').
+    Әйтпесе: AGENT_MODE_ENABLED='1'/'true' болса қосулы.
     """
     if AGENT_HARD_DISABLED:
         return False
@@ -67,17 +69,54 @@ def _get_agent_client():
         return _AGENT_CLIENT
     try:
         from google import genai
-        _AGENT_CLIENT = genai.Client(api_key=api_key, http_options={"timeout": 15000})
+        _AGENT_CLIENT = genai.Client(api_key=api_key, http_options={"timeout": 10000})
         _AGENT_CLIENT_KEY = api_key
         return _AGENT_CLIENT
     except Exception as e:
-        print(f"[agent_core] google-genai client init failed: {e}")
+        print(f"[agent_core] google-genai AI Studio client init failed: {e}")
+        return None
+
+
+def _get_vertex_agent_client():
+    """3-деңгейлі резерв: Vertex AI (күндік 20 сұрау Free Tier шегі жоқ!)."""
+    global _AGENT_VERTEX_CLIENT
+    if _AGENT_VERTEX_CLIENT is not None:
+        return _AGENT_VERTEX_CLIENT
+    try:
+        from google import genai
+        project_id = os.environ.get("PROJECT_ID", "momyn-t1")
+        _AGENT_VERTEX_CLIENT = genai.Client(
+            vertexai=True,
+            project=project_id,
+            location="global",
+            http_options={"timeout": 12000},
+        )
+        return _AGENT_VERTEX_CLIENT
+    except Exception as e:
+        print(f"[agent_core] google-genai Vertex client init failed: {e}")
         return None
 
 
 def _is_quota_err(err) -> bool:
     msg = str(err).lower()
     return any(tok in msg for tok in ("429", "resource_exhausted", "quota", "rate limit", "too many requests"))
+
+
+def _record_model_failure(model_key: str, err) -> None:
+    """Ақылды circuit breaker: бұзылған не лимиті біткен модельді бос күтпей уақытша шеттетеді."""
+    msg = str(err).lower()
+    now = time.time()
+    if _is_quota_err(err):
+        cooldown = 1800 if ("perday" in msg or "per day" in msg) else AGENT_COOLDOWN_SECONDS
+        _AGENT_MODEL_COOLDOWN[model_key] = now + cooldown
+    elif any(tok in msg for tok in ("404", "403", "not_found", "permission_denied")):
+        _AGENT_MODEL_COOLDOWN[model_key] = now + 1800
+    elif any(tok in msg for tok in ("503", "504", "deadline", "timeout", "unavailable")):
+        fails = _AGENT_CONSECUTIVE_FAILS.get(model_key, 0) + 1
+        _AGENT_CONSECUTIVE_FAILS[model_key] = fails
+        if fails >= 2:
+            _AGENT_MODEL_COOLDOWN[model_key] = now + 120
+            _AGENT_CONSECUTIVE_FAILS[model_key] = 0
 
 
 def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = False, is_group: bool = False) -> str:
@@ -204,16 +243,40 @@ def _html_to_compact_telegram_html(rich_html: str) -> str:
     return s
 
 
+def _balance_html_tags(text: str) -> str:
+    """Жабылмай қалған HTML тегтерін (<b>, <i>, <table>, <details>, <blockquote> т.б.) автоматты жабады."""
+    void_tags = {"hr", "br", "img"}
+    stack = []
+    for m in re.finditer(r"<(/?)([a-zA-Z0-9]+)(?:\s[^>]*)?(/?)>", text):
+        is_close = bool(m.group(1))
+        tag = m.group(2).lower()
+        is_self_close = bool(m.group(3))
+        if tag in void_tags or is_self_close:
+            continue
+        if not is_close:
+            stack.append(tag)
+        else:
+            if tag in stack:
+                while stack:
+                    top = stack.pop()
+                    if top == tag:
+                        break
+    if stack:
+        text += "".join(f"</{t}>" for t in reversed(stack))
+    return text
+
+
 def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bool = False):
     """
     Агенттің жауабын Telegram Rich HTML және ықшам fallback HTML форматына қауіпсіз түрлендіреді.
     """
     cleaned = _convert_markdown_to_html(raw_text)
     if not cleaned:
-        return "", ""
+        return "", "", ""
 
     # Қауіпсіздік: <script>, <style>, <iframe> жою
     cleaned = re.sub(r"<(script|style|iframe)[^>]*>.*?</\1>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = _balance_html_tags(cleaned)
 
     # Жеке чатта 1 нақты мекеме суреті болса және модель өзі <img> қоймаса — үстіне әдемі қосамыз
     rich_html = cleaned
@@ -227,7 +290,7 @@ def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bo
         safe_img = _html.escape(primary_image_url, quote=True)
         rich_html = f'<img src="{safe_img}"/>\n{rich_html}'
 
-    fallback_html = _html_to_compact_telegram_html(cleaned)
+    fallback_html = _balance_html_tags(_html_to_compact_telegram_html(cleaned))
     plain_summary = re.sub(r"<[^>]+>", "", fallback_html)
     plain_summary = re.sub(r"\s+", " ", plain_summary).strip()[:500]
     return rich_html, fallback_html, plain_summary
@@ -268,7 +331,6 @@ def _execute_tool_call(tools_map: dict, name: str, args: dict) -> dict:
     try:
         return fn(**(args or {}))
     except TypeError:
-        # Кейде модель қосымша/артық параметр беріп қоюы мүмкін
         try:
             import inspect
             sig = inspect.signature(fn)
@@ -292,14 +354,13 @@ def run_halal_agent(
     stop_check=None,
 ):
     """
-    100% Халал ЖИ Агент циклін орындайды (`gemini-4-hydrogen` → `gemini-3.8-flash`).
-    Сәтті болса `AgentResult`, ал егер екі модель де қолжетімсіз болса `None` қайтарады
-    (сонда `handlers_message.py` ескі сенімді жүйеге үздіксіз ауысады).
+    3 деңгейлі 100% Халал ЖИ Агент циклі:
+      1) AI Studio: gemini-3.8-flash (немесе AGENT_PRIMARY_MODEL)
+      2) AI Studio: gemini-4-hydrogen (немесе AGENT_FALLBACK_MODEL)
+      3) Vertex AI: gemini-2.5-flash (күндік Free Tier шегі жоқ, толық 10 құралмен!)
+    Егер үш деңгей де қолжетімсіз болса `None` қайтарады (классикалық іздеуге үздіксіз оралу).
     """
     if not is_agent_mode_enabled():
-        return None
-    client = _get_agent_client()
-    if client is None:
         return None
 
     try:
@@ -307,6 +368,23 @@ def run_halal_agent(
     except Exception as e:
         print(f"[agent_core] google.genai.types import failed: {e}")
         return None
+
+    ai_studio_client = _get_agent_client()
+    vertex_client = _get_vertex_agent_client()
+    if ai_studio_client is None and vertex_client is None:
+        return None
+
+    primary_m = (os.environ.get("AGENT_PRIMARY_MODEL") or AGENT_PRIMARY_MODEL).strip()
+    fallback_m = (os.environ.get("AGENT_FALLBACK_MODEL") or AGENT_FALLBACK_MODEL).strip()
+    vertex_m = (os.environ.get("AGENT_VERTEX_MODEL") or AGENT_VERTEX_MODEL).strip()
+
+    candidates = []
+    if ai_studio_client is not None:
+        candidates.append((primary_m, primary_m, ai_studio_client, True))
+        if fallback_m and fallback_m != primary_m:
+            candidates.append((fallback_m, fallback_m, ai_studio_client, True))
+    if vertex_client is not None:
+        candidates.append((f"vertex:{vertex_m}", vertex_m, vertex_client, False))
 
     ctx = AgentToolContext(
         chat_id=user_id,
@@ -330,19 +408,26 @@ def run_halal_agent(
     )
 
     started_at = time.time()
-    for model_name in (AGENT_PRIMARY_MODEL, AGENT_FALLBACK_MODEL):
+    fail_reasons = []
+
+    for model_key, model_name, client_obj, use_thinking_level in candidates:
         if time.time() - started_at > MAX_AGENT_SECONDS:
-            print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exceeded, falling back to classic")
+            fail_reasons.append(f"{model_key}:budget")
+            print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exceeded")
             break
-        if started_at < _AGENT_MODEL_COOLDOWN.get(model_name, 0.0):
+        if time.time() < _AGENT_MODEL_COOLDOWN.get(model_key, 0.0):
             continue
+
         contents = list(base_contents)
-        config = gtypes.GenerateContentConfig(
-            system_instruction=system_instruction,
-            tools=tool_callables,
-            automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True),
-            thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
-        )
+        cfg_kwargs = {
+            "system_instruction": system_instruction,
+            "tools": tool_callables,
+            "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
+        }
+        if use_thinking_level:
+            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
+        config = gtypes.GenerateContentConfig(**cfg_kwargs)
+
         try:
             final_text = ""
             for round_idx in range(MAX_TOOL_ROUNDS + 1):
@@ -352,7 +437,7 @@ def run_halal_agent(
                 if time.time() - started_at > MAX_AGENT_SECONDS:
                     raise TimeoutError(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exceeded")
 
-                resp = client.models.generate_content(
+                resp = client_obj.models.generate_content(
                     model=model_name,
                     contents=contents,
                     config=config,
@@ -362,11 +447,9 @@ def run_halal_agent(
                     final_text = (getattr(resp, "text", None) or "").strip()
                     break
 
-                # Модельдің tool-call хабарламасын тарихқа қосамыз
                 if resp.candidates and resp.candidates[0].content:
                     contents.append(resp.candidates[0].content)
 
-                # Барлық шақырылған құралдарды орындаймыз
                 tool_response_parts = []
                 for fc in fcalls:
                     fname = getattr(fc, "name", "")
@@ -381,22 +464,23 @@ def run_halal_agent(
                     ctx.notify("Жауап дайындалуда...", "Готовлю ответ...")
 
             if not final_text:
-                raise RuntimeError(f"Empty final response from {model_name}")
+                raise RuntimeError(f"Empty final response from {model_key}")
 
+            _AGENT_CONSECUTIVE_FAILS[model_key] = 0
             rich_html, fallback_html, plain_summary = sanitize_agent_html(
                 final_text,
                 primary_image_url=ctx.primary_image_url if len(ctx.tools_called) <= 2 else "",
                 is_group=is_group,
             )
             print(
-                f"[agent_core] OK model={model_name} chat_id={user_id} "
+                f"[agent_core] OK model={model_key} chat_id={user_id} "
                 f"tools={ctx.tools_called} len={len(fallback_html)}"
             )
             return AgentResult(
                 rich_html=rich_html,
                 fallback_html=fallback_html,
                 plain_summary=plain_summary,
-                model_used=model_name,
+                model_used=model_key,
                 tools_called=list(ctx.tools_called),
                 needs_location_button=ctx.needs_location_button,
                 map_links=list(ctx.map_links),
@@ -406,9 +490,15 @@ def run_halal_agent(
             )
 
         except Exception as err:
-            if _is_quota_err(err):
-                _AGENT_MODEL_COOLDOWN[model_name] = time.time() + AGENT_COOLDOWN_SECONDS
-            print(f"[agent_core] {model_name} іркілді ({type(err).__name__}: {err}), келесі моделге ауысуда...")
+            _record_model_failure(model_key, err)
+            fail_reasons.append(f"{model_key}:{type(err).__name__}")
+            print(f"[agent_core] {model_key} іркілді ({type(err).__name__}), келесі моделге ауысуда...")
             continue
 
+    if fail_reasons:
+        try:
+            from db_core import log_to_bigquery
+            log_to_bigquery(user_id, "halal_agent_fail", "", ";".join(fail_reasons)[:180])
+        except Exception:
+            pass
     return None
