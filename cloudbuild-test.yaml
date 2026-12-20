@@ -1,0 +1,66 @@
+steps:
+  # 1. Күзетші (CI Gate): синтаксис, импорт және барлық тесттерді тексеру
+  - id: "test"
+    name: "python:3.11-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        python -m pip install --upgrade pip -q
+        pip install -q functions-framework==3.10.1 requests==2.31.0 thefuzz==0.22.1 python-Levenshtein==0.25.0
+        python -m py_compile *.py
+        python -m unittest test_suite.py -v
+
+  # 2. Тест ботқа бөлек деплой (momyn-test-bot, НЕГІЗГІ БОТҚА МҮЛДЕ ТИМЕЙДІ!)
+  # Барлық орта айнымалылары (тест BOT_TOKEN, GEMINI_API_KEY, т.б.) GCP ішінде сақталады.
+  - id: "deploy-test"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["test"]
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "momyn-test-bot"
+      - "--project=momyn-t1"
+      - "--region=us-central1"
+      - "--source=."
+      - "--function=telegram_webhook"
+      - "--base-image=python311"
+      - "--allow-unauthenticated"
+      - "--memory=1Gi"
+      - "--cpu=1"
+      - "--timeout=300s"
+      - "--min-instances=1"
+      - "--max-instances=5"
+      - "--concurrency=80"
+      - "--service-account=574858688456-compute@developer.gserviceaccount.com"
+      - "--quiet"
+
+  # 3. Деплойдан кейінгі тексеру: momyn-test-bot Ready күйінде екенін растау
+  - id: "verify-test"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["deploy-test"]
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        READY=$(gcloud run services describe momyn-test-bot \
+          --project="momyn-t1" \
+          --region="us-central1" \
+          --format="value(status.conditions[0].status)" \
+          --quiet)
+        REV=$(gcloud run services describe momyn-test-bot \
+          --project="momyn-t1" \
+          --region="us-central1" \
+          --format="value(status.latestReadyRevisionName)" \
+          --quiet)
+        echo "Deployed momyn-test-bot revision=$$REV ready=$$READY"
+        if [ "$$READY" != "True" ]; then
+          echo "ERROR: momyn-test-bot is not Ready ($$READY)"
+          exit 1
+        fi
+
+options:
+  logging: CLOUD_LOGGING_ONLY
