@@ -2042,6 +2042,43 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             self.assertNotIn("Есіміңіз", rich_html)
             self.assertNotIn("💫", rich_html)
 
+    def test_q44_bahandi_single_record_multi_city_address_extraction(self):
+        import agent_tools
+        bahandi_doc = {
+            "id": "18907",
+            "type": "Мекеме",
+            "title": "«Bahandi»",
+            "status": "✅ Белсенді",
+            "date_end": "24.08.2026",
+            "image_url": "https://halaldamu.kz/wp-content/uploads/2026/01/bahandi.png",
+            "address": (
+                "Алматы қаласы:\nАпорт * Ташкентский тракт, 17к * " + ("АДК * Сатпаева 90 * " * 20) +
+                "\n\nҚарағанды қаласы:\nШахтеров * ул. Шахтеров 82/3 * ЦУМ Караганда * Бухар Жырау 53/8"
+                "\n\nАстана қаласы:\nХан Шатыр * Туран 37"
+            ),
+        }
+        # 1. Unknown city -> detects multiple cities inside 1 record and asks user city!
+        ctx_no = agent_tools.AgentToolContext(chat_id=910, lang="kz", user_city="")
+        t_no = agent_tools.build_agent_tools(ctx_no)
+        with mock.patch("search_logic.search_data", return_value=[bahandi_doc]):
+            r_no = t_no["search_qmdb_companies"]("Bahandi")
+            self.assertTrue(r_no.get("needs_user_city"))
+            self.assertIn("Қарағанды", r_no["available_cities"])
+            self.assertIn("Алматы", r_no["available_cities"])
+
+        # 2. User city = Қарағанды -> extracts exact Karagandy branches section & keeps brand photo!
+        ctx_krg = agent_tools.AgentToolContext(chat_id=911, lang="kz", user_city="Қарағанды")
+        t_krg = agent_tools.build_agent_tools(ctx_krg)
+        with mock.patch("search_logic.search_data", return_value=[bahandi_doc]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            r_krg = t_krg["search_qmdb_companies"]("Bahandi")
+            self.assertEqual(r_krg["total_found"], 1)
+            item0 = r_krg["items"][0]
+            self.assertEqual(item0["region"], "Қарағанды")
+            self.assertIn("Шахтеров 82/3", item0["city_branches_address"])
+            self.assertNotIn("Ташкентский тракт", item0["city_branches_address"])
+            self.assertEqual(ctx_krg.primary_image_url, bahandi_doc["image_url"])
+
 
 if __name__ == '__main__':
     unittest.main()

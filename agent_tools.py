@@ -117,7 +117,28 @@ def _sanitize_web_summary(text: str, max_len: int = 1500) -> str:
     return s[:max_len]
 
 
-def _compact_item(item: dict) -> dict:
+def _extract_city_address_section(address: str, city_stems: list) -> str:
+    """
+    Bahandi сияқты 1 жазбаның ішінде 10+ қаланың мекенжайы жазылған жағдайда
+    (`Алматы қаласы:\n...\n\nҚарағанды қаласы:\n...`) дәл пайдаланушының қаласындағы
+    бөлімді ғана кесіп алып, `*` таңбаларын тазалап қайтарады.
+    """
+    raw = str(address or "").strip()
+    if not raw or not city_stems:
+        return ""
+    # Қала тақырыптары бойынша бөлімдерге бөлеміз (бос жолмен немесе "қаласы:" / "г." бойынша)
+    blocks = re.split(r"\r?\n\s*\r?\n", raw)
+    matched = []
+    for blk in blocks:
+        if any(st in blk.lower() for st in city_stems):
+            cleaned = re.sub(r"\s*\*\s*", " · ", blk).strip()
+            matched.append(cleaned)
+    if matched:
+        return "\n".join(matched)[:800]
+    return ""
+
+
+def _compact_item(item: dict, city_stems: list = None, effective_city: str = "") -> dict:
     """Агентке артық токенсіз, таза әрі нақты JSON карточка қайтарады."""
     out = {
         "id": str(item.get("id") or ""),
@@ -134,8 +155,18 @@ def _compact_item(item: dict) -> dict:
     # Мекеменің телефон нөмірі агентке берілмейді: жауапта көрсетілмеуі керек.
     if item.get("category_type"):
         out["category_type"] = item["category_type"]
-    if item.get("address") and item.get("address") != "Мекенжай көрсетілмеген":
-        out["address"] = str(item["address"])[:300]
+    raw_addr = str(item.get("address") or "").strip()
+    if raw_addr and raw_addr != "Мекенжай көрсетілмеген":
+        if city_stems:
+            city_sec = _extract_city_address_section(raw_addr, city_stems)
+            if city_sec:
+                out["city_branches_address"] = city_sec
+                if effective_city:
+                    out["region"] = effective_city
+            else:
+                out["address"] = re.sub(r"\s*\*\s*", " · ", raw_addr)[:400]
+        else:
+            out["address"] = re.sub(r"\s*\*\s*", " · ", raw_addr)[:400]
     if item.get("map_link"):
         out["map_link"] = item["map_link"]
     if item.get("image_url"):
@@ -208,13 +239,13 @@ def _match_company_city(company: dict, city_stems: list) -> bool:
 
 
 def _detect_distinct_cities(companies: list) -> list:
-    from search_logic import extract_city_from_text
+    from search_logic import _CITY_PATTERNS
     found = []
     for c in companies:
-        blob = f"{c.get('region') or ''} {c.get('title') or ''} {c.get('address') or ''}"
-        cname, _ = extract_city_from_text(blob)
-        if cname and cname not in found:
-            found.append(cname)
+        blob = f"{c.get('region') or ''} {c.get('title') or ''} {c.get('address') or ''}".lower()
+        for cname, stems in _CITY_PATTERNS:
+            if cname not in found and any(st in blob for st in stems):
+                found.append(cname)
     return found
 
 
@@ -277,14 +308,14 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             effective_city = cname or effective_city_raw
             city_stems = stems or [effective_city_raw.lower()[:5]]
 
-        # Егер пайдаланушы қаласы белгісіз болса және бренд бірнеше қалада болса -> қаласын сұраймыз!
-        if not effective_city and len(all_cities) >= 2 and len(companies) >= 3:
+        # Егер пайдаланушы қаласы белгісіз болса және бренд 2+ қалада болса (тіпті 1 жазбада 10 қала жазылса да!) -> қаласын сұраймыз!
+        if not effective_city and len(all_cities) >= 2:
             ctx.needs_city_clarification = True
             return {
                 "query": clean_q,
                 "needs_user_city": True,
                 "total_found_all_cities": len(companies),
-                "available_cities": all_cities[:10],
+                "available_cities": all_cities[:12],
                 "instruction": (
                     "Бұл мекеменің Қазақстанның бірнеше қаласында филиалдары бар, ал пайдаланушының қаласы әлі сақталмаған. "
                     "Барлық қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын жазып жіберуін сыпайы сұра "
@@ -305,7 +336,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                     "city_filter": effective_city,
                     "total_found_in_city": 0,
                     "total_found_other_cities": len(companies),
-                    "available_cities": all_cities[:8],
+                    "available_cities": all_cities[:10],
                     "items": [],
                 }
 
@@ -334,10 +365,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "city_filter": effective_city,
             "total_found": total,
             "other_cities_count": other_cities_count,
+            "available_cities": all_cities[:12],
             "active_count": active_cnt,
             "expired_or_other_count": expired_cnt,
             "numbered_buttons_attached": len(shown) >= 2,
-            "items": [_compact_item(i) for i in shown],
+            "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
         }
         if blacklist_warning:
             res["blacklist_warning"] = blacklist_warning
