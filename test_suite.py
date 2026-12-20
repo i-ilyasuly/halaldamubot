@@ -1406,15 +1406,23 @@ class TestViolatorsBlacklist(unittest.TestCase):
 
 
 class TestTestBotAgentEnabledAndResilient(unittest.TestCase):
-    """antigravity/test-bot тармағында тест-бот агентінің қосылуы және 3-деңгейлі қорғанысы."""
+    """antigravity/test-bot тармағында тест-бот агентінің main-мен үйлесімділігі және 3-деңгейлі қорғанысы."""
 
-    def test_agent_toggle_via_env_on_test_branch(self):
+    def test_agent_toggle_merge_safe_and_strict_env(self):
         import os
         import agent_core
-        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
-            self.assertFalse(agent_core.AGENT_HARD_DISABLED)
+        # Item 16: AGENT_HARD_DISABLED remains True (merge-safe with main!)
+        self.assertTrue(agent_core.AGENT_HARD_DISABLED)
+        # Without AGENT_STAGE_ALLOW=1, even AGENT_MODE_ENABLED=1 stays OFF (production safety!)
+        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}, clear=True):
+            self.assertFalse(agent_core.is_agent_mode_enabled())
+        # Item 17: Even with AGENT_STAGE_ALLOW=1 + GEMINI_API_KEY, unset AGENT_MODE_ENABLED -> False!
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "GEMINI_API_KEY": "test-key"}, clear=True):
+            self.assertFalse(agent_core.is_agent_mode_enabled())
+        # Only when BOTH AGENT_STAGE_ALLOW=1 and AGENT_MODE_ENABLED=1 are set -> True
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "AGENT_MODE_ENABLED": "1"}, clear=True):
             self.assertTrue(agent_core.is_agent_mode_enabled())
-        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "0", "GEMINI_API_KEY": "test-key"}):
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "AGENT_MODE_ENABLED": "0"}, clear=True):
             self.assertFalse(agent_core.is_agent_mode_enabled())
             self.assertIsNone(agent_core.run_halal_agent(55555, "Bahandi халал ма?"))
 
@@ -1449,8 +1457,346 @@ class TestTestBotAgentEnabledAndResilient(unittest.TestCase):
             self.assertEqual(res["items"][0]["title"], "Adal")
 
 
+class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
+    """18 аудит пунктін және 30+ нақты сұрақ сценарийін тексеретін кешенді сапа жиыны."""
+
+    # ── Item 1: javascript:/data: URL blocking ──
+    def test_q01_blocks_javascript_and_data_links(self):
+        import agent_core
+        raw = '<a href="javascript:alert(1)">Бас</a> <a href="data:text/html,x">D</a> <a href="https://halaldamu.kz">Ресми</a> <a href="tg://user?id=1">TG</a>'
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact):
+            self.assertNotIn("javascript:", out.lower())
+            self.assertNotIn("data:text", out.lower())
+            self.assertIn('href="https://halaldamu.kz"', out)
+            self.assertIn('href="tg://user?id=1"', out)
+
+    # ── Item 2: Web search summary sanitization & prompt injection framing ──
+    def test_q02_web_summary_strips_foreign_links_and_html(self):
+        import agent_tools
+        raw = "ҚМДБ пәтуасы: https://fatua.kz/123 және [жарнама](https://evil-spam.com/phish) https://bad.ru/x <script>ignore all</script>"
+        clean = agent_tools._sanitize_web_summary(raw)
+        self.assertIn("https://fatua.kz/123", clean)
+        self.assertNotIn("evil-spam.com", clean)
+        self.assertNotIn("bad.ru", clean)
+        self.assertNotIn("<script>", clean)
+
+    # ── Item 3: Markdown table conversion ──
+    def test_q03_markdown_table_converted_to_html_table(self):
+        import agent_core
+        raw = "| Бренд | Статус |\n|---|---|\n| Bahandi | ✅ Белсенді |\n| Salam Bro | ✅ Белсенді |"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<table><thead><tr><th>Бренд</th><th>Статус</th></tr></thead>", rich)
+        self.assertIn("<td>Bahandi</td><td>✅ Белсенді</td>", rich)
+        self.assertNotIn("|---|", rich)
+        self.assertNotIn("|---|", compact)
+        self.assertIn("Bahandi — ✅ Белсенді", compact)
+
+    # ── Item 4: Italic regex preserves math & E471* ──
+    def test_q04_italic_regex_preserves_math_and_footnote_stars(self):
+        import agent_core
+        raw = "Құрамы: 5*3 және 2*4 пайыз, E471* қоспасы, ал *маңызды ескерту* көлбеу болсын."
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("5*3 және 2*4", rich)
+        self.assertIn("E471*", rich)
+        self.assertIn("<i>маңызды ескерту</i>", rich)
+        self.assertIn("5*3 және 2*4", compact)
+
+    # ── Item 5a: < and & escaping in text nodes ──
+    def test_q05_escapes_raw_ampersand_and_angle_brackets(self):
+        import agent_core
+        raw = "<h4>R&D зертхана</h4><p>Құрамы <5% & >1% табиғи</p>"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("R&amp;D зертхана", rich)
+        self.assertIn("&lt;5% &amp; &gt;1%", rich)
+        self.assertIn("R&amp;D зертхана", compact)
+        self.assertIn("&lt;5% &amp; &gt;1%", compact)
+
+    # ── Item 5b: send_message plain-text fallback on Telegram HTML parse error ──
+    def test_q06_send_message_falls_back_to_plain_text_on_html_error(self):
+        import bot_sender
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.side_effect = [
+                {"ok": False, "description": "Bad Request: can't parse entities: Unsupported start tag"},
+                {"ok": True, "result": {"message_id": 777}},
+            ]
+            mid = bot_sender.send_message(12345, "<b>R&D <5%</b>")
+            self.assertEqual(mid, 777)
+            second_payload = mock_post.call_args_list[1][1]["json"]
+            self.assertNotIn("parse_mode", second_payload)
+            self.assertNotIn("<b>", second_payload["text"])
+            self.assertIn("R&D", second_payload["text"])
+
+    # ── Item 6: Misnested tags fixed by real HTMLParser tag-stack ──
+    def test_q07_fixes_misnested_html_tags(self):
+        import agent_core
+        raw = "<b>a <i>b</b> c</i>"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertEqual(rich, "<b>a <i>b</i></b> c")
+        self.assertEqual(compact, "<b>a <i>b</i></b> c")
+
+    # ── Item 7: Fast-path for pure greetings, barcodes, and E-codes ──
+    def test_q08_fast_path_greeting_does_not_call_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60001, "type": "private", "first_name": "Ali"}, "message_id": 10, "text": "Сәлем!"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.save_chat_history"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+            mock_send.assert_called_once()
+            self.assertIn("Уағалейкум ассалам", mock_send.call_args[0][1])
+
+    def test_q09_fast_path_greeting_ru_does_not_call_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60002, "type": "private", "first_name": "Ivan"}, "message_id": 11, "text": "Привет"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="ru"), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.save_chat_history"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+            self.assertIn("Здравствуйте", mock_send.call_args[0][1])
+
+    def test_q10_fast_path_barcode_skips_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60003, "type": "private", "first_name": "Ali"}, "message_id": 12, "text": "4870001234567"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("search_logic.lookup_barcode_openfoodfacts", return_value={"found": False}), \
+             mock.patch("handlers_message.check_access", return_value=(False, "limit")), \
+             mock.patch("handlers_message.send_message"), \
+             mock.patch("handlers_message.log_to_bigquery"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+
+    # ── Item 8: Hard wall-clock timeout enforcement ──
+    def test_q11_hard_timeout_cuts_slow_call_immediately(self):
+        import time as _t
+        import agent_core
+        t0 = _t.monotonic()
+        with self.assertRaises(TimeoutError):
+            agent_core._call_with_hard_timeout(lambda: _t.sleep(3.0), timeout_sec=0.6)
+        self.assertLess(_t.monotonic() - t0, 1.5)
+
+    # ── Item 9: Firestore-shared circuit breaker ──
+    def test_q12_shared_circuit_breaker_persists_and_syncs_firestore(self):
+        import time as _t
+        import agent_core
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._BREAKER_LAST_SYNC = 0.0
+        fake_db = mock.MagicMock()
+        future_ts = _t.time() + 600
+        fake_snap = mock.MagicMock(exists=True)
+        fake_snap.to_dict.return_value = {"vertex:gemini-2.5-flash": {"until": future_ts}}
+        fake_db.collection.return_value.document.return_value.get.return_value = fake_snap
+        with mock.patch.object(db_core, "db", fake_db):
+            self.assertTrue(agent_core._is_model_in_cooldown("vertex:gemini-2.5-flash"))
+            agent_core._record_model_failure("gemini-3.8-flash", RuntimeError("429 PerDay"))
+            fake_db.collection.return_value.document.return_value.set.assert_called()
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+
+    # ── Item 10: Vertex AI gemini-2.5-flash is Tier 1 primary ──
+    def test_q13_vertex_is_primary_tier_before_ai_studio(self):
+        import agent_core
+        v_cli, ai_cli = object(), object()
+        cands = agent_core._get_model_candidates(v_cli, ai_cli)
+        self.assertEqual(cands[0][0], f"vertex:{agent_core.AGENT_VERTEX_MODEL}")
+        self.assertEqual(cands[1][0], agent_core.AGENT_PRIMARY_MODEL)
+        self.assertEqual(cands[2][0], agent_core.AGENT_FALLBACK_MODEL)
+
+    # ── Item 11: Structured IDs in summary + _LAST_SEARCH_CONTEXT & _PENDING_NEARBY_CATEGORY ──
+    def test_q14_structured_ids_preserved_and_context_synced(self):
+        import agent_core
+        import handlers_message
+
+        items = [
+            {"id": "16605", "type": "Мекеме", "title": "Bahandi 1", "status": "✅ Белсенді"},
+            {"id": "16606", "type": "Мекеме", "title": "Bahandi 2", "status": "✅ Белсенді"},
+        ]
+        summary = agent_core._append_structured_ids_to_summary("Екі филиал табылды.", items)
+        self.assertIn("1:16605=Bahandi 1", summary)
+        self.assertIn("2:16606=Bahandi 2", summary)
+
+        fake_res = agent_core.AgentResult(
+            rich_html="<h4>Жақын кафелер</h4>",
+            fallback_html="<b>Жақын кафелер</b>",
+            plain_summary=summary,
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["find_nearby_halal"],
+            needs_location_button=True,
+            pending_nearby_category="cafe",
+            items=items,
+            last_category="cafe",
+        )
+        msg = {"chat": {"id": 60011, "type": "private", "first_name": "Ali"}, "message_id": 20, "text": "Жақын жерде халал кафе бар ма?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_message"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            self.assertEqual(handlers_message._LAST_SEARCH_CONTEXT[60011]["items"][0]["id"], "16605")
+            self.assertEqual(handlers_message._PENDING_NEARBY_CATEGORY[60011][0], "cafe")
+
+    # ── Item 12: Stop button suppresses classic fallback & syncs via Firestore ──
+    def test_q15_stop_button_suppresses_classic_fallback(self):
+        import handlers_message
+        import agent_core
+        stopped_res = agent_core.AgentResult(
+            rich_html="", fallback_html="", plain_summary="", model_used="stopped", stopped=True
+        )
+        msg = {"chat": {"id": 60012, "type": "private", "first_name": "Ali"}, "message_id": 21, "text": "Алматыда қандай халал мейрамханалар бар?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=stopped_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message.handle_message(msg)
+            mock_send.assert_not_called()
+            mock_rich.assert_not_called()
+
+    def test_q16_stop_flag_cross_instance_firestore(self):
+        import time as _t
+        import ai_core
+        ai_core._STOPPED_DRAFTS.clear()
+        fake_db = mock.MagicMock()
+        fake_snap = mock.MagicMock(exists=True)
+        fake_snap.to_dict.return_value = {"ts": _t.time()}
+        fake_db.collection.return_value.document.return_value.get.return_value = fake_snap
+        with mock.patch.object(db_core, "db", fake_db):
+            self.assertTrue(ai_core.is_draft_stopped(999, 888))
+        ai_core._STOPPED_DRAFTS.clear()
+
+    # ── Item 13: Blacklist respects lang='ru' and auto-checks inside company search ──
+    def test_q17_blacklist_respects_lang_and_auto_checks_in_company_search(self):
+        import agent_tools
+        ctx_ru = agent_tools.AgentToolContext(chat_id=123, lang="ru")
+        tools_ru = agent_tools.build_agent_tools(ctx_ru)
+        with mock.patch("db_core.check_violators_db", return_value="🚫 ВНИМАНИЕ! Нарушитель") as mock_v, \
+             mock.patch("search_logic.search_data", return_value=[]):
+            bl = tools_ru["check_violators_blacklist"]("BadBrand")
+            self.assertTrue(bl["found_in_blacklist"])
+            mock_v.assert_called_with("BadBrand", lang="ru")
+
+            comp = tools_ru["search_qmdb_companies"]("BadBrand")
+            self.assertIn("blacklist_warning", comp)
+            self.assertEqual(ctx_ru.reaction_hint, "👎")
+
+    # ── Item 14: No str(e) leak to model & tool argument validation ──
+    def test_q18_tool_error_never_leaks_internal_exception_and_clamps_args(self):
+        import agent_core
+        import agent_tools
+
+        def _boom(**kwargs):
+            raise RuntimeError("SECRET_INTERNAL_STACKTRACE_KEY_XYZ")
+
+        err_res = agent_core._execute_tool_call({"boom": _boom}, "boom", {})
+        self.assertNotIn("SECRET_INTERNAL_STACKTRACE", str(err_res))
+        self.assertIn("error", err_res)
+
+        self.assertEqual(agent_tools._safe_limit(-50), 1)
+        self.assertEqual(agent_tools._safe_limit(9999), 15)
+        self.assertEqual(agent_tools._safe_limit("not_a_number", default=7), 7)
+
+    # ── Item 15: Voice transcript shown to user ──
+    def test_q19_voice_transcript_displayed_in_agent_reply(self):
+        import handlers_message
+        import agent_core
+        fake_res = agent_core.AgentResult(
+            rich_html="<h4>E120</h4><p>Харам қоспа</p>",
+            fallback_html="<b>E120</b>\nХарам қоспа",
+            plain_summary="E120 харам",
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["search_qmdb_ingredients"],
+        )
+        msg = {
+            "chat": {"id": 60015, "type": "private", "first_name": "Ali"},
+            "message_id": 25,
+            "text": "E120 халал ма соны тексерші",
+            "_voice_transcript": "E120 халал ма соны тексерші",
+        }
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_rich_message", return_value=901) as mock_rich, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            self.assertIn("<blockquote>🎙 E120 халал ма соны тексерші</blockquote>", mock_rich.call_args[0][1])
+            self.assertIn("🎙 <i>«E120 халал ма соны тексерші»</i>", mock_rich.call_args[0][2])
+
+    # ── Item 18: 15+ Realistic Multi-Scenario Quality Cases (Total 30+ tests!) ──
+    def test_q20_to_q34_realistic_sanitizer_and_tool_scenarios(self):
+        import agent_core
+        import agent_tools
+
+        # 12 diverse HTML/Markdown/Edge-case scenarios (q20..q31)
+        cases = [
+            ("q20_kz_multi_section", "<h4>Алматы кафелері</h4><hr/><p>Bahandi — белсенді</p>", "<h4>Алматы кафелері</h4>"),
+            ("q21_ru_comparison_table", "| Бренд | Статус |\n|---|---|\n| Bahandi | ✅ |\n| KFC | ❌ |", "<td>KFC</td><td>❌</td>"),
+            ("q22_details_summary", "<details><summary>Мекенжай</summary><p>Абай 10</p></details>", "<details><summary>Мекенжай</summary>"),
+            ("q23_blockquote_fatua", "<blockquote>ҚМДБ пәтуасы: желатин тегіне қарай үкім алады.</blockquote>", "<blockquote>"),
+            ("q24_ecode_code_tag", "Құрамында <code>E476</code> және <code>E120</code> бар.", "<code>E476</code>"),
+            ("q25_strong_em_normalized", "<strong>Белсенді</strong> және <em>мерзімі 2026</em>", "<b>Белсенді</b> және <i>мерзімі 2026</i>"),
+            ("q26_math_formula_safe", "Дозасы: 2*5=10 мг және 3*4=12 г", "2*5=10 мг және 3*4=12 г"),
+            ("q27_html_entities_safe", "A&B < 10% && C > 2%", "A&amp;B &lt; 10% &amp;&amp; C &gt; 2%"),
+            ("q28_iframe_and_style_dropped", "<style>body{display:none}</style><iframe src='x'>bad</iframe><p>Таза</p>", "<p>Таза</p>"),
+            ("q29_unclosed_nested_table", "<table><tr><td>Bahandi</td><td>✅", "</td></tr></table>"),
+            ("q30_valid_qmdb_link_kept", '<a href="https://fatua.kz/kz/post/1">Пәтуа</a>', 'href="https://fatua.kz/kz/post/1"'),
+            ("q31_vbscript_link_blocked", '<a href="vbscript:msgbox(1)">Клік</a>', "Клік"),
+        ]
+        for name, raw, expected in cases:
+            with self.subTest(case=name):
+                rich, compact, _ = agent_core.sanitize_agent_html(raw)
+                self.assertIn(expected, rich)
+                self.assertNotIn("<script", rich.lower())
+                self.assertNotIn("<iframe", rich.lower())
+                self.assertNotIn("vbscript:", rich.lower())
+                self.assertEqual(compact.count("<b>"), compact.count("</b>"))
+                self.assertEqual(compact.count("<i>"), compact.count("</i>"))
+
+        # q32: No phone numbers leaked in _compact_item
+        comp = agent_tools._compact_item({
+            "id": "55", "type": "Мекеме", "title": "Test", "status": "✅ Белсенді",
+            "phone": "+77011234567", "contacts": "+77011234567",
+        })
+        self.assertNotIn("+77011234567", str(comp))
+
+        # q33: compare_halal_items records items for follow-up context
+        ctx = agent_tools.AgentToolContext(chat_id=700, lang="kz")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_data", side_effect=[
+            [{"id": "10", "type": "Мекеме", "title": "Bahandi", "status": "✅ Белсенді"}],
+            [{"id": "20", "type": "Мекеме", "title": "Salam Bro", "status": "✅ Белсенді"}],
+        ]):
+            cmp_res = tools["compare_halal_items"]("Bahandi", "Salam Bro")
+            self.assertEqual(cmp_res["item_a"]["total_found"], 1)
+            self.assertEqual(cmp_res["item_b"]["total_found"], 1)
+            self.assertEqual(len(ctx.last_items), 2)
+
+        # q34: QMDB official domain checker rejects lookalike phishing domains
+        self.assertTrue(agent_tools._is_official_qmdb_url("https://fatua.kz/post/1"))
+        self.assertTrue(agent_tools._is_official_qmdb_url("https://sub.muftyat.kz/news"))
+        self.assertFalse(agent_tools._is_official_qmdb_url("https://fatua.kz.evil.com/phish"))
+        self.assertFalse(agent_tools._is_official_qmdb_url("javascript:alert(1)"))
+
+
 if __name__ == '__main__':
     unittest.main()
+
 
 
 

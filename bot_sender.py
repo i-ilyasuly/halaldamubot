@@ -87,6 +87,18 @@ def send_message(chat_id, text, reply_markup=None, message_effect_id=None, reply
             payload.pop("reply_parameters", None)
             continue
 
+        # 4. HTML талдау қатесі (can't parse entities / unsupported start tag) — жай мәтінмен қайта жіберу
+        if payload.get("parse_mode") and any(
+            tok in desc for tok in ("can't parse entities", "parse", "unsupported start tag", "unclosed")
+        ):
+            import html as _html
+            import re as _re
+            print("[send_message] HTML қатесі — жай мәтінге (plain-text fallback) ауысу...")
+            payload.pop("parse_mode", None)
+            plain_txt = _re.sub(r"<[^>]+>", "", str(payload.get("text") or ""))
+            payload["text"] = _html.unescape(plain_txt).strip() or "Жауапты өңдеуде қате кетті."
+            continue
+
         # Басқа белгісіз қателіктер кезінде циклді тоқтату
         break
 
