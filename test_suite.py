@@ -2079,6 +2079,56 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             self.assertNotIn("Ташкентский тракт", item0["city_branches_address"])
             self.assertEqual(ctx_krg.primary_image_url, bahandi_doc["image_url"])
 
+    def test_q45_strips_internal_ids_from_reply_and_stream(self):
+        import agent_core
+        raw = (
+            "<h3>«Maki Maki» — Қарағанды</h3>\n"
+            "<p>Қарағанды қаласындағы барлық 2 филиалының да ҚМДБ халал сертификаты белсенді.</p>\n"
+            "<p><i>Қай мекенжайдағы филиалын таңдайсыз?</i></p>\n"
+            "<p>[IDs: 1:14835=«Maki Maki» Karagandy, 2:15117=«Maki Maki» Karagandy]</p>"
+        )
+        rich, compact, summary = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact, summary):
+            self.assertNotIn("[IDs:", out)
+            self.assertNotIn("14835", out)
+            self.assertNotIn("15117", out)
+        # Also strips partial streaming [IDs: ... and inline (ID: 9999)
+        partial_rich, _, _ = agent_core.sanitize_agent_html(
+            "<p>«Bahandi» (ID: 18907) — E471 қоспасы, 26.07.2027 дейін.</p>\n[IDs: 1:189"
+        )
+        self.assertNotIn("18907", partial_rich)
+        self.assertNotIn("[IDs:", partial_rich)
+        self.assertIn("E471", partial_rich)
+        self.assertIn("26.07.2027", partial_rich)
+
+    def test_q46_search_qmdb_companies_all_active_flag(self):
+        import agent_tools
+        active_items = [
+            {"id": "14835", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді", "date_end": "26.07.2027"},
+            {"id": "15117", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді", "date_end": "26.07.2027"},
+        ]
+        mixed_items = [
+            active_items[0],
+            {"id": "15118", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "❌ Мерзімі өткен", "date_end": "01.01.2025"},
+        ]
+        ctx1 = agent_tools.AgentToolContext(chat_id=920, lang="kz", user_city="Қарағанды")
+        t1 = agent_tools.build_agent_tools(ctx1)
+        with mock.patch("search_logic.search_data", return_value=active_items), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res1 = t1["search_qmdb_companies"]("Maki Maki")
+            self.assertTrue(res1["all_active"])
+            self.assertTrue(res1["numbered_buttons_attached"])
+            self.assertEqual(res1["active_count"], 2)
+
+        ctx2 = agent_tools.AgentToolContext(chat_id=921, lang="kz", user_city="Қарағанды")
+        t2 = agent_tools.build_agent_tools(ctx2)
+        with mock.patch("search_logic.search_data", return_value=mixed_items), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res2 = t2["search_qmdb_companies"]("Maki Maki")
+            self.assertFalse(res2["all_active"])
+            self.assertEqual(res2["active_count"], 1)
+            self.assertEqual(res2["expired_or_other_count"], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

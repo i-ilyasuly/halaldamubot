@@ -368,6 +368,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "available_cities": all_cities[:12],
             "active_count": active_cnt,
             "expired_or_other_count": expired_cnt,
+            "all_active": (total >= 2 and active_cnt == total),
             "numbered_buttons_attached": len(shown) >= 2,
             "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
         }
