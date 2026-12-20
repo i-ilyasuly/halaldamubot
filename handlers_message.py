@@ -121,17 +121,80 @@ def _extract_photo_file_id(msg):
     return None
 
 
+_LAST_BG_THREAD = None
+
+
+def _run_post_send_async(fn):
+    """Жауап жіберілгеннен кейінгі жазуларды (BigQuery, тарих, реакция, лимит) фонда орындайды."""
+    global _LAST_BG_THREAD
+    import threading
+
+    def _safe_run():
+        try:
+            fn()
+        except Exception as e:
+            print(f"[post_send_async] Фондық жазу қатесі: {e}")
+
+    t = threading.Thread(target=_safe_run, daemon=True)
+    _LAST_BG_THREAD = t
+    t.start()
+    return t
+
+
+def _preload_user_state_parallel(chat_id, is_symbat=False, include_history=True):
+    """
+    #3 Параллель Firestore оқуы:
+    get_user_language + check_access + get_chat_history үшеуін кезекпен емес, бір мезетте оқиды.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from db_core import get_chat_history
+
+    if is_symbat:
+        return "kz", (True, None), []
+
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_lang = ex.submit(get_user_language, chat_id)
+        f_acc = ex.submit(check_access, chat_id, is_symbat)
+        f_hist = ex.submit(get_chat_history, chat_id) if include_history else None
+        try:
+            lang = f_lang.result(timeout=5) or "kz"
+        except Exception:
+            lang = "kz"
+        try:
+            access_pair = f_acc.result(timeout=5)
+        except Exception:
+            access_pair = (True, None)
+        try:
+            hist = (f_hist.result(timeout=5) or []) if f_hist is not None else None
+        except Exception:
+            hist = []
+    return lang, access_pair, hist
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user_msg_id = msg["message_id"]
     first_name = msg["chat"].get("first_name", "Досым")
     username = msg["chat"].get("username", "жоқ")
     is_symbat = (chat_id == SYMBAT_ID)
-    lang = get_user_language(chat_id) if not is_symbat else 'kz'
 
     chat_type = msg["chat"].get("type", "private")
     is_group = chat_type in ("group", "supergroup")
     photo_file_id = _extract_photo_file_id(msg)
+    preloaded_access = None
+    preloaded_history = None
+
+    # Топтық чаттағы бот аталмаған мәтіндерді Firestore-ға жетпей бірден өткізіп жібереміз
+    if is_group and "text" in msg and not photo_file_id and "location" not in msg:
+        if "@halaldamu_bot" not in msg["text"].lower():
+            return
+
+    if not is_symbat and ("text" in msg or msg.get("voice")):
+        lang, preloaded_access, preloaded_history = _preload_user_state_parallel(
+            chat_id, is_symbat=is_symbat, include_history=True
+        )
+    else:
+        lang = get_user_language(chat_id) if not is_symbat else 'kz'
 
     # ── ТОПТАҒЫ СҰРАНЫСТАРДЫ СҮЗГІЛЕУ (Фильтрация топтағы хабарламалар үшін) ──
     if is_group:
@@ -550,7 +613,10 @@ def handle_message(msg):
                 try:
                     from agent_core import is_agent_mode_enabled, run_halal_agent
                     if is_agent_mode_enabled() and not is_symbat:
-                        has_access, access_reason = check_access(chat_id, is_symbat)
+                        has_access, access_reason = (
+                            preloaded_access if preloaded_access is not None
+                            else check_access(chat_id, is_symbat)
+                        )
                         if not has_access:
                             if placeholder_id:
                                 delete_message(chat_id, placeholder_id)
@@ -563,6 +629,14 @@ def handle_message(msg):
                         loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
 
                         from ai_core import is_draft_stopped as _is_stopped
+                        stream_cb = (
+                            (lambda partial_html: send_rich_message_draft(
+                                chat_id, partial_html, draft_id,
+                                can_stop=True, keep_on_stop=True, fallback_text=""
+                            ))
+                            if (draft_id and not is_group)
+                            else None
+                        )
                         agent_res = run_halal_agent(
                             user_id=chat_id,
                             text=text,
@@ -573,6 +647,8 @@ def handle_message(msg):
                                 chat_id, draft_id, lbl, placeholder_id=placeholder_id
                             ),
                             stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
+                            stream_callback=stream_cb,
+                            preloaded_history=preloaded_history,
                         )
                         if agent_res is not None:
                             if placeholder_id:
@@ -601,6 +677,7 @@ def handle_message(msg):
                                 rich_out = f"<blockquote>🎙 {vt_esc}</blockquote>\n{rich_out}"
                                 fallback_out = f"🎙 <i>«{vt_esc}»</i>\n\n{fallback_out}"
 
+                            bot_msg_id = None
                             if agent_res.needs_location_button and not is_group:
                                 one_time_loc_kb = {
                                     "keyboard": [[{"text": t("btn_location", lang), "request_location": True}]],
@@ -641,20 +718,28 @@ def handle_message(msg):
                                     message_effect_id=eff,
                                     reply_to_message_id=user_msg_id,
                                 )
-                                if bot_msg_id:
-                                    react = agent_res.reaction_hint or "👨‍💻"
-                                    set_message_reaction(chat_id, bot_msg_id, react)
 
-                            save_chat_history(chat_id, "user", text)
-                            save_chat_history(chat_id, "model", agent_res.plain_summary)
-                            log_to_bigquery(
-                                chat_id,
-                                "halal_agent",
-                                text,
-                                f"{agent_res.model_used} tools={','.join(agent_res.tools_called) or 'none'}",
-                                result_count=len(agent_res.tools_called),
-                            )
-                            increment_usage(chat_id)
+                            # #2 Async Post-Send: реакция, тарих, BigQuery, лимит — бәрін фонда орындаймыз!
+                            _react_icon = agent_res.reaction_hint or "👨‍💻"
+                            _summary_to_save = agent_res.plain_summary
+                            _model_used = agent_res.model_used
+                            _tools_called = list(agent_res.tools_called or [])
+
+                            def _bg_after_agent():
+                                if bot_msg_id:
+                                    set_message_reaction(chat_id, bot_msg_id, _react_icon)
+                                save_chat_history(chat_id, "user", text)
+                                save_chat_history(chat_id, "model", _summary_to_save)
+                                log_to_bigquery(
+                                    chat_id,
+                                    "halal_agent",
+                                    text,
+                                    f"{_model_used} tools={','.join(_tools_called) or 'none'}",
+                                    result_count=len(_tools_called),
+                                )
+                                increment_usage(chat_id)
+
+                            _run_post_send_async(_bg_after_agent)
                             return
                 except Exception as agent_err:
                     print(f"[handle_message] Halal Agent іркілді, классикалық режимге ауысуда: {agent_err}")

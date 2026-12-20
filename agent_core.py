@@ -602,12 +602,15 @@ Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА! Тек тө
 <p>Құрамында <code>E120</code> көрсетілген өнімдерден сақтану ұсынылады.</p>{group_note}{promo_note}"""
 
 
-def _load_recent_history_pairs(user_id, max_turns: int = 8) -> list:
-    try:
-        from db_core import get_chat_history
-        raw_hist = get_chat_history(user_id) or []
-    except Exception:
-        return []
+def _load_recent_history_pairs(user_id, max_turns: int = 8, preloaded_history=None) -> list:
+    if preloaded_history is not None:
+        raw_hist = preloaded_history or []
+    else:
+        try:
+            from db_core import get_chat_history
+            raw_hist = get_chat_history(user_id) or []
+        except Exception:
+            return []
     pairs = []
     for h in raw_hist[-(max_turns * 2):]:
         role = h.get("role") if isinstance(h, dict) else getattr(h, "role", None)
@@ -651,6 +654,90 @@ def _execute_tool_call(tools_map: dict, name: str, args: dict) -> dict:
         return {"error": "Құралды орындау кезінде уақытша қате шықты."}
 
 
+def _execute_tools_parallel(tools_map: dict, fcalls: list) -> list:
+    """Бір раундта 2+ құрал шақырылса — бәрін бір мезетте (параллель) орындайды, ретін сақтайды."""
+    parsed = [
+        (getattr(fc, "name", ""), dict(getattr(fc, "args", None) or {}))
+        for fc in fcalls
+    ]
+    if len(parsed) <= 1:
+        return [(name, _execute_tool_call(tools_map, name, args)) for name, args in parsed]
+
+    with ThreadPoolExecutor(max_workers=min(4, len(parsed))) as ex:
+        futs = [ex.submit(_execute_tool_call, tools_map, name, args) for name, args in parsed]
+        return [(name, fut.result()) for (name, _), fut in zip(parsed, futs)]
+
+
+def _build_hybrid_data_card_html(items: list, lang: str = "kz", is_group: bool = False) -> str:
+    """
+    Hybrid Structured UI (#5):
+    Модель HTML кестені өзі салмаса, тексерілген ҚМДБ база дерегінен мінсіз, ресми Rich HTML кесте салады.
+    Телефон нөмірлері ешқашан қосылмайды.
+    """
+    if not items or is_group:
+        return ""
+    is_ru = (lang == "ru")
+    shown = items[:6]
+
+    if len(shown) == 1:
+        it = shown[0]
+        title = _html.escape(str(it.get("title") or "").strip(), quote=False)
+        status = _html.escape(str(it.get("status") or "—").strip(), quote=False)
+        date_end = _html.escape(str(it.get("date_end") or "").strip(), quote=False)
+        desc = _html.escape(str(it.get("desc") or "").strip()[:140], quote=False)
+        region = _html.escape(str(it.get("region") or "").strip()[:80], quote=False)
+        addr = str(it.get("address") or "").strip()
+        if addr == "Мекенжай көрсетілмеген":
+            addr = ""
+        rows = [
+            f"<tr><td><b>{'Название' if is_ru else 'Атауы'}</b></td><td>{title}</td></tr>",
+            f"<tr><td><b>{'Статус' if is_ru else 'Мәртебесі'}</b></td><td>{status}</td></tr>",
+        ]
+        if date_end:
+            lbl = "Срок действия" if is_ru else "Сертификат мерзімі"
+            val = f"до {date_end}" if is_ru else f"{date_end} дейін"
+            rows.append(f"<tr><td><b>{lbl}</b></td><td>{val}</td></tr>")
+        if desc and desc.lower() != title.lower():
+            lbl = "Юр. лицо" if is_ru else "Заңды атауы"
+            rows.append(f"<tr><td><b>{lbl}</b></td><td>{desc}</td></tr>")
+        if region:
+            lbl = "Регион" if is_ru else "Аймағы"
+            rows.append(f"<tr><td><b>{lbl}</b></td><td>{region}</td></tr>")
+        card = f"<table><tbody>{''.join(rows)}</tbody></table>"
+        if addr:
+            safe_addr = _html.escape(addr[:280], quote=False)
+            sum_lbl = "Адрес и филиалы" if is_ru else "Мекенжай және филиалдар"
+            card += f"\n<details><summary>{sum_lbl}</summary><p>{safe_addr}</p></details>"
+        return card
+
+    h_name = "Название" if is_ru else "Атауы"
+    h_stat = "Статус" if is_ru else "Мәртебесі"
+    h_meta = "Срок / Регион" if is_ru else "Мерзімі / Аймақ"
+    body = []
+    for it in shown:
+        title = _html.escape(str(it.get("title") or "").strip()[:55], quote=False)
+        dist = it.get("distance_km")
+        if dist is not None:
+            try:
+                d_val = float(dist)
+                d_str = f"{int(d_val * 1000)} м" if d_val < 1.0 else f"{d_val:.1f} км"
+                title = f"{title} · {d_str}"
+            except (TypeError, ValueError):
+                pass
+        status = _html.escape(str(it.get("status") or "—").strip()[:35], quote=False)
+        meta_parts = []
+        if it.get("date_end"):
+            meta_parts.append(str(it["date_end"]).strip())
+        if it.get("region"):
+            meta_parts.append(str(it["region"]).strip()[:28])
+        meta = _html.escape(" · ".join(meta_parts) if meta_parts else "—", quote=False)
+        body.append(f"<tr><td><b>{title}</b></td><td>{status}</td><td>{meta}</td></tr>")
+    return (
+        f"<table><thead><tr><th>{h_name}</th><th>{h_stat}</th><th>{h_meta}</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table>"
+    )
+
+
 def _call_with_hard_timeout(fn, timeout_sec: float):
     """Модель шақыруын нақты қабырға таймерімен шектейді (дедлайн бітсе бірден үзіледі)."""
     if timeout_sec <= 0.5:
@@ -663,6 +750,86 @@ def _call_with_hard_timeout(fn, timeout_sec: float):
         raise TimeoutError(f"Model call exceeded hard timeout ({timeout_sec:.1f}s)")
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
+
+
+def _stream_model_turn(
+    client_obj,
+    model_name: str,
+    contents: list,
+    config,
+    deadline: float,
+    stream_callback=None,
+    stop_check=None,
+):
+    """
+    Live Streaming Draft (#1):
+    Мәтін бөлшектеп келген сайын әр ~350 мс сайын stream_callback арқылы
+    Telegram sendRichMessageDraft-қа тірідей жібереді; function_calls келсе оларды жинап қайтарады.
+    Қайтарады: (final_text, fcalls, model_content, stopped_bool)
+    """
+    if stream_callback is None or not hasattr(client_obj.models, "generate_content_stream"):
+        rem_call = deadline - time.monotonic()
+        resp = _call_with_hard_timeout(
+            lambda: client_obj.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            ),
+            timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_call),
+        )
+        fcalls = getattr(resp, "function_calls", None) or []
+        txt = (getattr(resp, "text", None) or "").strip() if not fcalls else ""
+        content = resp.candidates[0].content if (getattr(resp, "candidates", None) and resp.candidates[0].content) else None
+        return txt, fcalls, content, False
+
+    def _consume_stream():
+        text_parts = []
+        fcalls = []
+        content_parts = []
+        last_push = 0.0
+        for chunk in client_obj.models.generate_content_stream(
+            model=model_name,
+            contents=contents,
+            config=config,
+        ):
+            if stop_check and stop_check():
+                return "", [], None, True
+            if time.monotonic() >= deadline - 0.5:
+                raise TimeoutError("Agent hard wall-clock deadline reached during stream")
+
+            c_fcalls = getattr(chunk, "function_calls", None) or []
+            if c_fcalls:
+                fcalls.extend(c_fcalls)
+            cands = getattr(chunk, "candidates", None) or []
+            if cands and getattr(cands[0], "content", None) and getattr(cands[0].content, "parts", None):
+                content_parts.extend(cands[0].content.parts)
+
+            if not fcalls:
+                c_txt = getattr(chunk, "text", None) or ""
+                if c_txt:
+                    text_parts.append(c_txt)
+                    now = time.monotonic()
+                    joined = "".join(text_parts)
+                    if (now - last_push) >= 0.35 and len(joined) >= 24:
+                        last_push = now
+                        try:
+                            partial_rich, _, _ = sanitize_agent_html(joined, is_group=False)
+                            if partial_rich:
+                                stream_callback(partial_rich)
+                        except Exception:
+                            pass
+
+        model_content = None
+        if content_parts:
+            try:
+                from google.genai import types as gtypes
+                model_content = gtypes.Content(role="model", parts=content_parts)
+            except Exception:
+                model_content = None
+        return "".join(text_parts).strip(), fcalls, model_content, False
+
+    rem_call = deadline - time.monotonic()
+    return _call_with_hard_timeout(_consume_stream, timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_call))
 
 
 def _append_structured_ids_to_summary(plain_summary: str, items: list) -> str:
@@ -712,14 +879,15 @@ def run_halal_agent(
     user_location=None,
     status_callback=None,
     stop_check=None,
+    stream_callback=None,
+    preloaded_history=None,
 ):
     """
     3 деңгейлі Халал ЖИ Агент циклі:
-      1) Vertex AI: gemini-2.5-flash (жылдам, тұрақты стиль, кәсіби квота)
+      1) Vertex AI: gemini-2.5-flash (жылдам, thinking_budget=0, тұрақты стиль, кәсіби квота)
       2) AI Studio: gemini-3.8-flash (резерв)
       3) AI Studio: gemini-4-hydrogen (қосымша резерв)
-    Егер пайдаланушы «Тоқтату» батырмасын басса — `AgentResult(..., stopped=True)` қайтарады.
-    Егер үш деңгей де қолжетімсіз болса — `None` қайтарады (классикалық іздеуге үздіксіз оралу).
+    Параллель құрал орындау, Live Streaming Draft, Hybrid Structured UI қолдайды.
     """
     if not is_agent_mode_enabled():
         return None
@@ -736,7 +904,7 @@ def run_halal_agent(
     if not candidates:
         return None
 
-    # Код деңгейінде міндетті Қара тізім тексерісі (Item 13: модель ұмытып кетсе де, қара тізімдегі бренд ешқашан қалмайды!)
+    # Код деңгейінде міндетті Қара тізім тексерісі (RAM кэштен <1мс!)
     auto_blacklist_warning = None
     try:
         from db_core import check_violators_db
@@ -759,7 +927,9 @@ def run_halal_agent(
     system_instruction = _build_agent_system_instruction(
         lang=lang, suppress_promo=suppress_promo, is_group=is_group
     )
-    history_pairs = _load_recent_history_pairs(user_id, max_turns=6)
+    history_pairs = _load_recent_history_pairs(
+        user_id, max_turns=6, preloaded_history=preloaded_history
+    )
 
     user_prompt = text
     if auto_blacklist_warning:
@@ -817,16 +987,18 @@ def run_halal_agent(
                 if rem_call <= 1.0:
                     raise TimeoutError(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exceeded")
 
-                call_timeout = min(PER_CALL_TIMEOUT_SECONDS, rem_call)
-                resp = _call_with_hard_timeout(
-                    lambda: client_obj.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=config,
-                    ),
-                    timeout_sec=call_timeout,
+                # Тек жеке чатта live streaming draft қосамыз
+                turn_stream_cb = stream_callback if (stream_callback and not is_group) else None
+                turn_text, fcalls, model_content, was_stopped = _stream_model_turn(
+                    client_obj=client_obj,
+                    model_name=model_name,
+                    contents=contents,
+                    config=config,
+                    deadline=deadline,
+                    stream_callback=turn_stream_cb,
+                    stop_check=stop_check,
                 )
-                if stop_check and stop_check():
+                if was_stopped or (stop_check and stop_check()):
                     print(f"[agent_core] User stopped generation after model turn (chat_id={user_id})")
                     return AgentResult(
                         rich_html="",
@@ -836,22 +1008,19 @@ def run_halal_agent(
                         stopped=True,
                     )
 
-                fcalls = getattr(resp, "function_calls", None) or []
                 if not fcalls:
-                    final_text = (getattr(resp, "text", None) or "").strip()
+                    final_text = turn_text
                     break
 
-                if resp.candidates and resp.candidates[0].content:
-                    contents.append(resp.candidates[0].content)
+                if model_content is not None:
+                    contents.append(model_content)
 
-                tool_response_parts = []
-                for fc in fcalls:
-                    fname = getattr(fc, "name", "")
-                    fargs = dict(getattr(fc, "args", None) or {})
-                    result_dict = _execute_tool_call(tools_map, fname, fargs)
-                    tool_response_parts.append(
-                        gtypes.Part.from_function_response(name=fname, response=result_dict)
-                    )
+                # Параллель құрал орындау (#4)
+                executed = _execute_tools_parallel(tools_map, fcalls)
+                tool_response_parts = [
+                    gtypes.Part.from_function_response(name=fname, response=result_dict)
+                    for fname, result_dict in executed
+                ]
                 contents.append(gtypes.Content(role="user", parts=tool_response_parts))
 
                 if round_idx == MAX_TOOL_ROUNDS - 1:
@@ -861,11 +1030,19 @@ def run_halal_agent(
                 raise RuntimeError(f"Empty final response from {model_key}")
 
             _AGENT_CONSECUTIVE_FAILS[model_key] = 0
+            # #6: Алып төртбұрыш логотипті агент жауабының үстіне авто-қоймаймыз — экран таза әрі ресми көрінеді
             rich_html, fallback_html, plain_summary = sanitize_agent_html(
                 final_text,
-                primary_image_url=ctx.primary_image_url if (len(ctx.last_items) == 1 and len(ctx.tools_called) <= 2) else "",
+                primary_image_url="",
                 is_group=is_group,
             )
+            # #5: Hybrid Structured UI — егер модель кесте салмаса, тексерілген ресми кестені кодпен қосамыз
+            if ctx.last_items and "<table" not in rich_html.lower() and not is_group:
+                hybrid_card = _build_hybrid_data_card_html(ctx.last_items, lang=lang, is_group=is_group)
+                if hybrid_card:
+                    rich_html = f"{rich_html}\n<hr/>\n{hybrid_card}"
+                    fallback_html = _html_to_compact_telegram_html(rich_html)
+
             plain_summary = _append_structured_ids_to_summary(plain_summary, ctx.last_items)
             print(
                 f"[agent_core] OK model={model_key} chat_id={user_id} "

@@ -1812,6 +1812,103 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         self.assertNotIn("* <b>", rich)
         self.assertIn("• Атауы: «Bahandi»", compact.replace("<b>", "").replace("</b>", ""))
 
+    def test_q36_parallel_tool_execution_preserves_order_and_speed(self):
+        import time as _t
+        from types import SimpleNamespace
+        import agent_core
+
+        def _slow_a(q=""):
+            _t.sleep(0.15)
+            return {"res": f"A:{q}"}
+
+        def _slow_b(q=""):
+            _t.sleep(0.15)
+            return {"res": f"B:{q}"}
+
+        fcalls = [
+            SimpleNamespace(name="a", args={"q": "1"}),
+            SimpleNamespace(name="b", args={"q": "2"}),
+        ]
+        t0 = _t.monotonic()
+        out = agent_core._execute_tools_parallel({"a": _slow_a, "b": _slow_b}, fcalls)
+        dt = _t.monotonic() - t0
+        self.assertEqual(out, [("a", {"res": "A:1"}), ("b", {"res": "B:2"})])
+        self.assertLess(dt, 0.28)
+
+    def test_q37_hybrid_structured_ui_single_and_multi_cards_no_phone(self):
+        import agent_core
+        single = agent_core._build_hybrid_data_card_html([{
+            "id": "1", "title": "«Bahandi»", "status": "✅ Белсенді",
+            "date_end": "24.08.2027", "desc": "«ABDURAZZAK» ЖШС",
+            "region": "Алматы", "address": "Апорт, АДК", "phone": "+77011234567"
+        }], lang="kz")
+        self.assertIn("<table><tbody>", single)
+        self.assertIn("24.08.2027 дейін", single)
+        self.assertIn("<details><summary>Мекенжай және филиалдар</summary>", single)
+        self.assertNotIn("+77011234567", single)
+
+        multi = agent_core._build_hybrid_data_card_html([
+            {"id": "1", "title": "Bahandi", "status": "✅ Белсенді", "date_end": "24.08.2027", "distance_km": 0.45},
+            {"id": "2", "title": "Salam Bro", "status": "✅ Белсенді", "date_end": "15.05.2027", "distance_km": 1.3},
+        ], lang="kz")
+        self.assertIn("<table><thead><tr><th>Атауы</th>", multi)
+        self.assertIn("450 м", multi)
+        self.assertIn("1.3 км", multi)
+
+    def test_q38_live_streaming_draft_emits_rich_html_chunks(self):
+        import time as _t
+        from types import SimpleNamespace
+        import agent_core
+
+        def _fake_stream(**kwargs):
+            yield SimpleNamespace(text="<h3>«Bahandi»</h3>\n<p>ҚМДБ базасында тіркелген.", function_calls=[], candidates=[])
+            _t.sleep(0.37)
+            yield SimpleNamespace(text=" Сертификаты белсенді.</p>", function_calls=[], candidates=[])
+
+        fake_client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=_fake_stream))
+        pushed = []
+        txt, fcalls, _, stopped = agent_core._stream_model_turn(
+            client_obj=fake_client,
+            model_name="gemini-2.5-flash",
+            contents=[],
+            config=None,
+            deadline=_t.monotonic() + 10.0,
+            stream_callback=lambda h: pushed.append(h),
+            stop_check=lambda: False,
+        )
+        self.assertFalse(stopped)
+        self.assertEqual(fcalls, [])
+        self.assertIn("Bahandi", txt)
+        self.assertGreaterEqual(len(pushed), 1)
+        self.assertIn("<h3>«Bahandi»</h3>", pushed[0])
+
+    def test_q39_parallel_entry_preload_runs_concurrently(self):
+        import time as _t
+        import handlers_message
+
+        def _slow_lang(cid):
+            _t.sleep(0.12)
+            return "ru"
+
+        def _slow_acc(cid, is_s):
+            _t.sleep(0.12)
+            return (True, None)
+
+        def _slow_hist(cid):
+            _t.sleep(0.12)
+            return [{"role": "user", "parts": ["Привет"]}]
+
+        with mock.patch("handlers_message.get_user_language", side_effect=_slow_lang), \
+             mock.patch("handlers_message.check_access", side_effect=_slow_acc), \
+             mock.patch("db_core.get_chat_history", side_effect=_slow_hist):
+            t0 = _t.monotonic()
+            lang, acc, hist = handlers_message._preload_user_state_parallel(777, is_symbat=False)
+            dt = _t.monotonic() - t0
+            self.assertEqual(lang, "ru")
+            self.assertEqual(acc, (True, None))
+            self.assertEqual(len(hist), 1)
+            self.assertLess(dt, 0.28)
+
 
 if __name__ == '__main__':
     unittest.main()
