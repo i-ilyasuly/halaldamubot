@@ -15,9 +15,10 @@ from dataclasses import dataclass, field
 
 from agent_tools import AgentToolContext, build_agent_tools
 
-AGENT_VERTEX_MODEL = "gemini-2.5-flash"
-AGENT_PRIMARY_MODEL = "gemini-3.8-flash"
-AGENT_FALLBACK_MODEL = "gemini-4-hydrogen"
+AGENT_VERTEX_MODEL = "gemini-3.5-flash-lite"
+AGENT_VERTEX_FALLBACK_MODEL = "gemini-3.8-flash"
+AGENT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+AGENT_FALLBACK_MODEL = "gemini-3.8-flash"
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
 MAX_AGENT_SECONDS = 22.0       # Барлық деңгейлерге ортақ ҚАТАҢ қабырға таймері (ешқашан 22с-тан аспайды)
@@ -182,7 +183,7 @@ def _record_model_failure(model_key: str, err) -> None:
     if _is_quota_err(err):
         cooldown = 1800 if ("perday" in msg or "per day" in msg) else AGENT_COOLDOWN_SECONDS
         until_ts = now + cooldown
-    elif any(tok in msg for tok in ("404", "403", "not_found", "permission_denied")):
+    elif any(tok in msg for tok in ("404", "403", "not_found", "permission_denied", "api_key_invalid", "api key not valid")):
         until_ts = now + 1800
     elif any(tok in msg for tok in ("503", "504", "deadline", "timeout", "unavailable")):
         fails = _AGENT_CONSECUTIVE_FAILS.get(model_key, 0) + 1
@@ -901,24 +902,34 @@ def _append_structured_ids_to_summary(plain_summary: str, items: list) -> str:
 
 def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     """
-    Деңгейлер реті (Item 10):
-      1) Vertex AI gemini-2.5-flash (ең жылдам, тұрақты стиль, кәсіби квота — негізгі!)
-      2) AI Studio gemini-3.8-flash (резерв)
-      3) AI Studio gemini-4-hydrogen (қосымша резерв)
+    Деңгейлер реті:
+      1) Vertex AI gemini-3.5-flash-lite (1.28с жылдамдық, мінсіз Rich HTML, кәсіби квота!)
+      2) Vertex AI gemini-3.8-flash (ең ақылды Flash резерв)
+      3) AI Studio Free Tier gemini-3.5-flash-lite / gemini-3.8-flash (егер жарамды GEMINI_API_KEY болса)
     """
     vertex_m = (os.environ.get("AGENT_VERTEX_MODEL") or AGENT_VERTEX_MODEL).strip()
+    vertex_fb = (os.environ.get("AGENT_VERTEX_FALLBACK_MODEL") or AGENT_VERTEX_FALLBACK_MODEL).strip()
     primary_m = (os.environ.get("AGENT_PRIMARY_MODEL") or AGENT_PRIMARY_MODEL).strip()
     fallback_m = (os.environ.get("AGENT_FALLBACK_MODEL") or AGENT_FALLBACK_MODEL).strip()
 
-    candidates = []
+    use_ai_studio_first = (os.environ.get("AGENT_PREFER_AI_STUDIO") or "").strip().lower() in ("1", "true", "yes")
+
+    vertex_list = []
     if vertex_client is not None:
-        candidates.append((f"vertex:{vertex_m}", vertex_m, vertex_client, False))
+        use_tl_v1 = not vertex_m.startswith("gemini-2.")
+        vertex_list.append((f"vertex:{vertex_m}", vertex_m, vertex_client, use_tl_v1))
+        if vertex_fb and vertex_fb != vertex_m:
+            use_tl_v2 = not vertex_fb.startswith("gemini-2.")
+            vertex_list.append((f"vertex:{vertex_fb}", vertex_fb, vertex_client, use_tl_v2))
+
+    ai_list = []
     if ai_studio_client is not None:
         if primary_m:
-            candidates.append((primary_m, primary_m, ai_studio_client, True))
+            ai_list.append((primary_m, primary_m, ai_studio_client, True))
         if fallback_m and fallback_m != primary_m:
-            candidates.append((fallback_m, fallback_m, ai_studio_client, True))
-    return candidates
+            ai_list.append((fallback_m, fallback_m, ai_studio_client, True))
+
+    return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
 def run_halal_agent(

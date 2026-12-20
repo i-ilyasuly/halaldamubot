@@ -1598,14 +1598,14 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             fake_db.collection.return_value.document.return_value.set.assert_called()
         agent_core._AGENT_MODEL_COOLDOWN.clear()
 
-    # ── Item 10: Vertex AI gemini-2.5-flash is Tier 1 primary ──
+    # ── Item 10: Vertex AI gemini-3.5-flash-lite is Tier 1 primary ──
     def test_q13_vertex_is_primary_tier_before_ai_studio(self):
         import agent_core
         v_cli, ai_cli = object(), object()
         cands = agent_core._get_model_candidates(v_cli, ai_cli)
         self.assertEqual(cands[0][0], f"vertex:{agent_core.AGENT_VERTEX_MODEL}")
-        self.assertEqual(cands[1][0], agent_core.AGENT_PRIMARY_MODEL)
-        self.assertEqual(cands[2][0], agent_core.AGENT_FALLBACK_MODEL)
+        self.assertEqual(cands[1][0], f"vertex:{agent_core.AGENT_VERTEX_FALLBACK_MODEL}")
+        self.assertEqual(cands[2][0], agent_core.AGENT_PRIMARY_MODEL)
 
     # ── Item 11: Structured IDs in summary + _LAST_SEARCH_CONTEXT & _PENDING_NEARBY_CATEGORY ──
     def test_q14_structured_ids_preserved_and_context_synced(self):
