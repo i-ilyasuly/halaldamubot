@@ -580,6 +580,76 @@ def handle_message(msg):
         loc_step2 = "Ищу ближайшие халяльные заведения..." if lang == "ru" else "Жақын халал мекемелер ізделуде..."
         _update_thinking_indicator(chat_id, loc_draft_id, loc_step2, placeholder_id=loc_placeholder_id)
 
+        # Контекстке сай орын бөлісу: соңғы 10 мин ішінде көп филиал/нұсқа тізімі көрсетілсе — дәл сол тізімдегі ЕҢ ЖАҚЫНЫН көрсетеміз!
+        prev_loc_ctx = _get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 600) if not pending_cat else None
+        ctx_items = (prev_loc_ctx or {}).get("items") or []
+        if (
+            not pending_cat
+            and prev_loc_ctx
+            and prev_loc_ctx.get("type") in ("search", "agent")
+            and len(ctx_items) >= 2
+        ):
+            from search_logic import get_distance, extract_coords
+            best_item = None
+            best_dist = None
+            for it in ctx_items:
+                la, lo = it.get("lat"), it.get("lon")
+                if la is None or lo is None:
+                    c_pair = extract_coords(it.get("map_link", ""))
+                    if c_pair:
+                        la, lo = c_pair
+                if la is not None and lo is not None:
+                    try:
+                        d_km = get_distance(lat, lon, float(la), float(lo))
+                        if best_dist is None or d_km < best_dist:
+                            best_dist = d_km
+                            best_item = it
+                    except Exception:
+                        pass
+            if best_item is not None:
+                _LAST_SEARCH_CONTEXT.pop(chat_id, None)
+                dist_lbl = f"{int(round(best_dist * 1000))} м" if best_dist < 1.0 else f"{best_dist:.1f} км"
+                badge_rich = (
+                    f"<p>📍 <b>Ближайший к вам филиал (~{dist_lbl})</b></p>\n"
+                    if lang == "ru"
+                    else f"<p>📍 <b>Сізге ең жақын филиал (~{dist_lbl})</b></p>\n"
+                )
+                badge_plain = (
+                    f"📍 <b>Ближайший к вам филиал (~{dist_lbl})</b>\n\n"
+                    if lang == "ru"
+                    else f"📍 <b>Сізге ең жақын филиал (~{dist_lbl})</b>\n\n"
+                )
+                best_item = dict(best_item)
+                best_item.setdefault("desc", "")
+                best_item.setdefault("date_end", "")
+                det_text, det_markup = format_detail_message(best_item, confidence="exact", lang=lang)
+                det_rich = format_detail_rich_html(best_item, confidence="exact", lang=lang)
+                kb_rows = list((det_markup or {}).get("inline_keyboard") or [])
+                all_nearby_lbl = "📍 Все ближайшие заведения" if lang == "ru" else "📍 Барлық жақын мекемелер"
+                kb_rows.append([{"text": all_nearby_lbl, "callback_data": f"loc:1:{lat:.5f}:{lon:.5f}"}])
+                if loc_placeholder_id:
+                    delete_message(chat_id, loc_placeholder_id)
+                bot_msg_id = send_rich_message(
+                    chat_id, badge_rich + det_rich, badge_plain + det_text,
+                    reply_markup={"inline_keyboard": kb_rows},
+                    message_effect_id=EFFECT_HALAL,
+                    reply_to_message_id=user_msg_id,
+                )
+                if bot_msg_id:
+                    set_message_reaction(chat_id, bot_msg_id, "🎉")
+                city = _get_city(lat, lon)
+                if city and not is_symbat:
+                    try:
+                        from search_logic import extract_city_from_text
+                        canonical_city, _ = extract_city_from_text(city)
+                        if canonical_city:
+                            set_user_city(chat_id, canonical_city)
+                    except Exception:
+                        pass
+                log_to_bigquery(chat_id, "location_context_branch", f"{lat}, {lon}", f"Ең жақын филиал: {best_item.get('title')} ({dist_lbl})", platform=city)
+                increment_usage(chat_id)
+                return
+
         if pending_cat:
             from search_logic import get_nearby_companies_by_category, get_category_display_title
             from db_core import save_search_session
@@ -817,6 +887,52 @@ def handle_message(msg):
                     if orig_q and orig_q.lower() != text.strip().lower():
                         text = orig_q
                         _fast_path_hit = False
+
+            # ── КОНТЕКСТ БОЙЫНША МЕКЕНЖАЙМЕН ФИЛИАЛ ТАҢДАУ (мыс: 'Гоголь', 'Шахтеров 52') ──
+            prev_addr_ctx = _get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 600)
+            if (
+                prev_addr_ctx
+                and prev_addr_ctx.get("type") in ("search", "agent")
+                and len(prev_addr_ctx.get("items") or []) >= 2
+                and not is_group
+            ):
+                _low_addr = text.strip().lower()
+                _addr_words = _low_addr.split()
+                _stop_addr = {
+                    "көшесі", "көше", "көшедегі", "даңғылы", "даңғыл", "шағынаудан", "ықшамаудан",
+                    "улица", "ул", "проспект", "пр", "мкр", "филиал", "филиалы", "мекенжай",
+                    "адрес", "қаласы", "город", "г", "дом", "үй", "здание", "зд",
+                }
+                _q_block = ("халал", "харам", "бар ма", "есть ли", "қайда", "где", "қандай", "какие", "неге", "почему")
+                if 1 <= len(_addr_words) <= 6 and not any(qb in _low_addr for qb in _q_block):
+                    _raw_tokens = re.findall(r"[a-zа-яәіңғүұқөһ0-9]+", _low_addr)
+                    _tokens = []
+                    for tk in _raw_tokens:
+                        if tk in _stop_addr:
+                            continue
+                        if tk.isdigit() or len(tk) >= 3:
+                            # Қазақ/орыс септік жалғауларын жұмсақ қысқарту (мыс: 'гогольдегі' -> 'гоголь')
+                            stem = tk[:6] if (not tk.isdigit() and len(tk) >= 7) else tk
+                            _tokens.append(stem)
+                    if _tokens:
+                        _ctx_list = prev_addr_ctx["items"]
+                        _matched_br = []
+                        for _it in _ctx_list:
+                            _addr_hay = f"{_it.get('address') or ''} {_it.get('title') or ''}".lower()
+                            if all(tk in _addr_hay for tk in _tokens):
+                                _matched_br.append(_it)
+                        if 1 <= len(_matched_br) < len(_ctx_list):
+                            has_access, access_reason = (
+                                preloaded_access if preloaded_access is not None
+                                else check_access(chat_id, is_symbat)
+                            )
+                            if has_access:
+                                _send_search_results(
+                                    chat_id, user_msg_id, _matched_br, text, lang,
+                                    log_action="followup_address_pick", placeholder_id=placeholder_id
+                                )
+                                increment_usage(chat_id)
+                                return
 
             # ── ХАЛАЛ ЖИ АГЕНТ РЕЖИМІ (күрделі/еркін сұрақтар үшін) ──
             if not _fast_path_hit:
@@ -1343,17 +1459,19 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     if placeholder_id:
         delete_message(chat_id, placeholder_id)
 
-    # Қала сүзгісі (көп қалалы брендтер үшін: агент, жылдам жол, классикалық іздеу — барлығында бірдей!)
+    # Қала сүзгісі + филиалдарды бөлу (1+ мекеме: агент, жылдам жол, классикалық іздеу — барлығында бірдей!)
     if log_action in ("text_search", "ai_normalized_search", "barcode_search") and chat_id and chat_id > 0:
         companies_only = [i for i in found_items if i.get("type") == "Мекеме"]
-        if len(companies_only) >= 3:
+        if len(companies_only) >= 1:
+            eff_city = ""
+            eff_stems = None
             try:
                 import time as _t
                 from search_logic import extract_city_from_text
                 from agent_tools import _detect_distinct_cities, _match_company_city
                 query_city, query_stems = extract_city_from_text(original_text)
                 saved_city = get_user_city(chat_id) if chat_id != SYMBAT_ID else None
-                eff_city = query_city or saved_city
+                eff_city = query_city or saved_city or ""
                 distinct_cities = _detect_distinct_cities(companies_only)
                 if not eff_city and len(distinct_cities) >= 2:
                     _PENDING_CITY_REQUERY[chat_id] = (original_text, _t.time())
@@ -1399,6 +1517,20 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
                         found_items = city_matches
             except Exception as ce:
                 print(f"[_send_search_results] city filter қате: {ce}")
+
+            # Дәл сәйкестік бар болса, ұқсас (fuzzy) артық нәтижелерді (мыс: 'Хани' -> '❓ Bahandi') қоспаймыз
+            exact_only = [i for i in found_items if i.get("confidence") == "exact"]
+            if exact_only:
+                found_items = exact_only
+
+            # Көп-филиалды мекемелерді (Hani, Bahandi, Okadzaki т.б.) жеке-жеке филиалдарға бөлеміз!
+            try:
+                from agent_tools import _expand_companies_to_branches
+                found_items = _expand_companies_to_branches(
+                    found_items, city_stems=eff_stems, effective_city=eff_city
+                )
+            except Exception as be:
+                print(f"[_send_search_results] branch expand қате: {be}")
 
     # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-2 арқылы нақтылау
     if 2 <= len(found_items) <= 5 and all(i.get("confidence") != "exact" for i in found_items):
@@ -1543,6 +1675,16 @@ def _build_search_results_page_rich(all_items, page, per_page, session_id=None, 
                         "callback_data": f"srch:{page+1}:{session_id}"})
         if nav:
             keyboard.append(nav)
+
+    if total >= 2 and any(it.get("type") == "Мекеме" for it in items):
+        hint_txt = (
+            "Нажмите номер филиала, напишите улицу или отправьте «📍 Поделиться локацией», чтобы найти ближайший."
+            if lang == "ru"
+            else "Нөмірін таңдаңыз, көше атауын жазыңыз немесе «📍 Орын бөлісу» арқылы ең жақынын табыңыз."
+        )
+        rich_parts.append("<hr/>")
+        rich_parts.append(f"<footer>{hint_txt}</footer>")
+        fallback_text += f"<i>{hint_txt}</i>\n"
 
     return "\n".join(rich_parts), fallback_text, keyboard
 

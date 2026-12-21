@@ -2721,6 +2721,103 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             self.assertEqual(kb[1][0]["callback_data"], "srch:2:sess777")
             self.assertNotIn("style", kb[1][0])
 
+    def test_q60_fast_path_branch_expansion_address_text_and_context_location(self):
+        import time as _t
+        import handlers_message
+        from translations import t as _t_lbl
+
+        # 1. Renamed button label
+        self.assertEqual(_t_lbl("btn_location", "kz"), "📍 Орын бөлісу")
+        self.assertEqual(_t_lbl("btn_location", "ru"), "📍 Поделиться локацией")
+
+        # 2. Fast-path _send_search_results expands multi-branch company & drops noisy fuzzy hit
+        hani_item = {
+            "id": "17912",
+            "type": "Мекеме",
+            "title": "«Hani.Brunch» Karagandy",
+            "desc": "«ШАКАБАЕВ М.Р.» ЖК",
+            "region": "Қарағанды қ.",
+            "cities": ["Қарағанды"],
+            "address": "Гоголь 68 · Чкалов 2 · Шахтеров 52А",
+            "status": "✅ Белсенді",
+            "date_end": "23.10.2027",
+            "confidence": "exact",
+            "branches": [
+                {"city": "Қарағанды", "address": "Гоголь көшесі, 68", "lat": 49.801, "lon": 73.101,
+                 "map_link": "https://2gis.kz/karaganda/search/gogol68?m=73.101%2C49.801%2F16"},
+                {"city": "Қарағанды", "address": "Чкалов көшесі, 2", "lat": 49.820, "lon": 73.120,
+                 "map_link": "https://2gis.kz/karaganda/search/chkalov2?m=73.12%2C49.82%2F16"},
+                {"city": "Қарағанды", "address": "Шахтеров көшесі, 52А", "lat": 49.780, "lon": 73.145,
+                 "map_link": "https://2gis.kz/karaganda/search/shakhterov52a?m=73.145%2C49.78%2F16"},
+            ],
+        }
+        fuzzy_noise = {
+            "id": "18907", "type": "Мекеме", "title": "«Bahandi»",
+            "region": "Қарағанды қ.", "cities": ["Қарағанды"],
+            "address": "Шахтеров 82/3", "status": "✅ Белсенді", "confidence": "fuzzy",
+        }
+        with mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("db_core.save_search_session", return_value="sess888"), \
+             mock.patch("handlers_message.send_rich_message", return_value=8001) as mock_send, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"):
+            handlers_message._send_search_results(
+                99055, 701, [hani_item, fuzzy_noise], "Хани", "kz", log_action="text_search"
+            )
+            kb = mock_send.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["callback_data"] for b in kb[0]], ["itm:c:17912#b1", "itm:c:17912#b2", "itm:c:17912#b3"])
+            self.assertIn("Орын бөлісу", mock_send.call_args[0][1])
+
+        # 3. Context-aware street text follow-up ('Гоголь') opens ONLY branch #1
+        msg_addr = {"chat": {"id": 99055, "type": "private", "first_name": "Ali"}, "message_id": 702, "text": "Гоголь"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, None)), \
+             mock.patch("handlers_message.send_rich_message", return_value=8002) as mock_send2, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg_addr)
+            sent_rich = mock_send2.call_args[0][1]
+            self.assertIn("Гоголь көшесі, 68", sent_rich)
+            self.assertNotIn("Чкалов", sent_rich)
+
+        # 4. Context-aware location sharing picks the closest branch from the active list (branch #3 Шахтеров 52А)
+        handlers_message._LAST_SEARCH_CONTEXT[99055] = {
+            "type": "search", "category": None, "ts": _t.time(),
+            "items": [
+                {"id": "17912#b1", "type": "Мекеме", "title": "«Hani.Brunch»", "address": "Қарағанды, Гоголь көшесі, 68",
+                 "status": "✅ Белсенді", "lat": 49.801, "lon": 73.101, "map_link": "https://2gis.kz/karaganda/search/gogol68"},
+                {"id": "17912#b3", "type": "Мекеме", "title": "«Hani.Brunch»", "address": "Қарағанды, Шахтеров көшесі, 52А",
+                 "status": "✅ Белсенді", "lat": 49.780, "lon": 73.145, "map_link": "https://2gis.kz/karaganda/search/shakhterov52a"},
+            ],
+        }
+        msg_loc = {
+            "chat": {"id": 99055, "type": "private", "first_name": "Ali"},
+            "message_id": 703,
+            "location": {"latitude": 49.7805, "longitude": 73.1452},
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, None)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message._get_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.set_user_city"), \
+             mock.patch("handlers_message.send_rich_message", return_value=8003) as mock_send3, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg_loc)
+            sent_rich3 = mock_send3.call_args[0][1]
+            self.assertIn("Сізге ең жақын филиал", sent_rich3)
+            self.assertIn("Шахтеров көшесі, 52А", sent_rich3)
+            self.assertNotIn("Гоголь", sent_rich3)
+            kb3 = mock_send3.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertTrue(any(b.get("callback_data", "").startswith("loc:1:") for row in kb3 for b in row))
+
 
 if __name__ == '__main__':
     unittest.main()
