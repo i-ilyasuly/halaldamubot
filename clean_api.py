@@ -197,6 +197,8 @@ def handle_clean_api_request(request):
                 "/api/v1/companies",
                 "/api/v1/companies/<id>",
                 "/api/v1/ingredients",
+                "/api/v1/categories",
+                "/api/v1/violators",
             ],
         })
 
@@ -307,6 +309,98 @@ def handle_clean_api_request(request):
         return _json_response({
             "ok": True,
             "data_source": CACHE.get("source", "raw"),
+            "total": total,
+            "count": len(page_items),
+            "offset": offset,
+            "limit": limit,
+            "items": page_items,
+        })
+
+    # ── 5. GET /api/v1/categories ────────────────────────────────────────────
+    if path == "/api/v1/categories":
+        type_labels = {
+            "restaurant": ("Тамақтану орындары", "Общественное питание"),
+            "manufacturer": ("Өндірушілер", "Производители"),
+            "store": ("Дүкендер мен сауда орындары", "Магазины и торговые точки"),
+            "other": ("Басқа мекемелер", "Прочие заведения"),
+        }
+        type_stats = {k: {"total": 0, "active": 0} for k in type_labels}
+        cat_stats = {}
+        for raw_c in CACHE.get("companies") or []:
+            if raw_c.get("is_archived"):
+                continue
+            pub = _serialize_company_public(raw_c)
+            ct = pub.get("category_type") or "other"
+            if ct not in type_stats:
+                ct = "other"
+            type_stats[ct]["total"] += 1
+            if pub["is_active"]:
+                type_stats[ct]["active"] += 1
+            for cname in pub.get("categories") or []:
+                c_clean = str(cname or "").strip()
+                if not c_clean:
+                    continue
+                entry = cat_stats.setdefault(c_clean, {"name": c_clean, "total": 0, "active": 0})
+                entry["total"] += 1
+                if pub["is_active"]:
+                    entry["active"] += 1
+
+        category_types_out = [
+            {
+                "key": k,
+                "label_kz": type_labels[k][0],
+                "label_ru": type_labels[k][1],
+                "total": type_stats[k]["total"],
+                "active": type_stats[k]["active"],
+            }
+            for k in ("restaurant", "manufacturer", "store", "other")
+        ]
+        categories_out = sorted(cat_stats.values(), key=lambda x: (-x["active"], -x["total"], x["name"]))
+        return _json_response({
+            "ok": True,
+            "data_source": CACHE.get("source", "raw"),
+            "category_types": category_types_out,
+            "total_categories": len(categories_out),
+            "categories": categories_out,
+        })
+
+    # ── 6. GET /api/v1/violators ─────────────────────────────────────────────
+    if path == "/api/v1/violators":
+        q = str(args.get("q") or "").strip().lower()
+        limit = _safe_int(args.get("limit"), default=100, lo=1, hi=500)
+        offset = _safe_int(args.get("offset"), default=0, lo=0, hi=50000)
+        try:
+            from db_core import _get_violators_rows
+            raw_rows = _get_violators_rows() or []
+        except Exception as e:
+            print(f"[clean_api] violators load error: {e}")
+            raw_rows = []
+
+        results = []
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                continue
+            brand = str(row.get("brand_name") or "").strip()
+            if not brand:
+                continue
+            confirmed_at = str(row.get("confirmed_at") or "").strip()
+            reason = str(row.get("reason") or row.get("description") or "").strip()
+            if q and q not in brand.lower() and q not in reason.lower():
+                continue
+            item = {
+                "brand_name": brand,
+                "confirmed_at": confirmed_at,
+                "status": "blacklisted",
+            }
+            if reason:
+                item["reason"] = reason
+            results.append(item)
+
+        results.sort(key=lambda x: (x.get("confirmed_at") or "", x.get("brand_name") or ""), reverse=True)
+        total = len(results)
+        page_items = results[offset : offset + limit]
+        return _json_response({
+            "ok": True,
             "total": total,
             "count": len(page_items),
             "offset": offset,

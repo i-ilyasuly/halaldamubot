@@ -2313,6 +2313,82 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         ]
         self.assertEqual(len(archived_calls), 1)
 
+    def test_q51_clean_api_categories_and_violators(self):
+        import json as _json
+        import main as app_main
+        gold_comp = {
+            "id": "18907",
+            "type": "company",
+            "title": "«Bahandi»",
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "certificate_expires_iso": "2027-08-24",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+        fake_violators = [
+            {"brand_name": "FakeHalalBurger", "confirmed_at": "2026-11-01", "reason": "Заңсыз логотип"},
+            {"brand_name": "BadSausage", "confirmed_at": "2026-10-15"},
+        ]
+
+        def _req(path, args=None):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = "GET"
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), \
+             mock.patch("clean_api.load_cache"), \
+             mock.patch("db_core._get_violators_rows", return_value=fake_violators):
+            # /api/v1/categories
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/categories"))
+            self.assertEqual(code, 200)
+            c_data = _json.loads(body)
+            self.assertTrue(c_data["ok"])
+            rest = [x for x in c_data["category_types"] if x["key"] == "restaurant"][0]
+            self.assertEqual(rest["active"], 1)
+            self.assertEqual(c_data["categories"][0]["name"], "Қоғамдық тамақтану")
+
+            # /api/v1/violators?q=Fake
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/violators", {"q": "Fake"}))
+            self.assertEqual(code, 200)
+            v_data = _json.loads(body)
+            self.assertEqual(v_data["total"], 1)
+            self.assertEqual(v_data["items"][0]["brand_name"], "FakeHalalBurger")
+            self.assertEqual(v_data["items"][0]["status"], "blacklisted")
+
+    def test_q52_geocode_missing_enriched_companies_validates_kz_bounds(self):
+        import data_enrichment
+        self.assertTrue(data_enrichment._is_valid_kz_coord(49.8047, 73.1094))  # Karagandy
+        self.assertFalse(data_enrichment._is_valid_kz_coord(40.7128, -74.0060))  # New York rejected!
+
+        fake_db = mock.MagicMock()
+        doc1 = mock.MagicMock(id="501")
+        doc1.to_dict.return_value = {"address": "Қарағанды, Шахтеров 82", "region_name": "Қарағанды қ.", "lat": None, "lon": None, "is_archived": False, "is_active_live": True}
+        doc2 = mock.MagicMock(id="502")
+        doc2.to_dict.return_value = {"address": "Алматы, Абая 10", "region_name": "Алматы қ.", "lat": 43.23, "lon": 76.91, "is_archived": False, "is_active_live": True}
+        fake_db.collection.return_value.select.return_value.stream.return_value = [doc1, doc2]
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+
+        with mock.patch("data_enrichment.geocode_company_address", return_value=(49.8047, 73.1094, "google_geocoding")):
+            stats = data_enrichment.geocode_missing_enriched_companies(fake_db, max_count=10, api_key="dummy-key")
+        self.assertEqual(stats["already_had_coords"], 1)
+        self.assertEqual(stats["attempted"], 1)
+        self.assertEqual(stats["geocoded_ok"], 1)
+        self.assertEqual(stats["total_with_coords"], 2)
+        batch_mock.commit.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
