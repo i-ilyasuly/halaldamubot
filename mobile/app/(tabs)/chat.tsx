@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardVisible } from '../../src/theme/useKeyboard';
@@ -20,11 +20,13 @@ import { toPlaceItem, toPlaceDetail } from '../../src/places/mapPlaces';
 import { placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { NoResult, OfflineBanner } from '../../src/states/StateParts';
-import { ContextMenu, Dim, HoldFx, MenuAction, ReportSheet } from '../../src/menu/MenuParts';
+import { ContextMenu, Dim, HoldFx, MenuAction, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
 import { dimStore } from '../../src/menu/dimStore';
 import { overlayStore } from '../../src/menu/overlayStore';
 import { shareStore } from '../../src/share/shareStore';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 
 // Вебте (тек салыстыру үшін): ?chatTop=330 тізімнің жоғарғы бастамасын Figma-дағы нақты кадрмен теңестіреді.
 function chatTopOverride(): number | null {
@@ -49,7 +51,7 @@ const DEMO_PLACES: PlacesData = {
     { id: '3', title: '«Дастархан»', sub: 'Сәтбаев к. 30 · 1,4 км', tone: 'warn', badge: 'Мерзімі таяу' },
   ],
 };
-function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean; hold?: boolean; menu?: boolean; sheet?: boolean } | null {
+function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean; hold?: boolean; menu?: boolean; sheet?: boolean; plus?: boolean; photos?: number } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   const demo = q.get('demo');
@@ -68,6 +70,8 @@ function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?:
   if (demo === 'state-2') return { msgs: [{ id: 'a', role: 'user', text: 'Рахат шоколады халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'failed' } }], loading: false, text: '', offline: true };
   if (demo === 'state-4') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'error' } }], loading: false, text: '' };
   if (demo === 'state-6') return { msgs: [{ id: 'a', role: 'user', text: 'Қазақстан наны' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'nodb', q: 'Қазақстан наны' } }], loading: false, text: '' };
+  if (demo === 'plus-1') return { msgs: [], loading: false, text: '', plus: true };
+  if (demo && demo.startsWith('photos-')) return { msgs: [], loading: false, text: '', photos: Number(demo.slice(7)) };
   if (demo === 'loading') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }], loading: true, text: '' };
   return null;
 }
@@ -86,6 +90,30 @@ export default function ChatScreen() {
   const lastQ = useRef('');
   const [menu, setMenu] = useState<{ y: number; card?: CardModel } | null>(demo?.menu ? { y: 370 } : null);
   const [sheet, setSheet] = useState(!!demo?.sheet);
+  const [plus, setPlus] = useState(!!demo?.plus);
+  const [photos, setPhotos] = useState<string[]>(Array.from({ length: demo?.photos ?? 0 }, (_, i) => `demo:${i}`));
+  const addPhotos = (uris: string[]) => setPhotos((p) => {
+    const next = [...p, ...uris];
+    if (next.length > 4) setMessages((m) => [...m, { id: `x${Date.now()}`, role: 'assistant', text: t('plus.max') }]);
+    return next.slice(0, 4);
+  });
+  const onPlusPick = async (a: PlusAction) => {
+    setPlus(false);
+    try {
+      if (a === 'cam') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) return;
+        const r = await ImagePicker.launchCameraAsync({ quality: 0.7 });
+        if (!r.canceled) addPhotos(r.assets.map((x) => x.uri));
+      } else if (a === 'gal') {
+        const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: Math.max(1, 4 - photos.length), quality: 0.7 });
+        if (!r.canceled) addPhotos(r.assets.map((x) => x.uri));
+      } else {
+        const r = await DocumentPicker.getDocumentAsync({ type: 'image/*', multiple: true, copyToCacheDirectory: true });
+        if (!r.canceled) addPhotos(r.assets.map((x) => x.uri));
+      }
+    } catch { /* таңдау бас тартылды немесе рұқсат жоқ */ }
+  };
   React.useEffect(() => { dimStore.set(!!menu || sheet); return () => dimStore.set(false); }, [menu, sheet]);
   React.useEffect(() => {
     overlayStore.set(sheet ? <ReportSheet onCancel={() => setSheet(false)} onSubmit={() => setSheet(false)} /> : null);
@@ -125,7 +153,14 @@ export default function ChatScreen() {
 
   const send = async (raw?: string) => {
     const q = (raw ?? text).trim();
-    if (!q || loading) return;
+    if ((!q && !photos.length) || loading) return;
+    if (!q && photos.length) {
+      const ph = photos;
+      setMessages((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: '', photos: ph }, { id: `a${Date.now()}`, role: 'assistant', text: t('plus.noPhoto') }]);
+      setPhotos([]);
+      return;
+    }
+    if (photos.length) { const ph = photos; setPhotos([]); setMessages((m) => [...m, { id: `u${Date.now()}p`, role: 'user', text: '', photos: ph }]); }
     aborted.current = false;
     lastQ.current = q;
     setNone(null);
@@ -211,18 +246,21 @@ export default function ChatScreen() {
           <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, card: cardActions, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
         </ScrollView>
       )}
-      <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8 }}>
+      <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8, zIndex: 2 }}>
         {showSuggestions ? (
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {suggestions.map((s) => <Chip key={s} label={s} onPress={() => send(s)} />)}
           </View>
         ) : null}
-        <InputBar value={text} onChangeText={onChange} placeholder={offline ? t('st.offPlaceholder') : t('chat.placeholder')} busy={loading} onSend={() => send()} onStop={stop} />
+        {photos.length ? <PhotoStrip uris={photos} onRemove={(i) => setPhotos((p) => p.filter((_, k) => k !== i))} /> : null}
+        <InputBar onPlus={() => setPlus((v) => !v)} hasAttachment={photos.length > 0} value={text} onChangeText={onChange} placeholder={offline ? t('st.offPlaceholder') : t('chat.placeholder')} busy={loading} onSend={() => send()} onStop={stop} />
       </View>
       {menu || sheet ? <View style={{ position: 'absolute', inset: 0, zIndex: sheet ? 4 : 1 }} pointerEvents="box-none"><Dim onPress={() => { setMenu(null); setSheet(false); }} /></View> : null}
       {menu ? (
         <View style={{ position: 'absolute', left: 120, top: Math.min(Math.max(menu.y, 120), 480), zIndex: 3 }}><ContextMenu onPick={onMenuPick} /></View>
       ) : null}
+      {plus ? <Pressable onPress={() => setPlus(false)} style={{ position: 'absolute', inset: 0, zIndex: 1 }} /> : null}
+      {plus ? <View style={{ position: 'absolute', left: 78, bottom: (kb ? 12 : 30) + 48 - 52 - (photos.length ? 90 : 0), zIndex: 1 }}><PlusMenu onPick={onPlusPick} highlight={demo?.plus ? 'gal' : undefined} /></View> : null}
       {demo?.hold ? <HoldFx /> : null}
     </View>
   );

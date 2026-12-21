@@ -13,12 +13,13 @@ type Props = {
   onStop?: () => void;
   onPlus?: () => void;
   onMic?: () => void;
+  hasAttachment?: boolean;
 };
 
 // Figma «Input bar / Pill»: 361×48, pad 6, gap 8, 1px border/default, fill bg/surface.
-export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, onMic }: Props) {
+export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, onMic, hasAttachment }: Props) {
   const { c } = useTheme();
-  const hasText = value.trim().length > 0;
+  const hasText = value.trim().length > 0 || !!hasAttachment;
   const active = busy || hasText;
   return (
     <View

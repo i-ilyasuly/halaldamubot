@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { Icon, IconName } from '../components/Icon';
@@ -116,6 +116,50 @@ export function LegacyAnswer({ highlight }: { highlight: boolean }) {
         ))}
       </View>
       <View style={{ height: 70 }} />
+    </View>
+  );
+}
+
+export type PlusAction = 'cam' | 'gal' | 'file';
+// Figma «Фото жүктеу мәзірі»: 236 енді, r24, pad 8, gap 2, көлеңке; жол 220×52 r16, ақпарат 15 SemiBold + 12 Regular.
+export function PlusMenu({ onPick, highlight }: { onPick: (a: PlusAction) => void; highlight?: PlusAction }) {
+  const { c } = useTheme();
+  const rows: { a: PlusAction; icon: IconName; k: Key; s: Key }[] = [
+    { a: 'cam', icon: 'cam24', k: 'plus.cam', s: 'plus.camSub' },
+    { a: 'gal', icon: 'gal24', k: 'plus.gal', s: 'plus.galSub' },
+    { a: 'file', icon: 'file24', k: 'plus.file', s: 'plus.fileSub' },
+  ];
+  return (
+    <View style={{ width: 236, padding: 8, gap: 2, borderRadius: 24, backgroundColor: c.bgBase, borderWidth: c.bgBase === '#ffffff' ? 0 : 1, borderColor: c.borderDefault,
+      shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 8 }, elevation: 12 }}>
+      {rows.map((r) => (
+        <Pressable key={r.a} onPress={() => onPick(r.a)} accessibilityRole="menuitem"
+          style={({ pressed }) => ({ width: 220, height: 52, borderRadius: 16, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: pressed || highlight === r.a ? c.brandSoft : 'transparent' })}>
+          <Icon name={r.icon} color={r.a === 'gal' ? c.brandPrimary : c.textPrimary} size={24} />
+          <View style={{ gap: 1 }}>
+            <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.textPrimary }}>{t(r.k)}</Text>
+            <Text style={{ fontFamily: font.regular, fontSize: 12, color: c.textSecondary }}>{t(r.s)}</Text>
+          </View>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+// Тіркелген фото эскиздері: 72×72, r16, оң жақ жоғарыда жабу (×) түймесі.
+export function PhotoStrip({ uris, onRemove }: { uris: string[]; onRemove: (i: number) => void }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, paddingTop: 10 }}>
+      {uris.map((u, i) => (
+        <View key={u + i} style={{ width: 72, height: 72 }}>
+          <Image source={{ uri: u }} style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: c.bgSurface2 }} />
+          <Pressable onPress={() => onRemove(i)} accessibilityLabel="remove" hitSlop={6}
+            style={{ position: 'absolute', right: -6, top: -10, width: 22, height: 22, borderRadius: 11, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="close" color={c.textPrimary} size={12} />
+          </Pressable>
+        </View>
+      ))}
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Image, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { t } from '../i18n';
@@ -8,16 +8,21 @@ import { LegacyAnswer } from '../menu/MenuParts';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesData, PlacesResult } from '../places/PlacesParts';
 
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string }; legacy?: 'plain' | 'hl' };
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string }; legacy?: 'plain' | 'hl'; photos?: string[] };
 
 // Figma «User bubble»: bubble/user, r18, pad 10×14, Inter Regular 15/22, оңға тураланған.
-export function UserBubble({ text }: { text: string }) {
+export function UserBubble({ text, photos }: { text: string; photos?: string[] }) {
   const { c } = useTheme();
   return (
-    <View style={{ alignItems: 'flex-end' }}>
-      <View style={{ maxWidth: 300, backgroundColor: c.bubbleUser, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 }}>
+    <View style={{ alignItems: 'flex-end', gap: 6 }}>
+      {photos?.length ? (
+        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {photos.map((u, i) => <Image key={u + i} source={{ uri: u }} style={{ width: 96, height: 96, borderRadius: 16 }} />)}
+        </View>
+      ) : null}
+      {text ? <View style={{ maxWidth: 300, backgroundColor: c.bubbleUser, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 }}>
         <Text style={{ fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: c.textPrimary }}>{text}</Text>
-      </View>
+      </View> : null}
     </View>
   );
 }
@@ -66,7 +71,7 @@ export function ChatThread({ messages, loading, actions }: { messages: Message[]
   return (
     <View style={{ gap: 14 }}>
       {messages.map((m) => {
-        if (m.role === 'user') return <UserBubble key={m.id} text={m.text} />;
+        if (m.role === 'user') return <UserBubble key={m.id} text={m.text} photos={m.photos} />;
         if (m.state?.kind === 'failed') return <FailedBlock key={m.id} onRetry={actions?.onRetry} onOffline={actions?.onOffline} />;
         if (m.state?.kind === 'error') return <ErrorCard key={m.id} onRetry={actions?.onRetry} onReport={actions?.onReport} />;
         if (m.state?.kind === 'nodb') return <NotInDb key={m.id} query={m.state.q ?? ''} onScan={actions?.onScan} onAsk={actions?.onAsk} onRetype={actions?.onRetype} />;
