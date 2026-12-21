@@ -2458,6 +2458,34 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             handlers_message.handle_message(msg)
             mock_classic.assert_called_once()
 
+    def test_q55_strips_leaked_debug_monologue_before_heading(self):
+        import agent_core
+        raw = (
+            "отладочная информация:\n"
+            "search_qmdb_companies вызван, items пустой. Нужен Rich HTML ответ.\n\n"
+            "<h3>«Okadzaki» — Қарағанды</h3>\n"
+            "<blockquote>ҚМДБ «Халал Даму» ресми базасы бойынша «Okadzaki» бренді Қарағанды қаласында тіркелмеген.</blockquote>"
+        )
+        rich, compact, summary = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact, summary):
+            self.assertNotIn("отладочная", out.lower())
+            self.assertNotIn("search_qmdb_companies", out.lower())
+            self.assertNotIn("items пустой", out.lower())
+            self.assertIn("Okadzaki", out)
+        self.assertTrue(rich.startswith("<h3>"))
+
+    def test_q56_prettifies_dot_separated_branches_in_details_to_ol(self):
+        import agent_core
+        raw = (
+            "<h3>«Okadzaki» — Астана</h3>\n"
+            "<details><summary>Астана қаласындағы филиалдар</summary>"
+            "<p>Темірқазық көшесі, 65 · Мәңгілік Ел даңғылы, 56 · Абай даңғылы, 59</p>"
+            "</details>"
+        )
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<ol><li>Темірқазық көшесі, 65</li><li>Мәңгілік Ел даңғылы, 56</li><li>Абай даңғылы, 59</li></ol>", rich)
+        self.assertIn("• Темірқазық көшесі, 65", compact)
+
 
 if __name__ == '__main__':
     unittest.main()

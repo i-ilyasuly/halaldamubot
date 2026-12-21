@@ -501,17 +501,63 @@ _INLINE_ID_TAG_RE = re.compile(
     r"(?:\s*[\(\[]\s*ID\s*[:#]\s*\d+\s*[\)\]]|\s*\bID\s*[:#]\s*\d+\b)",
     re.IGNORECASE,
 )
+_DEBUG_LEAK_RE = re.compile(
+    r"(?:отладочная\s+информация|debug\s*info|нужен\s+rich\s*html|items\s+пустой|"
+    r"\b(?:search_qmdb_companies|search_qmdb_ingredients|search_by_category|"
+    r"find_nearby_halal|get_company_details|save_user_city|compare_halal_items|"
+    r"check_violators_blacklist|lookup_barcode|search_qmdb_official_sites|"
+    r"get_qmdb_digital_resources)\b)",
+    re.IGNORECASE,
+)
 
 
 def _strip_internal_ids(text: str) -> str:
     """
-    Ішкі база ID-лерін ([IDs: 1:14835=...], (ID: 14835), ID: 14835)
+    Ішкі база ID-лерін ([IDs: ...], ID: 14835) және модельдің кездейсоқ
+    «отладочная информация / search_qmdb_companies вызван» сияқты ішкі ойларын
     пайдаланушыға көрінетін жауаптан және тірі стримнен толық өшіреді.
     """
     s = str(text or "")
     s = _INTERNAL_IDS_BLOCK_RE.sub("", s)
     s = _INLINE_ID_TAG_RE.sub("", s)
-    return s.strip()
+    # Егер модель <h3>/<h2> алдына «отладочная информация: ...» жазып қойса, сол блокты кесіп тастаймыз
+    m_head = re.search(r"<h[23]\b", s, flags=re.IGNORECASE)
+    if m_head and m_head.start() > 0:
+        preamble = s[: m_head.start()]
+        if _DEBUG_LEAK_RE.search(preamble):
+            s = s[m_head.start():]
+    # Қалған жекелеген debug жолдарды да алып тастаймыз
+    clean_lines = []
+    for ln in s.splitlines():
+        if _DEBUG_LEAK_RE.search(ln):
+            continue
+        clean_lines.append(ln)
+    return "\n".join(clean_lines).strip()
+
+
+def _prettify_details_branch_lists(rich_html: str) -> str:
+    """
+    <details><summary>...</summary><p>Көше 1 · Көше 2 · Көше 3</p></details> сияқты
+    «·» нүктесімен үйілген филиал мекенжайларын реттелген <ol><li> тізіміне айналдырады!
+    """
+    def _repl(m):
+        summary_part = m.group(1)
+        body = m.group(2).strip()
+        if "·" not in body or "<li" in body.lower() or "<table" in body.lower():
+            return m.group(0)
+        plain_body = re.sub(r"</?p[^>]*>", "", body, flags=re.IGNORECASE).strip()
+        parts = [p.strip(" ·;•") for p in re.split(r"\s*·\s*", plain_body) if p.strip(" ·;•")]
+        if len(parts) < 2:
+            return m.group(0)
+        li_html = "".join(f"<li>{p}</li>" for p in parts)
+        return f"<details>{summary_part}<ol>{li_html}</ol></details>"
+
+    return re.sub(
+        r"<details>\s*(<summary>.*?</summary>)\s*(.*?)\s*</details>",
+        _repl,
+        rich_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
 
 
 def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bool = False):
@@ -525,6 +571,7 @@ def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bo
 
     # Нақты HTMLParser тег-стегімен тазалау (<, & экрандау, javascript: бұғаттау, ұяластықты түзету)
     cleaned = _sanitize_html_tree(converted, allowed_tags=_RICH_ALLOWED_TAGS)
+    cleaned = _prettify_details_branch_lists(cleaned)
 
     rich_html = cleaned
     if (
@@ -593,7 +640,7 @@ def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = Fal
   * Егер аралас болса (`active_count` пен `expired_or_other_count` екеуі де > 0) → нешеуі белсенді, нешеуінің мерзімі өткенін анық айт.
   * Барлығын 1, 2, 3... деп 3 бағанды кестемен (`№`, `Филиал мекенжайы`, `Мәртебесі`) көрсет.
   * Кестенің астында `<hr/>` соңынан өз сөзіңмен, байсалды түрде **нақты қай мекенжайдағы филиалын айтып тұрғанын, егер толық ақпарат не 2GIS картасын алғысы келсе төменнен таңдап жіберуін** сұра!
-- Егер `city_branches_address` өрісі келсе (бір сертификат астында қаладағы бірнеше филиал мекенжайы) → дәл сол қаланың филиал мекенжайларын `<details><summary>Қаладағы филиалдар</summary>...</details>` ішінде көрсет!
+- Егер `city_branches_address` өрісі келсе (бір сертификат астында қаладағы бірнеше филиал мекенжайы) → оларды `·` нүктемен бір абзацқа үймей, `<details><summary>Қаладағы филиалдар (саны)</summary><ol><li>...</li></ol></details>` түрінде әр филиалды жеке нөмірленген жолмен әдемі көрсет!
 - Егер пайдаланушы бұрын сұраған брендін қайта сұраса («Маки халал ма?» т.б.) → «бұған дейін айттым» демей, `search_qmdb_companies` құралын қайта шақырып, толық әдемі Rich HTML карточкамен жауап бер!
 - Егер `blacklist_warning` немесе қара тізім ескертуі келсе — оны МІНДЕТТІ ТҮРДЕ жауаптың басында `<blockquote>` ішінде анық көрсет!
 - Е-қоспа (E120, E476 т.б.) немесе ингредиент сұралса → `search_qmdb_ingredients` шақыр.
@@ -616,7 +663,7 @@ def _build_agent_system_instruction(lang: str = "kz", suppress_promo: bool = Fal
 - Артық, жеңілтек эмодзилерді (🤩, 😊, 😍, 🔥, 😎, 🎉) МҮЛДЕ ҚОЛДАНБА! Тек ресми мәртебе белгілері (`✅`, `⚠️`, `❌`) ғана рұқсат етіледі.
 - Мәтіннің ішіне 2GIS сілтемесін («Картадан қарау») ЖАЗБА — карта батырмасы хабарламаның астына автоматты қосылады!
 - Мекеменің телефон нөмірін ЖАЗБА.
-- ЕШҚАШАН ішкі база ID-лерін (`[IDs: ...]`, `(ID: 14835)`, `ID: ...`) жауапқа қоспа — олар тек ішкі жүйеге арналған!
+- ЕШҚАШАН ішкі база ID-лерін (`[IDs: ...]`, `(ID: 14835)`, `ID: ...`) және ішкі отладочная информация («search_qmdb_companies вызван», «Нужен Rich HTML ответ» т.б.) ЖАЗБА! Жауапты БІРДЕН `<h3>...</h3>` тақырыбынан баста!
 
 ═══════════════════════════════════════════
 3. TELEGRAM RICH HTML ҚҰРЫЛЫМДАУ (БАРЛЫҚ ЖАУАПТАР ҮШІН МІНДЕТТІ!)
@@ -628,7 +675,7 @@ Telegram Bot API Rich HTML мүмкіндіктерін әр жауапта ұт
 - `<blockquote>...</blockquote>` — негізгі қорытынды, пәтуа немесе маңызды ескерту.
 - `<hr/>` — негізгі бөлім мен соңғы ұсынысты әдемі бөлу.
 - `<table>` (ЕҢ КӨБІ 3 БАҒАН!) — деректер мен филиалдар тізімі үшін.
-- `<details><summary>Толығырақ</summary>...</details>` — ұзақ мекенжай не филиал тізімі үшін.
+- `<details><summary>Қаладағы филиалдар (саны)</summary><ol><li>...</li></ol></details>` — көп филиал тізімін әр мекенжайды жеке нөмірленген жолмен көрсету үшін.
 - `<p><i>...</i></p>` — `<hr/>` астындағы диалогты жалғастыратын сыпайы сұрақ.
 Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА!
 
@@ -653,7 +700,7 @@ Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА!
     <tr><td><b>Аймағы</b></td><td>Қарағанды</td></tr>
   </tbody>
 </table>
-<details><summary>Қарағандыдағы филиалдар</summary><p>Шахтеров 82/3 · Нүркен Әбдіров 38 · ЦУМ Бұқар Жырау 53/8</p></details>
+<details><summary>Қарағандыдағы филиалдар (3)</summary><ol><li>Шахтеров көшесі, 82/3</li><li>Нүркен Әбдіров даңғылы, 38</li><li>ЦУМ · Бұқар Жырау, 53/8</li></ol></details>
 <hr/>
 <p><i>Басқа өнімді немесе мекемені тексеру қажет болса, жазыңыз.</i></p>
 
