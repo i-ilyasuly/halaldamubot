@@ -1516,10 +1516,67 @@ class TestOfflineSyncCore(unittest.TestCase):
         self.assertEqual(res["version"], 5)
 
 
+
+
+
+
+
+
+
+class TestMobileSearch(unittest.TestCase):
+    """Мобильді іздеу/штрих-код API (mobile_search.py) — GCP-сіз."""
+
+    COMPANY = {"id": "1", "type": "Мекеме", "title": "Рахат", "desc": "ТОО Рахат",
+               "status": "✅ Белсенді", "date_start": "01.01.2026", "date_end": "01.01.2027",
+               "region": "Алматы", "address": "ул. 1", "phone": "+7700000",
+               "map_link": "https://x/?q=43.25,76.95", "categories": ["a"],
+               "category_type": "confectionery", "image_url": "", "confidence": "exact"}
+    ADDITIVE = {"id": "9", "type": "Қоспа", "title": "E120", "desc": "Кармин",
+                "info": "<i>", "status": "🚫 Харам", "confidence": "exact"}
+
+    @staticmethod
+    def _coords(link):
+        return (43.25, 76.95) if "43.25" in link else None
+
+    def test_item_mapping_hides_phone_and_codes_status(self):
+        import mobile_search as ms
+        c = ms.to_api_item(self.COMPANY, self._coords)
+        self.assertNotIn("phone", c)
+        self.assertEqual((c["kind"], c["status"], c["lat"], c["lon"]),
+                         ("company", "active", 43.25, 76.95))
+        a = ms.to_api_item(self.ADDITIVE)
+        self.assertEqual((a["kind"], a["status"]), ("additive", "haram"))
+
+    def test_search_validation_and_result(self):
+        import mobile_search as ms
+        self.assertEqual(ms.search("  ")[0], 400)
+        self.assertEqual(ms.search("x" * 200)[0], 400)
+        st, p = ms.search("рахат", lambda q: [self.COMPANY, self.ADDITIVE], self._coords)
+        self.assertEqual((st, p["count"]), (200, 2))
+
+    def test_gs1_checksum(self):
+        import mobile_search as ms
+        self.assertTrue(ms.gs1_checksum_ok("4006381333931"))
+        self.assertFalse(ms.gs1_checksum_ok("4006381333932"))
+        self.assertFalse(ms.gs1_checksum_ok("abc"))
+        self.assertTrue(ms.gs1_checksum_ok("96385074"))
+
+    def test_barcode_flow(self):
+        import mobile_search as ms
+        self.assertEqual(ms.barcode("123")[0], 400)
+        self.assertEqual(ms.barcode("4006381333932")[0], 400)
+        off = lambda c: {"found": True, "product_name": "Конфета", "brands": "Рахат, X"}
+        st, p = ms.barcode("4006381333931", lambda q: [self.COMPANY, self.ADDITIVE],
+                           self._coords, off)
+        self.assertEqual((st, p["match"], len(p["candidates"])), (200, "possible", 1))
+        self.assertEqual(p["disclaimer"], "barcode_not_in_qmdb")
+        st, p = ms.barcode("4006381333931", lambda q: [], self._coords,
+                           lambda c: {"found": False})
+        self.assertEqual((st, p["match"], p["product"]), (200, "none", None))
+        st, p = ms.barcode("4870000000015" if ms.gs1_checksum_ok("4870000000015") else "4006381333931",
+                           lambda q: [], None, lambda c: {"found": False})
+        self.assertEqual(st, 200)
+
+
 if __name__ == '__main__':
     unittest.main()
-
-
-
-
-

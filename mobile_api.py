@@ -29,6 +29,17 @@ def route(db, method, path, args, app_schema=None):
     if path == "/v1/health":
         return 200, {"ok": True}, 0
 
+    if path == "/v1/search":
+        import mobile_search
+        status, payload = mobile_search.search(args.get("q", ""))
+        return status, payload, (60 if status == 200 else 0)
+
+    if path == "/v1/barcode" or path.startswith("/v1/barcode/"):
+        import mobile_search
+        code = path[len("/v1/barcode/"):] if path.startswith("/v1/barcode/") else args.get("code", "")
+        status, payload = mobile_search.barcode(code)
+        return status, payload, (300 if status == 200 else 0)
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 
