@@ -2767,7 +2767,7 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             )
             kb = mock_send.call_args[1]["reply_markup"]["inline_keyboard"]
             self.assertEqual([b["callback_data"] for b in kb[0]], ["itm:c:17912#b1", "itm:c:17912#b2", "itm:c:17912#b3"])
-            self.assertIn("Орын бөлісу", mock_send.call_args[0][1])
+            self.assertIn("Ең жақын филиалды табу", mock_send.call_args[0][1])
 
         # 3. Context-aware street text follow-up ('Гоголь') opens ONLY branch #1
         msg_addr = {"chat": {"id": 99055, "type": "private", "first_name": "Ali"}, "message_id": 702, "text": "Гоголь"}
@@ -2883,7 +2883,26 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         with mock.patch("search_logic.search_data", return_value=two_branches), \
              mock.patch("db_core.check_violators_db", return_value=None):
             out = tools["search_qmdb_companies"]("Hani")
+        self.assertEqual(out["total_found"], 2)
         self.assertIn("📍 Орын бөлісу", out.get("pagination_note", ""))
+
+    def test_q62_loc_nearest_callback_refreshes_reply_keyboard_anchor(self):
+        import handlers_callback
+        cb = {
+            "id": "cb_near_1",
+            "from": {"id": 99099},
+            "data": "loc_nearest",
+            "message": {"chat": {"id": 99099}, "message_id": 500},
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.send_message") as mock_send:
+            handlers_callback.handle_callback(cb)
+            mock_send.assert_called_once()
+            txt = mock_send.call_args[0][1]
+            rm = mock_send.call_args[1]["reply_markup"]
+            self.assertIn("📍 Орын бөлісу", txt)
+            self.assertTrue(rm["keyboard"][0][0]["request_location"])
 
 
 if __name__ == '__main__':

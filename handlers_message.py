@@ -1039,6 +1039,9 @@ def handle_message(msg):
                                         _tot_pages = _math.ceil(len(res_items) / 5)
                                         _next_lbl = f"{t('btn_next', lang)} (2/{_tot_pages})"
                                         btn_rows.append([{"text": _next_lbl, "callback_data": f"srch:2:{_sess_id}"}])
+                                    if not is_group and any(it.get("type") == "Мекеме" for it in res_items):
+                                        _near_lbl = "📍 Найти ближайший филиал" if lang == "ru" else "📍 Ең жақын филиалды табу"
+                                        btn_rows.append([{"text": _near_lbl, "callback_data": "loc_nearest"}])
                                 else:
                                     for m_title, m_url in (agent_res.map_links or [])[:1]:
                                         btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
@@ -1666,10 +1669,13 @@ def _build_search_results_page_rich(all_items, page, per_page, session_id=None, 
             keyboard.append(nav)
 
     if total >= 2 and any(it.get("type") == "Мекеме" for it in items):
+        if session_id and not header_text:
+            near_lbl = "📍 Найти ближайший филиал" if lang == "ru" else "📍 Ең жақын филиалды табу"
+            keyboard.append([{"text": near_lbl, "callback_data": "loc_nearest"}])
         hint_txt = (
-            "Нажмите номер, напишите улицу или нажмите «📍 Поделиться локацией» — покажу ближайший филиал из этого списка."
+            "Нажмите номер, напишите улицу или нажмите «📍 Найти ближайший филиал»."
             if lang == "ru"
-            else "Нөмірін басыңыз, көше атауын жазыңыз немесе «📍 Орын бөлісу» басыңыз — осы тізімдегі ең жақын филиалды табамын."
+            else "Нөмірін басыңыз, көше атауын жазыңыз немесе «📍 Ең жақын филиалды табу» батырмасын басыңыз."
         )
         rich_parts.append("<hr/>")
         rich_parts.append(f"<footer>{hint_txt}</footer>")

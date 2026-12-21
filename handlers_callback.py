@@ -204,6 +204,16 @@ def handle_callback(cb):
         except Exception as e:
             print(f"[loc callback] Қате: {e}, data={data}")
 
+    elif data == "loc_nearest":
+        answer_callback(cb["id"])
+        from handlers_message import _main_keyboard
+        prompt_txt = (
+            "📍 Чтобы найти ближайший филиал из этого списка, нажмите кнопку <b>«📍 Поделиться локацией»</b> ниже."
+            if lang == "ru"
+            else "📍 Осы тізімдегі сізге ең жақын филиалды табу үшін төмендегі <b>«📍 Орын бөлісу»</b> батырмасын басыңыз."
+        )
+        send_message(chat_id, prompt_txt, reply_markup=_main_keyboard(lang))
+
     # ── itm: callback — нәтиже батырмасы басылғанда ─────────────────────────
     elif data.startswith("itm:"):
         import time
