@@ -36,6 +36,9 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         onChangeText={onChangeText}
         placeholder={placeholder}
         placeholderTextColor={c.textTertiary}
+        returnKeyType="send"
+        blurOnSubmit={false}
+        onSubmitEditing={() => { if (!busy) onSend(); }}
         style={{ flex: 1, minWidth: 0, fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: c.textPrimary, padding: 0, outlineStyle: 'none' as never }}
       />
       {!hasText && !busy ? (

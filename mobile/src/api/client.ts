@@ -1,5 +1,6 @@
 // Мобильді API клиенті (Cloud Function `mobile_api`). Базалық URL — ортадан.
-const BASE = process.env.EXPO_PUBLIC_API_BASE ?? '';
+// Әдепкі — сынақ функциясы (Antigravity деплойы); өндіріске шығарғанда EXPO_PUBLIC_API_BASE арқылы ауыстырылады.
+const BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'https://halal-mobile-api-test-aemuxkh4bq-uc.a.run.app';
 export const APP_SCHEMA = 1;
 
 async function get<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {

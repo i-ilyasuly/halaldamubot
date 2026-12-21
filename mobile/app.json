@@ -31,7 +31,27 @@
           "cameraPermission": "Өнімнің штрих-кодын сканерлеу үшін камера қажет."
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Жақын халал орындарды табу үшін орналасуыңыз қажет."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Фото таңдау үшін галереяға қол жеткізу қажет.",
+          "cameraPermission": "Фото түсіру үшін камера қажет."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Нәтиже суретін галереяға сақтау үшін рұқсат қажет.",
+          "savePhotosPermission": "Нәтиже суретін галереяға сақтау үшін рұқсат қажет."
+        }
+      ]
     ],
     "scheme": "halaldamu",
     "newArchEnabled": true
