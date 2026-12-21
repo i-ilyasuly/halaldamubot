@@ -266,12 +266,19 @@ def fetch_delta(db, since):
     return decide_delta(since, meta, rows)
 
 
+_SNAP_CACHE = {}  # {kind: (version, payload)} — бір инстанс ішінде, нұсқа өзгермесе қайта оқымаймыз
+
+
 def fetch_snapshot(db, kind):
     """kind: 'companies' | 'ingredients'. Тек тірі жазбалар."""
     code = {"companies": "c", "ingredients": "i"}.get(kind)
     if code is None:
         return None
     meta = fetch_meta(db)
+    version = int(meta.get("version", 0))
+    hit = _SNAP_CACHE.get(kind)
+    if hit and hit[0] == version and version > 0:
+        return hit[1]
     items = []
     for d in db.collection(RECORDS).where("kind", "==", code).stream():
         row = d.to_dict() or {}
@@ -279,4 +286,7 @@ def fetch_snapshot(db, kind):
             continue
         items.append({"k": d.id, "v": row.get("version", 0), "data": row.get("data")})
     # Снапшоттан кейін телефон since=version деп delta сұрайды: қайталау зиян емес (идемпотентті).
-    return {"version": int(meta.get("version", 0)), "kind": kind, "items": items}
+    payload = {"version": version, "kind": kind, "items": items}
+    if version > 0:
+        _SNAP_CACHE[kind] = (version, payload)
+    return payload

@@ -1789,5 +1789,22 @@ class TestSyncGoldSource(unittest.TestCase):
         db.collection.return_value.where.assert_not_called()
 
 
+class TestSnapshotCache(unittest.TestCase):
+    def test_second_call_same_version_skips_firestore_scan(self):
+        import sync_core
+        sync_core._SNAP_CACHE.clear()
+        db = MagicMock()
+        meta = MagicMock(); meta.exists = True
+        meta.to_dict.return_value = {"version": 7}
+        db.collection.return_value.document.return_value.get.return_value = meta
+        row = MagicMock(); row.id = "c_1"; row.to_dict.return_value = {"version": 7, "data": {"title": "x"}}
+        db.collection.return_value.where.return_value.stream.return_value = [row]
+        a = sync_core.fetch_snapshot(db, "companies")
+        b = sync_core.fetch_snapshot(db, "companies")
+        self.assertEqual(len(a["items"]), 1)
+        self.assertIs(a, b)
+        self.assertEqual(db.collection.return_value.where.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()
