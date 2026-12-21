@@ -44,6 +44,18 @@ def telegram_webhook(request):
     _ensure_bot_settings_synced()
     if request.method == "GET":
         if CRON_SECRET and request.args.get("cron_key") == CRON_SECRET:
+            if str(request.args.get("geocode") or "").strip().lower() in ("1", "true", "yes"):
+                from data_enrichment import geocode_missing_enriched_companies
+                from db_core import db as _fs_db
+                try:
+                    max_cnt = max(1, min(800, int(request.args.get("limit") or 600)))
+                except (TypeError, ValueError):
+                    max_cnt = 600
+                g_stats = geocode_missing_enriched_companies(_fs_db, max_count=max_cnt)
+                clear_cache()
+                load_cache()
+                import json as _json
+                return _json.dumps({"ok": True, "geocode": g_stats}, ensure_ascii=False), 200
             result = update_database()
             clear_cache()
             print("[Cron] База жаңартылды, кэш тазартылды. Кэшті алдын ала жүктеу (pre-warming) басталды...")

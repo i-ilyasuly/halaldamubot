@@ -188,6 +188,89 @@ def _sanitize_map_link(raw_url) -> str:
     return s
 
 
+def _is_valid_kz_coord(lat, lon) -> bool:
+    """Координаттың Қазақстан аумағында екенін тексереді (қате геокодтаудан қорғаныс)."""
+    try:
+        la, lo = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    return 40.5 <= la <= 55.5 and 46.4 <= lo <= 87.4
+
+
+def _build_geocode_query(address: str, region_name: str = "") -> str:
+    """Мекенжайдан геокодтауға ең дәл бірінші көше/қала жолын дайындайды."""
+    addr = str(address or "").strip()
+    # Көп филиалды мекенжай болса — бірінші бөлігін аламыз
+    first_part = re.split(r"(?:\n|\s*·\s*|\s*\*\s*)", addr)[0].strip(" ,.;:")
+    reg = str(region_name or "").strip()
+    parts = []
+    if reg and reg.lower() not in first_part.lower():
+        parts.append(reg)
+    if first_part:
+        parts.append(first_part[:140])
+    if not parts:
+        return ""
+    q = ", ".join(parts)
+    if "қазақстан" not in q.lower() and "казахстан" not in q.lower() and "kazakhstan" not in q.lower():
+        q += ", Kazakhstan"
+    return q
+
+
+def geocode_company_address(address: str, region_name: str = "", api_key: str = None):
+    """
+    GPS координаты жоқ мекеме мекенжайын геокодтайды:
+    1) Google Geocoding API (егер GEOCODING_API_KEY бар болса)
+    2) OpenStreetMap Nominatim (тегін резерв, countrycodes=kz)
+    Тек Қазақстан аумағындағы дәл координаттарды ғана қабылдайды.
+    Қайтарады: (lat, lon, provider) немесе (None, None, "").
+    """
+    query = _build_geocode_query(address, region_name)
+    if not query or len(query) < 8:
+        return None, None, ""
+
+    key = (api_key if api_key is not None else os.environ.get("GEOCODING_API_KEY", "")).strip()
+    try:
+        import requests
+    except Exception:
+        return None, None, ""
+
+    # 1. Google Maps Geocoding API
+    if key:
+        try:
+            r = requests.get(
+                "https://maps.googleapis.com/maps/api/geocode/json",
+                params={"address": query, "region": "kz", "language": "ru", "key": key},
+                timeout=6,
+            )
+            data = r.json() if r.status_code == 200 else {}
+            results = data.get("results") or []
+            if results:
+                loc = (results[0].get("geometry") or {}).get("location") or {}
+                lat, lon = loc.get("lat"), loc.get("lng")
+                if _is_valid_kz_coord(lat, lon):
+                    return round(float(lat), 6), round(float(lon), 6), "google_geocoding"
+        except Exception as e:
+            print(f"[data_enrichment] Google geocoding қатесі: {e}")
+
+    # 2. Free OpenStreetMap Nominatim fallback (Kazakhstan only)
+    try:
+        r = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": query, "format": "json", "limit": 1, "countrycodes": "kz"},
+            headers={"User-Agent": "HalalDamuBot/1.0 (halaldamu.kz)"},
+            timeout=6,
+        )
+        rows = r.json() if r.status_code == 200 else []
+        if isinstance(rows, list) and rows:
+            lat, lon = rows[0].get("lat"), rows[0].get("lon")
+            if _is_valid_kz_coord(lat, lon):
+                return round(float(lat), 6), round(float(lon), 6), "nominatim"
+    except Exception as e:
+        print(f"[data_enrichment] Nominatim geocoding қатесі: {e}")
+
+    return None, None, ""
+
+
 def _get_city_patterns_safe() -> list:
     try:
         from search_logic import _CITY_PATTERNS
@@ -887,16 +970,21 @@ def run_enrichment_pipeline(
     except Exception:
         pass
 
-    # 2. Қолданыстағы enriched хэштерді оқу (инкременталды тексеріс + stale мұрағаттау үшін)
+    # 2. Қолданыстағы enriched хэштер мен бұрын геокодталған координаттарды оқу
     existing_comp_hashes = {}
+    existing_comp_coords = {}
     try:
-        for doc in db.collection("enriched_companies").select(["content_hash", "has_embedding", "is_archived"]).stream():
+        for doc in db.collection("enriched_companies").select(
+            ["content_hash", "has_embedding", "is_archived", "lat", "lon", "geocode_source"]
+        ).stream():
             d = doc.to_dict() or {}
             existing_comp_hashes[doc.id] = (
                 d.get("content_hash"),
                 bool(d.get("has_embedding")),
                 bool(d.get("is_archived", False)),
             )
+            if d.get("lat") is not None and d.get("lon") is not None:
+                existing_comp_coords[doc.id] = (d["lat"], d["lon"], d.get("geocode_source") or "saved")
     except Exception:
         pass
 
@@ -927,6 +1015,14 @@ def run_enrichment_pipeline(
         active_ids.add(doc_id)
         for cty in silver.get("cities") or []:
             all_cities_set.add(cty)
+
+        # Бұрын геокодталған координат бар болса — қайта геокодтамай сақтап қаламыз ($0 шығын!)
+        if (silver.get("lat") is None or silver.get("lon") is None) and doc_id in existing_comp_coords:
+            p_lat, p_lon, p_src = existing_comp_coords[doc_id]
+            silver["lat"] = p_lat
+            silver["lon"] = p_lon
+            silver["geocode_source"] = p_src
+
         if silver.get("lat") is not None and silver.get("lon") is not None:
             stats["with_coords"] += 1
 
@@ -1063,3 +1159,94 @@ def run_enrichment_pipeline(
 
     print(f"[data_enrichment] Синхрондау аяқталды: {stats}")
     return stats
+
+
+def geocode_missing_enriched_companies(db, max_count: int = 600, api_key: str = None) -> dict:
+    """
+    `enriched_companies` ішіндегі GPS координаты (`lat`/`lon`) бос мекемелерді
+    бір рет геокодтап, координаттарды Firestore-ға мәңгі сақтайды.
+    Белсенді мекемелер бірінші өңделеді; Google Geocoding API болса 8 ағынмен жылдам істейді.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = (api_key if api_key is not None else os.environ.get("GEOCODING_API_KEY", "")).strip()
+    stats = {
+        "total_active_docs": 0,
+        "already_had_coords": 0,
+        "attempted": 0,
+        "geocoded_ok": 0,
+        "failed": 0,
+        "provider_mode": "google_geocoding" if key else "nominatim",
+    }
+
+    missing = []
+    for doc in db.collection("enriched_companies").select(
+        ["address", "region_name", "lat", "lon", "is_archived", "is_active_live"]
+    ).stream():
+        d = doc.to_dict() or {}
+        if d.get("is_archived"):
+            continue
+        stats["total_active_docs"] += 1
+        if d.get("lat") is not None and d.get("lon") is not None:
+            stats["already_had_coords"] += 1
+            continue
+        addr = str(d.get("address") or "").strip()
+        reg = str(d.get("region_name") or "").strip()
+        if not addr and not reg:
+            continue
+        missing.append((doc.id, addr, reg, bool(d.get("is_active_live"))))
+
+    missing.sort(key=lambda x: (not x[3], x[0]))
+    targets = missing[: max(1, int(max_count))]
+    stats["attempted"] = len(targets)
+
+    updates = []
+    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def _work(entry):
+        doc_id, addr, reg, _ = entry
+        lat, lon, prov = geocode_company_address(addr, region_name=reg, api_key=key)
+        return doc_id, lat, lon, prov
+
+    if key and len(targets) > 1:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            results = list(ex.map(_work, targets))
+    else:
+        results = []
+        for ent in targets:
+            results.append(_work(ent))
+            if not key:
+                time.sleep(1.05)
+
+    for doc_id, lat, lon, prov in results:
+        if lat is not None and lon is not None:
+            stats["geocoded_ok"] += 1
+            updates.append((doc_id, {
+                "lat": lat,
+                "lon": lon,
+                "geocode_source": prov,
+                "geocoded_at_iso": today_iso,
+            }))
+        else:
+            stats["failed"] += 1
+
+    for i in range(0, len(updates), 350):
+        batch = db.batch()
+        for doc_id, payload in updates[i : i + 350]:
+            ref = db.collection("enriched_companies").document(doc_id)
+            batch.set(ref, payload, merge=True)
+        batch.commit()
+
+    total_with_coords = stats["already_had_coords"] + stats["geocoded_ok"]
+    stats["total_with_coords"] = total_with_coords
+    try:
+        db.collection("enriched_meta").document("summary").set({
+            "with_coords": total_with_coords,
+            "last_geocode_iso": today_iso,
+        }, merge=True)
+    except Exception:
+        pass
+
+    print(f"[data_enrichment] Геокодтау аяқталды: {stats}")
+    return stats
+
