@@ -30,7 +30,8 @@
         {
           "cameraPermission": "Өнімнің штрих-кодын сканерлеу үшін камера қажет."
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "scheme": "halaldamu",
     "newArchEnabled": true

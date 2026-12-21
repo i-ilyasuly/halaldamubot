@@ -20,6 +20,11 @@ import { toPlaceItem, toPlaceDetail } from '../../src/places/mapPlaces';
 import { placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { NoResult, OfflineBanner } from '../../src/states/StateParts';
+import { ContextMenu, Dim, HoldFx, MenuAction, ReportSheet } from '../../src/menu/MenuParts';
+import { dimStore } from '../../src/menu/dimStore';
+import { overlayStore } from '../../src/menu/overlayStore';
+import { shareStore } from '../../src/share/shareStore';
+import * as Clipboard from 'expo-clipboard';
 
 // Вебте (тек салыстыру үшін): ?chatTop=330 тізімнің жоғарғы бастамасын Figma-дағы нақты кадрмен теңестіреді.
 function chatTopOverride(): number | null {
@@ -44,7 +49,7 @@ const DEMO_PLACES: PlacesData = {
     { id: '3', title: '«Дастархан»', sub: 'Сәтбаев к. 30 · 1,4 км', tone: 'warn', badge: 'Мерзімі таяу' },
   ],
 };
-function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean } | null {
+function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean; hold?: boolean; menu?: boolean; sheet?: boolean } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   const demo = q.get('demo');
@@ -55,6 +60,10 @@ function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?:
   }
   if (demo === 'places-1') return { msgs: [{ id: 'a', role: 'user', text: 'Жақын жерде халал кафелер' }, { id: 'b', role: 'assistant', text: 'Жақын орындарды табу үшін орналасуыңыз керек.', ask: true }], loading: false, text: '' };
   if (demo === 'places-2') return { msgs: [{ id: 'a', role: 'assistant', text: '', places: DEMO_PLACES }], loading: false, text: '' };
+  const lpUser: Message = { id: 'a', role: 'user', text: 'Рахат шоколады халал ма?' };
+  if (demo === 'lp-1') return { msgs: [lpUser, { id: 'b', role: 'assistant', text: '', legacy: 'hl' }], loading: false, text: '', hold: true };
+  if (demo === 'lp-2') return { msgs: [lpUser, { id: 'b', role: 'assistant', text: '', legacy: 'hl' }], loading: false, text: '', menu: true };
+  if (demo === 'lp-3') return { msgs: [lpUser, { id: 'b', role: 'assistant', text: '', legacy: 'plain' }], loading: false, text: '', sheet: true };
   if (demo === 'state-1') return { msgs: [], loading: false, text: '', none: 'Рахатт шоколад' };
   if (demo === 'state-2') return { msgs: [{ id: 'a', role: 'user', text: 'Рахат шоколады халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'failed' } }], loading: false, text: '', offline: true };
   if (demo === 'state-4') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'error' } }], loading: false, text: '' };
@@ -75,6 +84,28 @@ export default function ChatScreen() {
   const [none, setNone] = useState<string | null>(demo?.none ?? null);
   const [offline, setOffline] = useState(demo?.offline ?? false);
   const lastQ = useRef('');
+  const [menu, setMenu] = useState<{ y: number; card?: CardModel } | null>(demo?.menu ? { y: 370 } : null);
+  const [sheet, setSheet] = useState(!!demo?.sheet);
+  React.useEffect(() => { dimStore.set(!!menu || sheet); return () => dimStore.set(false); }, [menu, sheet]);
+  React.useEffect(() => {
+    overlayStore.set(sheet ? <ReportSheet onCancel={() => setSheet(false)} onSubmit={() => setSheet(false)} /> : null);
+    return () => overlayStore.set(null);
+  }, [sheet]);
+  const shareCard = (cm?: CardModel) => { if (!cm?.share) return; shareStore.set(cm.share); router.push('/share'); };
+  const copyCard = (cm: CardModel) => { Clipboard.setStringAsync([cm.title, cm.bannerTitle, cm.bannerSub].join('\n')); };
+  const cardActions = (cm: CardModel) => ({
+    onLongPress: (y: number) => setMenu({ y, card: cm }),
+    onShare: () => shareCard(cm),
+    onCopy: () => copyCard(cm),
+    onReport: () => setSheet(true),
+  });
+  const onMenuPick = (a: MenuAction) => {
+    const cm = menu?.card;
+    setMenu(null);
+    if (a === 'report') setSheet(true);
+    else if (a === 'share') shareCard(cm);
+    else if (a === 'copy' && cm) copyCard(cm);
+  };
   const [suggestions, setSuggestions] = useState<string[]>(demo?.text ? ['Алтын Дән ұны', 'Алтын Дән макарон'] : []);
   const aborted = useRef(false);
   const seq = useRef(0);
@@ -173,11 +204,11 @@ export default function ChatScreen() {
         </View>
       ) : (
         <ScrollView
-          style={{ position: 'absolute', left: 0, right: 0, top: top + (chatTop - REF.insetTop), bottom: 80 }}
+          style={{ position: 'absolute', left: 0, right: 0, top: top + (chatTop - REF.insetTop), bottom: 80, zIndex: menu ? 2 : 0 }}
           contentContainerStyle={{ paddingHorizontal: 16 }}
           keyboardShouldPersistTaps="handled"
         >
-          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
+          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, card: cardActions, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
         </ScrollView>
       )}
       <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8 }}>
@@ -188,6 +219,11 @@ export default function ChatScreen() {
         ) : null}
         <InputBar value={text} onChangeText={onChange} placeholder={offline ? t('st.offPlaceholder') : t('chat.placeholder')} busy={loading} onSend={() => send()} onStop={stop} />
       </View>
+      {menu || sheet ? <View style={{ position: 'absolute', inset: 0, zIndex: sheet ? 4 : 1 }} pointerEvents="box-none"><Dim onPress={() => { setMenu(null); setSheet(false); }} /></View> : null}
+      {menu ? (
+        <View style={{ position: 'absolute', left: 120, top: Math.min(Math.max(menu.y, 120), 480), zIndex: 3 }}><ContextMenu onPick={onMenuPick} /></View>
+      ) : null}
+      {demo?.hold ? <HoldFx /> : null}
     </View>
   );
 }

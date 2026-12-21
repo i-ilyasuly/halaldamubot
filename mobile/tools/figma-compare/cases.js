@@ -60,4 +60,12 @@ module.exports = [
   { name: 'st5_dark', url: '/scanner?theme=dark&inset=48&demo=scan-denied', h: 852, scheme: 'dark' },
   { name: 'st6_light', url: '/chat?theme=light&inset=48&demo=state-6&chatTop=110', h: 852, scheme: 'light' },
   { name: 'st6_dark', url: '/chat?theme=dark&inset=48&demo=state-6&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'lp1_light', url: '/chat?theme=light&inset=48&demo=lp-1&chatTop=110', h: 852, scheme: 'light' },
+  { name: 'lp1_dark', url: '/chat?theme=dark&inset=48&demo=lp-1&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'lp2_light', url: '/chat?theme=light&inset=48&demo=lp-2&chatTop=110', h: 852, scheme: 'light' },
+  { name: 'lp2_dark', url: '/chat?theme=dark&inset=48&demo=lp-2&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'lp3_light', url: '/chat?theme=light&inset=48&demo=lp-3&chatTop=110', h: 852, scheme: 'light' },
+  { name: 'lp3_dark', url: '/chat?theme=dark&inset=48&demo=lp-3&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'sh1_light', url: '/share?theme=light&inset=48', h: 852, scheme: 'light' },
+  { name: 'sh1_dark', url: '/share?theme=dark&inset=48', h: 852, scheme: 'dark' },
 ];

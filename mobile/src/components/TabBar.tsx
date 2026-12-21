@@ -8,6 +8,7 @@ import { REF } from '../theme/tokens';
 import { Icon, IconName } from './Icon';
 import { scanColors } from '../scanner/scanTheme';
 import { permStore } from '../scanner/permStore';
+import { dimStore } from '../menu/dimStore';
 
 // Figma «Tab bar»: 64px биік, 3 таб 76×48 (r24), аралары 28, орталықта; белсенді таб — pill.
 export function TabBarContainer({ children }: { children: React.ReactNode }) {
@@ -16,6 +17,7 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const { scheme } = useTheme();
   const path = usePathname();
   const denied = React.useSyncExternalStore(permStore.subscribe, permStore.get);
+  const dim = React.useSyncExternalStore(dimStore.subscribe, dimStore.get);
   if (kb) return null;
   if (path.includes('scanner') && !denied) {
     // Сканер: камера толық экран, таб-бар — үстінде қалқып тұратын 264×64 «таблетка» (Figma: төменнен 20px).
@@ -34,6 +36,7 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
       <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         {children}
       </View>
+      {dim ? <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: c.bgOverlay, opacity: 0.5 }} /> : null}
     </View>
   );
 }

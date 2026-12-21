@@ -1,6 +1,7 @@
 import { ApiItem } from '../api/client';
 import { CardModel } from './AnswerCard';
 import { t } from '../i18n';
+import type { ShareData } from '../share/shareStore';
 
 // «dd.mm.yyyy» → Date (жергілікті түн ортасы). Қате болса null.
 export function parseDate(s: string | undefined): Date | null {
@@ -16,7 +17,21 @@ export function daysLeft(dateEnd: string | undefined, now: Date = new Date()): n
 }
 
 // API нәтижесі → карточка моделі (қолданушы құрылғысында есептеледі, мерзім ≤30 күн — «таяу»).
+function shareOf(it: Extract<ApiItem, { kind: 'company' }>, tone: 'halal' | 'warn' | 'expired', sub: string, now: Date): ShareData {
+  const lines: ShareData['lines'] = [];
+  if (it.date_end) lines.push({ label: t('share.valid'), value: tone === 'expired' ? it.date_end : t('card.untilShort', { d: it.date_end }) });
+  if (it.region) lines.push({ label: t('share.maker'), value: it.region });
+  const d = (n: number) => String(n).padStart(2, '0');
+  return { tone, title: it.title, sub, lines, date: `${d(now.getDate())}.${d(now.getMonth() + 1)}.${now.getFullYear()}` };
+}
+
 export function toCardModel(it: ApiItem, now: Date = new Date()): CardModel {
+  const m = toCardModelBase(it, now);
+  if (it.kind === 'company' && (m.tone === 'halal' || m.tone === 'warn' || m.tone === 'expired')) m.share = shareOf(it, m.tone, m.subtitle, now);
+  return m;
+}
+
+function toCardModelBase(it: ApiItem, now: Date): CardModel {
   if (it.kind === 'additive') {
     const code = it.title;
     const base = { title: it.title, subtitle: `${t('card.additive')}${it.name ? ` · ${it.name}` : ''}` };

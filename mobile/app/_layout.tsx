@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { fontAssets } from '../src/theme/fonts';
 import { useTheme } from '../src/theme/useTheme';
+import { OverlayHost } from '../src/menu/overlayStore';
 
 export default function RootLayout() {
   const [loaded] = useFonts(fontAssets);
@@ -14,6 +15,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Slot />
+      <OverlayHost />
     </SafeAreaProvider>
   );
 }

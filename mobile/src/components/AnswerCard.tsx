@@ -4,6 +4,7 @@ import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { Icon, IconName } from './Icon';
 import type { Colors } from '../theme/tokens';
+import type { ShareData } from '../share/shareStore';
 
 // Figma «Жауап карточкасы» (A нұсқасы — статус жолағы). 6 күй, пиксельге-пиксел.
 export type Tone = 'halal' | 'warn' | 'expired' | 'haram' | 'doubt' | 'unknown';
@@ -19,7 +20,10 @@ export type CardModel = {
   advice?: string;
   rows?: ERow[];
   buttons?: { label: string; primary: boolean }[];
+  share?: ShareData;
 };
+
+export type CardActions = { onCopy?: () => void; onUp?: () => void; onDown?: () => void; onShare?: () => void; onReport?: () => void; onLongPress?: (pageY: number) => void };
 
 export function toneColors(c: Colors, tone: Tone): { bg: string; fg: string } {
   switch (tone) {
@@ -117,32 +121,32 @@ function Buttons({ items }: { items: { label: string; primary: boolean }[] }) {
   );
 }
 
-function Actions({ reportLabel }: { reportLabel: string }) {
+export function Actions({ reportLabel, a }: { reportLabel: string; a?: CardActions }) {
   const { c } = useTheme();
   return (
     <View style={{ height: 100, flexDirection: 'row', alignItems: 'center', gap: 22 }}>
-      <Icon name="copy" color={c.textSecondary} size={20} />
-      <Icon name="up" color={c.textSecondary} size={20} />
-      <Icon name="down" color={c.textSecondary} size={20} />
-      <Icon name="share" color={c.textSecondary} size={20} />
+      <Pressable onPress={a?.onCopy} hitSlop={10}><Icon name="copy" color={c.textSecondary} size={20} /></Pressable>
+      <Pressable onPress={a?.onUp} hitSlop={10}><Icon name="up" color={c.textSecondary} size={20} /></Pressable>
+      <Pressable onPress={a?.onDown} hitSlop={10}><Icon name="down" color={c.textSecondary} size={20} /></Pressable>
+      <Pressable onPress={a?.onShare} hitSlop={10}><Icon name="share" color={c.textSecondary} size={20} /></Pressable>
       <View style={{ flex: 1 }} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Pressable onPress={a?.onReport} hitSlop={10} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="flag" color={c.textTertiary} size={14} />
         <Text style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textTertiary }}>{reportLabel}</Text>
-      </View>
+      </Pressable>
     </View>
   );
 }
 
-export function AnswerCard({ m, reportLabel }: { m: CardModel; reportLabel: string }) {
+export function AnswerCard({ m, reportLabel, a }: { m: CardModel; reportLabel: string; a?: CardActions }) {
   return (
-    <View style={{ gap: 14 }}>
+    <Pressable onLongPress={(e) => a?.onLongPress?.(e.nativeEvent.pageY)} delayLongPress={350} style={{ gap: 14 }}>
       <Head m={m} />
       <Banner m={m} />
       {m.rows ? <ERows rows={m.rows} /> : null}
       {m.advice ? <Advice text={m.advice} /> : null}
       {m.buttons ? <Buttons items={m.buttons} /> : null}
-      <Actions reportLabel={reportLabel} />
-    </View>
+      <Actions reportLabel={reportLabel} a={a} />
+    </Pressable>
   );
 }

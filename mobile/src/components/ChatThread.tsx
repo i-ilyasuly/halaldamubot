@@ -3,11 +3,12 @@ import { Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { t } from '../i18n';
-import { AnswerCard, CardModel } from './AnswerCard';
+import { Actions, AnswerCard, CardActions, CardModel } from './AnswerCard';
+import { LegacyAnswer } from '../menu/MenuParts';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesData, PlacesResult } from '../places/PlacesParts';
 
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string } };
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string }; legacy?: 'plain' | 'hl' };
 
 // Figma «User bubble»: bubble/user, r18, pad 10×14, Inter Regular 15/22, оңға тураланған.
 export function UserBubble({ text }: { text: string }) {
@@ -59,7 +60,7 @@ export function ThinkingSkeleton() {
   );
 }
 
-export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void; onRetry?: () => void; onOffline?: () => void; onReport?: () => void; onScan?: () => void; onAsk?: () => void; onRetype?: () => void };
+export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void; onRetry?: () => void; onOffline?: () => void; onReport?: () => void; onScan?: () => void; onAsk?: () => void; onRetype?: () => void; card?: (m: CardModel) => CardActions };
 
 export function ChatThread({ messages, loading, actions }: { messages: Message[]; loading: boolean; actions?: ThreadActions }) {
   return (
@@ -69,7 +70,8 @@ export function ChatThread({ messages, loading, actions }: { messages: Message[]
         if (m.state?.kind === 'failed') return <FailedBlock key={m.id} onRetry={actions?.onRetry} onOffline={actions?.onOffline} />;
         if (m.state?.kind === 'error') return <ErrorCard key={m.id} onRetry={actions?.onRetry} onReport={actions?.onReport} />;
         if (m.state?.kind === 'nodb') return <NotInDb key={m.id} query={m.state.q ?? ''} onScan={actions?.onScan} onAsk={actions?.onAsk} onRetype={actions?.onRetype} />;
-        if (m.card) return <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} />;
+        if (m.legacy) return <View key={m.id} style={{ gap: 14 }}><LegacyAnswer highlight={m.legacy === 'hl'} /><Actions reportLabel={t('card.report')} /></View>;
+        if (m.card) return <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} a={actions?.card?.(m.card)} />;
         if (m.ask) {
           return (
             <View key={m.id} style={{ gap: 14 }}>
