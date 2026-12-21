@@ -74,4 +74,6 @@ module.exports = [
   { name: 'stp1_light', url: '/chat?theme=light&inset=48&demo=steps-1&chatTop=110', h: 852, scheme: 'light' },
   { name: 'stp2_light', url: '/chat?theme=light&inset=48&demo=steps-2&chatTop=110', h: 852, scheme: 'light' },
   { name: 'stp2_dark', url: '/chat?theme=dark&inset=48&demo=steps-2&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'sv_light', url: '/saved?theme=light&inset=48&demo=saved', h: 852, scheme: 'light' },
+  { name: 'sv_dark', url: '/saved?theme=dark&inset=48&demo=saved', h: 852, scheme: 'dark' },
 ];

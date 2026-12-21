@@ -24,6 +24,7 @@ import { ContextMenu, Dim, HoldFx, MenuAction, PhotoStrip, PlusAction, PlusMenu,
 import { dimStore } from '../../src/menu/dimStore';
 import { overlayStore } from '../../src/menu/overlayStore';
 import { shareStore } from '../../src/share/shareStore';
+import { savedStore } from '../../src/saved/savedStore';
 import * as Clipboard from 'expo-clipboard';
 import { Step } from '../../src/steps/StepsParts';
 import * as ImagePicker from 'expo-image-picker';
@@ -136,6 +137,7 @@ export default function ChatScreen() {
     if (a === 'report') setSheet(true);
     else if (a === 'share') shareCard(cm);
     else if (a === 'copy' && cm) copyCard(cm);
+    else if (a === 'save' && cm) savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone });
   };
   const [suggestions, setSuggestions] = useState<string[]>(demo?.text ? ['Алтын Дән ұны', 'Алтын Дән макарон'] : []);
   const scrollRef = useRef<any>(null);

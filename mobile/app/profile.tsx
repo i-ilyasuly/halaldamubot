@@ -1,10 +1,11 @@
 import React from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../src/theme/useTheme';
 import { font } from '../src/theme/fonts';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
+import { useSaved } from '../src/saved/savedStore';
 
 // Вебте салыстыру үшін ғана: ?part=2 — «Профиль төменгі» кадры (Figma 144:2371).
 function webPart(): number {
@@ -14,6 +15,7 @@ function webPart(): number {
 
 export default function Profile() {
   const { c } = useTheme();
+  const saved = useSaved();
   const part = webPart();
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
@@ -32,7 +34,7 @@ export default function Profile() {
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <StatCard value="128" label={t('prof.statQ')} />
-              <StatCard value="14" label={t('prof.statSaved')} />
+              <Pressable onPress={() => router.push('/saved')} accessibilityRole="button"><StatCard value={String(saved.length)} label={t('prof.statSaved')} /></Pressable>
               <StatCard value="52" label={t('prof.statScan')} />
             </View>
             <Group title={t('prof.gApp')}>
