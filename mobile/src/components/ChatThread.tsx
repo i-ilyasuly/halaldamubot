@@ -4,9 +4,10 @@ import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { t } from '../i18n';
 import { AnswerCard, CardModel } from './AnswerCard';
+import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesData, PlacesResult } from '../places/PlacesParts';
 
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData };
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string } };
 
 // Figma «User bubble»: bubble/user, r18, pad 10×14, Inter Regular 15/22, оңға тураланған.
 export function UserBubble({ text }: { text: string }) {
@@ -58,13 +59,16 @@ export function ThinkingSkeleton() {
   );
 }
 
-export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void };
+export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void; onRetry?: () => void; onOffline?: () => void; onReport?: () => void; onScan?: () => void; onAsk?: () => void; onRetype?: () => void };
 
 export function ChatThread({ messages, loading, actions }: { messages: Message[]; loading: boolean; actions?: ThreadActions }) {
   return (
     <View style={{ gap: 14 }}>
       {messages.map((m) => {
         if (m.role === 'user') return <UserBubble key={m.id} text={m.text} />;
+        if (m.state?.kind === 'failed') return <FailedBlock key={m.id} onRetry={actions?.onRetry} onOffline={actions?.onOffline} />;
+        if (m.state?.kind === 'error') return <ErrorCard key={m.id} onRetry={actions?.onRetry} onReport={actions?.onReport} />;
+        if (m.state?.kind === 'nodb') return <NotInDb key={m.id} query={m.state.q ?? ''} onScan={actions?.onScan} onAsk={actions?.onAsk} onRetype={actions?.onRetype} />;
         if (m.card) return <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} />;
         if (m.ask) {
           return (

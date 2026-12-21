@@ -7,6 +7,7 @@ import { useKeyboardVisible } from '../theme/useKeyboard';
 import { REF } from '../theme/tokens';
 import { Icon, IconName } from './Icon';
 import { scanColors } from '../scanner/scanTheme';
+import { permStore } from '../scanner/permStore';
 
 // Figma «Tab bar»: 64px биік, 3 таб 76×48 (r24), аралары 28, орталықта; белсенді таб — pill.
 export function TabBarContainer({ children }: { children: React.ReactNode }) {
@@ -14,8 +15,9 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const kb = useKeyboardVisible();
   const { scheme } = useTheme();
   const path = usePathname();
+  const denied = React.useSyncExternalStore(permStore.subscribe, permStore.get);
   if (kb) return null;
-  if (path.includes('scanner')) {
+  if (path.includes('scanner') && !denied) {
     // Сканер: камера толық экран, таб-бар — үстінде қалқып тұратын 264×64 «таблетка» (Figma: төменнен 20px).
     return (
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(insets.bottom, 20), alignItems: 'center' }}>
@@ -28,7 +30,7 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const places = path.includes('places');
   const { c } = useTheme();
   return (
-    <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve), ...(places ? { paddingTop: 8, backgroundColor: c.bgBase } : {}) }}>
+    <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve), ...(places ? { paddingTop: 8, backgroundColor: c.bgBase } : {}), ...(path.includes('scanner') && denied ? { backgroundColor: scheme === 'dark' ? '#000000' : '#111111' } : {}) }}>
       <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         {children}
       </View>

@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { CameraDenied } from '../../src/states/StateParts';
+import { permStore } from '../../src/scanner/permStore';
+import { goBack } from '../../src/profile/ProfileParts';
+import { Icon } from '../../src/components/Icon';
+import { useTopInset } from '../../src/theme/useTopInset';
 import Svg, { Rect, Path } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useTheme } from '../../src/theme/useTheme';
@@ -94,20 +100,29 @@ function LiveCamera() {
     if (!info) { setItems((l) => upsert(l, code, frame, { tone: 'searching', label: t('scan.searching') })); info = await resolve(code); cache.current.set(code, info); }
     setItems((l) => upsert(l, code, frame, info!));
   };
-  if (!perm?.granted) {
-    return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <Text style={{ color: '#fff', fontFamily: font.semibold, fontSize: 16, textAlign: 'center' }}>{t('scan.needCamera')}</Text>
-      <Pressable onPress={() => ask()} style={{ marginTop: 16, height: 44, paddingHorizontal: 20, borderRadius: 999, backgroundColor: '#00af46', justifyContent: 'center' }}>
-        <Text style={{ color: '#fff', fontFamily: font.semibold, fontSize: 15 }}>{t('scan.allow')}</Text>
-      </Pressable>
-    </View>;
-  }
+  useEffect(() => { permStore.set(!!perm && !perm.granted && !perm.canAskAgain); return () => permStore.set(false); }, [perm]);
+  if (perm && !perm.granted && !perm.canAskAgain) return <Denied />;
+  if (!perm?.granted) return null;
   const shown: ScanItem[] = items.map((x, i) => ({ id: x.id, frame: x.frame, tone: x.tone, label: items.length > 1 ? `${i + 1} · ${x.label}` : x.label, card: x.card && { ...x.card, num: i + 1 } }));
   return (
     <View style={{ flex: 1 }}>
       <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" onBarcodeScanned={onScan}
         barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'qr'] }} />
       <Overlay items={shown} />
+    </View>
+  );
+}
+function Denied() {
+  const { c, scheme } = useTheme();
+  const top = useTopInset();
+  return (
+    <View style={{ flex: 1, backgroundColor: scheme === 'dark' ? '#000000' : '#111111' }}>
+      <Pressable onPress={goBack} accessibilityRole="button" style={{ position: 'absolute', left: 20, top: top + 8, width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="chevL20" color={c.textPrimary} />
+      </Pressable>
+      <View style={{ position: 'absolute', left: 30, top: top + (280 - 48) }}>
+        <CameraDenied onSettings={() => Linking.openSettings()} onManual={() => router.navigate('/chat')} />
+      </View>
     </View>
   );
 }
@@ -132,6 +147,8 @@ export default function Scanner() {
   const { scheme } = useTheme();
   const demo = useMemo(demoNumber, []);
   const web = Platform.OS === 'web';
+  const deniedDemo = web && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === 'scan-denied';
+  if (deniedDemo) return <Denied />;
   const st = demoStates[demo ?? 1];
   return (
     <View style={{ flex: 1, backgroundColor: scanColors[scheme].camBg }}>

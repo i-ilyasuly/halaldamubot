@@ -19,6 +19,7 @@ import { PlacesData } from '../../src/places/PlacesParts';
 import { toPlaceItem, toPlaceDetail } from '../../src/places/mapPlaces';
 import { placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
+import { NoResult, OfflineBanner } from '../../src/states/StateParts';
 
 // Вебте (тек салыстыру үшін): ?chatTop=330 тізімнің жоғарғы бастамасын Figma-дағы нақты кадрмен теңестіреді.
 function chatTopOverride(): number | null {
@@ -43,7 +44,7 @@ const DEMO_PLACES: PlacesData = {
     { id: '3', title: '«Дастархан»', sub: 'Сәтбаев к. 30 · 1,4 км', tone: 'warn', badge: 'Мерзімі таяу' },
   ],
 };
-function demoParams(): { msgs: Message[]; loading: boolean; text: string } | null {
+function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   const demo = q.get('demo');
@@ -54,6 +55,10 @@ function demoParams(): { msgs: Message[]; loading: boolean; text: string } | nul
   }
   if (demo === 'places-1') return { msgs: [{ id: 'a', role: 'user', text: 'Жақын жерде халал кафелер' }, { id: 'b', role: 'assistant', text: 'Жақын орындарды табу үшін орналасуыңыз керек.', ask: true }], loading: false, text: '' };
   if (demo === 'places-2') return { msgs: [{ id: 'a', role: 'assistant', text: '', places: DEMO_PLACES }], loading: false, text: '' };
+  if (demo === 'state-1') return { msgs: [], loading: false, text: '', none: 'Рахатт шоколад' };
+  if (demo === 'state-2') return { msgs: [{ id: 'a', role: 'user', text: 'Рахат шоколады халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'failed' } }], loading: false, text: '', offline: true };
+  if (demo === 'state-4') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'error' } }], loading: false, text: '' };
+  if (demo === 'state-6') return { msgs: [{ id: 'a', role: 'user', text: 'Қазақстан наны' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'nodb', q: 'Қазақстан наны' } }], loading: false, text: '' };
   if (demo === 'loading') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }], loading: true, text: '' };
   return null;
 }
@@ -67,12 +72,16 @@ export default function ChatScreen() {
   const [text, setText] = useState(demo?.text ?? '');
   const [messages, setMessages] = useState<Message[]>(demo?.msgs ?? []);
   const [loading, setLoading] = useState(demo?.loading ?? false);
+  const [none, setNone] = useState<string | null>(demo?.none ?? null);
+  const [offline, setOffline] = useState(demo?.offline ?? false);
+  const lastQ = useRef('');
   const [suggestions, setSuggestions] = useState<string[]>(demo?.text ? ['Алтын Дән ұны', 'Алтын Дән макарон'] : []);
   const aborted = useRef(false);
   const seq = useRef(0);
 
   const onChange = (v: string) => {
     setText(v);
+    if (none) setNone(null);
     const q = v.trim();
     if (q.length < 3) { setSuggestions([]); return; }
     const my = ++seq.current;
@@ -87,6 +96,8 @@ export default function ChatScreen() {
     const q = (raw ?? text).trim();
     if (!q || loading) return;
     aborted.current = false;
+    lastQ.current = q;
+    setNone(null);
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: q }]);
     setText(''); setSuggestions([]);
     if (/жақын|рядом|near/i.test(q)) {
@@ -94,15 +105,22 @@ export default function ChatScreen() {
       return;
     }
     setLoading(true);
-    let reply = '';
     let card: CardModel | undefined;
+    let state: Message['state'];
+    let gone = false;
     try {
       const r = await api.search(q);
-      if (r.items.length) card = toCardModel(r.items[0]); else reply = t('chat.notFound');
-    } catch { reply = t('chat.error'); }
+      setOffline(false);
+      if (r.items.length) card = toCardModel(r.items[0]);
+      else if (/^\d{8,14}$/.test(q)) state = { kind: 'nodb', q };
+      else gone = true;
+    } catch (e) {
+      if (e instanceof TypeError) { setOffline(true); state = { kind: 'failed' }; } else state = { kind: 'error' };
+    }
     if (aborted.current) return;
-    setMessages((m) => [...m, { id: `a${Date.now()}`, role: 'assistant', text: reply, card }]);
     setLoading(false);
+    if (gone) { setMessages((m) => m.slice(0, -1)); setNone(q); return; }
+    setMessages((m) => [...m, { id: `a${Date.now()}`, role: 'assistant', text: '', card, state }]);
   };
   const radiiKm = [1, 2, 5];
   const lastLoc = useRef<{ lat: number; lon: number } | null>(null);
@@ -132,18 +150,26 @@ export default function ChatScreen() {
   };
   const stop = () => { aborted.current = true; setLoading(false); };
 
-  const empty = messages.length === 0 && !loading;
+  const retry = () => { const q = lastQ.current; if (!q) return; setMessages((m) => m.filter((x) => !x.state).slice(0, -1)); send(q); };
+  const empty = messages.length === 0 && !loading && none === null;
   const showSuggestions = kb && suggestions.length > 0 && !loading;
-  const chatTop = chatTopOverride() ?? 120;
+  const chatTop = chatTopOverride() ?? (offline ? 190 : 120);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <View style={{ position: 'absolute', left: 20, top: top + (56 - REF.insetTop) }}>
         <MenuButton onPress={() => router.push('/profile')} />
       </View>
+      {offline ? (
+        <View style={{ position: 'absolute', left: 16, right: 16, top: top + (110 - REF.insetTop) }}><OfflineBanner /></View>
+      ) : null}
       {empty ? (
         <View style={{ position: 'absolute', left: 0, right: 0, top: top + (170 - REF.insetTop), alignItems: 'center' }}>
           <ChatEmpty onPick={(s) => { setText(s); }} />
+        </View>
+      ) : none !== null ? (
+        <View style={{ position: 'absolute', left: 16, right: 16, top: top + (250 - REF.insetTop) }}>
+          <NoResult query={none} onScan={() => router.navigate('/scanner')} />
         </View>
       ) : (
         <ScrollView
@@ -151,7 +177,7 @@ export default function ChatScreen() {
           contentContainerStyle={{ paddingHorizontal: 16 }}
           keyboardShouldPersistTaps="handled"
         >
-          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places') }} />
+          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
         </ScrollView>
       )}
       <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8 }}>
@@ -160,7 +186,7 @@ export default function ChatScreen() {
             {suggestions.map((s) => <Chip key={s} label={s} onPress={() => send(s)} />)}
           </View>
         ) : null}
-        <InputBar value={text} onChangeText={onChange} placeholder={t('chat.placeholder')} busy={loading} onSend={() => send()} onStop={stop} />
+        <InputBar value={text} onChangeText={onChange} placeholder={offline ? t('st.offPlaceholder') : t('chat.placeholder')} busy={loading} onSend={() => send()} onStop={stop} />
       </View>
     </View>
   );
