@@ -36,4 +36,10 @@ module.exports = [
   { name: 'scan8_dark', url: '/scanner?theme=dark&inset=48&demo=scan-8', h: 852, scheme: 'dark' },
   { name: 'scan9_light', url: '/scanner?theme=light&inset=48&demo=scan-9', h: 852, scheme: 'light' },
   { name: 'scan9_dark', url: '/scanner?theme=dark&inset=48&demo=scan-9', h: 852, scheme: 'dark' },
+  { name: 'pl1_light', url: '/chat?theme=light&inset=48&demo=places-1&chatTop=110', h: 852, scheme: 'light' },
+  { name: 'pl2_light', url: '/chat?theme=light&inset=48&demo=places-2&chatTop=104', h: 852, scheme: 'light' },
+  { name: 'pl3_light', url: '/places?theme=light&inset=48&demo=places-3', h: 852, scheme: 'light' },
+  { name: 'pl1_dark', url: '/chat?theme=dark&inset=48&demo=places-1&chatTop=110', h: 852, scheme: 'dark' },
+  { name: 'pl2_dark', url: '/chat?theme=dark&inset=48&demo=places-2&chatTop=104', h: 852, scheme: 'dark' },
+  { name: 'pl3_dark', url: '/places?theme=dark&inset=48&demo=places-3', h: 852, scheme: 'dark' },
 ];

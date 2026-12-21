@@ -40,6 +40,16 @@ def route(db, method, path, args, app_schema=None):
         status, payload = mobile_search.barcode(code)
         return status, payload, (300 if status == 200 else 0)
 
+    if path == "/v1/places":
+        import datetime
+        import mobile_search
+        snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
+        today = datetime.date.today().isoformat()
+        status, payload = mobile_search.nearby(
+            snap.get("items", []), args.get("lat"), args.get("lon"),
+            args.get("radius_km", "2"), args.get("limit", "3"), today)
+        return status, payload, 0
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 

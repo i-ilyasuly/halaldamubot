@@ -25,8 +25,10 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
       </View>
     );
   }
+  const places = path.includes('places');
+  const { c } = useTheme();
   return (
-    <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve) }}>
+    <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve), ...(places ? { paddingTop: 8, backgroundColor: c.bgBase } : {}) }}>
       <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         {children}
       </View>

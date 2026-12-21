@@ -153,3 +153,74 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
     payload["candidates"] = cands
     payload["match"] = "possible" if cands else "none"
     return 200, payload
+
+
+# ---------------------------------------------------------------------------
+# Жақын орындар (Мекемелер): синхрондалған Gold снапшотынан, GPS бойынша.
+# Телефон нөмірі ешқашан қайтарылмайды.
+# ---------------------------------------------------------------------------
+import math
+
+MAX_RADIUS_KM = 50
+MAX_PLACES = 20
+
+
+def _haversine_m(lat1, lon1, lat2, lon2):
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _iso_to_dmy(iso):
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", iso or "")
+    return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else ""
+
+
+def _place_status(data, today_iso):
+    end = (data.get("certificate_expires_iso") or "")[:10]
+    if data.get("is_stopped"):
+        return "revoked"
+    if end:
+        return "active" if end >= today_iso else "expired"
+    return "active" if data.get("is_active_live") else "unknown"
+
+
+def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
+    """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа."""
+    try:
+        lat, lon, radius_km = float(lat), float(lon), float(radius_km)
+    except (TypeError, ValueError):
+        return 400, {"error": "bad_params"}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not (0 < radius_km <= MAX_RADIUS_KM):
+        return 400, {"error": "bad_params"}
+    limit = max(1, min(int(limit or 3), MAX_PLACES))
+    found = []
+    for it in snapshot_items:
+        d = it.get("data") or {}
+        la, lo = d.get("lat"), d.get("lon")
+        if la is None or lo is None:
+            continue
+        try:
+            dist = _haversine_m(lat, lon, float(la), float(lo))
+        except (TypeError, ValueError):
+            continue
+        if dist > radius_km * 1000:
+            continue
+        status = _place_status(d, today_iso)
+        if status in ("revoked", "unknown"):
+            continue
+        found.append({
+            "id": str(it.get("k") or ""),
+            "title": d.get("title_kz") or d.get("title") or "",
+            "address": d.get("address") or "",
+            "region": d.get("region_name") or d.get("region") or "",
+            "status": status,
+            "date_end": _iso_to_dmy(d.get("certificate_expires_iso")),
+            "lat": float(la), "lon": float(lo),
+            "distance_m": int(round(dist)),
+        })
+    found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
+    found.sort(key=lambda x: x["distance_m"])
+    return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit]}

@@ -14,7 +14,10 @@ export type ApiItem =
   | { kind: 'company'; id: string; title: string; status: 'active' | 'expired' | 'revoked' | 'unknown'; date_end: string; region: string; address: string; lat: number | null; lon: number | null }
   | { kind: 'additive'; id: string; title: string; name: string; info: string; status: 'halal' | 'haram' | 'doubtful' };
 
+export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number; lon: number; distance_m: number };
+
 export const api = {
+  places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
   barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible'; candidates: ApiItem[]; disclaimer: string }>(`/v1/barcode/${code}`),
   manifest: () => get<{ version: number; schema_version: number }>('/v1/sync/manifest'),

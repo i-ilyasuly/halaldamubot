@@ -1806,5 +1806,30 @@ class TestSnapshotCache(unittest.TestCase):
         self.assertEqual(db.collection.return_value.where.call_count, 1)
 
 
+class TestMobilePlaces(unittest.TestCase):
+    """/v1/places: жақын орындар (GPS), телефонсыз."""
+
+    ITEMS = [
+        {"k": "a", "data": {"title": "Жақын", "lat": 43.2501, "lon": 76.9501, "certificate_expires_iso": "2099-01-01", "phone": "+7"}},
+        {"k": "b", "data": {"title": "Алыс", "lat": 43.30, "lon": 77.10, "certificate_expires_iso": "2099-01-01"}},
+        {"k": "c", "data": {"title": "Мерзімі өткен", "lat": 43.2502, "lon": 76.9502, "certificate_expires_iso": "2000-01-01"}},
+        {"k": "d", "data": {"title": "Координатасыз"}},
+    ]
+
+    def test_nearby_filters_and_sorts(self):
+        import mobile_search
+        st, p = mobile_search.nearby(self.ITEMS, 43.25, 76.95, 2, 5, "2026-12-21")
+        self.assertEqual(st, 200)
+        ids = [x["id"] for x in p["items"]]
+        self.assertEqual(ids, ["a", "c"])
+        self.assertEqual(p["items"][1]["status"], "expired")
+        self.assertNotIn("phone", p["items"][0])
+
+    def test_nearby_bad_params(self):
+        import mobile_search
+        self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)
+        self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 999)[0], 400)
+
+
 if __name__ == '__main__':
     unittest.main()

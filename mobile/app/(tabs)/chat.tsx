@@ -13,6 +13,11 @@ import { toCardModel } from '../../src/components/cardModel';
 import { CardModel } from '../../src/components/AnswerCard';
 import { ApiItem as Item } from '../../src/api/client';
 import { api, ApiItem } from '../../src/api/client';
+import * as Location from 'expo-location';
+import { router } from 'expo-router';
+import { PlacesData } from '../../src/places/PlacesParts';
+import { toPlaceItem, toPlaceDetail } from '../../src/places/mapPlaces';
+import { placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 
 // Вебте (тек салыстыру үшін): ?chatTop=330 тізімнің жоғарғы бастамасын Figma-дағы нақты кадрмен теңестіреді.
@@ -30,6 +35,14 @@ const DEMO_CARDS: Record<string, { user: string; item: Item; override?: Partial<
   addharam: { user: 'Фото: құрамы', item: { kind: 'additive', id: 'E120', title: 'E120', name: '', info: '', status: 'haram' }, override: { title: 'Құрам тексерілді', subtitle: 'Сканерленген фото · 6 қоспа', bannerSub: 'Құрамында E120 бар (мысал мәтін)', rows: [{ code: 'E120', label: 'Кармин · жәндіктен алынған бояу', tone: 'haram' }, { code: 'E330', label: 'Лимон қышқылы', tone: 'halal' }, { code: 'E471', label: 'Моно- және диглицеридтер', tone: 'doubt' }], buttons: [{ label: 'ҚМДБ-дан нақтылау', primary: true }, { label: 'Толық құрам', primary: false }] } },
   doubt: { user: 'E471 қоспасы не?', item: { kind: 'additive', id: 'E471', title: 'E471 қоспасы', name: 'эмульгатор', info: '', status: 'doubtful' }, override: { subtitle: 'Қоспа · эмульгатор', bannerSub: 'E471 шығу тегі анықталмаған (өсімдік / жануар)' } },
 };
+const DEMO_PLACES: PlacesData = {
+  title: 'Жақын 3 халал орын табылды', radii: ['1 км', '2 км', '5 км'], active: 1, openLabel: 'Картада ашу',
+  items: [
+    { id: '1', title: '«Улан» кафесі', sub: 'Абай даңғ. 12 · 350 м', tone: 'halal', badge: 'Халал' },
+    { id: '2', title: '«Арман» асханасы', sub: 'Жұмабаев к. 5 · 820 м', tone: 'halal', badge: 'Халал' },
+    { id: '3', title: '«Дастархан»', sub: 'Сәтбаев к. 30 · 1,4 км', tone: 'warn', badge: 'Мерзімі таяу' },
+  ],
+};
 function demoParams(): { msgs: Message[]; loading: boolean; text: string } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
@@ -39,6 +52,8 @@ function demoParams(): { msgs: Message[]; loading: boolean; text: string } | nul
     const d = DEMO_CARDS[demo.slice(5)];
     if (d) return { msgs: [{ id: 'a', role: 'user', text: d.user }, { id: 'b', role: 'assistant', text: '', card: { ...toCardModel(d.item, NOW), ...d.override } }], loading: false, text: '' };
   }
+  if (demo === 'places-1') return { msgs: [{ id: 'a', role: 'user', text: 'Жақын жерде халал кафелер' }, { id: 'b', role: 'assistant', text: 'Жақын орындарды табу үшін орналасуыңыз керек.', ask: true }], loading: false, text: '' };
+  if (demo === 'places-2') return { msgs: [{ id: 'a', role: 'assistant', text: '', places: DEMO_PLACES }], loading: false, text: '' };
   if (demo === 'loading') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }], loading: true, text: '' };
   return null;
 }
@@ -73,7 +88,12 @@ export default function ChatScreen() {
     if (!q || loading) return;
     aborted.current = false;
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: q }]);
-    setText(''); setSuggestions([]); setLoading(true);
+    setText(''); setSuggestions([]);
+    if (/жақын|рядом|near/i.test(q)) {
+      setMessages((m) => [...m, { id: `k${Date.now()}`, role: 'assistant', text: t('place.askText'), ask: true }]);
+      return;
+    }
+    setLoading(true);
     let reply = '';
     let card: CardModel | undefined;
     try {
@@ -82,6 +102,32 @@ export default function ChatScreen() {
     } catch { reply = t('chat.error'); }
     if (aborted.current) return;
     setMessages((m) => [...m, { id: `a${Date.now()}`, role: 'assistant', text: reply, card }]);
+    setLoading(false);
+  };
+  const radiiKm = [1, 2, 5];
+  const lastLoc = useRef<{ lat: number; lon: number } | null>(null);
+  const loadPlaces = async (lat: number, lon: number, active: number) => {
+    const r = await api.places(lat, lon, radiiKm[active], 3);
+    if (!r.items.length) { setMessages((m) => [...m, { id: `p${Date.now()}`, role: 'assistant', text: t('place.none') }]); return; }
+    placesStore.set(r.items.map((p) => toPlaceDetail(p)));
+    const data: PlacesData = { title: t('place.found', { n: r.items.length }), radii: radiiKm.map((k) => t('place.km', { n: k })), active, items: r.items.map((p) => toPlaceItem(p)), openLabel: t('place.open') };
+    setMessages((m) => [...m, { id: `p${Date.now()}`, role: 'assistant', text: '', places: data }]);
+  };
+  const onShare = async () => {
+    try {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== 'granted') { setMessages((m) => [...m, { id: `e${Date.now()}`, role: 'assistant', text: t('place.noLoc') }]); return; }
+      const pos = await Location.getCurrentPositionAsync({});
+      lastLoc.current = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      setLoading(true);
+      await loadPlaces(lastLoc.current.lat, lastLoc.current.lon, 1);
+    } catch { setMessages((m) => [...m, { id: `e${Date.now()}`, role: 'assistant', text: t('chat.error') }]); }
+    setLoading(false);
+  };
+  const onRadius = async (i: number) => {
+    if (!lastLoc.current) return;
+    setLoading(true);
+    try { await loadPlaces(lastLoc.current.lat, lastLoc.current.lon, i); } catch { /* қате — чатта көрсетпейміз */ }
     setLoading(false);
   };
   const stop = () => { aborted.current = true; setLoading(false); };
@@ -105,7 +151,7 @@ export default function ChatScreen() {
           contentContainerStyle={{ paddingHorizontal: 16 }}
           keyboardShouldPersistTaps="handled"
         >
-          <ChatThread messages={messages} loading={loading} />
+          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places') }} />
         </ScrollView>
       )}
       <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8 }}>

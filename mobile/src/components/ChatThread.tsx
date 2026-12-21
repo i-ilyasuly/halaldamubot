@@ -4,8 +4,9 @@ import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { t } from '../i18n';
 import { AnswerCard, CardModel } from './AnswerCard';
+import { AskLocationCard, PlacesData, PlacesResult } from '../places/PlacesParts';
 
-export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel };
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData };
 
 // Figma «User bubble»: bubble/user, r18, pad 10×14, Inter Regular 15/22, оңға тураланған.
 export function UserBubble({ text }: { text: string }) {
@@ -57,10 +58,25 @@ export function ThinkingSkeleton() {
   );
 }
 
-export function ChatThread({ messages, loading }: { messages: Message[]; loading: boolean }) {
+export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void };
+
+export function ChatThread({ messages, loading, actions }: { messages: Message[]; loading: boolean; actions?: ThreadActions }) {
   return (
     <View style={{ gap: 14 }}>
-      {messages.map((m) => (m.role === 'user' ? <UserBubble key={m.id} text={m.text} /> : m.card ? <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} /> : <AssistantText key={m.id} text={m.text} />))}
+      {messages.map((m) => {
+        if (m.role === 'user') return <UserBubble key={m.id} text={m.text} />;
+        if (m.card) return <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} />;
+        if (m.ask) {
+          return (
+            <View key={m.id} style={{ gap: 14 }}>
+              <AssistantText text={m.text} />
+              <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={actions?.onShare} onCity={actions?.onCity} />
+            </View>
+          );
+        }
+        if (m.places) return <PlacesResult key={m.id} d={m.places} onRadius={actions?.onRadius} onOpen={actions?.onOpen} />;
+        return <AssistantText key={m.id} text={m.text} />;
+      })}
       {loading ? <ThinkingSkeleton /> : null}
     </View>
   );
