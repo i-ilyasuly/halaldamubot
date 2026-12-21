@@ -43,6 +43,14 @@ const dict = {
     'card.aboutAdd': 'Қоспа туралы',
     'card.company': 'Компания',
     'card.additive': 'Қоспа',
+    'scan.searching': 'Іздеп жатыр...',
+    'scan.halal': 'Халал',
+    'scan.soon': 'Таяу',
+    'scan.soonLong': 'Мерзімі таяу',
+    'scan.expired': 'Мерзімі өткен',
+    'scan.notFound': 'Базада жоқ',
+    'scan.needCamera': 'Штрих-кодты сканерлеу үшін камераға рұқсат беріңіз',
+    'scan.allow': 'Рұқсат беру',
   },
   // Figma-да тек қазақша бар; орысша мәтіндер — ҰСЫНЫС (Патша бекітуі керек).
   ru: {
@@ -85,6 +93,14 @@ const dict = {
     'card.aboutAdd': 'О добавке',
     'card.company': 'Компания',
     'card.additive': 'Добавка',
+    'scan.searching': 'Ищем...',
+    'scan.halal': 'Халяль',
+    'scan.soon': 'Скоро',
+    'scan.soonLong': 'Срок истекает',
+    'scan.expired': 'Срок истёк',
+    'scan.notFound': 'Нет в базе',
+    'scan.needCamera': 'Разрешите доступ к камере для сканирования штрих-кода',
+    'scan.allow': 'Разрешить',
   },
 } as const;
 

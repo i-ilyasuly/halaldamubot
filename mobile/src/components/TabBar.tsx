@@ -1,16 +1,30 @@
 import React from 'react';
 import { Pressable, PressableProps, View } from 'react-native';
+import { usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { useKeyboardVisible } from '../theme/useKeyboard';
 import { REF } from '../theme/tokens';
 import { Icon, IconName } from './Icon';
+import { scanColors } from '../scanner/scanTheme';
 
 // Figma «Tab bar»: 64px биік, 3 таб 76×48 (r24), аралары 28, орталықта; белсенді таб — pill.
 export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   const kb = useKeyboardVisible();
+  const { scheme } = useTheme();
+  const path = usePathname();
   if (kb) return null;
+  if (path.includes('scanner')) {
+    // Сканер: камера толық экран, таб-бар — үстінде қалқып тұратын 264×64 «таблетка» (Figma: төменнен 20px).
+    return (
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(insets.bottom, 20), alignItems: 'center' }}>
+        <View style={{ width: 264, height: 64, borderRadius: 34, backgroundColor: scanColors[scheme].floatBg, boxShadow: `0px 4px 14px ${scanColors[scheme].floatShadow}`, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          {children}
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve) }}>
       <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
