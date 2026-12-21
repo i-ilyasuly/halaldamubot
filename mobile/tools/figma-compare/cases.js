@@ -42,4 +42,10 @@ module.exports = [
   { name: 'pl1_dark', url: '/chat?theme=dark&inset=48&demo=places-1&chatTop=110', h: 852, scheme: 'dark' },
   { name: 'pl2_dark', url: '/chat?theme=dark&inset=48&demo=places-2&chatTop=104', h: 852, scheme: 'dark' },
   { name: 'pl3_dark', url: '/places?theme=dark&inset=48&demo=places-3', h: 852, scheme: 'dark' },
+  { name: 'pf1_light', url: '/profile?theme=light&inset=48', h: 852, scheme: 'light' },
+  { name: 'pf2_light', url: '/data?theme=light&inset=48', h: 852, scheme: 'light' },
+  { name: 'pf3_light', url: '/profile?theme=light&inset=48&part=2', h: 852, scheme: 'light' },
+  { name: 'pf1_dark', url: '/profile?theme=dark&inset=48', h: 852, scheme: 'dark' },
+  { name: 'pf2_dark', url: '/data?theme=dark&inset=48', h: 852, scheme: 'dark' },
+  { name: 'pf3_dark', url: '/profile?theme=dark&inset=48&part=2', h: 852, scheme: 'dark' },
 ];

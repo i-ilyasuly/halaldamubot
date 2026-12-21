@@ -139,7 +139,7 @@ export default function ChatScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <View style={{ position: 'absolute', left: 20, top: top + (56 - REF.insetTop) }}>
-        <MenuButton />
+        <MenuButton onPress={() => router.push('/profile')} />
       </View>
       {empty ? (
         <View style={{ position: 'absolute', left: 0, right: 0, top: top + (170 - REF.insetTop), alignItems: 'center' }}>
