@@ -33,6 +33,14 @@ def _ensure_bot_settings_synced():
 
 @functions_framework.http
 def telegram_webhook(request):
+    # Өзіміздің таза Halal Damu HTTP JSON API-і (`/api/v1/*`) — ботты синхрондауды күтпей 10-50мс-та жауап береді!
+    req_path = getattr(request, "path", "")
+    if isinstance(req_path, str) and req_path.startswith("/api/v1"):
+        from clean_api import handle_clean_api_request
+        api_resp = handle_clean_api_request(request)
+        if api_resp is not None:
+            return api_resp
+
     _ensure_bot_settings_synced()
     if request.method == "GET":
         if CRON_SECRET and request.args.get("cron_key") == CRON_SECRET:
