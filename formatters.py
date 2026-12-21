@@ -65,68 +65,96 @@ def _localize_status(status, lang):
 def format_item_dict(data, type_name):
     if type_name == "Мекеме":
         from data_enrichment import extract_certificate_dates, compute_live_status, _clean_title_value
-        _issued_iso, expires_iso, d_start, d_end, _cert_num = extract_certificate_dates(data)
-        cert_status, _is_live = compute_live_status(data, expires_iso)
+        if data.get("certificate_expires_iso") is not None and data.get("status") in ("active", "expired", "revoked"):
+            expires_iso = str(data.get("certificate_expires_iso") or "")
+            d_start = str(data.get("certificate_date_start") or "")
+            d_end = str(data.get("certificate_date_end") or "")
+            raw_like = {"certificate_status": data.get("status"), "is_stopped": data.get("status") == "revoked"}
+            cert_status, _is_live = compute_live_status(raw_like, expires_iso)
+        else:
+            _issued_iso, expires_iso, d_start, d_end, _cert_num = extract_certificate_dates(data)
+            cert_status, _is_live = compute_live_status(data, expires_iso)
+
         if cert_status == "active": st = "✅ Белсенді"
         elif cert_status == "expired": st = "❌ Мерзімі аяқталған"
         elif cert_status == "revoked": st = "🚫 Қайтарып алынған"
         else: st = f"⚠️ {cert_status}"
 
-        image_url = ""
-        for img_key in ("featured_image", "logo_image"):
-            fi = data.get(img_key)
-            if isinstance(fi, dict):
-                image_url = fi.get("medium", "") or fi.get("full", "") or fi.get("thumbnail", "") or ""
-                if image_url:
-                    break
+        image_url = str(data.get("image_url") or "").strip()
+        if not image_url:
+            for img_key in ("featured_image", "logo_image"):
+                fi = data.get(img_key)
+                if isinstance(fi, dict):
+                    image_url = fi.get("medium", "") or fi.get("full", "") or fi.get("thumbnail", "") or ""
+                    if image_url:
+                        break
 
-        region_name = ""
-        reg = data.get("region")
-        if isinstance(reg, dict):
-            region_name = str(reg.get("name") or "").strip()
+        region_name = str(data.get("region_name") or "").strip()
+        if not region_name:
+            reg = data.get("region")
+            if isinstance(reg, dict):
+                region_name = str(reg.get("name") or "").strip()
 
         legal_name = data.get("legal_name", "")
         clean_title = _clean_title_value(data.get("title"), legal_name)
+        cats = data.get("category_names") if data.get("category_names") is not None else (data.get("categories") or [])
 
-        return {
+        out = {
             "id": str(data.get("id") or ""),
             "type": "Мекеме",
             "title": clean_title,
             "desc": legal_name,
-            "categories": data.get("categories") or [],
+            "categories": cats,
             "category_type": str(data.get("category_type") or "other").strip().lower(),
             "region": region_name,
             "phone": str(data.get("phone") or "").strip(),
-            "address": data.get("address") or data.get("legal_address", "Мекенжай көрсетілмеген"),
+            "address": data.get("address") or data.get("legal_address") or "Мекенжай көрсетілмеген",
             "map_link": data.get("map_link", ""),
             "date_start": d_start,
             "date_end": d_end,
             "status": st,
-            "image_url": image_url
+            "image_url": image_url,
         }
+        if data.get("cities"):
+            out["cities"] = list(data["cities"])
+        if data.get("branches_by_city"):
+            out["branches_by_city"] = dict(data["branches_by_city"])
+        if data.get("lat") is not None and data.get("lon") is not None:
+            out["lat"] = data["lat"]
+            out["lon"] = data["lon"]
+        return out
     else:
-        raw_status = data.get("status")
-        status_name = ""
-        if isinstance(raw_status, dict):
-            status_name = raw_status.get("name", "")
-        elif isinstance(raw_status, str):
-            status_name = raw_status
-
-        if status_name == "Халяль":
+        status_code = str(data.get("status_code") or "").strip().lower()
+        if status_code == "halal":
             st = "✅ Рұқсат етілген"
-        elif status_name == "Харам":
+        elif status_code == "haram":
             st = "🚫 Харам"
-        else:
+        elif status_code in ("suspicious", "doubtful"):
             st = "⚠️ Күдікті"
+        else:
+            raw_status = data.get("status")
+            status_name = ""
+            if isinstance(raw_status, dict):
+                status_name = raw_status.get("name", "")
+            elif isinstance(raw_status, str):
+                status_name = raw_status
 
-        item_title = data.get("title", "") or str(data.get("slug", "")).upper()
+            if status_name == "Халяль":
+                st = "✅ Рұқсат етілген"
+            elif status_name == "Харам":
+                st = "🚫 Харам"
+            else:
+                st = "⚠️ Күдікті"
+
+        item_title = str(data.get("code") or data.get("title") or "").strip() or str(data.get("slug", "")).upper()
+        info_txt = data.get("desc_clean") if data.get("desc_clean") is not None else strip_html(data.get("desc", ""))
         return {
             "id": str(data.get("id") or ""),
             "type": "Қоспа",
             "title": item_title,
             "desc": data.get("name", ""),
-            "info": strip_html(data.get("desc", "")),
-            "status": st
+            "info": str(info_txt or "").strip(),
+            "status": st,
         }
 
 

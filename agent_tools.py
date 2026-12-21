@@ -156,7 +156,11 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
     if item.get("category_type"):
         out["category_type"] = item["category_type"]
     raw_addr = str(item.get("address") or "").strip()
-    if raw_addr and raw_addr != "Мекенжай көрсетілмеген":
+    branches_map = item.get("branches_by_city") if isinstance(item.get("branches_by_city"), dict) else {}
+    if effective_city and effective_city in branches_map and branches_map[effective_city]:
+        out["city_branches_address"] = " · ".join(str(b) for b in branches_map[effective_city][:20])[:650]
+        out["region"] = effective_city
+    elif raw_addr and raw_addr != "Мекенжай көрсетілмеген":
         if city_stems:
             city_sec = _extract_city_address_section(raw_addr, city_stems)
             if city_sec:
@@ -232,6 +236,7 @@ class AgentToolContext:
 def _match_company_city(company: dict, city_stems: list) -> bool:
     hay = " ".join([
         str(company.get("region") or ""),
+        " ".join(str(x) for x in (company.get("cities") or [])),
         str(company.get("address") or ""),
         str(company.get("title") or ""),
     ]).lower()
@@ -242,6 +247,9 @@ def _detect_distinct_cities(companies: list) -> list:
     from search_logic import _CITY_PATTERNS
     found = []
     for c in companies:
+        for pre in c.get("cities") or []:
+            if pre and pre not in found:
+                found.append(pre)
         blob = f"{c.get('region') or ''} {c.get('title') or ''} {c.get('address') or ''}".lower()
         for cname, stems in _CITY_PATTERNS:
             if cname not in found and any(st in blob for st in stems):

@@ -14,11 +14,44 @@ def extract_list(api_data):
     # Егер ешнәрсе табылмаса, бос тізім қайтарады
     return []
 
-def update_database():
-    """ҚМДБ базасынан мекемелер мен қоспаларды көшіру"""
-    result_text = "Жаңарту басталды...\n"
+def _batch_write_docs(collection_name: str, items: list, batch_size: int = 350):
+    """Firestore-ға 350 данадан топтап (batch) жазу — 10 есе жылдам әрі сенімді."""
+    written = 0
+    errors = 0
+    valid = []
+    for idx, doc in enumerate(items):
+        if isinstance(doc, dict):
+            doc_id = str(doc.get("id", idx))
+            valid.append((doc_id, doc))
 
-    # 1. МЕКЕМЕЛЕРДІ ЖАҢАРТУ
+    for i in range(0, len(valid), batch_size):
+        chunk = valid[i : i + batch_size]
+        try:
+            batch = db.batch()
+            for doc_id, payload in chunk:
+                ref = db.collection(collection_name).document(doc_id)
+                batch.set(ref, payload, merge=True)
+            batch.commit()
+            written += len(chunk)
+        except Exception as batch_err:
+            print(f"[updater] Batch қатесі ({collection_name}[{i}:{i+len(chunk)}]): {batch_err}, жеке жазуға ауысу...")
+            for doc_id, payload in chunk:
+                try:
+                    db.collection(collection_name).document(doc_id).set(payload, merge=True)
+                    written += 1
+                except Exception as write_err:
+                    errors += 1
+                    print(f"[updater] Жазу қатесі {collection_name}/{doc_id}: {write_err}")
+    return written, errors
+
+
+def update_database():
+    """ҚМДБ базасынан мекемелер мен қоспаларды көшіру + Silver/Gold тазалау және дедупликация."""
+    result_text = "Жаңарту басталды...\n"
+    companies = []
+    ingredients = []
+
+    # 1. МЕКЕМЕЛЕРДІ ЖАҢАРТУ (Bronze)
     try:
         comp_url = "https://halaldamu.kz/wp-json/halal-bot/v1/companies"
         print(f"[updater] Мекемелер API сұрауы: {comp_url}")
@@ -34,18 +67,7 @@ def update_database():
         companies = extract_list(raw_companies)
         print(f"[updater] Мекемелер API-дан алынды: {len(companies)} дана")
 
-        count_c = 0
-        errors_c = 0
-        for comp in companies:
-            if isinstance(comp, dict):
-                doc_id = str(comp.get("id", count_c))
-                try:
-                    db.collection("companies").document(doc_id).set(comp, merge=True)
-                    count_c += 1
-                except Exception as write_err:
-                    errors_c += 1
-                    print(f"[updater] Мекеме жазу қатесі id={doc_id}: {write_err}")
-
+        count_c, errors_c = _batch_write_docs("companies", companies)
         print(f"[updater] Мекемелер жазылды: {count_c}, қате: {errors_c}")
         result_text += f"- Мекемелер ({count_c}/{len(companies)} дана) сақталды."
         if errors_c:
@@ -55,7 +77,7 @@ def update_database():
         print(f"[updater] ҚАТЕ (Мекемелер): {e}")
         result_text += f"ҚАТЕ (Мекемелер): {e}\n"
 
-    # 2. ҚОСПАЛАРДЫ ЖАҢАРТУ
+    # 2. ҚОСПАЛАРДЫ ЖАҢАРТУ (Bronze)
     try:
         ing_url = "https://old.halaldamu.kz/ru/api/qospalar/1/1"
         print(f"[updater] Қоспалар API сұрауы: {ing_url}")
@@ -66,18 +88,7 @@ def update_database():
         ingredients = extract_list(raw_ingredients)
         print(f"[updater] Қоспалар API-дан алынды: {len(ingredients)} дана")
 
-        count_i = 0
-        errors_i = 0
-        for ing in ingredients:
-            if isinstance(ing, dict):
-                doc_id = str(ing.get("id", count_i))
-                try:
-                    db.collection("ingredients").document(doc_id).set(ing, merge=True)
-                    count_i += 1
-                except Exception as write_err:
-                    errors_i += 1
-                    print(f"[updater] Қоспа жазу қатесі id={doc_id}: {write_err}")
-
+        count_i, errors_i = _batch_write_docs("ingredients", ingredients)
         print(f"[updater] Қоспалар жазылды: {count_i}, қате: {errors_i}")
         result_text += f"- Қоспалар ({count_i}/{len(ingredients)} дана) сақталды."
         if errors_i:
@@ -87,13 +98,22 @@ def update_database():
         print(f"[updater] ҚАТЕ (Қоспалар): {e}")
         result_text += f"ҚАТЕ (Қоспалар): {e}\n"
 
-    # 3. SILVER/GOLD + GEMINI-EMBEDDING-2 ИНКРЕМЕНТАЛДЫ БАЙЫТУ
+    # 3. SILVER/GOLD ДЕДУПЛИКАЦИЯ + БАЙЫТУ + GEMINI-EMBEDDING-2
     try:
         from data_enrichment import run_enrichment_pipeline
-        enrich_stats = run_enrichment_pipeline(db, embed=True, max_embed_per_run=500)
+        enrich_stats = run_enrichment_pipeline(
+            db,
+            embed=True,
+            max_embed_per_run=500,
+            raw_companies=companies if companies else None,
+            raw_ingredients=ingredients if ingredients else None,
+        )
         result_text += (
-            f"- Silver/Gold байыту: {enrich_stats.get('companies_processed', 0)} мекеме "
-            f"({enrich_stats.get('companies_embedded', 0)} векторланды), "
+            f"- Gold таза база: {enrich_stats.get('companies_processed', 0)} бірегей мекеме "
+            f"({enrich_stats.get('duplicates_merged', 0)} KZ/RU дубликат біріктірілді, "
+            f"{enrich_stats.get('archived_stale', 0)} ескі жазба мұрағатталды, "
+            f"{enrich_stats.get('with_coords', 0)} GPS координат, "
+            f"{enrich_stats.get('companies_embedded', 0)} векторланды), "
             f"{enrich_stats.get('ingredients_processed', 0)} қоспа.\n"
         )
     except Exception as enrich_err:

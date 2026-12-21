@@ -2129,6 +2129,190 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             self.assertEqual(res2["active_count"], 1)
             self.assertEqual(res2["expired_or_other_count"], 1)
 
+    def test_q47_deduplicate_kz_ru_and_homoglyphs(self):
+        import data_enrichment
+        raw = [
+            {
+                "id": 15052,
+                "title": "&#171;Hani.Bakery&#187; Karagandy",
+                "legal_name": "ИП Hani",
+                "region": {"name": "г. Караганда", "slug": "g-karaganda-ru", "base_slug": "g-karaganda"},
+                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3",
+                "map_link": "https://2gis.kz/karaganda/geo/700000010?m=73.09%2C49.80",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-07-26"},
+            },
+            {
+                "id": 17914,
+                "title": "«Hani.Bakery» Karagandу",  # Cyrillic 'у' homoglyph + trailing dot!
+                "legal_name": "ИП Hani",
+                "region": {"name": "Қарағанды қ.", "slug": "g-karaganda-kz", "base_slug": "g-karaganda"},
+                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3.",
+                "map_link": "#N/A",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-07-26"},
+            },
+            {
+                "id": 19999,
+                "title": "–",
+                "legal_name": "«Adal Et» ЖШС",
+                "region": {"name": "Алматы қ.", "slug": "g-almaty-kz", "base_slug": "g-almaty"},
+                "address": "Алматы қ., Сейфуллин 10",
+                "map_link": "http://омир",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-10-01"},
+            },
+        ]
+        deduped, merged = data_enrichment.deduplicate_qmdb_companies(raw, today_iso="2026-12-20")
+        self.assertEqual(merged, 1)
+        self.assertEqual(len(deduped), 2)
+        hani = [x for x in deduped if "Hani" in x["title"]][0]
+        self.assertEqual(hani["id"], "17914")  # KZ copy preferred
+        self.assertEqual(set(hani["source_ids"]), {"15052", "17914"})
+        self.assertIn("2gis.kz", hani["map_link"])  # Richer map_link copied from RU
+        self.assertIsNotNone(hani["lat"])
+        adal = [x for x in deduped if "Adal Et" in x["title"]][0]
+        self.assertEqual(adal["title"], "«Adal Et» ЖШС")
+        self.assertEqual(adal["map_link"], "")  # Broken 'http://омир' dropped
+
+    def test_q48_parse_clean_address_stars_and_multicity(self):
+        import data_enrichment
+        raw_addr = (
+            "Алматы қаласы:\nАпорт * Ташкентский тракт 17к\n"
+            "Қарағанды қаласы:\n1. Шахтеров 82/3 * 2. Бұқар Жырау 53/8"
+        )
+        parsed = data_enrichment.parse_clean_address_and_branches(raw_addr, region_name="Алматы қ.")
+        self.assertNotIn("*", parsed["address_clean"])
+        self.assertIn("Алматы", parsed["cities"])
+        self.assertIn("Қарағанды", parsed["cities"])
+        self.assertIn("Шахтеров 82/3", parsed["branches_by_city"]["Қарағанды"])
+        self.assertIn("Бұқар Жырау 53/8", parsed["branches_by_city"]["Қарағанды"])
+
+    def test_q49_clean_api_v1_endpoints(self):
+        import json as _json
+        import main as app_main
+        gold_comp = {
+            "id": "18907",
+            "source_ids": ["16033", "18907"],
+            "type": "company",
+            "title": "«Bahandi»",
+            "legal_name": "«ABDURAZZAK» ЖШС",
+            "brand_group_id": "bahandi",
+            "region_name": "Алматы қ.",
+            "cities": ["Алматы", "Қарағанды"],
+            "branches_by_city": {"Қарағанды": ["Шахтеров 82/3"]},
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "address": "Алматы · Қарағанды",
+            "map_link": "https://2gis.kz/almaty/geo/1",
+            "lat": 43.2389,
+            "lon": 76.8897,
+            "phone": "+77001234567",
+            "certificate_expires_iso": "2027-08-24",
+            "certificate_date_end": "24.08.2027",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        gold_ing = {
+            "id": "120",
+            "type": "ingredient",
+            "code": "E120",
+            "title": "E120",
+            "name": "Кармин",
+            "category": "Бояғыш",
+            "status_code": "haram",
+            "status_kz": "Харам (Тыйым салынған)",
+            "desc_clean": "Жәндіктен алынады",
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp, "16033": gold_comp},
+            "ingredients": [gold_ing],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+
+        def _req(path, args=None, method="GET"):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = method
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), mock.patch("clean_api.load_cache"):
+            # 1. /api/v1/meta
+            body, code, hdrs = app_main.telegram_webhook(_req("/api/v1/meta"))
+            self.assertEqual(code, 200)
+            self.assertEqual(hdrs["Access-Control-Allow-Origin"], "*")
+            meta = _json.loads(body)
+            self.assertEqual(meta["total_companies"], 1)
+            self.assertEqual(meta["with_coords"], 1)
+            self.assertIn("Қарағанды", meta["cities"])
+
+            # 2. /api/v1/companies?city=Қарағанды
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"city": "Қарағанды", "status": "active"}))
+            self.assertEqual(code, 200)
+            res = _json.loads(body)
+            self.assertEqual(res["total"], 1)
+            self.assertNotIn("phone", res["items"][0])  # Privacy: phone omitted!
+            self.assertEqual(res["items"][0]["branches_by_city"]["Қарағанды"], ["Шахтеров 82/3"])
+
+            # 3. /api/v1/companies/<legacy_source_id>
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies/16033"))
+            self.assertEqual(code, 200)
+            self.assertEqual(_json.loads(body)["item"]["id"], "18907")
+
+            # 4. /api/v1/ingredients?q=Е120 (Cyrillic 'Е' matches Latin 'E120')
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/ingredients", {"q": "Е120"}))
+            self.assertEqual(code, 200)
+            ires = _json.loads(body)
+            self.assertEqual(ires["total"], 1)
+            self.assertEqual(ires["items"][0]["code"], "E120")
+
+    def test_q50_enrichment_pipeline_archives_stale_and_keeps_overrides(self):
+        import data_enrichment
+        fake_db = mock.MagicMock()
+        # Existing enriched_companies has old ghost doc '99999'
+        old_doc = mock.MagicMock(id="99999")
+        old_doc.to_dict.return_value = {"content_hash": "abc", "has_embedding": False, "is_archived": False}
+        ov_doc = mock.MagicMock(id="101")
+        ov_doc.to_dict.return_value = {"notes": "Балалар бөлмесі бар"}
+
+        def _coll(name):
+            c = mock.MagicMock()
+            if name == "company_overrides":
+                c.stream.return_value = [ov_doc]
+            elif name == "enriched_companies":
+                c.select.return_value.stream.return_value = [old_doc]
+            elif name == "enriched_ingredients":
+                c.select.return_value.stream.return_value = []
+            return c
+
+        fake_db.collection.side_effect = _coll
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+
+        raw_comps = [{
+            "id": 101,
+            "title": "«Test Cafe»",
+            "legal_name": "ИП Test",
+            "region": {"name": "Астана қ.", "slug": "g-astana-kz", "base_slug": "g-astana"},
+            "address": "Астана қ., Тұран 10",
+            "certificate_status": "active",
+            "certificate": {"expires_at": "2027-12-01"},
+        }]
+        stats = data_enrichment.run_enrichment_pipeline(fake_db, embed=False, raw_companies=raw_comps, raw_ingredients=[])
+        self.assertEqual(stats["companies_processed"], 1)
+        self.assertEqual(stats["archived_stale"], 1)
+        # Verify batch.set was called with is_archived=True for '99999'
+        archived_calls = [
+            call for call in batch_mock.set.call_args_list
+            if isinstance(call[0][1], dict) and call[0][1].get("is_archived") is True
+        ]
+        self.assertEqual(len(archived_calls), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
