@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
@@ -8,6 +8,7 @@ import { font } from '../../src/theme/fonts';
 import { Icon } from '../../src/components/Icon';
 import { PlaceMap } from '../../src/places/PlaceMap';
 import { toPoints } from '../../src/places/points';
+import { openRoute, sharePlace } from '../../src/places/actions';
 import { MAP_FULL, OutlineButton, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
@@ -58,8 +59,11 @@ export default function Places() {
               </View>
             ) : null}
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 8 }}>
-              <PrimaryButton label={t('place.route')} flex={175.5} />
-              <OutlineButton label={t('place.shareBtn')} flex={177.5} />
+              <PrimaryButton label={t('place.route')} flex={175.5} onPress={async () => { if (!(await openRoute(sel))) Alert.alert(t('place.routeFail')); }} />
+              <OutlineButton label={t('place.shareBtn')} flex={177.5} onPress={async () => {
+                const r = await sharePlace(sel);
+                if (r !== 'shared') Alert.alert(t(r === 'copied' ? 'place.copied' : 'place.shareFail'));
+              }} />
             </View>
           </View>
         </View>
