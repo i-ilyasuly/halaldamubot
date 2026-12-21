@@ -39,7 +39,13 @@ COMPANY_FIELDS = [
     "categories", "category", "category_type",
     "certificate", "certificate_date_start", "certificate_date_end",
     "certificate_status", "is_stopped", "lat", "lon",
+    # Gold (enriched_companies) өрістері — таза, дубликатсыз, GPS-пен:
+    "title_kz", "title_ru", "region_name", "cities", "branches", "map_link",
+    "image_url", "status", "is_active_live",
+    "certificate_issued_iso", "certificate_expires_iso",
 ]
+# Gold жинағы осыдан аз болса (бос/жартылай), ескі шикі `companies` қолданамыз.
+MIN_GOLD_COMPANIES = 100
 INGREDIENT_FIELDS = ["title", "slug", "name", "status", "desc"]
 
 
@@ -137,6 +143,21 @@ def plan_changes(existing, incoming, current_version):
     return writes, new_version, stats
 
 
+def read_companies(db):
+    """Алдымен таза Gold (`enriched_companies`), болмаса шикі `companies`. -> (list, source)."""
+    fields = COMPANY_FIELDS + ["is_archived", "id"]
+    for name in ("enriched_companies", "companies"):
+        rows = []
+        for d in db.collection(name).select(fields).stream():
+            row = d.to_dict() or {}
+            # Gold-та `id` өрісі бар (db_core да соны қолданады); шикіде — құжат ID-і.
+            row["id"] = (row.get("id") or d.id) if name == "enriched_companies" else d.id
+            rows.append(row)
+        if name == "companies" or len(rows) >= MIN_GOLD_COMPANIES:
+            return rows, name
+    return [], "companies"
+
+
 def refresh_sync_state(db, now_iso=""):
     """companies/ingredients -> sync_records. Түнгі cron-нан кейін шақырылады."""
     meta_ref = db.collection(META_DOC[0]).document(META_DOC[1])
@@ -144,11 +165,7 @@ def refresh_sync_state(db, now_iso=""):
     meta = meta_doc.to_dict() if meta_doc.exists else {}
     meta_version = int(meta.get("version", 0))
 
-    companies = []
-    for d in db.collection("companies").select(COMPANY_FIELDS + ["is_archived"]).stream():
-        row = d.to_dict() or {}
-        row["id"] = d.id
-        companies.append(row)
+    companies, source = read_companies(db)
     ingredients = []
     for d in db.collection("ingredients").select(INGREDIENT_FIELDS).stream():
         row = d.to_dict() or {}
@@ -172,8 +189,9 @@ def refresh_sync_state(db, now_iso=""):
     if not writes:
         if current_version != meta_version and not stats["skipped_guard"]:
             meta_ref.set({"version": current_version, "schema_version": SCHEMA_VERSION,
-                          "updated_at": now_iso, "counts": {"companies": live_c, "ingredients": live_i}})
-        return {"version": current_version, **stats}
+                          "updated_at": now_iso, "counts": {"companies": live_c, "ingredients": live_i},
+                          "source": source})
+        return {"version": current_version, "source": source, **stats}
 
     for i in range(0, len(writes), BATCH_LIMIT):
         batch = db.batch()
@@ -187,8 +205,9 @@ def refresh_sync_state(db, now_iso=""):
         "schema_version": SCHEMA_VERSION,
         "updated_at": now_iso,
         "counts": {"companies": live_c, "ingredients": live_i},
+        "source": source,
     })
-    return {"version": new_version, **stats}
+    return {"version": new_version, "source": source, **stats}
 
 
 # ── Оқу жағы (API үшін) ────────────────────────────────────────────
@@ -231,6 +250,13 @@ def fetch_meta(db):
 def fetch_delta(db, since):
     meta = fetch_meta(db)
     rows = []
+    # Жылдам жол: нөл нұсқасынан бастағанға бүкіл база DELTA_MAX_GAP-тан көп —
+    # Firestore-дан 2000 құжат санамай-ақ, бірден снапшот сұраймыз.
+    counts = meta.get("counts") or {}
+    if (since == 0 and int(meta.get("version", 0)) > 0
+            and sum(int(v or 0) for v in counts.values()) > DELTA_MAX_GAP):
+        return {"version": int(meta.get("version", 0)),
+                "snapshot_required": True, "reason": "gap_too_large"}
     if since < int(meta.get("version", 0)):
         q = db.collection(RECORDS).where("version", ">", since).limit(DELTA_MAX_GAP + 1)
         for d in q.stream():

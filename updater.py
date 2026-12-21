@@ -98,23 +98,6 @@ def update_database():
         print(f"[updater] ҚАТЕ (Қоспалар): {e}")
         result_text += f"ҚАТЕ (Қоспалар): {e}\n"
 
-    # 2.5. ТЕЛЕФОНҒА АРНАЛҒАН ОФЛАЙН БАЗА (delta sync). Қате болса бот жұмысына тимейді.
-    try:
-        from datetime import datetime, timezone
-        from sync_core import refresh_sync_state
-        sync_stats = refresh_sync_state(db, datetime.now(timezone.utc).isoformat())
-        result_text += (
-            f"- Офлайн sync: нұсқа {sync_stats.get('version')} "
-            f"(+{sync_stats.get('added', 0)} / ~{sync_stats.get('changed', 0)} / "
-            f"-{sync_stats.get('deleted', 0)})"
-        )
-        if sync_stats.get("skipped_guard"):
-            result_text += " ЕСКЕРТУ: база күрт кішірейді, tombstone жасалмады"
-        result_text += "\n"
-    except Exception as sync_err:
-        print(f"[updater] Офлайн sync қатесі (негізгі база зардап шеккен жоқ): {sync_err}")
-        result_text += f"ҚАТЕ (офлайн sync): {sync_err}\n"
-
     # 3. SILVER/GOLD ДЕДУПЛИКАЦИЯ + БАЙЫТУ + GEMINI-EMBEDDING-2
     try:
         from data_enrichment import run_enrichment_pipeline
@@ -135,6 +118,23 @@ def update_database():
         )
     except Exception as enrich_err:
         print(f"[updater] Silver/Gold байыту іркілісі (негізгі база зардап шеккен жоқ): {enrich_err}")
+
+    # 3.5. ТЕЛЕФОНҒА АРНАЛҒАН ОФЛАЙН БАЗА (delta sync): Gold дайын болғаннан КЕЙІН. Қате болса бот жұмысына тимейді.
+    try:
+        from datetime import datetime, timezone
+        from sync_core import refresh_sync_state
+        sync_stats = refresh_sync_state(db, datetime.now(timezone.utc).isoformat())
+        result_text += (
+            f"- Офлайн sync: нұсқа {sync_stats.get('version')} "
+            f"(+{sync_stats.get('added', 0)} / ~{sync_stats.get('changed', 0)} / "
+            f"-{sync_stats.get('deleted', 0)})"
+        )
+        if sync_stats.get("skipped_guard"):
+            result_text += " ЕСКЕРТУ: база күрт кішірейді, tombstone жасалмады"
+        result_text += "\n"
+    except Exception as sync_err:
+        print(f"[updater] Офлайн sync қатесі (негізгі база зардап шеккен жоқ): {sync_err}")
+        result_text += f"ҚАТЕ (офлайн sync): {sync_err}\n"
 
     # 4. КЭШ ЖАҢАРТУ УАҚЫТЫН ЖАЗ
     try:

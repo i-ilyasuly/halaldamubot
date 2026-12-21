@@ -1747,5 +1747,47 @@ class TestCleanGoldDataAndPublicAPI(unittest.TestCase):
         self.assertEqual(stats["archived_stale"], 1)
 
 
+class TestSyncGoldSource(unittest.TestCase):
+    """sync_core: Gold көзі + since=0 жылдам жолы."""
+
+    @staticmethod
+    def _db(collections):
+        db = MagicMock()
+        def coll(name):
+            c = MagicMock()
+            docs = []
+            for did, data in collections.get(name, {}).items():
+                d = MagicMock(); d.id = did; d.to_dict.return_value = dict(data)
+                docs.append(d)
+            c.select.return_value.stream.return_value = docs
+            return c
+        db.collection.side_effect = coll
+        return db
+
+    def test_prefers_gold_when_big_enough(self):
+        import sync_core
+        gold = {f"g{i}": {"id": f"G{i}", "title": "x"} for i in range(sync_core.MIN_GOLD_COMPANIES)}
+        rows, src = sync_core.read_companies(self._db({"enriched_companies": gold,
+                                                       "companies": {"r1": {"title": "raw"}}}))
+        self.assertEqual(src, "enriched_companies")
+        self.assertEqual(rows[0]["id"], "G0")
+
+    def test_falls_back_to_raw_when_gold_small(self):
+        import sync_core
+        rows, src = sync_core.read_companies(self._db({"enriched_companies": {"g": {"title": "x"}},
+                                                       "companies": {"r1": {"title": "raw"}}}))
+        self.assertEqual((src, rows[0]["id"]), ("companies", "r1"))
+
+    def test_delta_since_zero_shortcut_skips_firestore_scan(self):
+        import sync_core
+        db = MagicMock()
+        meta = MagicMock(); meta.exists = True
+        meta.to_dict.return_value = {"version": 3, "counts": {"companies": 4000, "ingredients": 230}}
+        db.collection.return_value.document.return_value.get.return_value = meta
+        res = sync_core.fetch_delta(db, 0)
+        self.assertTrue(res["snapshot_required"])
+        db.collection.return_value.where.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
