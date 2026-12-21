@@ -138,6 +138,7 @@ export default function ChatScreen() {
     else if (a === 'copy' && cm) copyCard(cm);
   };
   const [suggestions, setSuggestions] = useState<string[]>(demo?.text ? ['Алтын Дән ұны', 'Алтын Дән макарон'] : []);
+  const scrollRef = useRef<any>(null);
   const aborted = useRef(false);
   const seq = useRef(0);
 
@@ -244,6 +245,8 @@ export default function ChatScreen() {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
+          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
           style={{ position: 'absolute', left: 0, right: 0, top: top + (chatTop - REF.insetTop), bottom: 80, zIndex: menu ? 2 : 0 }}
           contentContainerStyle={{ paddingHorizontal: 16 }}
           keyboardShouldPersistTaps="handled"

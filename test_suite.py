@@ -1825,6 +1825,15 @@ class TestMobilePlaces(unittest.TestCase):
         self.assertEqual(p["items"][1]["status"], "expired")
         self.assertNotIn("phone", p["items"][0])
 
+    def test_nearby_active_before_expired_even_if_farther(self):
+        import mobile_search
+        items = [
+            {"k": "exp", "data": {"title": "E", "lat": 43.2501, "lon": 76.9501, "certificate_expires_iso": "2000-01-01"}},
+            {"k": "act", "data": {"title": "A", "lat": 43.2600, "lon": 76.9600, "certificate_expires_iso": "2099-01-01"}},
+        ]
+        st, p = mobile_search.nearby(items, 43.25, 76.95, 5, 5, "2026-12-21")
+        self.assertEqual([x["id"] for x in p["items"]], ["act", "exp"])
+
     def test_nearby_bad_params(self):
         import mobile_search
         self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)

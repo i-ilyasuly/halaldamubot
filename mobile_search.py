@@ -221,6 +221,6 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
             "lat": float(la), "lon": float(lo),
             "distance_m": int(round(dist)),
         })
+    # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
-    found.sort(key=lambda x: x["distance_m"])
     return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit]}
