@@ -51,9 +51,18 @@
           "photosPermission": "Нәтиже суретін галереяға сақтау үшін рұқсат қажет.",
           "savePhotosPermission": "Нәтиже суретін галереяға сақтау үшін рұқсат қажет."
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "extraProguardRules": "# WorkManager дерекқорын атауы бойынша іздейді: R8 атауын өзгертсе, қосымша ашылғанда құлайды (Medeo 2026-12-01, Halal Damu 2026-12-22)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.WorkDatabase { *; }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }"
+          }
+        }
       ]
     ],
-    "scheme": "halaldamu",
-    "newArchEnabled": true
+    "scheme": "halaldamu"
   }
 }

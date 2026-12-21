@@ -14,7 +14,7 @@ import { dimStore } from '../menu/dimStore';
 export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
   const kb = useKeyboardVisible();
-  const { scheme } = useTheme();
+  const { scheme, c } = useTheme();
   const path = usePathname();
   const denied = React.useSyncExternalStore(permStore.subscribe, permStore.get);
   const dim = React.useSyncExternalStore(dimStore.subscribe, dimStore.get);
@@ -30,7 +30,6 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
     );
   }
   const places = path.includes('places');
-  const { c } = useTheme();
   return (
     <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve), ...(places ? { paddingTop: 8, backgroundColor: c.bgBase } : {}), ...(path.includes('scanner') && denied ? { backgroundColor: scheme === 'dark' ? '#000000' : '#111111' } : {}) }}>
       <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
