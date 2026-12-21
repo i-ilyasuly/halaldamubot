@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel } from './AnswerCard';
 import { LegacyAnswer } from '../menu/MenuParts';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
+import { Step, StepsBlock } from '../steps/StepsParts';
 import { AskLocationCard, PlacesData, PlacesResult } from '../places/PlacesParts';
 
 export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel; ask?: boolean; places?: PlacesData; state?: { kind: 'failed' | 'error' | 'nodb'; q?: string }; legacy?: 'plain' | 'hl'; photos?: string[] };
@@ -50,11 +51,11 @@ function Bar({ w, h }: { w: number; h: number }) {
 }
 
 // Figma «skeleton» жолдары (240/320/180 × 14, аралары 14) және «Skeleton card» (361×84, r14, pad 14, gap 10).
-export function ThinkingSkeleton() {
+export function ThinkingSkeleton({ steps, open }: { steps?: Step[]; open?: boolean }) {
   const { c } = useTheme();
   return (
     <View style={{ gap: 14 }}>
-      <StatusRow label={t('chat.checking')} />
+      {steps?.length ? <StepsBlock steps={steps} open={open} /> : <StatusRow label={t('chat.checking')} />}
       <View style={{ gap: 14, paddingTop: 14 }}>
         <Bar w={240} h={14} /><Bar w={320} h={14} /><Bar w={180} h={14} />
       </View>
@@ -67,7 +68,7 @@ export function ThinkingSkeleton() {
 
 export type ThreadActions = { onShare?: () => void; onCity?: () => void; onRadius?: (i: number) => void; onOpen?: () => void; onRetry?: () => void; onOffline?: () => void; onReport?: () => void; onScan?: () => void; onAsk?: () => void; onRetype?: () => void; card?: (m: CardModel) => CardActions };
 
-export function ChatThread({ messages, loading, actions }: { messages: Message[]; loading: boolean; actions?: ThreadActions }) {
+export function ChatThread({ messages, loading, actions, steps, stepsOpen }: { messages: Message[]; loading: boolean; actions?: ThreadActions; steps?: Step[]; stepsOpen?: boolean }) {
   return (
     <View style={{ gap: 14 }}>
       {messages.map((m) => {
@@ -88,7 +89,7 @@ export function ChatThread({ messages, loading, actions }: { messages: Message[]
         if (m.places) return <PlacesResult key={m.id} d={m.places} onRadius={actions?.onRadius} onOpen={actions?.onOpen} />;
         return <AssistantText key={m.id} text={m.text} />;
       })}
-      {loading ? <ThinkingSkeleton /> : null}
+      {loading ? <ThinkingSkeleton steps={steps} open={stepsOpen} /> : null}
     </View>
   );
 }

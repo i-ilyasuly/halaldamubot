@@ -25,6 +25,7 @@ import { dimStore } from '../../src/menu/dimStore';
 import { overlayStore } from '../../src/menu/overlayStore';
 import { shareStore } from '../../src/share/shareStore';
 import * as Clipboard from 'expo-clipboard';
+import { Step } from '../../src/steps/StepsParts';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 
@@ -51,7 +52,7 @@ const DEMO_PLACES: PlacesData = {
     { id: '3', title: '«Дастархан»', sub: 'Сәтбаев к. 30 · 1,4 км', tone: 'warn', badge: 'Мерзімі таяу' },
   ],
 };
-function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean; hold?: boolean; menu?: boolean; sheet?: boolean; plus?: boolean; photos?: number } | null {
+function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?: string; offline?: boolean; hold?: boolean; menu?: boolean; sheet?: boolean; plus?: boolean; photos?: number; steps?: Step[]; stepsOpen?: boolean } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   const demo = q.get('demo');
@@ -72,6 +73,7 @@ function demoParams(): { msgs: Message[]; loading: boolean; text: string; none?:
   if (demo === 'state-6') return { msgs: [{ id: 'a', role: 'user', text: 'Қазақстан наны' }, { id: 'b', role: 'assistant', text: '', state: { kind: 'nodb', q: 'Қазақстан наны' } }], loading: false, text: '' };
   if (demo === 'plus-1') return { msgs: [], loading: false, text: '', plus: true };
   if (demo && demo.startsWith('photos-')) return { msgs: [], loading: false, text: '', photos: Number(demo.slice(7)) };
+  if (demo === 'steps-1' || demo === 'steps-2') return { msgs: [{ id: 'a', role: 'user', text: 'Бұл өнімнің ҚМДБ халал сертификаты бар ма?' }, { id: 'b', role: 'assistant', text: 'Тексеріп беремін. Өнімнің атауын және өндіруші компанияны жазып жіберіңіз. Штрихкодын сканерден өткізсеңіз, тезірек табамын.' }, { id: 'c', role: 'user', text: 'Рахат шоколады, 100 г' }], loading: true, text: '', stepsOpen: demo === 'steps-2', steps: [{ kind: 'think', label: 'Сұрауды талдау', ms: 400, state: 'done' }, { kind: 'store', label: 'ҚМДБ базасынан іздеу', ms: 900, state: 'done' }, { kind: 'barcode', label: 'Штрихкодты тексеру…', head: 'Штрихкодты тексеріп жатыр…', state: 'active' }, { kind: 'pin', label: 'Жақын мекемелерді іздеу', state: 'pending' }] };
   if (demo === 'loading') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }], loading: true, text: '' };
   return null;
 }
@@ -90,6 +92,7 @@ export default function ChatScreen() {
   const lastQ = useRef('');
   const [menu, setMenu] = useState<{ y: number; card?: CardModel } | null>(demo?.menu ? { y: 370 } : null);
   const [sheet, setSheet] = useState(!!demo?.sheet);
+  const [steps, setSteps] = useState<Step[] | undefined>(demo?.steps);
   const [plus, setPlus] = useState(!!demo?.plus);
   const [photos, setPhotos] = useState<string[]>(Array.from({ length: demo?.photos ?? 0 }, (_, i) => `demo:${i}`));
   const addPhotos = (uris: string[]) => setPhotos((p) => {
@@ -170,6 +173,8 @@ export default function ChatScreen() {
       setMessages((m) => [...m, { id: `k${Date.now()}`, role: 'assistant', text: t('place.askText'), ask: true }]);
       return;
     }
+    const isCode = /^\d{8,14}$/.test(q);
+    setSteps([{ kind: isCode ? 'barcode' : 'store', label: t(isCode ? 'step.barcode' : 'step.search'), head: t(isCode ? 'step.barcodeRun' : 'step.searchRun'), state: 'active' }]);
     setLoading(true);
     let card: CardModel | undefined;
     let state: Message['state'];
@@ -243,7 +248,7 @@ export default function ChatScreen() {
           contentContainerStyle={{ paddingHorizontal: 16 }}
           keyboardShouldPersistTaps="handled"
         >
-          <ChatThread messages={messages} loading={loading} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, card: cardActions, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
+          <ChatThread messages={messages} loading={loading} steps={steps} stepsOpen={demo?.stepsOpen} actions={{ onShare, onCity: () => setText(''), onRadius, onOpen: () => router.navigate('/places'), onRetry: retry, card: cardActions, onScan: () => router.navigate('/scanner'), onRetype: () => setText('') }} />
         </ScrollView>
       )}
       <View style={{ position: 'absolute', left: 16, right: 16, bottom: kb ? 12 : 30, gap: 8, zIndex: 2 }}>
