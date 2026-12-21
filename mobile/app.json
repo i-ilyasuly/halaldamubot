@@ -58,6 +58,7 @@
           "android": {
             "enableMinifyInReleaseBuilds": false,
             "enableShrinkResourcesInReleaseBuilds": false,
+            "useLegacyPackaging": true,
             "extraProguardRules": "# WorkManager дерекқорын атауы бойынша іздейді: R8 атауын өзгертсе, қосымша ашылғанда құлайды (Medeo 2026-12-01, Halal Damu 2026-12-22)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.WorkDatabase { *; }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }"
           }
         }
