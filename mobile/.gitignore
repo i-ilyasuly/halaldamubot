@@ -6,3 +6,5 @@ web-build/
 *.aab
 *.jks
 .env*
+android/
+ios/

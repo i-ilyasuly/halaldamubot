@@ -14,9 +14,10 @@ export function toPlaceItem(p: ApiPlace, now: Date = new Date()): PlaceItem {
     id: p.id, title: p.title, sub: `${p.address || p.region} · ${fmtDist(p.distance_m)}`,
     tone: p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
     badge: p.status === 'expired' ? t('scan.expired') : soon ? t('place.badgeSoon') : t('scan.halal'),
+    lat: p.lat, lon: p.lon,
   };
 }
 export function toPlaceDetail(p: ApiPlace, now: Date = new Date()): PlaceDetail {
   const it = toPlaceItem(p, now);
-  return { id: p.id, title: p.title, subtitle: `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge };
+  return { id: p.id, title: p.title, subtitle: `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge, lat: p.lat, lon: p.lon };
 }

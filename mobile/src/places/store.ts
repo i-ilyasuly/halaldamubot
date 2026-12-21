@@ -1,7 +1,7 @@
 import { PlaceTone } from './PlacesParts';
 
 // Чатта табылған орындар → «Мекемелер» картасы (қарапайым ортақ күй).
-export type PlaceDetail = { id: string; title: string; subtitle: string; cert: string; tone: PlaceTone; badge: string };
+export type PlaceDetail = { id: string; title: string; subtitle: string; cert: string; tone: PlaceTone; badge: string; lat?: number; lon?: number };
 let current: PlaceDetail[] = [];
 const subs = new Set<() => void>();
 export const placesStore = {

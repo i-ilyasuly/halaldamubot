@@ -1,0 +1,20 @@
+import React from 'react';
+import { MapCanvas, MapSpec } from './PlacesParts';
+
+export type MapPoint = { id: string; lat: number; lon: number };
+export type PlaceMapProps = {
+  spec: MapSpec; // кілт/координат жоқта көрсетілетін стильдендірілген карта
+  points: MapPoint[];
+  selected?: number;
+  onSelect?: (i: number) => void;
+  width: number | string;
+  height: number;
+  radius?: number;
+  lite?: boolean; // чаттағы шағын карта: қозғалмайды
+  bottomPadding?: number; // төменгі парақ жауып тұрған биіктік (Google белгісі көрінуі керек)
+};
+
+// Веб (тек Figma салыстыру): әрқашан стильдендірілген карта. Нағыз карта — PlaceMap.native.tsx.
+export function PlaceMap({ spec, width, height, radius }: PlaceMapProps) {
+  return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
+}

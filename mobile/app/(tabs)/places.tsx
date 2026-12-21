@@ -6,7 +6,9 @@ import { useTopInset } from '../../src/theme/useTopInset';
 import { REF } from '../../src/theme/tokens';
 import { font } from '../../src/theme/fonts';
 import { Icon } from '../../src/components/Icon';
-import { MAP_FULL, MapCanvas, OutlineButton, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
+import { PlaceMap } from '../../src/places/PlaceMap';
+import { toPoints } from '../../src/places/points';
+import { MAP_FULL, OutlineButton, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 
@@ -23,20 +25,23 @@ export default function Places() {
   const top = useTopInset();
   const demo = useMemo(isDemo, []);
   const [list, setList] = useState<PlaceDetail[]>(placesStore.get());
-  useEffect(() => placesStore.subscribe(() => setList(placesStore.get())), []);
-  const sel = demo ? DEMO : list[0];
-  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.max(list.length, 1)) };
+  const [idx, setIdx] = useState(0);
+  const [sheetH, setSheetH] = useState(0);
+  useEffect(() => placesStore.subscribe(() => { setList(placesStore.get()); setIdx(0); }), []);
+  const sel = demo ? DEMO : list[idx] ?? list[0];
+  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.max(list.length, 1)).map((p, i) => ({ ...p, selected: i === idx })) };
+  const [boxH, setBoxH] = useState<number>(REF.height);
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
-      <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
-        <MapCanvas spec={spec} width="100%" height={REF.height + 400} />
+      <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
+        <PlaceMap spec={spec} points={demo ? [] : toPoints(list)} selected={idx} onSelect={setIdx} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       <Pressable onPress={() => router.navigate('/chat')} accessibilityLabel="Артқа"
         style={{ position: 'absolute', left: 16, top: top + (56 - REF.insetTop), width: 44, height: 44, borderRadius: 999, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="chevL" color={c.textPrimary} size={22} />
       </Pressable>
       {sel ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'transparent' }}>
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'transparent' }}>
           <View style={{ alignItems: 'center', gap: 12, paddingTop: 10, paddingBottom: 28, paddingHorizontal: 16, backgroundColor: c.bgBase, borderTopLeftRadius: 28, borderTopRightRadius: 28 }}>
             <View style={{ width: 40, height: 4, borderRadius: 999, backgroundColor: c.borderStrong }} />
             <View style={{ alignSelf: 'stretch', gap: 4 }}>

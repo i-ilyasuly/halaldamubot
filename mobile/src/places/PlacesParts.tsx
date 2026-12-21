@@ -4,9 +4,11 @@ import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { Icon } from '../components/Icon';
 import type { Colors } from '../theme/tokens';
+import { PlaceMap } from './PlaceMap';
+import { toPoints } from './points';
 
 export type PlaceTone = 'halal' | 'warn' | 'expired';
-export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; badge: string };
+export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; badge: string; lat?: number; lon?: number };
 
 export function toneOf(c: Colors, tone: PlaceTone) {
   return tone === 'halal' ? { bg: c.halalBg, fg: c.halalFg } : tone === 'warn' ? { bg: c.warnBg, fg: c.warnFg } : { bg: c.expiredBg, fg: c.expiredFg };
@@ -56,7 +58,7 @@ export function AskLocationCard({ title, desc, share, city, onShare, onCity }: {
   );
 }
 
-// ---- Стильделген карта (Figma «Map»): нақты карта кейін (Google Maps кілті керек). ----
+// ---- Стильделген карта (Figma «Map»): веб пен кілтсіз құрастыруда. Нағыз карта — PlaceMap.native.tsx. ----
 export type MapSpec = {
   ellipse: { x: number; y: number; w: number; h: number };
   roads: { x: number; y: number; w: number; h: number; deg: number }[]; // deg — CSS (сағат тілі бойынша)
@@ -141,7 +143,7 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
         {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
       </View>
-      <MapCanvas spec={MAP_MINI} width="100%" height={150} radius={18} />
+      <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} width="100%" height={150} radius={18} lite />
       <View style={{ gap: 8 }}>
         {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} />)}
       </View>
