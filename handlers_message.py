@@ -369,6 +369,129 @@ def handle_message(msg):
         if image_bytes:
             analyze_lbl = "Анализирую продукт на фото..." if lang == "ru" else "Суреттегі өнім талдануда..."
             _update_thinking_indicator(chat_id, photo_draft_id, analyze_lbl, placeholder_id=placeholder_id)
+
+            # ── МУЛЬТИМОДАЛЬДЫ ХАЛАЛ ЖИ АГЕНТ (сурет + мәтін/подпись + тірі диалог жады!) ──
+            photo_caption = (msg.get("caption") or "").strip()
+            try:
+                from agent_core import is_agent_mode_enabled, run_halal_agent
+                if is_agent_mode_enabled() and not is_symbat:
+                    from ai_core import is_draft_stopped as _is_stopped
+                    photo_user_city = get_user_city(chat_id) or ""
+                    saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
+                    loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
+                    photo_stream_cb = (
+                        (lambda partial_html: send_rich_message_draft(
+                            chat_id, partial_html, photo_draft_id,
+                            can_stop=True, keep_on_stop=True, fallback_text=""
+                        ))
+                        if (photo_draft_id and not is_group)
+                        else None
+                    )
+                    t_pa = time.perf_counter()
+                    agent_res = run_halal_agent(
+                        user_id=chat_id,
+                        text=photo_caption,
+                        lang=lang,
+                        is_group=is_group,
+                        user_location=loc_pair,
+                        status_callback=lambda lbl: _update_thinking_indicator(
+                            chat_id, photo_draft_id, lbl, placeholder_id=placeholder_id
+                        ),
+                        stop_check=(lambda: _is_stopped(chat_id, photo_draft_id)) if photo_draft_id else None,
+                        stream_callback=photo_stream_cb,
+                        user_city=photo_user_city,
+                        image_bytes=image_bytes,
+                        image_mime="image/jpeg",
+                    )
+                    print(f"[photo agent] run_halal_agent орындалу уақыты: {time.perf_counter() - t_pa:.3f}с")
+                    if agent_res is not None:
+                        if placeholder_id:
+                            delete_message(chat_id, placeholder_id)
+                        if getattr(agent_res, "stopped", False):
+                            print(f"[photo agent] User stopped generation (chat_id={chat_id})")
+                            return
+
+                        if getattr(agent_res, "needs_city_clarification", False):
+                            _PENDING_CITY_REQUERY[chat_id] = (photo_caption or "суреттегі мекеме", time.time())
+                        if getattr(agent_res, "items", None):
+                            _LAST_SEARCH_CONTEXT[chat_id] = {
+                                "type": "agent",
+                                "category": getattr(agent_res, "last_category", None),
+                                "items": list(agent_res.items),
+                                "ts": time.time(),
+                            }
+
+                        btn_rows = []
+                        res_items = list(getattr(agent_res, "items", None) or [])
+                        if getattr(agent_res, "needs_city_clarification", False):
+                            pass
+                        elif len(res_items) >= 2:
+                            num_row = []
+                            for idx, it in enumerate(res_items[:5], start=1):
+                                iid = str(it.get("id") or "").strip()
+                                if not iid:
+                                    continue
+                                t_code = "c" if it.get("type") == "Мекеме" else "i"
+                                st_str = str(it.get("status") or "")
+                                btn = {"text": str(idx), "callback_data": f"itm:{t_code}:{iid}"}
+                                if "Белсенді" in st_str or "Рұқсат" in st_str:
+                                    btn["style"] = "success"
+                                elif "Мерзімі" in st_str or "Қайтарып" in st_str or "Харам" in st_str or "🚫" in st_str:
+                                    btn["style"] = "danger"
+                                num_row.append(btn)
+                            if num_row:
+                                btn_rows.append(num_row)
+                        else:
+                            for _m_title, m_url in (agent_res.map_links or [])[:1]:
+                                btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
+
+                        btn_rows.append([
+                            {"text": t("btn_good", lang), "callback_data": "fb:good:photo"},
+                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:photo"},
+                        ])
+                        markup = {"inline_keyboard": btn_rows}
+
+                        eff = None
+                        if agent_res.effect_hint == "halal":
+                            eff = EFFECT_HALAL
+                        elif agent_res.effect_hint == "expired":
+                            eff = EFFECT_EXPIRED
+
+                        bot_msg_id = send_rich_message(
+                            chat_id,
+                            agent_res.rich_html,
+                            agent_res.fallback_html,
+                            reply_markup=markup,
+                            message_effect_id=eff,
+                            reply_to_message_id=user_msg_id,
+                        )
+
+                        _react_icon = agent_res.reaction_hint or "👨‍💻"
+                        _summary_to_save = agent_res.plain_summary
+                        _model_used = agent_res.model_used
+                        _tools_called = list(agent_res.tools_called or [])
+                        _user_hist_txt = f"[Сурет] {photo_caption}" if photo_caption else "[Сурет жіберілді]"
+
+                        def _bg_after_photo_agent():
+                            if bot_msg_id:
+                                set_message_reaction(chat_id, bot_msg_id, _react_icon)
+                            save_chat_history(chat_id, "user", _user_hist_txt)
+                            save_chat_history(chat_id, "model", _summary_to_save)
+                            log_to_bigquery(
+                                chat_id,
+                                "photo_agent",
+                                _user_hist_txt[:180],
+                                f"{_model_used} tools={','.join(_tools_called) or 'none'}",
+                                result_count=len(_tools_called),
+                            )
+                            increment_usage(chat_id)
+
+                        _run_post_send_async(_bg_after_photo_agent)
+                        print(f"[photo agent] ЖАЛПЫ орындалу уақыты: {time.perf_counter() - t0:.3f}с")
+                        return
+            except Exception as pa_err:
+                print(f"[handle_message] Photo Agent іркілді, классикалық сурет өңдеуге ауысуда: {pa_err}")
+
             try:
                 t_hp = time.perf_counter()
                 rich_html, result_msg, markup = handle_photo_rich(

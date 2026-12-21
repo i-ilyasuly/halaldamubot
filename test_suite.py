@@ -2389,6 +2389,75 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         self.assertEqual(stats["total_with_coords"], 2)
         batch_mock.commit.assert_called_once()
 
+    def test_q53_multimodal_photo_routes_to_agent_with_caption_and_saves_memory(self):
+        import handlers_message
+        import agent_core
+        fake_res = agent_core.AgentResult(
+            rich_html="<h3>«Bahandi» — Қарағанды</h3><p>Сертификаты белсенді.</p>",
+            fallback_html="<b>«Bahandi» — Қарағанды</b>\nСертификаты белсенді.",
+            plain_summary="Bahandi Қарағанды белсенді [IDs: 1:18907=Bahandi]",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=[{"id": "18907", "type": "Мекеме", "title": "«Bahandi»", "status": "✅ Белсенді"}],
+            map_links=[("Bahandi", "https://2gis.kz/almaty/1")],
+            reaction_hint="🎉",
+            effect_hint="halal",
+        )
+        msg = {
+            "chat": {"id": 88001, "type": "private", "first_name": "Ali"},
+            "message_id": 501,
+            "photo": [{"file_id": "photo_abc"}],
+            "caption": "Қарағандыда филиалы бар ма?",
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message.download_photo", return_value=b"\xff\xd8\xff\xe0FAKEJPEG"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res) as mock_agent, \
+             mock.patch("handlers_message.handle_photo_rich") as mock_classic, \
+             mock.patch("handlers_message.send_rich_message", return_value=7001) as mock_send, \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history") as mock_hist, \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_called_once()
+            kwargs = mock_agent.call_args[1]
+            self.assertEqual(kwargs["image_bytes"], b"\xff\xd8\xff\xe0FAKEJPEG")
+            self.assertEqual(kwargs["text"], "Қарағандыда филиалы бар ма?")
+            self.assertEqual(kwargs["user_city"], "Қарағанды")
+            mock_classic.assert_not_called()
+            mock_send.assert_called_once()
+            self.assertEqual(mock_hist.call_count, 2)
+            self.assertIn("[Сурет]", mock_hist.call_args_list[0][0][2])
+
+    def test_q54_multimodal_photo_falls_back_to_classic_when_agent_returns_none(self):
+        import handlers_message
+        msg = {
+            "chat": {"id": 88002, "type": "private", "first_name": "Ali"},
+            "message_id": 502,
+            "photo": [{"file_id": "photo_xyz"}],
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Алматы"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message.download_photo", return_value=b"\xff\xd8\xff\xe0FAKEJPEG"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=None), \
+             mock.patch("handlers_message.handle_photo_rich", return_value=("<p>✅ OK</p>", "✅ OK", None)) as mock_classic, \
+             mock.patch("handlers_message.send_rich_message", return_value=7002), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_classic.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
