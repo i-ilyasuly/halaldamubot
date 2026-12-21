@@ -1469,7 +1469,9 @@ class TestCleanGoldDataAndPublicAPI(unittest.TestCase):
         self.assertIsNotNone(hani["lat"])
         adal = [x for x in deduped if "Adal Et" in x["title"]][0]
         self.assertEqual(adal["title"], "«Adal Et» ЖШС")
-        self.assertEqual(adal["map_link"], "")
+        self.assertNotIn("омир", adal["map_link"])
+        self.assertTrue(adal["map_link"].startswith("https://2gis.kz/"))
+        self.assertEqual(adal["map_link_source"], "generated_2gis")
 
     def test_parse_clean_address_stars_and_multicity(self):
         import data_enrichment

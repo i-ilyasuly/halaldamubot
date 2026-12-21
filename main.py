@@ -48,7 +48,7 @@ def telegram_webhook(request):
                 from data_enrichment import geocode_missing_enriched_companies
                 from db_core import db as _fs_db
                 try:
-                    max_cnt = max(1, min(800, int(request.args.get("limit") or 600)))
+                    max_cnt = max(1, min(1200, int(request.args.get("limit") or 600)))
                 except (TypeError, ValueError):
                     max_cnt = 600
                 g_stats = geocode_missing_enriched_companies(_fs_db, max_count=max_cnt)

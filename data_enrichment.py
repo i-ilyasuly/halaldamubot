@@ -172,6 +172,8 @@ def _extract_region_info(raw_doc: dict):
             return name, base_slug, slug
         if isinstance(first, str):
             return first.strip(), "", ""
+    if raw_doc.get("region_name"):
+        return str(raw_doc.get("region_name")).strip(), str(raw_doc.get("region_slug") or "").strip(), ""
     return "", "", ""
 
 
@@ -298,11 +300,106 @@ def _get_city_patterns_safe() -> list:
         ]
 
 
-def parse_clean_address_and_branches(raw_address: str, region_name: str = "") -> dict:
+_CITY_2GIS_SLUGS = {
+    "Алматы": "almaty",
+    "Астана": "astana",
+    "Шымкент": "shymkent",
+    "Қарағанды": "karaganda",
+    "Ақтөбе": "aktobe",
+    "Атырау": "atyrau",
+    "Ақтау": "aktau",
+    "Павлодар": "pavlodar",
+    "Семей": "semey",
+    "Өскемен": "ust-kamenogorsk",
+    "Тараз": "taraz",
+    "Қостанай": "kostanay",
+    "Қызылорда": "kyzylorda",
+    "Орал": "uralsk",
+    "Петропавл": "petropavlovsk",
+    "Түркістан": "turkestan",
+    "Көкшетау": "kokshetau",
+    "Талдықорған": "taldykorgan",
+    "Қонаев": "konaev",
+    "Теміртау": "temirtau",
+    "Екібастұз": "ekibastuz",
+    "Жезқазған": "zhezkazgan",
+    "Жаңаөзен": "zhanaozen",
+}
+
+_STREET_HINT_RE = re.compile(
+    r"(?:\d|\b(?:көше|даңғыл|ш/а|мкр|ул\.|пр\.|пр-т|улица|проспект|тракт|шоссе|д\.|зд\.|дом|үй|стр\.)\b)",
+    re.IGNORECASE,
+)
+
+
+def build_2gis_link(city: str = "", address: str = "", title: str = "", lat=None, lon=None) -> str:
+    """
+    2GIS ресми сілтемесін жасайды (map_link жоқ мекемелер мен әр жеке филиал үшін!).
+    Егер (lat, lon) белгілі болса — дәл 16x масштабтағы нүктені (`?m=lon%2Clat%2F16`) қосады.
+    """
+    from urllib.parse import quote
+
+    slug = _CITY_2GIS_SLUGS.get((city or "").strip(), "")
+    if not slug:
+        # city атауын _CITY_PATTERNS арқылы анықтап көреміз
+        blob = f"{city or ''} {address or ''}".lower()
+        for cname, stems in _get_city_patterns_safe():
+            if any(st in blob for st in stems):
+                slug = _CITY_2GIS_SLUGS.get(cname, "")
+                break
+
+    addr_clean = re.split(r"(?:\n|\s*·\s*|\s*\*\s*)", str(address or "").strip())[0].strip(" ,.;:")
+    title_clean = re.sub(r'[«»"„“”]+', "", str(title or "").strip())
+    q_parts = []
+    if addr_clean and len(addr_clean) >= 4:
+        q_parts.append(addr_clean[:120])
+    elif title_clean:
+        q_parts.append(title_clean[:80])
+        if city:
+            q_parts.append(city)
+    if not q_parts:
+        return ""
+
+    q_encoded = quote(" ".join(q_parts), safe="")
+    base = f"https://2gis.kz/{slug}/search/{q_encoded}" if slug else f"https://2gis.kz/search/{q_encoded}"
+    if lat is not None and lon is not None and _is_valid_kz_coord(lat, lon):
+        base += f"?m={float(lon):.6f}%2C{float(lat):.6f}%2F16"
+    return base
+
+
+def _merge_label_and_street_pairs(raw_branches: list) -> list:
+    """
+    Bahandi сияқты ['Апорт', 'Ташкентский тракт, 17к'] жұптарын
+    бір таза 'Апорт — Ташкентский тракт, 17к' филиалына біріктіреді.
+    """
+    merged = []
+    i = 0
+    n = len(raw_branches)
+    while i < n:
+        cur = raw_branches[i].strip(" ·;•")
+        if not cur:
+            i += 1
+            continue
+        if (
+            i + 1 < n
+            and len(cur) <= 36
+            and not _STREET_HINT_RE.search(cur)
+            and _STREET_HINT_RE.search(raw_branches[i + 1])
+        ):
+            nxt = raw_branches[i + 1].strip(" ·;•")
+            merged.append(f"{cur} — {nxt}"[:200])
+            i += 2
+        else:
+            merged.append(cur[:200])
+            i += 1
+    return merged
+
+
+def parse_clean_address_and_branches(raw_address: str, region_name: str = "", title: str = "") -> dict:
     """
     Шикі мекенжайдағы '*' жұлдызшаларын, '\\xa0' таңбаларын тазалайды,
-    бір жазбаға тығылған 10–15 қаланы (Bahandi, Hani т.б.) `cities` және
-    `branches_by_city` құрылымына бөліп шығарады.
+    бір жазбаға тығылған көп қала мен көп филиалды (Bahandi, Okadzaki, Hani, Magnum т.б.)
+    `cities`, `branches_by_city` және құрылымды `branches[]` объектілеріне бөліп шығарады.
     """
     raw = html.unescape(str(raw_address or "")).replace("\xa0", " ")
     raw = re.sub(r"<br\s*/?>", "\n", raw, flags=re.IGNORECASE)
@@ -325,7 +422,6 @@ def parse_clean_address_and_branches(raw_address: str, region_name: str = "") ->
                 cities.append(cname)
 
     branches_by_city = {}
-    # Көп қалалы немесе '*' жұлдызшалы мекенжайды қала/филиал бойынша бөлу
     if len(cities) >= 2 or "*" in raw or "\n" in raw:
         chunks = [p.strip(" ·;•") for p in re.split(r"(?:\n+|\s*\*\s*)", raw) if p.strip(" ·;•")]
         current_city = None
@@ -337,35 +433,57 @@ def parse_clean_address_and_branches(raw_address: str, region_name: str = "") ->
                     current_city = cname
                     break
 
+        header_prefix = r"^(?:филиалы?\s+(?:по\s+)?(?:городу\s+|г\.\s*)?|г\.|қ\.)?\s*"
         for ch in chunks:
             ch_low = ch.lower()
             matched_city = None
             for cname, stems in patterns:
-                # Қала тақырыбы (мыс: "Қарағанды қаласы:" немесе "г. Алматы:")
-                if re.match(r"^(?:г\.|қ\.)?\s*(?:" + "|".join(re.escape(s) for s in stems) + r")", ch_low):
-                    matched_city = cname
-                    break
+                if re.match(header_prefix + r"(?:" + "|".join(re.escape(s) for s in stems) + r")", ch_low):
+                    # Тек қала тақырыбы болса (мыс: "Қарағанды қаласы:", "Филиалы по городу Астана:", "г. Алматы:")
+                    if ":" in ch or len(ch) <= 32:
+                        matched_city = cname
+                        break
             if matched_city:
                 current_city = matched_city
-                # Тақырыптың соңында мекенжай жалғасы болса, соны да қосамыз
                 after_colon = ch.split(":", 1)[1].strip() if ":" in ch else ""
                 if after_colon and len(after_colon) >= 4:
                     branches_by_city.setdefault(current_city, []).append(after_colon[:180])
                 continue
-            # Егер бір ғана қала немесе ағымдағы қала белгілі болса — филиал ретінде қосамыз
             if current_city and len(ch) >= 4:
                 clean_branch = re.sub(r"^\d+[.)]\s*", "", ch).strip()
-                if clean_branch and clean_branch not in branches_by_city.get(current_city, []):
-                    if len(branches_by_city.get(current_city, [])) < 40:
-                        branches_by_city.setdefault(current_city, []).append(clean_branch[:180])
+                if clean_branch and not clean_branch.endswith(":"):
+                    dest = branches_by_city.setdefault(current_city, [])
+                    if clean_branch not in dest and len(dest) < 80:
+                        dest.append(clean_branch[:180])
 
-    # Бос тізімдерді алып тастаймыз
-    branches_by_city = {k: v for k, v in branches_by_city.items() if v}
+    # Bahandi сияқты 'Филиал аты · Көшесі' жұптарын таза біріктіреміз
+    cleaned_map = {}
+    for cty, raw_list in branches_by_city.items():
+        paired = _merge_label_and_street_pairs(raw_list)
+        deduped = list(dict.fromkeys(paired))[:50]
+        if deduped:
+            cleaned_map[cty] = deduped
+
+    # Құрылымды branches[] объектілері (тек 2+ филиал болғанда!)
+    branches = []
+    total_br = sum(len(v) for v in cleaned_map.values())
+    if total_br >= 2:
+        for cty, br_list in cleaned_map.items():
+            for br_addr in br_list:
+                branches.append({
+                    "city": cty,
+                    "address": br_addr,
+                    "lat": None,
+                    "lon": None,
+                    "map_link": build_2gis_link(city=cty, address=br_addr, title=title),
+                    "map_link_source": "generated_2gis",
+                })
 
     return {
         "address_clean": address_clean,
         "cities": cities,
-        "branches_by_city": branches_by_city,
+        "branches_by_city": cleaned_map,
+        "branches": branches,
     }
 
 
@@ -431,10 +549,17 @@ def normalize_company_silver(raw_doc: dict, doc_id: str = None, today_iso: str =
         cat_type = "other"
     phone = str(raw_doc.get("phone") or "").strip()
     raw_addr = raw_doc.get("address") or raw_doc.get("legal_address") or ""
-    parsed_addr = parse_clean_address_and_branches(raw_addr, region_name=region_name)
+    parsed_addr = parse_clean_address_and_branches(raw_addr, region_name=region_name, title=title)
     address = parsed_addr["address_clean"]
     map_link = _sanitize_map_link(raw_doc.get("map_link"))
+    map_link_source = "qmdb" if map_link else ""
     lat, lon = _extract_coords_safe(raw_doc, clean_map_link=map_link)
+    if not map_link and (address or region_name):
+        primary_city = parsed_addr["cities"][0] if parsed_addr["cities"] else region_name
+        gen_link = build_2gis_link(city=primary_city, address=address, title=title, lat=lat, lon=lon)
+        if gen_link:
+            map_link = gen_link
+            map_link_source = "generated_2gis"
     image_url = _extract_image_url(raw_doc)
     desc_clean = _strip_html(raw_doc.get("desc") or "")
 
@@ -457,10 +582,12 @@ def normalize_company_silver(raw_doc: dict, doc_id: str = None, today_iso: str =
         "region_slug": region_base_slug,
         "cities": parsed_addr["cities"],
         "branches_by_city": parsed_addr["branches_by_city"],
+        "branches": parsed_addr["branches"],
         "category_type": cat_type,
         "category_names": cat_names,
         "address": address,
         "map_link": map_link,
+        "map_link_source": map_link_source,
         "lat": lat,
         "lon": lon,
         "certificate_issued_iso": issued_iso,
@@ -522,7 +649,6 @@ def deduplicate_qmdb_companies(raw_companies: list, today_iso: str = None) -> tu
             continue
 
         merged_count += len(items) - 1
-        # Қазақша (-kz) жазбаны негізгі канондық жазба ретінде таңдаймыз
         kz_items = [x for x in items if x.get("source_lang") == "kz"]
         ru_items = [x for x in items if x.get("source_lang") == "ru"]
         primary = dict(kz_items[0] if kz_items else items[0])
@@ -530,7 +656,9 @@ def deduplicate_qmdb_companies(raw_companies: list, today_iso: str = None) -> tu
         all_ids = []
         all_cats = []
         all_cities = []
-        merged_branches = {}
+        merged_branches_map = {}
+        merged_branches_list = []
+        seen_br_keys = set()
         for it in items:
             for sid in it.get("source_ids") or []:
                 if sid and sid not in all_ids:
@@ -542,13 +670,19 @@ def deduplicate_qmdb_companies(raw_companies: list, today_iso: str = None) -> tu
                 if cty and cty not in all_cities:
                     all_cities.append(cty)
             for cty, brs in (it.get("branches_by_city") or {}).items():
-                dest = merged_branches.setdefault(cty, [])
+                dest = merged_branches_map.setdefault(cty, [])
                 for b in brs:
-                    if b not in dest and len(dest) < 40:
+                    if b not in dest and len(dest) < 50:
                         dest.append(b)
-            # Толығырақ өрістерді көшіріп толықтырамыз
-            if not primary.get("map_link") and it.get("map_link"):
+            for br in it.get("branches") or []:
+                bk = (br.get("city"), br.get("address"))
+                if bk not in seen_br_keys:
+                    seen_br_keys.add(bk)
+                    merged_branches_list.append(dict(br))
+            # Ресми ҚМДБ map_link генерацияланған сілтемеден басым тұрады
+            if it.get("map_link") and (not primary.get("map_link") or (primary.get("map_link_source") != "qmdb" and it.get("map_link_source") == "qmdb")):
                 primary["map_link"] = it["map_link"]
+                primary["map_link_source"] = it.get("map_link_source", "")
             if primary.get("lat") is None and it.get("lat") is not None:
                 primary["lat"] = it["lat"]
                 primary["lon"] = it["lon"]
@@ -569,7 +703,8 @@ def deduplicate_qmdb_companies(raw_companies: list, today_iso: str = None) -> tu
         primary["source_ids"] = all_ids
         primary["category_names"] = all_cats
         primary["cities"] = all_cities
-        primary["branches_by_city"] = merged_branches
+        primary["branches_by_city"] = merged_branches_map
+        primary["branches"] = merged_branches_list
         merged_list.append(primary)
 
     return merged_list, merged_count
@@ -955,6 +1090,9 @@ def run_enrichment_pipeline(
         "duplicates_merged": 0,
         "archived_stale": 0,
         "with_coords": 0,
+        "with_map_link": 0,
+        "multi_branch_companies": 0,
+        "total_branches": 0,
         "companies_embedded": 0,
         "ingredients_processed": 0,
         "ingredients_embedded": 0,
@@ -970,12 +1108,13 @@ def run_enrichment_pipeline(
     except Exception:
         pass
 
-    # 2. Қолданыстағы enriched хэштер мен бұрын геокодталған координаттарды оқу
+    # 2. Қолданыстағы enriched хэштер мен бұрын геокодталған координаттарды (мекеме + филиалдар!) оқу
     existing_comp_hashes = {}
     existing_comp_coords = {}
+    existing_branch_coords = {}
     try:
         for doc in db.collection("enriched_companies").select(
-            ["content_hash", "has_embedding", "is_archived", "lat", "lon", "geocode_source"]
+            ["content_hash", "has_embedding", "is_archived", "lat", "lon", "geocode_source", "branches"]
         ).stream():
             d = doc.to_dict() or {}
             existing_comp_hashes[doc.id] = (
@@ -985,6 +1124,16 @@ def run_enrichment_pipeline(
             )
             if d.get("lat") is not None and d.get("lon") is not None:
                 existing_comp_coords[doc.id] = (d["lat"], d["lon"], d.get("geocode_source") or "saved")
+            prev_brs = d.get("branches") or []
+            if isinstance(prev_brs, list) and prev_brs:
+                br_map = {}
+                for pb in prev_brs:
+                    if isinstance(pb, dict) and pb.get("lat") is not None and pb.get("lon") is not None:
+                        br_map[(pb.get("city") or "", pb.get("address") or "")] = (
+                            pb["lat"], pb["lon"], pb.get("map_link") or "", pb.get("geocode_source") or "saved"
+                        )
+                if br_map:
+                    existing_branch_coords[doc.id] = br_map
     except Exception:
         pass
 
@@ -1022,9 +1171,33 @@ def run_enrichment_pipeline(
             silver["lat"] = p_lat
             silver["lon"] = p_lon
             silver["geocode_source"] = p_src
+            if silver.get("map_link_source") == "generated_2gis":
+                p_city = (silver.get("cities") or [silver.get("region_name") or ""])[0]
+                silver["map_link"] = build_2gis_link(
+                    city=p_city, address=silver.get("address", ""), title=silver.get("title", ""), lat=p_lat, lon=p_lon
+                )
+
+        # Бұрын геокодталған филиал координаттарын сақтап қаламыз
+        br_list = silver.get("branches") or []
+        if br_list:
+            stats["multi_branch_companies"] += 1
+            stats["total_branches"] += len(br_list)
+            saved_br_map = existing_branch_coords.get(doc_id) or {}
+            for br in br_list:
+                bk = (br.get("city") or "", br.get("address") or "")
+                if br.get("lat") is None and bk in saved_br_map:
+                    b_lat, b_lon, b_link, b_src = saved_br_map[bk]
+                    br["lat"] = b_lat
+                    br["lon"] = b_lon
+                    br["geocode_source"] = b_src
+                    br["map_link"] = b_link or build_2gis_link(
+                        city=br.get("city", ""), address=br.get("address", ""), title=silver.get("title", ""), lat=b_lat, lon=b_lon
+                    )
 
         if silver.get("lat") is not None and silver.get("lon") is not None:
             stats["with_coords"] += 1
+        if silver.get("map_link"):
+            stats["with_map_link"] += 1
 
         # company_overrides-ты канондық ID немесе source_ids арқылы іздейміз
         ov = overrides_map.get(doc_id)
@@ -1037,7 +1210,7 @@ def run_enrichment_pipeline(
             silver["overrides"] = ov
 
         card = build_canonical_company_card(silver, overrides=ov)
-        chash = compute_content_hash(card)
+        chash = compute_content_hash(card + "|v2_branches")
         silver["canonical_card"] = card
         silver["content_hash"] = chash
         silver["updated_at_iso"] = today_iso
@@ -1151,6 +1324,9 @@ def run_enrichment_pipeline(
             "duplicates_merged": stats["duplicates_merged"],
             "archived_stale": stats["archived_stale"],
             "with_coords": stats["with_coords"],
+            "with_map_link": stats["with_map_link"],
+            "multi_branch_companies": stats["multi_branch_companies"],
+            "total_branches": stats["total_branches"],
             "total_ingredients": stats["ingredients_processed"],
             "cities": sorted(all_cities_set),
         }, merge=True)
@@ -1161,11 +1337,11 @@ def run_enrichment_pipeline(
     return stats
 
 
-def geocode_missing_enriched_companies(db, max_count: int = 600, api_key: str = None) -> dict:
+def geocode_missing_enriched_companies(db, max_count: int = 600, api_key: str = None, geocode_branches: bool = True) -> dict:
     """
-    `enriched_companies` ішіндегі GPS координаты (`lat`/`lon`) бос мекемелерді
-    бір рет геокодтап, координаттарды Firestore-ға мәңгі сақтайды.
-    Белсенді мекемелер бірінші өңделеді; Google Geocoding API болса 8 ағынмен жылдам істейді.
+    `enriched_companies` ішіндегі GPS координаты (`lat`/`lon`) бос мекемелерді ЖӘНЕ
+    `branches[]` ішіндегі жеке филиалдарды бір рет геокодтап, әрқайсысына дәл 2GIS сілтемесін
+    (`?m=lon%2Clat%2F16`) Firestore-ға мәңгі сақтайды.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1176,63 +1352,129 @@ def geocode_missing_enriched_companies(db, max_count: int = 600, api_key: str = 
         "attempted": 0,
         "geocoded_ok": 0,
         "failed": 0,
+        "branches_attempted": 0,
+        "branches_geocoded_ok": 0,
+        "branches_failed": 0,
         "provider_mode": "google_geocoding" if key else "nominatim",
     }
 
     missing = []
+    docs_with_branches = {}
+    branch_jobs = []  # (doc_id, br_idx, title, city, addr, is_active)
+
     for doc in db.collection("enriched_companies").select(
-        ["address", "region_name", "lat", "lon", "is_archived", "is_active_live"]
+        ["title", "address", "region_name", "cities", "lat", "lon", "map_link_source", "branches", "is_archived", "is_active_live"]
     ).stream():
         d = doc.to_dict() or {}
         if d.get("is_archived"):
             continue
         stats["total_active_docs"] += 1
+        is_act = bool(d.get("is_active_live"))
+        title = str(d.get("title") or "").strip()
+
         if d.get("lat") is not None and d.get("lon") is not None:
             stats["already_had_coords"] += 1
-            continue
-        addr = str(d.get("address") or "").strip()
-        reg = str(d.get("region_name") or "").strip()
-        if not addr and not reg:
-            continue
-        missing.append((doc.id, addr, reg, bool(d.get("is_active_live"))))
+        else:
+            addr = str(d.get("address") or "").strip()
+            reg = str(d.get("region_name") or "").strip()
+            if addr or reg:
+                missing.append((doc.id, title, addr, reg, d.get("cities") or [], d.get("map_link_source") or "", is_act))
 
-    missing.sort(key=lambda x: (not x[3], x[0]))
-    targets = missing[: max(1, int(max_count))]
+        if geocode_branches:
+            brs = d.get("branches") or []
+            if isinstance(brs, list) and brs:
+                docs_with_branches[doc.id] = [dict(b) for b in brs if isinstance(b, dict)]
+                for idx, b in enumerate(docs_with_branches[doc.id]):
+                    if b.get("lat") is None or b.get("lon") is None:
+                        b_addr = str(b.get("address") or "").strip()
+                        b_city = str(b.get("city") or "").strip()
+                        if b_addr:
+                            branch_jobs.append((doc.id, idx, title, b_city, b_addr, is_act))
+
+    missing.sort(key=lambda x: (not x[6], x[0]))
+    targets = missing[: max(0, int(max_count))]
     stats["attempted"] = len(targets)
 
-    updates = []
     today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    updates = {}
 
-    def _work(entry):
-        doc_id, addr, reg, _ = entry
+    def _work_comp(entry):
+        doc_id, title, addr, reg, cities, ml_src, _ = entry
         lat, lon, prov = geocode_company_address(addr, region_name=reg, api_key=key)
-        return doc_id, lat, lon, prov
+        return doc_id, title, addr, reg, cities, ml_src, lat, lon, prov
 
-    if key and len(targets) > 1:
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            results = list(ex.map(_work, targets))
-    else:
-        results = []
-        for ent in targets:
-            results.append(_work(ent))
-            if not key:
-                time.sleep(1.05)
-
-    for doc_id, lat, lon, prov in results:
-        if lat is not None and lon is not None:
-            stats["geocoded_ok"] += 1
-            updates.append((doc_id, {
-                "lat": lat,
-                "lon": lon,
-                "geocode_source": prov,
-                "geocoded_at_iso": today_iso,
-            }))
+    if targets:
+        if key and len(targets) > 1:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                comp_results = list(ex.map(_work_comp, targets))
         else:
-            stats["failed"] += 1
+            comp_results = []
+            for ent in targets:
+                comp_results.append(_work_comp(ent))
+                if not key:
+                    time.sleep(1.05)
 
-    for i in range(0, len(updates), 350):
+        for doc_id, title, addr, reg, cities, ml_src, lat, lon, prov in comp_results:
+            if lat is not None and lon is not None:
+                stats["geocoded_ok"] += 1
+                payload = {
+                    "lat": lat,
+                    "lon": lon,
+                    "geocode_source": prov,
+                    "geocoded_at_iso": today_iso,
+                }
+                if ml_src != "qmdb":
+                    p_city = cities[0] if cities else reg
+                    payload["map_link"] = build_2gis_link(city=p_city, address=addr, title=title, lat=lat, lon=lon)
+                    payload["map_link_source"] = "generated_2gis"
+                updates[doc_id] = payload
+            else:
+                stats["failed"] += 1
+
+    # Қалған лимитті филиалдарды геокодтауға жұмсаймыз!
+    rem_budget = max(0, int(max_count) - len(targets))
+    if geocode_branches and rem_budget > 0 and branch_jobs:
+        branch_jobs.sort(key=lambda x: (not x[5], x[0], x[1]))
+        b_targets = branch_jobs[:rem_budget]
+        stats["branches_attempted"] = len(b_targets)
+
+        def _work_br(entry):
+            doc_id, idx, title, b_city, b_addr, _ = entry
+            # 'Шахтеров — ул. Шахтеров 82/3' -> көше бөлігін таза береміз
+            street_part = b_addr.split(" — ", 1)[1] if " — " in b_addr else b_addr
+            lat, lon, prov = geocode_company_address(street_part, region_name=b_city, api_key=key)
+            return doc_id, idx, title, b_city, b_addr, lat, lon, prov
+
+        if key and len(b_targets) > 1:
+            with ThreadPoolExecutor(max_workers=10) as ex:
+                br_results = list(ex.map(_work_br, b_targets))
+        else:
+            br_results = []
+            for ent in b_targets:
+                br_results.append(_work_br(ent))
+                if not key:
+                    time.sleep(1.05)
+
+        touched_docs = set()
+        for doc_id, idx, title, b_city, b_addr, lat, lon, prov in br_results:
+            if lat is not None and lon is not None:
+                stats["branches_geocoded_ok"] += 1
+                b_obj = docs_with_branches[doc_id][idx]
+                b_obj["lat"] = lat
+                b_obj["lon"] = lon
+                b_obj["geocode_source"] = prov
+                b_obj["map_link"] = build_2gis_link(city=b_city, address=b_addr, title=title, lat=lat, lon=lon)
+                touched_docs.add(doc_id)
+            else:
+                stats["branches_failed"] += 1
+
+        for doc_id in touched_docs:
+            updates.setdefault(doc_id, {})["branches"] = docs_with_branches[doc_id]
+
+    update_items = list(updates.items())
+    for i in range(0, len(update_items), 350):
         batch = db.batch()
-        for doc_id, payload in updates[i : i + 350]:
+        for doc_id, payload in update_items[i : i + 350]:
             ref = db.collection("enriched_companies").document(doc_id)
             batch.set(ref, payload, merge=True)
         batch.commit()
@@ -1249,4 +1491,5 @@ def geocode_missing_enriched_companies(db, max_count: int = 600, api_key: str = 
 
     print(f"[data_enrichment] Геокодтау аяқталды: {stats}")
     return stats
+
 
