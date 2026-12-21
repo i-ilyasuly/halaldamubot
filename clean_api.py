@@ -78,8 +78,13 @@ def _serialize_company_public(doc: dict, distance_km: float = None) -> dict:
         out["title_ru"] = s["title_ru"]
     if s.get("branches_by_city"):
         out["branches_by_city"] = dict(s["branches_by_city"])
+    if s.get("branches"):
+        out["branches"] = list(s["branches"])
+        out["branch_count"] = len(s["branches"])
     if s.get("map_link"):
         out["map_link"] = s["map_link"]
+    if s.get("map_link_source"):
+        out["map_link_source"] = s["map_link_source"]
     if s.get("lat") is not None and s.get("lon") is not None:
         out["lat"] = float(s["lat"])
         out["lon"] = float(s["lon"])
@@ -172,6 +177,13 @@ def handle_clean_api_request(request):
         comps = [_serialize_company_public(c) for c in CACHE.get("companies") or [] if not c.get("is_archived")]
         active_cnt = sum(1 for c in comps if c["is_active"])
         coords_cnt = sum(1 for c in comps if c.get("lat") is not None and c.get("lon") is not None)
+        map_link_cnt = sum(1 for c in comps if c.get("map_link"))
+        multi_br_cnt = sum(1 for c in comps if c.get("branches"))
+        total_br_cnt = sum(len(c.get("branches") or []) for c in comps)
+        br_coords_cnt = sum(
+            1 for c in comps for b in (c.get("branches") or [])
+            if b.get("lat") is not None and b.get("lon") is not None
+        )
         cat_types = {}
         cities_set = set()
         for c in comps:
@@ -189,6 +201,10 @@ def handle_clean_api_request(request):
             "active_companies": active_cnt,
             "expired_or_other_companies": len(comps) - active_cnt,
             "with_coords": coords_cnt,
+            "with_map_link": map_link_cnt,
+            "multi_branch_companies": multi_br_cnt,
+            "total_branches": total_br_cnt,
+            "branches_with_coords": br_coords_cnt,
             "total_ingredients": len(CACHE.get("ingredients") or []),
             "category_types": cat_types,
             "cities": sorted(cities_set),
@@ -223,6 +239,7 @@ def handle_clean_api_request(request):
         status_f = str(args.get("status") or "all").strip().lower()
         cat_type_f = str(args.get("category_type") or "").strip().lower()
         has_coords = str(args.get("has_coords") or "").strip().lower() in ("1", "true", "yes")
+        expand_branches = str(args.get("expand_branches") or "").strip().lower() in ("1", "true", "yes")
         u_lat = _safe_float(args.get("lat"))
         u_lon = _safe_float(args.get("lon"))
         radius_km = _safe_float(args.get("radius_km")) or 10.0
@@ -238,6 +255,50 @@ def handle_clean_api_request(request):
                 continue
             if cat_type_f and pub["category_type"] != cat_type_f:
                 continue
+
+            if expand_branches and pub.get("branches"):
+                # Әр филиалды жеке карта нүктесі ретінде кеңейтіп береміз (parent_company_id сақталады!)
+                for b_idx, br in enumerate(pub["branches"], start=1):
+                    b_entry = {
+                        "id": f"{pub['id']}#b{b_idx}",
+                        "parent_company_id": pub["id"],
+                        "branch_index": b_idx,
+                        "title": pub["title"],
+                        "legal_name": pub["legal_name"],
+                        "brand_group_id": pub["brand_group_id"],
+                        "status": pub["status"],
+                        "is_active": pub["is_active"],
+                        "certificate": pub["certificate"],
+                        "category_type": pub["category_type"],
+                        "categories": pub["categories"],
+                        "region": br.get("city") or pub["region"],
+                        "cities": [br.get("city")] if br.get("city") else pub["cities"],
+                        "address": br.get("address") or pub["address"],
+                        "map_link": br.get("map_link") or pub.get("map_link", ""),
+                    }
+                    if pub.get("image_url"):
+                        b_entry["image_url"] = pub["image_url"]
+                    if br.get("lat") is not None and br.get("lon") is not None:
+                        b_entry["lat"] = float(br["lat"])
+                        b_entry["lon"] = float(br["lon"])
+                    if has_coords and (b_entry.get("lat") is None or b_entry.get("lon") is None):
+                        continue
+                    if city and not _matches_city(b_entry, city):
+                        continue
+                    if q:
+                        blob = f"{b_entry['title']} {b_entry['legal_name']} {b_entry['brand_group_id']} {b_entry['address']} {' '.join(b_entry['categories'])}".lower()
+                        if q not in blob:
+                            continue
+                    if u_lat is not None and u_lon is not None:
+                        if b_entry.get("lat") is None or b_entry.get("lon") is None:
+                            continue
+                        d_km = _haversine_km(u_lat, u_lon, b_entry["lat"], b_entry["lon"])
+                        if d_km > radius_km:
+                            continue
+                        b_entry["distance_km"] = round(d_km, 2)
+                    results.append(b_entry)
+                continue
+
             if has_coords and (pub.get("lat") is None or pub.get("lon") is None):
                 continue
             if city and not _matches_city(pub, city):
@@ -255,12 +316,21 @@ def handle_clean_api_request(request):
                 if q not in blob:
                     continue
             if u_lat is not None and u_lon is not None:
-                if pub.get("lat") is None or pub.get("lon") is None:
+                best_d = None
+                nearest_br = None
+                if pub.get("lat") is not None and pub.get("lon") is not None:
+                    best_d = _haversine_km(u_lat, u_lon, pub["lat"], pub["lon"])
+                for br in pub.get("branches") or []:
+                    if br.get("lat") is not None and br.get("lon") is not None:
+                        bd = _haversine_km(u_lat, u_lon, float(br["lat"]), float(br["lon"]))
+                        if best_d is None or bd < best_d:
+                            best_d = bd
+                            nearest_br = br
+                if best_d is None or best_d > radius_km:
                     continue
-                d_km = _haversine_km(u_lat, u_lon, pub["lat"], pub["lon"])
-                if d_km > radius_km:
-                    continue
-                pub["distance_km"] = round(d_km, 2)
+                pub["distance_km"] = round(best_d, 2)
+                if nearest_br:
+                    pub["nearest_branch"] = nearest_br
             results.append(pub)
 
         if u_lat is not None and u_lon is not None:
@@ -273,6 +343,7 @@ def handle_clean_api_request(request):
         return _json_response({
             "ok": True,
             "data_source": CACHE.get("source", "raw"),
+            "expand_branches": expand_branches,
             "total": total,
             "count": len(page_items),
             "offset": offset,

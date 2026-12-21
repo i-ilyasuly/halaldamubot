@@ -2173,7 +2173,9 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         self.assertIsNotNone(hani["lat"])
         adal = [x for x in deduped if "Adal Et" in x["title"]][0]
         self.assertEqual(adal["title"], "«Adal Et» ЖШС")
-        self.assertEqual(adal["map_link"], "")  # Broken 'http://омир' dropped
+        self.assertNotIn("омир", adal["map_link"])  # Broken 'http://омир' dropped
+        self.assertTrue(adal["map_link"].startswith("https://2gis.kz/"))
+        self.assertEqual(adal["map_link_source"], "generated_2gis")
 
     def test_q48_parse_clean_address_stars_and_multicity(self):
         import data_enrichment
@@ -2485,6 +2487,147 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         rich, compact, _ = agent_core.sanitize_agent_html(raw)
         self.assertIn("<ol><li>Темірқазық көшесі, 65</li><li>Мәңгілік Ел даңғылы, 56</li><li>Абай даңғылы, 59</li></ol>", rich)
         self.assertIn("• Темірқазық көшесі, 65", compact)
+
+
+    def test_q57_universal_branches_pairing_and_auto_2gis_link(self):
+        import data_enrichment
+        # 1. Bahandi-style label + street pairing & auto 2GIS links
+        raw_addr = (
+            "Алматы қаласы:\nАпорт * Ташкентский тракт, 17к * Азия Парк * пр. Райымбека 514а\n"
+            "Филиалы по городу Астана:\n1. ул.Биржан Сал, зд.7\n2. пр.Женис, д.55"
+        )
+        parsed = data_enrichment.parse_clean_address_and_branches(raw_addr, region_name="Алматы қ.")
+        self.assertEqual(len(parsed["branches"]), 4)
+        self.assertEqual(parsed["branches"][0]["city"], "Алматы")
+        self.assertEqual(parsed["branches"][0]["address"], "Апорт — Ташкентский тракт, 17к")
+        self.assertIn("https://2gis.kz/almaty/search/", parsed["branches"][0]["map_link"])
+        self.assertEqual(parsed["branches"][2]["city"], "Астана")
+        self.assertEqual(parsed["branches"][2]["address"], "ул.Биржан Сал, зд.7")
+        self.assertIn("https://2gis.kz/astana/search/", parsed["branches"][2]["map_link"])
+
+        # 2. Single-branch company without map_link gets auto 2GIS link
+        norm = data_enrichment.normalize_company_silver({
+            "id": 5001,
+            "title": "«Асхана Дәм»",
+            "region_name": "Қарағанды қ.",
+            "address": "Шахтеров 82/3",
+            "map_link": "#N/A",
+            "status": "active",
+        })
+        self.assertTrue(norm["map_link"].startswith("https://2gis.kz/karaganda/search/"))
+        self.assertEqual(norm["map_link_source"], "generated_2gis")
+
+        # 3. build_2gis_link with exact coords appends ?m=lon%2Clat%2F16
+        link = data_enrichment.build_2gis_link("Астана", "Мәңгілік Ел 56", lat=51.11, lon=71.43)
+        self.assertIn("https://2gis.kz/astana/search/", link)
+        self.assertIn("?m=71.430000%2C51.110000%2F16", link)
+
+    def test_q58_clean_api_expand_branches_and_branch_geocoding(self):
+        import json as _json
+        import main as app_main
+        import data_enrichment
+        gold_comp = {
+            "id": "18907",
+            "source_ids": ["18907"],
+            "type": "company",
+            "title": "«Okadzaki» Astana",
+            "region_name": "Астана қ.",
+            "cities": ["Астана"],
+            "branches_by_city": {"Астана": ["Темірқазық 65", "Мәңгілік Ел 56"]},
+            "branches": [
+                {
+                    "city": "Астана",
+                    "address": "Темірқазық 65",
+                    "lat": 51.12,
+                    "lon": 71.41,
+                    "map_link": "https://2gis.kz/astana/search/test1?m=71.41%2C51.12%2F16",
+                    "map_link_source": "generated_2gis",
+                },
+                {
+                    "city": "Астана",
+                    "address": "Мәңгілік Ел 56",
+                    "lat": 51.10,
+                    "lon": 71.43,
+                    "map_link": "https://2gis.kz/astana/search/test2?m=71.43%2C51.1%2F16",
+                    "map_link_source": "generated_2gis",
+                },
+            ],
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "address": "Темірқазық 65 · Мәңгілік Ел 56",
+            "map_link": "https://2gis.kz/astana/geo/1",
+            "map_link_source": "qmdb",
+            "lat": 51.12,
+            "lon": 71.41,
+            "certificate_expires_iso": "2027-08-24",
+            "certificate_date_end": "24.08.2027",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+
+        def _req(path, args=None):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = "GET"
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), mock.patch("clean_api.load_cache"):
+            # Normal mode: 1 company with branch_count=2
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"q": "Okadzaki"}))
+            self.assertEqual(code, 200)
+            res = _json.loads(body)
+            self.assertEqual(res["total"], 1)
+            self.assertEqual(res["items"][0]["branch_count"], 2)
+            self.assertEqual(len(res["items"][0]["branches"]), 2)
+
+            # Expanded mode: 2 separate branch cards with individual map_links
+            body2, code2, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"q": "Okadzaki", "expand_branches": "1"}))
+            self.assertEqual(code2, 200)
+            res2 = _json.loads(body2)
+            self.assertEqual(res2["total"], 2)
+            self.assertTrue(res2["expand_branches"])
+            self.assertEqual(res2["items"][0]["id"], "18907#b1")
+            self.assertEqual(res2["items"][1]["id"], "18907#b2")
+            self.assertEqual(res2["items"][1]["address"], "Мәңгілік Ел 56")
+
+            # Meta exposes multi_branch_companies & total_branches
+            mbody, mcode, _ = app_main.telegram_webhook(_req("/api/v1/meta"))
+            self.assertEqual(mcode, 200)
+            meta = _json.loads(mbody)
+            self.assertEqual(meta["multi_branch_companies"], 1)
+            self.assertEqual(meta["total_branches"], 2)
+            self.assertEqual(meta["branches_with_coords"], 2)
+
+        # Branch geocoding updates missing branch lat/lon + 2GIS link
+        fake_db = mock.MagicMock()
+        doc1 = mock.MagicMock(id="18907")
+        doc1.to_dict.return_value = {
+            "title": "«Okadzaki»",
+            "region_name": "Астана қ.",
+            "address": "Астана",
+            "lat": 51.12,
+            "lon": 71.41,
+            "is_archived": False,
+            "branches": [{"city": "Астана", "address": "Мәңгілік Ел 56", "lat": None, "lon": None, "map_link": ""}],
+        }
+        fake_db.collection.return_value.select.return_value.stream.return_value = [doc1]
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+        with mock.patch.dict("os.environ", {"GEOCODING_API_KEY": "fake_key"}), \
+             mock.patch("data_enrichment.geocode_company_address", return_value=(51.101, 71.431, "google_geocoding")):
+            gstats = data_enrichment.geocode_missing_enriched_companies(fake_db, max_count=10, geocode_branches=True)
+        self.assertEqual(gstats["branches_geocoded_ok"], 1)
+        batch_mock.commit.assert_called_once()
 
 
 if __name__ == '__main__':

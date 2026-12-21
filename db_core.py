@@ -93,8 +93,8 @@ def load_cache():
         enr_comps = db.collection("enriched_companies").select([
             "id", "source_ids", "title", "title_kz", "title_ru", "legal_name",
             "brand_group_id", "region_name", "region_kz", "region_ru", "region_slug",
-            "cities", "branches_by_city", "category_type", "category_names",
-            "address", "map_link", "lat", "lon", "image_url", "phone",
+            "cities", "branches_by_city", "branches", "category_type", "category_names",
+            "address", "map_link", "map_link_source", "lat", "lon", "image_url", "phone",
             "certificate_issued_iso", "certificate_expires_iso",
             "certificate_date_start", "certificate_date_end",
             "status", "is_active_live", "desc_clean", "overrides", "is_archived",
