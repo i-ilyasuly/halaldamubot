@@ -157,7 +157,9 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
         out["category_type"] = item["category_type"]
     raw_addr = str(item.get("address") or "").strip()
     branches_map = item.get("branches_by_city") if isinstance(item.get("branches_by_city"), dict) else {}
-    if effective_city and effective_city in branches_map and branches_map[effective_city]:
+    if item.get("is_branch") and raw_addr and raw_addr != "Мекенжай көрсетілмеген":
+        out["address"] = raw_addr[:400]
+    elif effective_city and effective_city in branches_map and branches_map[effective_city]:
         out["city_branches_address"] = " · ".join(str(b) for b in branches_map[effective_city][:20])[:650]
         out["region"] = effective_city
     elif raw_addr and raw_addr != "Мекенжай көрсетілмеген":
@@ -212,7 +214,7 @@ class AgentToolContext:
     def record_items_hints(self, items: list, category: str = None):
         if not items:
             return
-        self.last_items = list(items[:10])
+        self.last_items = list(items[:50])
         if category:
             self.last_category = category
         for it in items:
@@ -255,6 +257,37 @@ def _detect_distinct_cities(companies: list) -> list:
             if cname not in found and any(st in blob for st in stems):
                 found.append(cname)
     return found
+
+
+def _expand_companies_to_branches(companies: list, city_stems: list = None, effective_city: str = "") -> list:
+    """
+    Көп-филиалды мекемелердің `branches[]` тізімін жеке-жеке филиал карточкаларына (`id#b1`, `id#b2`...)
+    бөледі — әр филиалдың өз жалғыз мекенжайы мен нақты 2GIS сілтемесі болады.
+    """
+    from formatters import format_branch_item
+    expanded = []
+    eff_low = (effective_city or "").strip().lower()
+    for c in companies:
+        brs = c.get("branches") or []
+        if len(brs) < 2:
+            expanded.append(c)
+            continue
+        matched_indices = []
+        if city_stems or eff_low:
+            for idx, b in enumerate(brs, start=1):
+                bc = str((b or {}).get("city") or "").strip().lower()
+                ba = str((b or {}).get("address") or "").strip().lower()
+                hay = f"{bc} {ba}"
+                if (eff_low and eff_low in hay) or (city_stems and any(st in hay for st in city_stems)):
+                    matched_indices.append(idx)
+        # Егер қала сүзгісі бойынша филиал ішінен нақты табылмаса (мыс. қала аты мекеменің region-ында ғана болса) — барлығын аламыз
+        if not matched_indices:
+            matched_indices = list(range(1, len(brs) + 1))
+        for idx in matched_indices:
+            b_item = format_branch_item(c, idx)
+            if b_item:
+                expanded.append(b_item)
+    return expanded
 
 
 def build_agent_tools(ctx: AgentToolContext) -> dict:
@@ -351,11 +384,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         if active_only:
             companies = [i for i in companies if "Белсенді" in str(i.get("status") or "")]
 
+        # Көп-филиалды мекемелерді (Hani, Bahandi, Okadzaki т.б.) әр филиалы бөлек карточка болатындай ашамыз!
+        companies = _expand_companies_to_branches(companies, city_stems=city_stems, effective_city=effective_city)
+
         total = len(companies)
         active_cnt = sum(1 for i in companies if "Белсенді" in str(i.get("status") or ""))
         expired_cnt = total - active_cnt
         shown = companies[: min(safe_lim, 5) if total > 1 else safe_lim]
-        ctx.record_items_hints(shown)
+        # Барлық филиалдарды (50-ге дейін) сақтаймыз — 1..5 батырмалары мен «Келесі ➡️» пагинациясы үшін!
+        ctx.record_items_hints(companies)
 
         # Код деңгейінде міндетті түрде қара тізімді де тексереміз (модель ұмытып кетпеуі үшін!)
         blacklist_warning = None
@@ -372,6 +409,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "query": clean_q,
             "city_filter": effective_city,
             "total_found": total,
+            "shown_count": len(shown),
+            "has_more_pages": total > len(shown),
             "other_cities_count": other_cities_count,
             "available_cities": all_cities[:12],
             "active_count": active_cnt,
@@ -380,6 +419,14 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": len(shown) >= 2,
             "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
         }
+        if total > len(shown):
+            res["pagination_note"] = (
+                f"Бұл қалада барлығы {total} жеке филиал бар; қазір 1–{len(shown)} филиалдар көрсетілген, "
+                f"ал қалғандары төмендегі «Келесі» батырмасында автоматты шығады. "
+                f"Кестеде 1–{len(shown)} филиалдардың ӘРҚАЙСЫСЫНЫҢ нақты мекенжайын көрсет "
+                f"(«көптеген мекенжайлар» деп жинақтама!), соңында қай филиалдың толық мәліметі мен 2GIS картасын "
+                f"көргісі келетінін сұрап, қалған филиалдарды «Келесі» батырмасынан көруге болатынын айт."
+            )
         if blacklist_warning:
             res["blacklist_warning"] = blacklist_warning
         return res

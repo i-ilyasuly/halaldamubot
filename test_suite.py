@@ -2629,6 +2629,98 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
         self.assertEqual(gstats["branches_geocoded_ok"], 1)
         batch_mock.commit.assert_called_once()
 
+    def test_q59_bot_branch_expansion_single_branch_card_and_pagination(self):
+        import agent_tools
+        import db_core
+        import handlers_message
+        import agent_core
+        from datetime import datetime, timezone
+
+        hani_branches = [
+            {"city": "Қарағанды", "address": f"Гоголь көшесі, {i}", "lat": 49.8 + i * 0.001, "lon": 73.1,
+             "map_link": f"https://2gis.kz/karaganda/search/gogol_{i}?m=73.1%2C49.8%2F16"}
+            for i in range(1, 8)
+        ]
+        hani_raw_gold = {
+            "id": "19001",
+            "type": "company",
+            "title": "«Hani.Brunch» Karagandy",
+            "legal_name": "«ШАКАБАЕВ М.Р.» ЖК",
+            "region_name": "Қарағанды қ.",
+            "cities": ["Қарағанды"],
+            "address": "Гоголь көшесі, 1 · Гоголь көшесі, 2 · Гоголь көшесі, 3",
+            "branches": hani_branches,
+            "map_link": "https://2gis.kz/karaganda/geo/parent",
+            "certificate_expires_iso": "2027-10-23",
+            "certificate_date_end": "23.10.2027",
+            "status": "active",
+            "is_active_live": True,
+        }
+        fake_cache = {
+            "companies": [hani_raw_gold],
+            "companies_by_id": {"19001": hani_raw_gold},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": datetime.now(timezone.utc),
+        }
+
+        # 1. db_core.get_item_by_id('c', '19001#b2') returns ONLY branch #2's single clean address & 2GIS link
+        with mock.patch("db_core.CACHE", fake_cache):
+            b2 = db_core.get_item_by_id("c", "19001#b2")
+        self.assertIsNotNone(b2)
+        self.assertEqual(b2["id"], "19001#b2")
+        self.assertEqual(b2["address"], "Қарағанды, Гоголь көшесі, 2")
+        self.assertNotIn("·", b2["address"])
+        self.assertIn("gogol_2", b2["map_link"])
+        self.assertNotIn("branches", b2)
+
+        # 2. agent_tools.search_qmdb_companies expands 7 branches -> 7 items in ctx.last_items, 5 shown + has_more_pages
+        from formatters import format_item_dict
+        formatted_hani = format_item_dict(hani_raw_gold, "Мекеме")
+        ctx = agent_tools.AgentToolContext(chat_id=99001, lang="kz", user_city="Қарағанды")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_data", return_value=[formatted_hani]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res = tools["search_qmdb_companies"]("Hani")
+        self.assertEqual(res["total_found"], 7)
+        self.assertEqual(res["shown_count"], 5)
+        self.assertTrue(res["has_more_pages"])
+        self.assertEqual(len(ctx.last_items), 7)
+        self.assertEqual(ctx.last_items[0]["id"], "19001#b1")
+        self.assertEqual(ctx.last_items[6]["id"], "19001#b7")
+        self.assertEqual(res["items"][1]["address"], "Қарағанды, Гоголь көшесі, 2")
+
+        # 3. handlers_message attaches [1..5] + uncolored 'srch:2:<sess>' Next button when >5 branches
+        fake_agent_res = agent_core.AgentResult(
+            rich_html="<h3>«Hani» — Қарағанды</h3><p>Барлық 7 филиал белсенді.</p>",
+            fallback_html="<b>«Hani» — Қарағанды</b>",
+            plain_summary="Hani",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=ctx.last_items,
+            map_links=[],
+        )
+        msg = {"chat": {"id": 99001, "type": "private", "first_name": "Ali"}, "message_id": 601, "text": "хани қандай филиалдар бар"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_agent_res), \
+             mock.patch("db_core.save_search_session", return_value="sess777"), \
+             mock.patch("handlers_message.send_rich_message", return_value=7010) as mock_send, \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            kb = mock_send.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["callback_data"] for b in kb[0]], [f"itm:c:19001#b{i}" for i in range(1, 6)])
+            self.assertEqual(kb[1][0]["callback_data"], "srch:2:sess777")
+            self.assertNotIn("style", kb[1][0])
+
 
 if __name__ == '__main__':
     unittest.main()

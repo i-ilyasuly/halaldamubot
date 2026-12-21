@@ -119,6 +119,8 @@ def format_item_dict(data, type_name):
             out["cities"] = list(data["cities"])
         if data.get("branches_by_city"):
             out["branches_by_city"] = dict(data["branches_by_city"])
+        if data.get("branches"):
+            out["branches"] = list(data["branches"])
         if data.get("lat") is not None and data.get("lon") is not None:
             out["lat"] = data["lat"]
             out["lon"] = data["lon"]
@@ -156,6 +158,39 @@ def format_item_dict(data, type_name):
             "info": str(info_txt or "").strip(),
             "status": st,
         }
+
+
+def format_branch_item(parent_item: dict, branch_idx: int):
+    """
+    Көп-филиалды мекемеден дәл 1 жеке филиалдың таза карточкасын жасайды
+    (id='parent_id#b{idx}', тек сол филиалдың мекенжайы мен 2GIS сілтемесі).
+    """
+    if not isinstance(parent_item, dict):
+        return None
+    branches = parent_item.get("branches") or []
+    if not branches or branch_idx < 1 or branch_idx > len(branches):
+        return None
+    b = branches[branch_idx - 1]
+    if not isinstance(b, dict):
+        return None
+    out = dict(parent_item)
+    out["id"] = f"{parent_item.get('id', '')}#b{branch_idx}"
+    b_city = str(b.get("city") or "").strip()
+    b_addr = str(b.get("address") or "").strip()
+    if b_city:
+        out["region"] = b_city
+        out["cities"] = [b_city]
+    if b_addr:
+        out["address"] = f"{b_city}, {b_addr}" if (b_city and b_city.lower() not in b_addr.lower()) else b_addr
+    if b.get("map_link"):
+        out["map_link"] = b["map_link"]
+    if b.get("lat") is not None and b.get("lon") is not None:
+        out["lat"] = b["lat"]
+        out["lon"] = b["lon"]
+    out["is_branch"] = True
+    out.pop("branches", None)
+    out.pop("branches_by_city", None)
+    return out
 
 
 # ── Дәйексөз санатын анықтау ─────────────────────────────────────────────────

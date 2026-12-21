@@ -927,6 +927,13 @@ def handle_message(msg):
                                         num_row.append(btn)
                                     if num_row:
                                         btn_rows.append(num_row)
+                                    if len(res_items) > 5:
+                                        import math as _math
+                                        from db_core import save_search_session as _save_sess
+                                        _sess_id = _save_sess(chat_id, res_items)
+                                        _tot_pages = _math.ceil(len(res_items) / 5)
+                                        _next_lbl = f"{t('btn_next', lang)} (2/{_tot_pages})"
+                                        btn_rows.append([{"text": _next_lbl, "callback_data": f"srch:2:{_sess_id}"}])
                                 else:
                                     for m_title, m_url in (agent_res.map_links or [])[:1]:
                                         btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
