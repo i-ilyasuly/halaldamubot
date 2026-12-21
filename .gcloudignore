@@ -11,3 +11,4 @@ test_suite.py
 cloudbuild.yaml
 .pytest_cache/
 .DS_Store
+mobile/
