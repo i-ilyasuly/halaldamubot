@@ -794,7 +794,9 @@ def handle_message(msg):
                     save_chat_history(chat_id, "user", text)
                     log_to_bigquery(chat_id, "start", "/start", "Жаңа қолданушы (Тіл сұралды)")
                 else:
-                    welcome_text = t('welcome_back', lang, name=first_name)
+                    welcome_text = t('welcome_back', lang, name=first_name or "")
+                    if not (first_name or "").strip():
+                        welcome_text = welcome_text.replace(", !", "!")
                     send_message(chat_id, welcome_text, reply_markup=_main_keyboard(lang),
                                  reply_to_message_id=user_msg_id)
                     save_chat_history(chat_id, "user", text)
@@ -843,25 +845,12 @@ def handle_message(msg):
                 chat_id, user_msg_id, is_group=is_group, label=think_lbl
             )
 
-            # ── ЖЫЛДАМ ЖОЛ (FAST PATH #2): штрих-код, таза Е-код, немесе 1 сөзді нақты іздеу ──
-            has_prev_ctx = bool(_get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 900))
+            # ── ЖЫЛДАМ ЖОЛ (FAST PATH #2): тек штрих-код немесе таза Е-код ──
+            # Барлық бренд/мекеме сұраулары (1 сөз болса да!) бірыңғай ЖИ агенті арқылы өтеді —
+            # екі түрлі шаблон шықпауы үшін!
             _is_barcode = bool(re.fullmatch(r"\d{8,14}", text.strip()))
             _is_pure_ecode = bool(re.fullmatch(r"[eе]\s*\d{3,4}[a-zа-я]?", text.strip().lower()))
-            _is_single_word_lookup = (
-                not has_prev_ctx
-                and len(text.strip().split()) == 1
-                and "?" not in text
-                and len(text.strip()) >= 2
-                and not _is_barcode
-                and not _is_pure_ecode
-            )
             _fast_path_hit = _is_barcode or _is_pure_ecode
-            if _is_single_word_lookup:
-                try:
-                    if search_data(text.strip()):
-                        _fast_path_hit = True
-                except Exception:
-                    pass
 
             # ── ҚАЛА СҰРАҒАНЫНА ЖАУАП БЕРГЕНДЕ АВТО-САҚТАУ ЖӘНЕ ҚАЙТА ІЗДЕУ ──
             user_city = ""
@@ -1678,9 +1667,9 @@ def _build_search_results_page_rich(all_items, page, per_page, session_id=None, 
 
     if total >= 2 and any(it.get("type") == "Мекеме" for it in items):
         hint_txt = (
-            "Нажмите номер филиала, напишите улицу или отправьте «📍 Поделиться локацией», чтобы найти ближайший."
+            "Нажмите номер, напишите улицу или нажмите «📍 Поделиться локацией» — покажу ближайший филиал из этого списка."
             if lang == "ru"
-            else "Нөмірін таңдаңыз, көше атауын жазыңыз немесе «📍 Орын бөлісу» арқылы ең жақынын табыңыз."
+            else "Нөмірін басыңыз, көше атауын жазыңыз немесе «📍 Орын бөлісу» басыңыз — осы тізімдегі ең жақын филиалды табамын."
         )
         rich_parts.append("<hr/>")
         rich_parts.append(f"<footer>{hint_txt}</footer>")

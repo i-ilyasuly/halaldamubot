@@ -487,7 +487,11 @@ def search_data(query_text):
             item['confidence'] = confidence
             results.append(item)
 
-    # Алдымен exact нәтижелерді жоғары шығарып, содан кейін ғана 20-ға шектейміз
+    # Жалпы іздеу дәлдігі: егер нақты (exact) сәйкестіктер табылса, бөтен ұқсас (fuzzy) брендтерді
+    # (мысалы: 'Хани' -> 'Bahandi') араластырмаймыз! Fuzzy тек қате жазылған сұрауларда (0 exact) ғана істейді.
+    exact_results = [r for r in results if r.get('confidence') == 'exact']
+    if exact_results:
+        return exact_results[:20]
     results.sort(key=lambda x: 0 if x.get('confidence') == 'exact' else 1)
     return results[:20]
 

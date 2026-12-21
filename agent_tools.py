@@ -384,6 +384,10 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         if active_only:
             companies = [i for i in companies if "Белсенді" in str(i.get("status") or "")]
 
+        exact_only = [i for i in companies if i.get("confidence") == "exact"]
+        if exact_only:
+            companies = exact_only
+
         # Көп-филиалды мекемелерді (Hani, Bahandi, Okadzaki т.б.) әр филиалы бөлек карточка болатындай ашамыз!
         companies = _expand_companies_to_branches(companies, city_stems=city_stems, effective_city=effective_city)
 
@@ -419,13 +423,20 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": len(shown) >= 2,
             "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
         }
-        if total > len(shown):
+        if total >= 2:
+            more_part = (
+                f" Қалған филиалдарды төмендегі «Келесі» батырмасы арқылы көруге болады."
+                if total > len(shown) else ""
+            )
             res["pagination_note"] = (
-                f"Бұл қалада барлығы {total} жеке филиал бар; қазір 1–{len(shown)} филиалдар көрсетілген, "
-                f"ал қалғандары төмендегі «Келесі» батырмасында автоматты шығады. "
-                f"Кестеде 1–{len(shown)} филиалдардың ӘРҚАЙСЫСЫНЫҢ нақты мекенжайын көрсет "
-                f"(«көптеген мекенжайлар» деп жинақтама!), соңында қай филиалдың толық мәліметі мен 2GIS картасын "
-                f"көргісі келетінін сұрап, қалған филиалдарды «Келесі» батырмасынан көруге болатынын айт."
+                f"Бұл қалада барлығы {total} жеке филиал бар; қазір 1–{len(shown)} филиалдар көрсетілген.{more_part} "
+                f"Кестеде 1–{len(shown)} филиалдардың ӘРҚАЙСЫСЫНЫҢ нақты көше мекенжайын жаз "
+                f"(«көптеген мекенжайлар» деп жинақтама!). "
+                f"Соңында пайдаланушыға МІНДЕТТІ түрде мына 3 жолды байсалды әрі анық айт: "
+                f"1) төмендегі нөмірін басып таңдауға болады; "
+                f"2) көше атауын өз сөзімен жазып жіберуге болады; "
+                f"3) төмендегі «📍 Орын бөлісу» (орысшада «📍 Поделиться локацией») батырмасын басса, "
+                f"дәл осы тізімдегі өзіне ең жақын филиалды бірден тауып беретініңді айт!"
             )
         if blacklist_warning:
             res["blacklist_warning"] = blacklist_warning

@@ -2818,6 +2818,73 @@ class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
             kb3 = mock_send3.call_args[1]["reply_markup"]["inline_keyboard"]
             self.assertTrue(any(b.get("callback_data", "").startswith("loc:1:") for row in kb3 for b in row))
 
+    def test_q61_exact_vs_fuzzy_isolation_and_unified_agent_brand_routing(self):
+        import search_logic
+        import agent_tools
+        import handlers_message
+        import agent_core
+        from datetime import datetime, timezone
+
+        # 1. search_data('Хани') drops fuzzy 'Bahandi' whenever exact 'Hani' exists
+        fake_cache = {
+            "companies": [
+                {"id": "16881", "title": "«Hani» Karagandу", "region_name": "Қарағанды қ.", "address": "Тәттімбет 10/5",
+                 "certificate_expires_iso": "2027-10-23", "status": "active", "is_active_live": True},
+                {"id": "18907", "title": "«Bahandi»", "region_name": "Қарағанды қ.", "address": "Строителей 35",
+                 "certificate_expires_iso": "2027-08-24", "status": "active", "is_active_live": True},
+            ],
+            "ingredients": [],
+            "loaded": True,
+            "loaded_at": datetime.now(timezone.utc),
+            "source": "enriched",
+        }
+        with mock.patch("search_logic.CACHE", fake_cache), mock.patch("search_logic.load_cache"):
+            res = search_logic.search_data("Хани")
+        titles = [r["title"] for r in res]
+        self.assertTrue(any("Hani" in t for t in titles))
+        self.assertFalse(any("Bahandi" in t for t in titles))
+
+        # 2. 1-word brand query ('Hani') routes uniformly to AI Agent even without prev context
+        handlers_message._LAST_SEARCH_CONTEXT.pop(99088, None)
+        fake_agent = agent_core.AgentResult(
+            rich_html="<h3>«Hani» — Қарағанды</h3>",
+            fallback_html="<b>«Hani» — Қарағанды</b>",
+            plain_summary="Hani",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=[{"id": "16881#b1", "type": "Мекеме", "title": "«Hani»", "status": "✅ Белсенді"}],
+            map_links=[],
+        )
+        msg = {"chat": {"id": 99088, "type": "private", "first_name": "Ali"}, "message_id": 801, "text": "Hani"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_agent) as mock_ag, \
+             mock.patch("handlers_message.send_rich_message", return_value=8100), \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_ag.assert_called_once()
+
+        # 3. pagination_note mentions '📍 Орын бөлісу' even for 2-branch list
+        ctx = agent_tools.AgentToolContext(chat_id=99088, lang="kz", user_city="Қарағанды")
+        tools = agent_tools.build_agent_tools(ctx)
+        two_branches = [
+            {"id": "1", "type": "Мекеме", "title": "«Hani»", "region": "Қарағанды", "address": "Гоголь 68",
+             "status": "✅ Белсенді", "confidence": "exact"},
+            {"id": "2", "type": "Мекеме", "title": "«Hani»", "region": "Қарағанды", "address": "Чкалов 2",
+             "status": "✅ Белсенді", "confidence": "exact"},
+        ]
+        with mock.patch("search_logic.search_data", return_value=two_branches), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            out = tools["search_qmdb_companies"]("Hani")
+        self.assertIn("📍 Орын бөлісу", out.get("pagination_note", ""))
+
 
 if __name__ == '__main__':
     unittest.main()
