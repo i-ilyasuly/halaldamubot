@@ -52,6 +52,13 @@ def telegram_webhook(request):
                 except (TypeError, ValueError):
                     max_cnt = 600
                 g_stats = geocode_missing_enriched_companies(_fs_db, max_count=max_cnt)
+                try:
+                    from datetime import datetime, timezone
+                    _fs_db.collection("system_meta").document("cache_version").set(
+                        {"timestamp": datetime.now(timezone.utc).isoformat()}, merge=True
+                    )
+                except Exception:
+                    pass
                 clear_cache()
                 load_cache()
                 import json as _json

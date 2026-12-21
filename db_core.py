@@ -105,6 +105,7 @@ def load_cache():
             if d.get("is_archived"):
                 continue
             # search_logic.py үйлесімділігі: Gold status/category_names -> certificate_status/categories
+            d.setdefault("type", "company")
             if not d.get("certificate_status") and d.get("status"):
                 d["certificate_status"] = d["status"]
             if not d.get("categories") and d.get("category_names"):

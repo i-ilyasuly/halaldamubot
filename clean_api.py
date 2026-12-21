@@ -45,7 +45,7 @@ def _serialize_company_public(doc: dict, distance_km: float = None) -> dict:
     Gold немесе шикі құжатты таза, бірыңғай API форматына айналдырады.
     Бос өрістер, шикі HTML, '*' жұлдызшалары және телефон нөмірі көрсетілмейді.
     """
-    if doc.get("type") == "company" and "certificate_expires_iso" in doc:
+    if "certificate_expires_iso" in doc or "brand_group_id" in doc:
         s = doc
         raw_like = {"certificate_status": s.get("status"), "is_stopped": s.get("status") == "revoked"}
         status_live, is_active = compute_live_status(raw_like, str(s.get("certificate_expires_iso") or ""))
