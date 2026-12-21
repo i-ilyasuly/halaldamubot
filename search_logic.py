@@ -38,16 +38,27 @@ def get_distance(lat1, lon1, lat2, lon2):
     a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1))*math.cos(math.radians(lat2))*math.sin(dlon/2)**2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
 
+def _get_company_coords(c: dict):
+    lat = c.get("lat")
+    lon = c.get("lon")
+    try:
+        if lat is not None and lon is not None and str(lat).strip() != "" and str(lon).strip() != "":
+            return float(lat), float(lon)
+    except (TypeError, ValueError):
+        pass
+    return extract_coords(c.get("map_link", ""))
+
+
 def get_nearby_items_raw(user_lat, user_lon, max_dist_km=50, active_only=True, limit=5):
     """Инлайн локация режимі (Bot API 10.5) үшін ең жақын халал мекемелер тізімін қайтарады."""
     load_cache()
     nearby = []
     for c in CACHE["companies"]:
         if active_only:
-            cert_status = str(c.get("certificate_status", "active")).strip().lower()
+            cert_status = str(c.get("certificate_status") or c.get("status") or "active").strip().lower()
             if cert_status != "active":
                 continue
-        coords = extract_coords(c.get("map_link", ""))
+        coords = _get_company_coords(c)
         if not coords:
             continue
         dist = get_distance(user_lat, user_lon, coords[0], coords[1])
@@ -129,7 +140,7 @@ def get_nearby_companies_rich(user_lat, user_lon, page=1, lang="kz"):
 
     for c in CACHE["companies"]:
         link = c.get("map_link", "")
-        coords = extract_coords(link)
+        coords = _get_company_coords(c)
         if coords:
             c_lat, c_lon = coords
             dist = get_distance(user_lat, user_lon, c_lat, c_lon)
@@ -629,10 +640,10 @@ def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_
     from formatters import clean_display_title
 
     for c in CACHE["companies"]:
-        st = str(c.get("certificate_status", "active")).strip().lower()
+        st = str(c.get("certificate_status") or c.get("status") or "active").strip().lower()
         if st != "active":
             continue
-        coords = extract_coords(c.get("map_link", ""))
+        coords = _get_company_coords(c)
         if not coords:
             continue
         dist = get_distance(user_lat, user_lon, coords[0], coords[1])
