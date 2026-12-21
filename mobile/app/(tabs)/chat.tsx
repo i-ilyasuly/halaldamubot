@@ -9,7 +9,9 @@ import { ChatEmpty } from '../../src/components/ChatEmpty';
 import { InputBar } from '../../src/components/InputBar';
 import { Chip } from '../../src/components/Chip';
 import { ChatThread, Message } from '../../src/components/ChatThread';
-import { answerText } from '../../src/components/AnswerText';
+import { toCardModel } from '../../src/components/cardModel';
+import { CardModel } from '../../src/components/AnswerCard';
+import { ApiItem as Item } from '../../src/api/client';
 import { api, ApiItem } from '../../src/api/client';
 import { t } from '../../src/i18n';
 
@@ -19,11 +21,24 @@ function chatTopOverride(): number | null {
   const v = new URLSearchParams(window.location.search).get('chatTop');
   return v === null ? null : Number(v);
 }
+const NOW = new Date(2026, 11, 21); // демо үшін тұрақты «бүгін» (Figma мысалдарына сәйкес)
+const DEMO_CARDS: Record<string, { user: string; item: Item; override?: Partial<CardModel> }> = {
+  halal: { user: 'Рахат шоколады халал ма?', item: { kind: 'company', id: 'd1', title: 'Рахат шоколады', status: 'active', date_end: '31.12.2027', region: '', address: '', lat: null, lon: null }, override: { subtitle: 'Өнім · «Рахат» АҚ, Алматы', bannerSub: 'ҚМДБ сертификатымен расталған · № 0451-KZ' } },
+  soon: { user: 'Нұр сүті халал ма?', item: { kind: 'company', id: 'd2', title: 'Нұр сүті', status: 'active', date_end: '08.01.2027', region: '', address: '', lat: null, lon: null }, override: { subtitle: 'Өнім · «Нұр» ЖШС, Қарағанды' } },
+  expired: { user: 'Рахат-Нан печеньесі', item: { kind: 'company', id: 'd3', title: 'Рахат-Нан печеньесі', status: 'expired', date_end: '12.03.2026', region: '', address: '', lat: null, lon: null }, override: { subtitle: 'Өнім · «Рахат-Нан» ЖК, Шымкент' } },
+  revoked: { user: '«Арай» сосисоктары', item: { kind: 'company', id: 'd4', title: '«Арай» сосисоктары', status: 'revoked', date_end: '', region: '', address: '', lat: null, lon: null }, override: { subtitle: 'Бренд · «Арай» ЖШС', bannerSub: 'Бренд ҚМДБ ескерту тізімінде (мысал мәтін)', advice: 'Себеп: сертификатсыз «халал» белгісін қолданған (мысал).' } },
+  addharam: { user: 'Фото: құрамы', item: { kind: 'additive', id: 'E120', title: 'E120', name: '', info: '', status: 'haram' }, override: { title: 'Құрам тексерілді', subtitle: 'Сканерленген фото · 6 қоспа', bannerSub: 'Құрамында E120 бар (мысал мәтін)', rows: [{ code: 'E120', label: 'Кармин · жәндіктен алынған бояу', tone: 'haram' }, { code: 'E330', label: 'Лимон қышқылы', tone: 'halal' }, { code: 'E471', label: 'Моно- және диглицеридтер', tone: 'doubt' }], buttons: [{ label: 'ҚМДБ-дан нақтылау', primary: true }, { label: 'Толық құрам', primary: false }] } },
+  doubt: { user: 'E471 қоспасы не?', item: { kind: 'additive', id: 'E471', title: 'E471 қоспасы', name: 'эмульгатор', info: '', status: 'doubtful' }, override: { subtitle: 'Қоспа · эмульгатор', bannerSub: 'E471 шығу тегі анықталмаған (өсімдік / жануар)' } },
+};
 function demoParams(): { msgs: Message[]; loading: boolean; text: string } | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   const demo = q.get('demo');
   if (demo === 'typing') return { msgs: [{ id: 'a', role: 'user', text: 'Рахат шоколады халал ма?' }, { id: 'b', role: 'assistant', text: 'Иә, «Рахат шоколады» ҚМДБ базасында тіркелген. Сертификат 31.12.2027 дейін жарамды.' }], loading: false, text: 'Алтын Дән ұны' };
+  if (demo && demo.startsWith('card-')) {
+    const d = DEMO_CARDS[demo.slice(5)];
+    if (d) return { msgs: [{ id: 'a', role: 'user', text: d.user }, { id: 'b', role: 'assistant', text: '', card: { ...toCardModel(d.item, NOW), ...d.override } }], loading: false, text: '' };
+  }
   if (demo === 'loading') return { msgs: [{ id: 'a', role: 'user', text: 'Алтын Дән ұны халал ма?' }], loading: true, text: '' };
   return null;
 }
@@ -59,13 +74,14 @@ export default function ChatScreen() {
     aborted.current = false;
     setMessages((m) => [...m, { id: `u${Date.now()}`, role: 'user', text: q }]);
     setText(''); setSuggestions([]); setLoading(true);
-    let reply: string;
+    let reply = '';
+    let card: CardModel | undefined;
     try {
       const r = await api.search(q);
-      reply = r.items.length ? answerText(r.items) : t('chat.notFound');
+      if (r.items.length) card = toCardModel(r.items[0]); else reply = t('chat.notFound');
     } catch { reply = t('chat.error'); }
     if (aborted.current) return;
-    setMessages((m) => [...m, { id: `a${Date.now()}`, role: 'assistant', text: reply }]);
+    setMessages((m) => [...m, { id: `a${Date.now()}`, role: 'assistant', text: reply, card }]);
     setLoading(false);
   };
   const stop = () => { aborted.current = true; setLoading(false); };

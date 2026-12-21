@@ -3,8 +3,9 @@ import { Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { t } from '../i18n';
+import { AnswerCard, CardModel } from './AnswerCard';
 
-export type Message = { id: string; role: 'user' | 'assistant'; text: string };
+export type Message = { id: string; role: 'user' | 'assistant'; text: string; card?: CardModel };
 
 // Figma «User bubble»: bubble/user, r18, pad 10×14, Inter Regular 15/22, оңға тураланған.
 export function UserBubble({ text }: { text: string }) {
@@ -59,7 +60,7 @@ export function ThinkingSkeleton() {
 export function ChatThread({ messages, loading }: { messages: Message[]; loading: boolean }) {
   return (
     <View style={{ gap: 14 }}>
-      {messages.map((m) => (m.role === 'user' ? <UserBubble key={m.id} text={m.text} /> : <AssistantText key={m.id} text={m.text} />))}
+      {messages.map((m) => (m.role === 'user' ? <UserBubble key={m.id} text={m.text} /> : m.card ? <AnswerCard key={m.id} m={m.card} reportLabel={t('card.report')} /> : <AssistantText key={m.id} text={m.text} />))}
       {loading ? <ThinkingSkeleton /> : null}
     </View>
   );
