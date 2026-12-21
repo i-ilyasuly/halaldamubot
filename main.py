@@ -33,9 +33,36 @@ def _ensure_bot_settings_synced():
 
 @functions_framework.http
 def telegram_webhook(request):
+    # Өзіміздің таза Halal Damu HTTP JSON API-і (`/api/v1/*`) — ботты синхрондауды күтпей 10-50мс-та жауап береді!
+    req_path = getattr(request, "path", "")
+    if isinstance(req_path, str) and req_path.startswith("/api/v1"):
+        from clean_api import handle_clean_api_request
+        api_resp = handle_clean_api_request(request)
+        if api_resp is not None:
+            return api_resp
+
     _ensure_bot_settings_synced()
     if request.method == "GET":
         if CRON_SECRET and request.args.get("cron_key") == CRON_SECRET:
+            if str(request.args.get("geocode") or "").strip().lower() in ("1", "true", "yes"):
+                from data_enrichment import geocode_missing_enriched_companies
+                from db_core import db as _fs_db
+                try:
+                    max_cnt = max(1, min(1200, int(request.args.get("limit") or 600)))
+                except (TypeError, ValueError):
+                    max_cnt = 600
+                g_stats = geocode_missing_enriched_companies(_fs_db, max_count=max_cnt)
+                try:
+                    from datetime import datetime, timezone
+                    _fs_db.collection("system_meta").document("cache_version").set(
+                        {"timestamp": datetime.now(timezone.utc).isoformat()}, merge=True
+                    )
+                except Exception:
+                    pass
+                clear_cache()
+                load_cache()
+                import json as _json
+                return _json.dumps({"ok": True, "geocode": g_stats}, ensure_ascii=False), 200
             result = update_database()
             clear_cache()
             print("[Cron] База жаңартылды, кэш тазартылды. Кэшті алдын ала жүктеу (pre-warming) басталды...")
