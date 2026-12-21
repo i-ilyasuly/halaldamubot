@@ -1,0 +1,78 @@
+# -*- coding: utf-8 -*-
+"""Мобильді қосымшаға арналған HTTP API (1-кезең: офлайн база синхроны).
+
+Бот (main.telegram_webhook) өзгермейді. Бұл бөлек кіру нүктесі: `mobile_api`.
+Деплой бөлек функция ретінде жасалады (Google Cloud: Antigravity аймағы).
+
+Маршруттар (тек GET, барлығы жалпыға ашық деректер: ҚМДБ базасы):
+  /v1/health
+  /v1/sync/manifest
+  /v1/sync/delta?since=N
+  /v1/sync/snapshot?kind=companies|ingredients
+Қосымша нұсқасын `?schema=N` не `X-App-Schema` тақырыбымен жібереді:
+ескі болса, 426 (жаңартыңыз) қайтарамыз.
+"""
+import gzip
+import json
+
+import functions_framework
+
+import sync_core
+
+
+def route(db, method, path, args, app_schema=None):
+    """Таза маршрутизатор: (status, payload, cache_seconds)."""
+    if method != "GET":
+        return 405, {"error": "method_not_allowed"}, 0
+    path = (path or "/").rstrip("/") or "/"
+
+    if path == "/v1/health":
+        return 200, {"ok": True}, 0
+
+    if not path.startswith("/v1/sync/"):
+        return 404, {"error": "not_found"}, 0
+
+    if app_schema is not None and app_schema < sync_core.MIN_APP_SCHEMA:
+        return 426, {"error": "update_required", "min_app_schema": sync_core.MIN_APP_SCHEMA}, 0
+
+    if path == "/v1/sync/manifest":
+        return 200, sync_core.build_manifest(sync_core.fetch_meta(db)), 60
+
+    if path == "/v1/sync/delta":
+        try:
+            since = int(args.get("since", "0"))
+        except (TypeError, ValueError):
+            return 400, {"error": "bad_since"}, 0
+        if since < 0:
+            return 400, {"error": "bad_since"}, 0
+        return 200, sync_core.fetch_delta(db, since), 0
+
+    if path == "/v1/sync/snapshot":
+        snap = sync_core.fetch_snapshot(db, args.get("kind", ""))
+        if snap is None:
+            return 400, {"error": "bad_kind"}, 0
+        return 200, snap, 300
+
+    return 404, {"error": "not_found"}, 0
+
+
+def _parse_schema(request):
+    raw = request.headers.get("X-App-Schema") or request.args.get("schema")
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+@functions_framework.http
+def mobile_api(request):
+    from db_core import db  # кеш жүктелмейді, тек клиент
+    status, payload, cache_s = route(
+        db, request.method, request.path, request.args, _parse_schema(request))
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    headers = {"Content-Type": "application/json; charset=utf-8",
+               "Cache-Control": f"public, max-age={cache_s}" if cache_s else "no-store"}
+    if "gzip" in (request.headers.get("Accept-Encoding") or "") and len(body) > 1024:
+        body = gzip.compress(body)
+        headers["Content-Encoding"] = "gzip"
+    return body, status, headers

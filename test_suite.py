@@ -1421,6 +1421,100 @@ class TestAgentHardDisabled(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
             self.assertIsNone(agent_core.run_halal_agent(55555, "Bahandi халал ма?"))
 
+class TestOfflineSyncCore(unittest.TestCase):
+    """Телефонға арналған офлайн база синхроны (sync_core, mobile_api)."""
+
+    def _comp(self, i, **kw):
+        d = {"id": str(i), "title": f"Мекеме {i}", "certificate_date_end": "01.01.2027",
+             "phone": "+77001234567"}
+        d.update(kw)
+        return d
+
+    def test_phone_never_in_records(self):
+        import sync_core
+        self.assertNotIn("phone", sync_core.slim_company(self._comp(1)))
+
+    def test_hash_is_stable_and_detects_change(self):
+        import sync_core
+        a = sync_core.slim_company(self._comp(1))
+        self.assertEqual(sync_core.record_hash(a), sync_core.record_hash(dict(reversed(list(a.items())))))
+        b = sync_core.slim_company(self._comp(1, certificate_date_end="02.02.2027"))
+        self.assertNotEqual(sync_core.record_hash(a), sync_core.record_hash(b))
+
+    def test_plan_added_changed_unchanged_deleted(self):
+        import sync_core
+        comps = [self._comp(1), self._comp(2), self._comp(3)]
+        incoming = sync_core.build_incoming(comps, [])
+        writes, ver, st = sync_core.plan_changes({}, incoming, 5)
+        self.assertEqual((ver, st["added"], len(writes)), (6, 3, 3))
+        existing = {k: {"hash": r["hash"], "deleted": False} for k, r in writes}
+        # еш өзгеріс жоқ: нөмір өспейді
+        w2, v2, s2 = sync_core.plan_changes(existing, incoming, 6)
+        self.assertEqual((w2, v2, s2["unchanged"]), ([], 6, 3))
+        # біреуі өзгерді, біреуі архивке кетті
+        comps2 = [self._comp(1, title="Жаңа"), self._comp(2, is_archived=True), self._comp(3)]
+        w3, v3, s3 = sync_core.plan_changes(existing, sync_core.build_incoming(comps2, []), 6)
+        self.assertEqual((v3, s3["changed"], s3["deleted"]), (7, 1, 1))
+        dead = [r for _k, r in w3 if r["deleted"]]
+        self.assertEqual(dead[0]["id"], "2")
+        self.assertIsNone(dead[0]["data"])
+
+    def test_missing_from_source_becomes_tombstone(self):
+        import sync_core
+        existing = {"c_1": {"hash": "x", "deleted": False}, "c_2": {"hash": "y", "deleted": False}}
+        incoming = sync_core.build_incoming([self._comp(1)], [])
+        writes, ver, st = sync_core.plan_changes(existing, incoming, 3)
+        keys = {k: r["deleted"] for k, r in writes}
+        self.assertTrue(keys["c_2"])
+        self.assertEqual(ver, 4)
+
+    def test_guard_blocks_mass_deletion(self):
+        import sync_core
+        existing = {f"c_{i}": {"hash": "h", "deleted": False} for i in range(200)}
+        incoming = sync_core.build_incoming([self._comp(i) for i in range(10)], [])
+        writes, ver, st = sync_core.plan_changes(existing, incoming, 9)
+        self.assertEqual((writes, ver, st["skipped_guard"]), ([], 9, True))
+
+    def test_decide_delta(self):
+        import sync_core
+        meta = {"version": 10}
+        self.assertTrue(sync_core.decide_delta(10, meta, [])["up_to_date"])
+        self.assertTrue(sync_core.decide_delta(11, meta, [])["snapshot_required"])
+        rows = [{"key": "c_1", "version": 9, "deleted": False, "data": {"title": "A"}}]
+        res = sync_core.decide_delta(8, meta, rows)
+        self.assertEqual(res["changes"][0]["k"], "c_1")
+        big = [{"key": f"c_{i}", "version": 9} for i in range(sync_core.DELTA_MAX_GAP + 1)]
+        self.assertTrue(sync_core.decide_delta(1, meta, big)["snapshot_required"])
+
+    def test_route_basics(self):
+        import mobile_api
+        self.assertEqual(mobile_api.route(None, "GET", "/v1/health", {})[0], 200)
+        self.assertEqual(mobile_api.route(None, "POST", "/v1/health", {})[0], 405)
+        self.assertEqual(mobile_api.route(None, "GET", "/nope", {})[0], 404)
+        self.assertEqual(mobile_api.route(None, "GET", "/v1/sync/delta", {"since": "abc"}, 1)[0], 400)
+        with mock.patch("sync_core.MIN_APP_SCHEMA", 3):
+            self.assertEqual(mobile_api.route(None, "GET", "/v1/sync/manifest", {}, 2)[0], 426)
+
+    def test_refresh_recovers_interrupted_run(self):
+        """Жазбалар жазылып, meta жаңартылмай үзілсе, келесі іске қосу нөмірді қалпына келтіреді."""
+        import sync_core
+        db = MagicMock()
+        meta_doc = MagicMock(); meta_doc.exists = True; meta_doc.to_dict.return_value = {"version": 4}
+        db.collection.return_value.document.return_value.get.return_value = meta_doc
+        comp = MagicMock(); comp.id = "1"; comp.to_dict.return_value = self._comp(1)
+        rec = MagicMock(); rec.id = "c_1"
+        rec.to_dict.return_value = {"hash": sync_core.record_hash(sync_core.slim_company(self._comp(1))),
+                                    "deleted": False, "version": 5}
+        def coll(name):
+            m = MagicMock()
+            m.select.return_value.stream.return_value = {"companies": [comp], "ingredients": [],
+                                                         "sync_records": [rec]}.get(name, [])
+            return m
+        db.collection.side_effect = lambda n: coll(n) if n != "sync_meta" else MagicMock(
+            document=MagicMock(return_value=MagicMock(get=MagicMock(return_value=meta_doc))))
+        res = sync_core.refresh_sync_state(db, "now")
+        self.assertEqual(res["version"], 5)
+
 
 if __name__ == '__main__':
     unittest.main()
