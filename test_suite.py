@@ -1325,6 +1325,19 @@ class TestPhase2HalalAgent(unittest.TestCase):
         self.assertEqual(res["resources"]["call_center"]["phone"], "1511")
         self.assertEqual(res["resources"]["fatua"]["url"], "https://fatua.kz")
 
+    def test_busy_model_is_not_retried(self):
+        import time
+        import agent_core
+
+        class Busy(Exception):
+            code = 503
+
+        client = MagicMock()
+        client.models.generate_content_stream.side_effect = Busy("UNAVAILABLE")
+        with self.assertRaises(Busy):
+            agent_core._stream_model_turn(client, "m", [], None, time.monotonic() + 20, stream_callback=lambda _: None)
+        client.models.generate_content.assert_not_called()
+
     def test_official_search_paths_are_time_bounded(self):
         import time
         import agent_tools

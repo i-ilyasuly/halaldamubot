@@ -958,7 +958,8 @@ def _stream_model_turn(
         return _call_with_hard_timeout(_consume_stream, timeout_sec=min(PER_CALL_TIMEOUT_SECONDS, rem_call))
     except Exception as stream_err:
         # Егер стриминг нақты ClientError берсе — non-stream generate_content-пен 1 рет қайталаймыз
-        if "timeout" in type(stream_err).__name__.lower():
+        # Модель бос емес не квота біткен болса, оны қайта шақыру уақытты ғана жейді -> бірден келесі модель
+        if "timeout" in type(stream_err).__name__.lower() or getattr(stream_err, "code", None) in (429, 503):
             raise
         rem_retry = deadline - time.monotonic()
         if rem_retry <= 2.0:
