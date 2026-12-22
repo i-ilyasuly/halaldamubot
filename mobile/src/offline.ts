@@ -31,7 +31,7 @@ export const offlineStore = {
     const f = file();
     if (!f.exists) f.create();
     f.write(text);
-    meta = { version: c.version, savedAt: Date.now(), companies: c.items.length, ingredients: i.items.length, bytes: f.size ?? text.length };
+    meta = { version: c.version, savedAt: Date.now(), companies: c.items.length, ingredients: i.items.length, bytes: new TextEncoder().encode(text).length };
     emit();
     await AsyncStorage.setItem(KEY, JSON.stringify(meta));
   },

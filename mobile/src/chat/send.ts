@@ -165,7 +165,9 @@ export async function currentLocation(): Promise<{ lat: number; lon: number } | 
 export async function shareLocation(chatId: string, question?: string) {
   chatStore.setBusy(chatId, t('step.placesRun'));
   try {
-    const loc = await currentLocation();
+    const loc = await currentLocation().catch(() => undefined);
+    // Орналасу анықталмаса — сервер қатесі емес: қайта бөлісу не қала таңдау ұсынылады.
+    if (loc === undefined) { chatStore.add(chatId, bot({ text: t('map.nofix'), ask: true, question })); return; }
     if (!loc) { chatStore.add(chatId, bot({ text: t('place.noLoc') })); return; }
     // «Жақын кафелер» сияқты сұрақ — карта; басқасы — агентке орналасумен қайта жіберіледі.
     if (!question || NEARBY.test(question)) await nearby(chatId, loc.lat, loc.lon, 1);
