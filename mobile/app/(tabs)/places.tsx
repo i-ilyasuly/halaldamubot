@@ -30,12 +30,13 @@ export default function Places() {
   const demo = useMemo(isDemo, []);
   const [list, setList] = useState<PlaceDetail[]>(placesStore.get());
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
-  const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'empty' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
   // Бет ашылғанда чаттан нәтиже келмеген болса, жақын орындарды өзіміз жүктейміз (2 → 5 км).
   const locate = React.useCallback(async () => {
     setStatus('loading');
     try {
-      const loc = await currentLocation();
+      const loc = await currentLocation().catch(() => undefined);
+      if (loc === undefined) { setStatus('nofix'); return; }
       if (!loc) { setStatus('denied'); return; }
       setMe(loc);
       let r = await api.places(loc.lat, loc.lon, 2, 5);
@@ -92,9 +93,9 @@ export default function Places() {
         <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
           {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
           <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
-            {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : 'place.emptyMap')}
+            {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : 'place.emptyMap')}
           </Text>
-          {status === 'denied' || status === 'error' || status === 'idle' ? (
+          {status === 'denied' || status === 'nofix' || status === 'error' || status === 'idle' ? (
             <View style={{ alignSelf: 'stretch' }}><PrimaryButton label={t('map.locate')} onPress={locate} /></View>
           ) : null}
         </View>
