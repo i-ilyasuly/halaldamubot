@@ -3201,6 +3201,23 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(p["links"][0]["url"], "https://halaldamu.kz/x")
         self.assertIn("c_1", p["memory"])
 
+    def test_stream_yields_partial_then_final(self):
+        import mobile_chat
+
+        def run(**kw):
+            kw["stream_callback"]("<b>Жар</b><img src=x>")
+            return self._result()
+
+        st, lines = mobile_chat.handle_stream(self._db(), {"text": "q"}, "i", "ip", run)
+        self.assertEqual(st, 200)
+        events = [json.loads(x) for x in lines]
+        self.assertEqual([e["type"] for e in events], ["delta", "final"])
+        self.assertEqual(events[0]["html"], "<b>Жар</b>")
+        self.assertIn("2 орын", events[1]["html"])
+        st, lines = mobile_chat.handle_stream(self._db(), {"text": "q"}, run_agent=lambda **k: None)
+        self.assertEqual(json.loads(list(lines)[-1])["type"], "error")
+        self.assertEqual(mobile_chat.handle_stream(self._db(10 ** 6), {"text": "q"}, "i", "ip", run)[0], 429)
+
     def test_branch_table_is_not_repeated_in_text(self):
         import mobile_chat
         res = self._result(rich_html="<p>2 филиал</p><table><tr><td>Абай 1</td></tr></table>")

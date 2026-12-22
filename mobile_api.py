@@ -93,8 +93,15 @@ def mobile_api(request):
         import mobile_chat
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
         ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
-        status, payload = mobile_chat.handle(
-            db, request.get_json(silent=True), request.headers.get("X-App-Install", ""), ip)
+        data = request.get_json(silent=True)
+        install_id = request.headers.get("X-App-Install", "")
+        if isinstance(data, dict) and data.get("stream"):
+            status, payload = mobile_chat.handle_stream(db, data, install_id, ip)
+            if status == 200:
+                return payload, 200, {"Content-Type": "application/x-ndjson; charset=utf-8",
+                                      "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        else:
+            status, payload = mobile_chat.handle(db, data, install_id, ip)
         cache_s = 0
     else:
         status, payload, cache_s = route(

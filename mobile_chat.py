@@ -11,8 +11,11 @@ import binascii
 import datetime
 import hashlib
 import html
+import json
 import os
+import queue
 import re
+import threading
 
 MAX_TEXT = 1000
 MAX_HISTORY = 12
@@ -162,6 +165,11 @@ def public_item(item):
     return out
 
 
+def clean_rich(rich):
+    """Қосымша суретті өзі көрсетпейді; агент HTML-і тазаланып қойылған (agent_core)."""
+    return re.sub(r"(?is)<img[^>]*>", "", rich or "").strip()
+
+
 def build_response(res):
     rich = res.rich_html or ""
     items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
@@ -171,9 +179,10 @@ def build_response(res):
     # Бірнеше нәтиже карточкамен көрсетіледі: мәтіндегі сол тізімнің кестесі артық.
     if len(items) > 1:
         rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich)
-    rich = re.sub(r"(?is)<img[^>]*>", "", rich)
+    rich = clean_rich(rich)
     text, links = html_to_text(rich or res.fallback_html)
     return {
+        "html": rich or res.fallback_html,
         "text": text,
         "items": items,
         "links": links,
@@ -185,31 +194,75 @@ def build_response(res):
     }
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None):
-    """-> (status, payload)."""
+def _admit(db, data, install_id, ip, today):
+    """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
     if err:
-        return 400, {"error": err}
+        return None, (400, {"error": err})
     today = today or datetime.date.today().isoformat()
     try:
         allowed = check_quota(db, install_id[:64], ip, today)
-    except Exception as e:  # санағыш істемесе, ақылы агентті бақылаусыз ашпаймыз
+    except Exception as e:  # санағыш істемесе, агентті бақылаусыз ашпаймыз
         print(f"[mobile_chat] quota error: {type(e).__name__}: {e}")
-        return 503, {"error": "agent_unavailable"}
+        return None, (503, {"error": "agent_unavailable"})
     if not allowed:
-        return 429, {"error": "daily_limit"}
+        return None, (429, {"error": "daily_limit"})
+    return params, None
 
+
+def _run(params, run_agent, stream_callback=None):
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent
+    extra = {"stream_callback": stream_callback} if stream_callback else {}
     try:
         res = run_agent(
             user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
             preloaded_history=params["history"], user_city=params["city"],
-            image_bytes=params["image"], image_mime=params["mime"],
+            image_bytes=params["image"], image_mime=params["mime"], **extra,
         )
     except Exception as e:
         print(f"[mobile_chat] agent error: {type(e).__name__}: {e}")
-        res = None
+        return None
     if res is None or res.stopped or not (res.rich_html or res.fallback_html):
+        return None
+    return res
+
+
+def handle(db, data, install_id="", ip="", run_agent=None, today=None):
+    """-> (status, payload)."""
+    params, refused = _admit(db, data, install_id, ip, today)
+    if refused:
+        return refused
+    res = _run(params, run_agent)
+    if res is None:
         return 503, {"error": "agent_unavailable"}
     return 200, build_response(res)
+
+
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
+    """Боттағыдай бірте-бірте жауап.
+
+    -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
+    {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
+    """
+    params, refused = _admit(db, data, install_id, ip, today)
+    if refused:
+        return refused
+    events = queue.Queue()
+
+    def work():
+        res = _run(params, run_agent, lambda rich: events.put({"type": "delta", "html": clean_rich(rich)}))
+        events.put({"type": "final", **build_response(res)} if res else {"type": "error", "error": "agent_unavailable"})
+
+    def lines():
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            try:
+                event = events.get(timeout=90)
+            except queue.Empty:
+                event = {"type": "error", "error": "agent_unavailable"}
+            yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+            if event["type"] != "delta":
+                return
+
+    return 200, lines()
