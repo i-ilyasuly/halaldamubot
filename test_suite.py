@@ -3272,6 +3272,17 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(len(events[1]["items"]), 2)
         self.assertEqual(events[2]["html"], "<p>Міне</p>")
 
+    def test_new_chat_gets_a_model_title_after_the_answer(self):
+        import mobile_chat
+
+        st, lines = mobile_chat.handle_stream(self._db(), {"text": "E120", "want_title": True}, "i", "ip",
+                                              lambda **kw: self._result(), title_fn=lambda *a: "🧪 E120 үкімі")
+        events = [json.loads(x) for x in lines]
+        self.assertEqual([e["type"] for e in events], ["final", "title"])
+        self.assertEqual(events[1]["title"], "🧪 E120 үкімі")
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "«Шұжық құрамы.»\nартық"), "Шұжық құрамы")
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), "")
+
     def test_branch_table_is_not_repeated_in_text(self):
         import mobile_chat
         res = self._result(rich_html="<p>2 филиал</p><table><tr><td>Абай 1</td></tr></table>")

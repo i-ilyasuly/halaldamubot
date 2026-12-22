@@ -5,17 +5,18 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
+import Animated, { FadeIn as ReFadeIn, FadeInDown, FadeOut, FadeOutDown, SlideInLeft, SlideOutLeft, ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
 import { useTabSpace } from '../../src/components/TabBar';
 import { type } from '../../src/theme/type';
 import { MenuButton } from '../../src/components/MenuButton';
+import { FadeIn } from '../../src/components/FadeIn';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
 import { InputBar } from '../../src/components/InputBar';
 import { Icon } from '../../src/components/Icon';
 import { ChatThread, ThreadActions } from '../../src/components/ChatThread';
-import { FadeIn } from '../../src/components/FadeIn';
 import { ContextMenu, Dim, MenuAction, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
 import { dimStore } from '../../src/menu/dimStore';
 import { overlayStore } from '../../src/menu/overlayStore';
@@ -35,6 +36,11 @@ import { t } from '../../src/i18n';
 
 const plain = (html: string) => html.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim();
 const asText = (m: Message) => (m.text || (m.html ? plain(m.html) : '') || (m.card ? [m.card.title, m.card.bannerTitle, m.card.bannerSub, m.card.advice].filter(Boolean).join('\n') : ''));
+
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+async function fileSize(uri: string): Promise<number> {
+  try { return new File(uri).size ?? 0; } catch { return 0; }
+}
 
 async function readBase64(uri: string): Promise<string | undefined> {
   try { return await new File(uri).base64(); } catch { return undefined; }
@@ -85,6 +91,9 @@ export default function ChatScreen() {
   const [inputH, setInputH] = useState(56);
   const [areaH, setAreaH] = useState(0);
   const scrollRef = useRef<any>(null);
+  const stick = useRef(true);
+  const shown = useRef('');
+  const [away, setAway] = useState(false);
   const voice = useVoice(setText, () => Alert.alert(t('chat.noVoice')));
 
   useEffect(() => { dimStore.set(!!menu || sheet); return () => dimStore.set(false); }, [menu, sheet]);
@@ -108,6 +117,7 @@ export default function ChatScreen() {
     if ((!q && !photo) || loading) return;
     voice.cancel();
     setText(''); setPhoto(null); setPlus(false);
+    stick.current = true;
     ask(q, photo ?? undefined);
   };
 
@@ -133,6 +143,7 @@ export default function ChatScreen() {
         const r = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
         if (!r.canceled) asset = r.assets[0];
       }
+      if (asset && (await fileSize(asset.uri)) > MAX_FILE_BYTES) { Alert.alert(t('plus.tooBig')); return; }
       if (asset) setPhoto({ uri: asset.uri, base64: asset.base64 ?? (await readBase64(asset.uri)), mime: asset.mimeType ?? 'image/jpeg' });
     } catch { /* таңдау тоқтатылды */ }
   };
@@ -159,7 +170,7 @@ export default function ChatScreen() {
     onFeedback: () => {},
     onCopy: (m) => { Clipboard.setStringAsync(asText(m)); },
     onShare: openShare,
-    onLongPress: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
+    onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onCardButton: (card, label) => {
       if (label === t('card.askQmdb')) Linking.openURL('tel:1511').catch(() => {});
       else ask(t('card.aboutAsk', { c: card.title }));
@@ -175,9 +186,6 @@ export default function ChatScreen() {
     else if (a === 'save') save(m);
   };
 
-  if (view === 'history') {
-    return <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: kb ? kb : space }}><HistoryView top={top} /></View>;
-  }
   const empty = !chat || (chat.messages.length === 0 && !loading);
   const pad = kb ? kb + 8 : space + 4;
   return (
@@ -185,8 +193,17 @@ export default function ChatScreen() {
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+          const gap = contentSize.height - layoutMeasurement.height - contentOffset.y;
+          stick.current = gap < 80;
+          setAway(gap > 120);
+        }}
         contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingTop: top + HEADER } : { paddingHorizontal: 14, paddingTop: top + HEADER, paddingBottom: 12 }}
-        onContentSizeChange={() => { if (!empty) scrollRef.current?.scrollToEnd({ animated: true }); }}
+        // Пайдаланушы жоғары шығып оқып жатса, жауап жазылып жатқанда төмен тартпаймыз.
+        onContentSizeChange={() => { if (!empty && stick.current) scrollRef.current?.scrollToEnd({ animated: shown.current === id }); shown.current = id; }}
         keyboardShouldPersistTaps="handled"
       >
         {empty
@@ -206,14 +223,25 @@ export default function ChatScreen() {
         <InputBar
           value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening}
           placeholder={voice.listening ? t('chat.listening') : t('chat.placeholder')}
-          onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
+          plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
         />
       </View>
+
+      {away && !empty ? (
+        <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(140)} style={{ position: 'absolute', alignSelf: 'center', bottom: pad + inputH + 8 }}>
+          <Pressable onPress={() => { stick.current = true; setAway(false); scrollRef.current?.scrollToEnd({ animated: true }); }} accessibilityRole="button" accessibilityLabel="down"
+            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, elevation: 4 }}>
+            <Icon name="arrowdown" color={c.textPrimary} size={18} />
+          </Pressable>
+        </Animated.View>
+      ) : null}
 
       {plus ? (
         <>
           <Pressable onPress={() => setPlus(false)} style={{ position: 'absolute', inset: 0, bottom: pad + inputH }} />
-          <FadeIn style={{ position: 'absolute', left: 14, bottom: pad + inputH }}><PlusMenu onPick={onPlusPick} /></FadeIn>
+          <Animated.View entering={FadeInDown.springify().damping(18).stiffness(220)} exiting={FadeOutDown.duration(130)} style={{ position: 'absolute', left: 14, bottom: pad + inputH }}>
+            <PlusMenu onPick={onPlusPick} />
+          </Animated.View>
         </>
       ) : null}
       <OptionSheet visible={cityFor !== null} title={t('chat.city')} options={CITIES.map((x) => ({ value: x, label: x }))}
@@ -221,11 +249,18 @@ export default function ChatScreen() {
         onPick={(city) => { prefsStore.set({ city }); ask(cityFor || city, undefined, { city, silent: !!cityFor }); }} />
       {menu ? (
         <>
-          <View style={{ position: 'absolute', inset: 0 }}><Dim onPress={() => setMenu(null)} /></View>
-          <FadeIn style={{ position: 'absolute', right: 20, top: Math.max(top + 40, Math.min(menu.y - 80, areaH - 300)) }}>
+          <Animated.View entering={ReFadeIn.duration(160)} exiting={FadeOut.duration(130)} style={{ position: 'absolute', inset: 0 }}><Dim onPress={() => setMenu(null)} /></Animated.View>
+          <Animated.View entering={ZoomIn.springify().damping(18).stiffness(240)} exiting={ZoomOut.duration(130)} style={{ position: 'absolute', right: 20, top: Math.max(top + 40, Math.min(menu.y - 260, areaH - 300)) }}>
             <ContextMenu onPick={onMenuPick} />
-          </FadeIn>
+          </Animated.View>
         </>
+      ) : null}
+
+      {view === 'history' ? (
+        <Animated.View entering={SlideInLeft.duration(220)} exiting={SlideOutLeft.duration(200)}
+          style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase, paddingBottom: kb ? kb : space }}>
+          <HistoryView top={top} />
+        </Animated.View>
       ) : null}
     </View>
   );

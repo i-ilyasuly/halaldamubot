@@ -52,7 +52,7 @@ export function Drawer() {
         {nav('bookmark', t('hist.saved'), () => router.push('/saved'))}
         {nav('tabScan', t('hist.scans'), () => router.push('/scans'))}
         <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
-        <ScrollView style={{ flex: 1 }}>
+        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
           {chats.length
             ? <ChatList chats={sortChats(chats)} active={currentId} onOpen={(id) => close(() => { router.navigate('/chat'); chatStore.open(id); })} />
             : <Text style={{ ...type.chat, color: c.textTertiary, paddingHorizontal: 14, paddingTop: 8 }}>{t('hist.empty')}</Text>}
@@ -63,7 +63,7 @@ export function Drawer() {
             <Icon name="newchat" color={c.tonalFg} size={21} />
             <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.tonalFg }}>{t('hist.new')}</Text>
           </Pressable>
-          <Pressable onPress={() => close(() => router.push('/profile'))} accessibilityRole="button" accessibilityLabel={t('prof.title')}
+          <Pressable onPress={() => close(() => router.navigate('/profile'))} accessibilityRole="button" accessibilityLabel={t('prof.title')}
             style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="user" color={c.textPrimary} size={23} />
           </Pressable>

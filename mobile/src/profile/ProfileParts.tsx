@@ -13,20 +13,22 @@ export function goBack() {
 }
 
 // Жоғарғы жолақ: «Артқа» түймесі (40×40) + тақырып. Figma: x16, y = inset+8.
-export function ProfileTopBar({ title, onBack }: { title: string; onBack?: () => void }) {
+export function ProfileTopBar({ title, onBack, noBack }: { title: string; onBack?: () => void; noBack?: boolean }) {
   const { c } = useTheme();
   const top = useTopInset();
   return (
     <View style={{ paddingTop: top + 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', height: top + 48 }}>
-      <Pressable
-        onPress={onBack ?? goBack}
-        accessibilityRole="button"
-        accessibilityLabel={t('prof.back')}
-        style={{ width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}
-      >
-        <Icon name="chevL20" color={c.textPrimary} />
-      </Pressable>
-      <Text style={{ marginLeft: 12, ...type.title, color: c.textPrimary }}>{title}</Text>
+      {noBack ? null : (
+        <Pressable
+          onPress={onBack ?? goBack}
+          accessibilityRole="button"
+          accessibilityLabel={t('prof.back')}
+          style={{ width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="chevL20" color={c.textPrimary} />
+        </Pressable>
+      )}
+      <Text style={{ marginLeft: noBack ? 0 : 12, ...type.title, color: c.textPrimary }}>{title}</Text>
     </View>
   );
 }

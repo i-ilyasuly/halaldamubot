@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { BackHandler } from 'react-native';
 import { ScanHistory } from '../../src/scanner/ScanHistory';
 import { scanStore, useScanView } from '../../src/scanner/scanStore';
@@ -89,7 +90,6 @@ export default function Scanner() {
   const web = Platform.OS === 'web';
   const deniedDemo = web && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === 'scan-denied';
   if (deniedDemo) return <CameraDenied />;
-  if (view === 'history') return <ScanHistory bottom={space + 16} onBack={() => scanStore.setView('camera')} />;
   const st = demoStates[demo ?? 1];
   return (
     <View style={{ flex: 1, backgroundColor: scanColors[scheme].camBg }}>
@@ -99,6 +99,12 @@ export default function Scanner() {
           <Overlay items={st.items} />
         </>
       ) : <LiveScanner />}
+      {/* Тарих камераның үстінен ашылады: камера өшпейді, қайтқанда лезде дайын. */}
+      {view === 'history' ? (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(140)} style={{ position: 'absolute', inset: 0 }}>
+          <ScanHistory bottom={space + 16} onBack={() => scanStore.setView('camera')} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

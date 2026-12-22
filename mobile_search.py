@@ -162,7 +162,7 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
 import math
 
 MAX_RADIUS_KM = 50
-MAX_PLACES = 20
+MAX_PLACES = 1500   # картада қаладағы барлық мекеме көрсетіледі
 
 
 def _haversine_m(lat1, lon1, lat2, lon2):

@@ -31,65 +31,70 @@ export default function Places() {
   const top = useTopInset();
   const space = useTabSpace();
   const demo = useMemo(isDemo, []);
-  const [list, setList] = useState<PlaceDetail[]>(placesStore.get());
+  const [list, setList] = useState<PlaceDetail[]>([]); // қала бойынша барлық мекеме, жақыннан алысқа
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
-  // Бет ашылғанда чаттан нәтиже келмеген болса, жақын орындарды өзіміз жүктейміз (2 → 5 км).
+  const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
+  const loading = React.useRef(false);
   const locate = React.useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
     setStatus('loading');
     try {
       const loc = await currentLocation().catch(() => undefined);
-      if (loc === undefined) { setStatus('nofix'); return; }
-      if (!loc) { setStatus('denied'); return; }
-      setMe(loc);
-      let r = await api.places(loc.lat, loc.lon, 2, 5);
-      if (!r.items.length) r = await api.places(loc.lat, loc.lon, 5, 5);
-      if (r.items.length) placesStore.set(r.items.map((p) => toPlaceDetail(p)));
-      setStatus(r.items.length ? 'idle' : 'empty');
+      if (loc === undefined) setStatus('nofix');
+      else if (!loc) setStatus('denied');
+      else {
+        setMe(loc);
+        // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
+        const r = await api.places(loc.lat, loc.lon, 30, 1500);
+        setList(r.items.map((p) => toPlaceDetail(p)));
+        setStatus(r.items.length ? 'idle' : 'empty');
+      }
     } catch { setStatus('error'); }
+    loading.current = false;
   }, []);
   // Фонда алдын ала жүктеу: рұқсат бұрын берілген болса, бет ашылғанша орындар мен карта дайын тұрады.
   React.useEffect(() => {
     if (demo || Platform.OS === 'web') return;
-    Location.getForegroundPermissionsAsync().then((p) => { if (p.status === 'granted' && !placesStore.get().length) locate(); }).catch(() => {});
+    Location.getForegroundPermissionsAsync().then((p) => { if (p.status === 'granted') locate(); }).catch(() => {});
   }, [demo, locate]);
   useFocusEffect(React.useCallback(() => {
-    if (!demo && Platform.OS !== 'web' && !placesStore.get().length) locate();
-  }, [demo, locate]));
-  const [idx, setIdx] = useState(() => placesStore.selected());
+    if (!demo && !list.length) locate();
+  }, [demo, list.length, locate]));
   const [sheetH, setSheetH] = useState(0);
-  useEffect(() => placesStore.subscribe(() => { setList(placesStore.get()); setIdx(placesStore.selected()); }), []);
-  const sel = demo ? DEMO : list[idx] ?? list[0];
-  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.max(list.length, 1)).map((p, i) => ({ ...p, selected: i === idx })) };
+  // Чатта басылған орын картада таңдалып көрсетіледі.
+  useEffect(() => placesStore.subscribe(() => { setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
+  const all = useMemo(() => {
+    const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
+    return list.length ? [...list, ...extra] : placesStore.get();
+  }, [list, pick]);
+  const found = pick ? all.findIndex((p) => p.id === pick.id) : -1;
+  const idx = found >= 0 ? found : 0;
+  const sel = demo ? DEMO : all[idx];
+  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(all.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
+  const center = pick && typeof pick.lat === 'number' ? { lat: pick.lat, lon: pick.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : undefined;
   const [boxH, setBoxH] = useState<number>(REF.height);
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : toPoints(list)} me={me ?? undefined} selected={idx} onSelect={setIdx} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : toPoints(all)} me={me ?? undefined} selected={idx} focus={center} onSelect={(i) => setPick(all[i] ?? null)} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       <Pressable onPress={() => router.navigate('/chat')} accessibilityLabel="Артқа"
         style={{ position: 'absolute', left: 16, top: top + (56 - REF.insetTop), width: 44, height: 44, borderRadius: 999, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="chevL" color={c.textPrimary} size={22} />
       </Pressable>
       {sel ? (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 28, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
-          <View style={{ alignItems: 'center', gap: 12, paddingTop: 16, paddingBottom: 16, paddingHorizontal: 16 }}>
-            <View style={{ alignSelf: 'stretch', gap: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, ...type.title, color: c.textPrimary }}>{sel.title}</Text>
-                <StatusBadge tone={sel.tone} text={sel.badge} />
-              </View>
-              <Text style={{ ...type.label, color: c.textSecondary }}>{sel.subtitle}</Text>
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
+          <View style={{ gap: 8, padding: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text numberOfLines={1} style={{ flex: 1, ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
+              <StatusBadge tone={sel.tone} text={sel.badge} />
             </View>
-            {sel.cert ? (
-              <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
-                <Icon name="info" color={c.textSecondary} size={16} />
-                <Text style={{ flex: 1, ...type.label, color: c.textSecondary }}>{sel.cert}</Text>
-              </View>
-            ) : null}
-            <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 8 }}>
-              <PrimaryButton label={t('place.route')} flex={175.5} onPress={async () => { if (!(await openRoute(sel))) Alert.alert(t('place.routeFail')); }} />
-              <OutlineButton label={t('place.shareBtn')} flex={177.5} onPress={async () => {
+            <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{[sel.subtitle, sel.cert].filter(Boolean).join(' · ')}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <PrimaryButton small label={t('place.route')} flex={1} onPress={async () => { if (!(await openRoute(sel))) Alert.alert(t('place.routeFail')); }} />
+              <OutlineButton small label={t('place.shareBtn')} flex={1} onPress={async () => {
                 const r = await sharePlace(sel);
                 if (r !== 'shared') Alert.alert(t(r === 'copied' ? 'place.copied' : 'place.shareFail'));
               }} />

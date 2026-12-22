@@ -17,8 +17,8 @@ import { t, Key } from '../i18n';
 import { Icon } from './Icon';
 import { dimStore } from '../menu/dimStore';
 
-export type TabName = 'chat' | 'scanner' | 'places';
-const TABS: Record<TabName, { label: Key }> = { chat: { label: 'tab.chat' }, scanner: { label: 'tab.scanner' }, places: { label: 'tab.places' } };
+export type TabName = 'chat' | 'scanner' | 'places' | 'profile';
+const TABS: Record<TabName, { label: Key }> = { chat: { label: 'tab.chat' }, scanner: { label: 'tab.scanner' }, places: { label: 'tab.places' }, profile: { label: 'prof.title' } };
 
 const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 22;
 export const TAB_BAR_HEIGHT = 64;
@@ -302,6 +302,7 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, play, tick, name
     // Medeo қимылдары: чат — «секіру», сканер — бұрылу, мекеме — қиғаш ығысу.
     if (name === 'chat') a.set(withSequence(withTiming(-0.16, { duration: 90, easing: e }), withSpring(0, BOUNCE)));
     else if (name === 'scanner') a.set(withSequence(withTiming(0.2, { duration: 110, easing: e }), withSpring(0, BOUNCE)));
+    else if (name === 'profile') a.set(withSequence(withTiming(-0.18, { duration: 110, easing: e }), withSpring(0, BOUNCE)));
     else a.set(withSequence(withTiming(1, { duration: 120, easing: e }), withSpring(0, BOUNCE)));
   }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const near = (xv: number) => { 'worklet'; return Math.max(0, Math.min(1, 1 - Math.abs(xv - cx) / slot)); };
@@ -311,6 +312,7 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, play, tick, name
     const z = 1 + HOVER_GROW * near(px.get()) * drag.get();
     if (name === 'chat') return { transform: [{ scale: z }, { translateY: -v * 10 }, { scaleY: 1 + v }, { scaleX: 1 - v * 0.5 }] };
     if (name === 'scanner') return { transform: [{ scale: z * (1 + v) }] };
+    if (name === 'profile') return { transform: [{ scale: z }, { translateY: v * 14 }] };
     return { transform: [{ scale: z }, { translateX: v * 2.5 }, { translateY: -v * 2.5 }] };
   });
   const line = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, onK(sel.get(), prevSel.get(), selT.get()) * 2.5) }));
@@ -320,11 +322,12 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, play, tick, name
   });
   const grey = useAnimatedStyle(() => ({ opacity: Math.min(1, onK(sel.get(), prevSel.get(), selT.get()) * 2.5) }));
   const dark = useAnimatedStyle(() => { const k = onK(sel.get(), prevSel.get(), selT.get()); return { opacity: k * k * (3 - 2 * k) }; });
-  const icon = name === 'chat' ? 'tabChat' : name === 'scanner' ? 'tabScan' : 'tabPlaces';
+  const icon = name === 'chat' ? 'tabChat' : name === 'scanner' ? 'tabScan' : name === 'places' ? 'tabPlaces' : 'user';
   const on = (color: string) =>
     name === 'chat' ? <Icon name="tabChat" color={color} fill={color} size={ICON} />
       : name === 'scanner' ? <Icon name="tabScan" color={color} size={ICON} sw={2.9} />
-        : (<View><Icon name="storeRoof" color={color} fill={color} size={ICON} /><View style={StyleSheet.absoluteFill}><Icon name="storeDoor" color={cut} fill={cut} size={ICON} /></View></View>);
+        : name === 'profile' ? <Icon name="user" color={color} fill={color} size={ICON} />
+          : (<View><Icon name="storeRoof" color={color} fill={color} size={ICON} /><View style={StyleSheet.absoluteFill}><Icon name="storeDoor" color={cut} fill={cut} size={ICON} /></View></View>);
   return (
     <Animated.View style={[{ width: ICON, height: ICON }, move]}>
       <Animated.View style={[StyleSheet.absoluteFill, line]}><Icon name={icon} size={ICON} color={ink3} /></Animated.View>

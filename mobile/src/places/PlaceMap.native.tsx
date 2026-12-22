@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import Constants from 'expo-constants';
@@ -31,15 +31,25 @@ function regionOf(points: { lat: number; lon: number }[]) {
   };
 }
 
-export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, width, height, radius = 0, lite, bottomPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, width, height, radius = 0, lite, focus: center, bottomPadding = 0 }: PlaceMapProps) {
   const { c, scheme } = useTheme();
   const ref = useRef<MapView>(null);
   const points = found;
   const focus = points.length ? points : me ? [me] : [];
-  const key = focus.map((p) => `${p.lat},${p.lon}`).join(';');
+  const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
+  const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
+  const region = () => around ?? regionOf(focus);
   useEffect(() => {
-    if (!lite && focus.length) ref.current?.animateToRegion(regionOf(focus), 300);
+    if (!lite && (around || focus.length)) ref.current?.animateToRegion(region(), 350);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Жүздеген белгі баяуламауы үшін: алғаш салынған соң суреті қайта жаңартылмайды.
+  const many = points.length > 20;
+  const [live, setLive] = useState(true);
+  useEffect(() => {
+    setLive(true);
+    const timer = setTimeout(() => setLive(false), 1500);
+    return () => clearTimeout(timer);
+  }, [points.length, scheme]);
   if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
   return (
     <View style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
@@ -49,7 +59,7 @@ export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, widt
         key={lite ? key : 'full'}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         style={{ flex: 1 }}
-        initialRegion={focus.length ? regionOf(focus) : { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 }}
+        initialRegion={around || focus.length ? region() : { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 }}
         liteMode={lite}
         customMapStyle={scheme === 'dark' ? DARK : []}
         showsUserLocation
@@ -59,11 +69,12 @@ export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, widt
       >
         {points.map((p, i) => {
           const sel = i === selected;
-          const s = sel ? 34 : 28;
+          const s = sel ? 34 : many ? 18 : 28;
           return (
-            <Marker key={`${p.id}-${sel}`} coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: 0.5, y: 0.5 }} onPress={() => onSelect?.(i)}>
-              <View style={{ width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: sel ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ ...type.labelStrong, color: sel ? c.textOnBrand : c.brandPrimary }}>{i + 1}</Text>
+            <Marker key={`${p.id}-${sel}-${scheme}`} coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: 0.5, y: 0.5 }} onPress={() => onSelect?.(i)}
+              tracksViewChanges={!many || sel || live} zIndex={sel ? 10 : 1}>
+              <View style={{ width: s, height: s, borderRadius: 999, borderWidth: many && !sel ? 3 : 2, borderColor: many && !sel ? c.bgBase : c.brandPrimary, backgroundColor: sel || many ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
+                {sel || !many ? <Text style={{ ...type.labelStrong, color: sel ? c.textOnBrand : c.brandPrimary }}>{many ? '✓' : i + 1}</Text> : null}
               </View>
             </Marker>
           );

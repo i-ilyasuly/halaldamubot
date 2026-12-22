@@ -72,11 +72,15 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     onStatus: (step: string) => { if (!stopper.signal.aborted) chatStore.setBusy(chatId, t(STEPS[step as keyof typeof STEPS] ?? 'step.think')); },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
+    // Атауды пайдаланушы өзі өзгертпеген болса ғана ауыстырамыз.
+    onTitle: (title: string) => { if (chatStore.get().chats.find((c) => c.id === chatId)?.title === autoTitle) chatStore.rename(chatId, title); },
   };
+  const before = chatStore.get().chats.find((c) => c.id === chatId);
+  const autoTitle = before?.title;
   try {
     const chat = chatStore.get().chats.find((c) => c.id === chatId);
     const r = await askAgent({
-      text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: chat?.memory ?? [],
+      text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: chat?.memory ?? [], want_title: !chat?.memory.length,
       lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined, image_b64: photo?.base64, image_mime: photo?.mime,
     }, await installId(), stopper.signal, handlers);
     if (stopper.signal.aborted) return;

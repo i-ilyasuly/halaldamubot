@@ -25,18 +25,18 @@ export function StatusBadge({ tone, text }: { tone: PlaceTone; text: string }) {
   );
 }
 
-export function PrimaryButton({ label, onPress, flex }: { label: string; onPress?: () => void; flex?: number }) {
+export function PrimaryButton({ label, onPress, flex, small }: { label: string; onPress?: () => void; flex?: number; small?: boolean }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+    <Pressable onPress={onPress} style={{ height: small ? 36 : 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
       <Text style={{ ...type.bodyStrong, color: c.tonalFg }}>{label}</Text>
     </Pressable>
   );
 }
-export function OutlineButton({ label, onPress, flex }: { label: string; onPress?: () => void; flex?: number }) {
+export function OutlineButton({ label, onPress, flex, small }: { label: string; onPress?: () => void; flex?: number; small?: boolean }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+    <Pressable onPress={onPress} style={{ height: small ? 36 : 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
       <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );

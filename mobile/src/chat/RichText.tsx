@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, Text, TextStyle, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
@@ -47,25 +47,97 @@ const HEAD: Record<string, TextStyle> = {
 };
 
 export function RichText({ html }: { html: string }) {
-  return <Blocks nodes={parseHtml(html).children} />;
+  const tree = useMemo(() => parseHtml(html), [html]);
+  return <Blocks nodes={tree.children} />;
 }
 
-// Қатар тұрған мәтін мен ішкі тегтерді бір абзацқа жинайды.
+// Ағынды жауап: сервер мәтінді бөлшектеп береді, ал экранда әріптеп бірқалыпты шығады.
+export function StreamingText({ html, live, onDone }: { html: string; live: boolean; onDone?: () => void }) {
+  const tree = useMemo(() => parseHtml(html), [html]);
+  const total = useMemo(() => textLength(tree), [tree]);
+  const [shown, setShown] = useState(0);
+  const target = useRef(total);
+  target.current = total;
+  useEffect(() => {
+    // Артта қалған сайын жылдамырақ, бірақ секірмейді (секундына 30 қадам).
+    const timer = setInterval(() => setShown((n) => (n >= target.current ? n : Math.min(target.current, n + Math.max(2, Math.ceil((target.current - n) / 18))))), 33);
+    return () => clearInterval(timer);
+  }, []);
+  const done = !live && shown >= total;
+  useEffect(() => { if (done) onDone?.(); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Blocks nodes={cut(tree, { left: shown }).children} />;
+}
+
+const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
+
+// Ағаштың алғашқы `left` таңбасын ғана қалдырады (тегтер бұзылмайды).
+function cut(n: Node, budget: { left: number }): Node {
+  const children: (Node | string)[] = [];
+  for (const k of n.children) {
+    if (budget.left <= 0) break;
+    if (typeof k === 'string') { children.push(k.slice(0, budget.left)); budget.left -= k.length; }
+    else if (k.tag === 'br' || k.tag === 'hr') { children.push(k); budget.left -= 1; }
+    else children.push(cut(k, budget));
+  }
+  return { ...n, children };
+}
+
+// Бір мәтінге біріктіруге болатын блоктар: белгілеу (select) абзацтар арасынан үзілмей өтеді.
+const FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol']);
+const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && (['table', 'blockquote', 'pre', 'details', 'hr'].includes(k.tag) || hasBox(k)));
+const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n));
+
+// Қатар тұрған абзацтар, тақырыптар мен тізімдер бір Text болады; кесте, дәйексөз, жиналмалы блок бөлек.
 function Blocks({ nodes, style }: { nodes: (Node | string)[]; style?: TextStyle }) {
   const { c } = useTheme();
   const out: React.ReactNode[] = [];
+  let parts: React.ReactNode[] = [];
   let run: (Node | string)[] = [];
-  const flush = () => {
+  // Абзац арасы — жарты жол; тақырыптан кейін бос жол қойылмайды.
+  let afterHead = false;
+  const add = (node: React.ReactNode, head = false) => {
+    if (parts.length) {
+      parts.push('\n');
+      if (!afterHead) parts.push(<Text key={`g${parts.length}`} style={{ fontSize: 6, lineHeight: head ? 16 : 10 }}>{'\n'}</Text>);
+    }
+    parts.push(node);
+    afterHead = head;
+  };
+  const flushRun = () => {
     const plain = run.map((n) => (typeof n === 'string' ? n : n.tag === 'br' ? '\n' : 'x')).join('').trim();
-    if (plain) out.push(<Text key={out.length} selectable style={[{ ...type.chat, color: c.textPrimary }, style]}>{trim(run).map((n, i) => <Inline key={i} n={n} />)}</Text>);
+    if (plain) add(<Text key={`r${parts.length}`}>{trim(run).map((n, i) => <Inline key={i} n={n} />)}</Text>);
     run = [];
   };
+  const flush = () => {
+    flushRun();
+    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.borderStrong} style={[{ ...type.chat, color: c.textPrimary }, style]}>{parts}</Text>);
+    parts = [];
+  };
   for (const n of nodes) {
-    if (typeof n !== 'string' && BLOCK.has(n.tag)) { flush(); out.push(<Block key={out.length} n={n} style={style} />); }
-    else run.push(n);
+    if (!flows(n)) { flush(); out.push(<Block key={out.length} n={n as Node} style={style} />); continue; }
+    if (typeof n === 'string' || !BLOCK.has(n.tag)) { run.push(n); continue; }
+    flushRun();
+    if (n.tag === 'ul' || n.tag === 'ol') add(<Text key={`l${parts.length}`}>{listText(n, 0)}</Text>);
+    else if (n.tag === 'p') add(<Text key={`p${parts.length}`}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>);
+    else add(<Text key={`h${parts.length}`} style={{ ...HEAD[n.tag], fontFamily: font.semibold }}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, true);
   }
   flush();
   return <View style={{ gap: 10 }}>{out}</View>;
+}
+
+function listText(list: Node, depth: number): React.ReactNode[] {
+  const items = list.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
+  return items.map((li, i) => {
+    const inner = li.children.filter((k) => typeof k === 'string' || (k.tag !== 'ul' && k.tag !== 'ol'));
+    const nested = li.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'ul' || k.tag === 'ol'));
+    return (
+      <Text key={i}>
+        {i ? '\n' : ''}{'   '.repeat(depth)}{list.tag === 'ol' ? `${i + 1}.  ` : '•  '}
+        {trim(inner).map((k, j) => (typeof k !== 'string' && k.tag === 'p' ? <Text key={j}>{k.children.map((x, q) => <Inline key={q} n={x} />)}</Text> : <Inline key={j} n={k} />))}
+        {nested.map((k, j) => <Text key={`n${j}`}>{'\n'}{listText(k, depth + 1)}</Text>)}
+      </Text>
+    );
+  });
 }
 
 function trim(run: (Node | string)[]) {
@@ -105,7 +177,7 @@ function Block({ n, style }: { n: Node; style?: TextStyle }) {
   if (n.tag === 'ul' || n.tag === 'ol') {
     const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
     return (
-      <View style={{ gap: 4 }}>
+      <View style={{ gap: 6 }}>
         {items.map((li, i) => (
           <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
             <Text style={[{ ...type.chat, color: c.textSecondary, minWidth: 14 }, style]}>{n.tag === 'ol' ? `${i + 1}.` : '•'}</Text>

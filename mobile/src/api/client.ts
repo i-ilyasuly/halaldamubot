@@ -41,6 +41,7 @@ export type AgentReply = {
   memory: string;
 };
 export type AgentRequest = {
+  want_title?: boolean;
   text: string;
   lang: 'kz' | 'ru';
   history: { role: 'user' | 'model'; text: string }[];
@@ -54,6 +55,7 @@ export type StreamHandlers = {
   onDelta: (html: string) => void;
   onStatus?: (step: string) => void;
   onItems?: (items: AgentItem[]) => void;
+  onTitle?: (title: string) => void; // want_title берілсе, жауаптан кейін келеді
 };
 
 // on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
@@ -72,20 +74,28 @@ export async function askAgent(body: AgentRequest, installId: string, signal?: A
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    buf += value ? decoder.decode(value, { stream: true }) : '';
-    const lines = buf.split('\n');
-    buf = done ? '' : lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const ev = JSON.parse(line) as { type: string; html?: string; step?: string } & AgentReply;
-      if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
-      else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
-      else if (ev.type === 'items') on?.onItems?.(ev.items);
-      else if (ev.type === 'final') return ev;
-      else if (ev.type === 'error') throw new AgentUnavailable();
-    }
-    if (done) throw new AgentUnavailable();
-  }
+  let final: AgentReply | null = null;
+  // Бірінші қайтарылатыны — дайын жауап; атау (title) артынан фонда оқылады.
+  const answer = new Promise<AgentReply>((resolve, reject) => {
+    (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        buf += value ? decoder.decode(value, { stream: true }) : '';
+        const lines = buf.split('\n');
+        buf = done ? '' : lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const ev = JSON.parse(line) as { type: string; html?: string; step?: string; title?: string; more?: boolean } & AgentReply;
+          if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
+          else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
+          else if (ev.type === 'items') on?.onItems?.(ev.items);
+          else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }
+          else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title); return; }
+          else if (ev.type === 'error') throw new AgentUnavailable();
+        }
+        if (done) { if (!final) throw new AgentUnavailable(); return; }
+      }
+    })().catch(reject);
+  });
+  return answer;
 }

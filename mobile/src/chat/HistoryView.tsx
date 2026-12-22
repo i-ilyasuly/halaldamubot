@@ -29,7 +29,7 @@ export function HistoryView({ top }: { top: number }) {
         </View>
       </View>
       <Text style={{ ...type.title, color: c.textPrimary, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 8 }}>{t('hist.title')}</Text>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 72 }} keyboardShouldPersistTaps="handled">
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 72 }} keyboardShouldPersistTaps="handled">
         {list.length ? <ChatList chats={list} onOpen={(id) => chatStore.open(id)} showDate active={currentId} />
           : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(needle ? 'hist.results' : 'hist.empty')}</Text>}
       </ScrollView>

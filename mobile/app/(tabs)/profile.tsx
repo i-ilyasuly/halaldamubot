@@ -2,18 +2,20 @@ import React, { useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useTheme } from '../src/theme/useTheme';
-import { t } from '../src/i18n';
-import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
-import { savedStore, useSaved } from '../src/saved/savedStore';
-import { scanStore, useScans } from '../src/scanner/scanStore';
-import { chatStore, useChats } from '../src/chat/store';
-import { placesStore } from '../src/places/store';
-import { offlineStore, useOffline } from '../src/offline';
-import { prefsStore, Prefs, usePrefs } from '../src/prefs';
-import { CITIES } from '../src/places/cities';
-import { InputSheet, OptionSheet } from '../src/components/OptionSheet';
-import { type } from '../src/theme/type';
+import { useTheme } from '../../src/theme/useTheme';
+import { t } from '../../src/i18n';
+import { Group, ProfileTopBar, Row, StatCard } from '../../src/profile/ProfileParts';
+import { savedStore, useSaved } from '../../src/saved/savedStore';
+import { scanStore, useScans } from '../../src/scanner/scanStore';
+import { chatStore, useChats } from '../../src/chat/store';
+import { placesStore } from '../../src/places/store';
+import { offlineStore, useOffline } from '../../src/offline';
+import { prefsStore, Prefs, usePrefs } from '../../src/prefs';
+import { CITIES } from '../../src/places/cities';
+import { InputSheet, OptionSheet } from '../../src/components/OptionSheet';
+import { type } from '../../src/theme/type';
+import { HoldButton } from '../../src/components/HoldButton';
+import { useTabSpace } from '../../src/components/TabBar';
 
 const BOT_URL = 'https://t.me/halaldamu_bot';
 
@@ -30,6 +32,7 @@ async function wipe() {
 
 export default function Profile() {
   const { c } = useTheme();
+  const space = useTabSpace();
   const prefs = usePrefs();
   const saved = useSaved();
   const scans = useScans();
@@ -39,14 +42,11 @@ export default function Profile() {
   const themes = [{ value: 'system', label: t('prof.themeVal') }, { value: 'light', label: t('prof.light') }, { value: 'dark', label: t('prof.dark') }];
   const langs = [{ value: 'kk', label: 'Қазақша' }, { value: 'ru', label: 'Русский' }];
   const name = prefs.name || t('prof.guest');
-  const confirmWipe = () => Alert.alert(t('prof.deleteData'), t('prof.deleteAsk'), [
-    { text: t('hist.cancel'), style: 'cancel' },
-    { text: t('hist.delete'), style: 'destructive', onPress: () => { wipe().then(() => Alert.alert(t('prof.deleted'))); } },
-  ]);
+  const doWipe = () => { wipe().then(() => Alert.alert(t('prof.deleted'))); };
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
-      <ProfileTopBar title={t('prof.title')} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 40, gap: 16 }}>
+      <ProfileTopBar title={t('prof.title')} noBack />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: space + 24, gap: 16 }}>
         <Pressable onPress={() => setSheet('name')} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 64 }}>
           <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ ...type.display, color: c.tonalFg }}>{name.slice(0, 1).toUpperCase()}</Text>
@@ -58,7 +58,7 @@ export default function Profile() {
         </Pressable>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {([
-            [chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0), 'prof.statQ', () => { chatStore.setView('history'); router.dismissTo('/chat'); }],
+            [chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0), 'prof.statQ', () => { chatStore.setView('history'); router.navigate('/chat'); }],
             [saved.length, 'prof.statSaved', () => router.push('/saved')],
             [scans.length, 'prof.statScan', () => router.push('/scans')],
           ] as const).map(([v, k, go]) => (
@@ -86,9 +86,11 @@ export default function Profile() {
           <Row icon="msg" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
           <Row icon="shield" label={t('prof.privacy')} chevron onPress={() => router.push('/info?page=privacy')} />
         </Group>
-        <Group title={t('prof.gDanger')}>
-          <Row icon="trash" label={t('prof.deleteData')} danger onPress={confirmWipe} />
-        </Group>
+        <View style={{ gap: 6 }}>
+          <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('prof.gDanger')}</Text>
+          <HoldButton icon="trash" label={t('prof.deleteData')} hint={t('prof.holdMore')} onDone={doWipe} />
+          <Text style={{ ...type.label, color: c.textTertiary }}>{t('prof.deleteAsk')}</Text>
+        </View>
         <Text style={{ textAlign: 'center', ...type.label, color: c.textTertiary }}>{t('prof.version')}</Text>
       </ScrollView>
       <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />

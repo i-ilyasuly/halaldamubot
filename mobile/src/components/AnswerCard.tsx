@@ -24,7 +24,7 @@ export type CardModel = {
   share?: ShareData;
 };
 
-export type CardActions = { onCopy?: () => void; onUp?: () => void; onDown?: () => void; onShare?: () => void; onReport?: () => void; onLongPress?: (pageY: number) => void; onButton?: (label: string) => void; picked?: 'up' | 'down' };
+export type CardActions = { onCopy?: () => void; onUp?: () => void; onDown?: () => void; onShare?: () => void; onReport?: () => void; onMore?: (pageY: number) => void; onButton?: (label: string) => void; picked?: 'up' | 'down' };
 
 export function toneColors(c: Colors, tone: Tone): { bg: string; fg: string } {
   switch (tone) {
@@ -123,7 +123,7 @@ function Buttons({ items, onPress }: { items: { label: string; primary: boolean 
   );
 }
 
-function ActionButton({ icon, label, on, active }: { icon: IconName; label: string; on?: () => void; active?: boolean }) {
+function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label: string; on?: () => void; onAt?: (pageY: number) => void; active?: boolean }) {
   const { c } = useTheme();
   const v = useRef(new Animated.Value(1)).current;
   const [done, setDone] = useState(false);
@@ -140,7 +140,7 @@ function ActionButton({ icon, label, on, active }: { icon: IconName; label: stri
     on?.();
   };
   return (
-    <Pressable onPress={press} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
+    <Pressable onPress={(e) => { press(); onAt?.(e.nativeEvent.pageY); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
       <Animated.View style={{ transform: [{ scale: v }] }}>
         <Icon name={done ? 'ok' : icon} color={active || done ? c.brandPrimary : c.textTertiary} size={17} />
@@ -156,19 +156,20 @@ export function Actions({ a }: { a?: CardActions }) {
       <ActionButton icon="up" label={t('menu.good')} on={a?.onUp} active={a?.picked === 'up'} />
       <ActionButton icon="down" label={t('menu.bad')} on={a?.onDown} active={a?.picked === 'down'} />
       <ActionButton icon="share" label={t('menu.share')} on={a?.onShare} />
+      <ActionButton icon="dots" label={t('menu.more')} onAt={a?.onMore} />
     </View>
   );
 }
 
 export function AnswerCard({ m, a }: { m: CardModel; a?: CardActions }) {
   return (
-    <Pressable onLongPress={(e) => a?.onLongPress?.(e.nativeEvent.pageY)} delayLongPress={350} style={{ gap: 10 }}>
+    <View style={{ gap: 10 }}>
       <Head m={m} />
       <Banner m={m} />
       {m.rows ? <ERows rows={m.rows} /> : null}
       {m.advice ? <Advice text={m.advice} /> : null}
       {m.buttons ? <Buttons items={m.buttons} onPress={a?.onButton} /> : null}
       <Actions a={a} />
-    </Pressable>
+    </View>
   );
 }

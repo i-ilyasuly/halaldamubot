@@ -21,7 +21,7 @@ function Bridge({ p }: { p: BottomTabBarProps }) {
 }
 const renderBar = (p: BottomTabBarProps) => <Bridge p={p} />;
 const OPTIONS = { headerShown: false, animation: 'none', lazy: false } as const;
-const ORDER: TabName[] = ['chat', 'scanner', 'places'];
+const ORDER: TabName[] = ['chat', 'scanner', 'places', 'profile'];
 
 function BarHost() {
   const p = useSyncExternalStore(barStore.sub, barStore.get, barStore.get);
@@ -46,10 +46,11 @@ export default function TabsLayout() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <View style={{ flex: 1 }}>
-        <Tabs screenOptions={OPTIONS} tabBar={renderBar}>
+        <Tabs screenOptions={OPTIONS} tabBar={renderBar} detachInactiveScreens={false}>
           <Tabs.Screen name="chat" />
           <Tabs.Screen name="scanner" />
           <Tabs.Screen name="places" />
+          <Tabs.Screen name="profile" />
         </Tabs>
       </View>
       <BarHost />

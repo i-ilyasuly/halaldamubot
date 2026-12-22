@@ -20,7 +20,7 @@ import threading
 MAX_TEXT = 1000
 MAX_HISTORY = 12
 MAX_HISTORY_TEXT = 1500
-MAX_IMAGE_BYTES = 3 * 1024 * 1024
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_ITEMS = 30
 IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
 
@@ -212,6 +212,47 @@ def build_response(res):
     }
 
 
+def clean_title(raw):
+    """Модель атауын мәзірге жарайтын қысқа жолға келтіреді; жарамаса — бос."""
+    title = re.sub(r"[\*_`~#|\[\]()<>\"«».,:;!?]", " ", (raw or "").strip().split("\n")[0])
+    title = re.sub(r"\s+", " ", title).strip()
+    return title if 0 < len(title) <= 48 and len(title.split()) <= 5 else ""
+
+
+def _title_model(prompt):
+    from google import genai
+    model = (os.environ.get("AGENT_PRIMARY_MODEL") or "gemini-3.5-flash-lite").strip()
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    paths = []
+    if key:
+        paths.append(lambda: genai.Client(api_key=key, http_options={"timeout": 4000}))
+    if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip() not in ("1", "true"):
+        paths.append(lambda: genai.Client(vertexai=True, project=os.environ.get("PROJECT_ID", "momyn-t1"),
+                                          location="global", http_options={"timeout": 4000}))
+    for make in paths:
+        try:
+            return make().models.generate_content(model=model, contents=prompt).text
+        except Exception as e:
+            print(f"[mobile_chat] title error: {type(e).__name__}")
+    return ""
+
+
+def make_title(question, answer, lang="kz", generate=None):
+    """Чат атауы (daraq ботының тақырып ережесінің бейімделген түрі): 2-3 сөз, басында бір эмодзи."""
+    prompt = (
+        "Сен чат атауын жасайтын редакторсың. Сұрақ пен жауаптың негізгі тақырыбына атау бер.\n"
+        "Ережелер: 1) тек 2-3 сөз; 2) атау тұлғасында, сұраулы сөйлем мен етістік қолданба; "
+        "3) тырнақша мен тыныс белгісі жоқ; 4) басында тақырыпқа сай тек бір эмодзи; "
+        f"5) тіл: {'орыс' if lang == 'ru' else 'қазақ'}.\n"
+        "Мысалдар: 🍖 Шұжық құрамы, 🧪 E120 үкімі, 🍔 Bahandi сертификаты\n"
+        f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\nАтау:"
+    )
+    try:
+        return clean_title((generate or _title_model)(prompt))
+    except Exception:
+        return ""
+
+
 def _admit(db, data, install_id, ip, today):
     """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
@@ -256,7 +297,7 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None):
     return 200, build_response(res)
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
@@ -288,7 +329,16 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
     def work():
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
                    status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}))
-        events.put({"type": "final", **build_response(res)} if res else {"type": "error", "error": "agent_unavailable"})
+        if not res:
+            events.put({"type": "error", "error": "agent_unavailable"})
+            return
+        payload = build_response(res)
+        # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
+        want = bool(data.get("want_title"))
+        events.put({"type": "final", "more": want, **payload})
+        if want:
+            title = (title_fn or make_title)(params["text"], payload["text"], params["lang"])
+            events.put({"type": "title", "title": title})
 
     def lines():
         threading.Thread(target=work, daemon=True).start()
@@ -298,7 +348,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
             except queue.Empty:
                 event = {"type": "error", "error": "agent_unavailable"}
             yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
-            if event["type"] in ("final", "error"):
+            if event["type"] in ("error", "title") or (event["type"] == "final" and not event.get("more")):
                 return
 
     return 200, lines()

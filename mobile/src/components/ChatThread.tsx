@@ -11,7 +11,7 @@ import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
-import { RichText } from '../chat/RichText';
+import { RichText, StreamingText } from '../chat/RichText';
 import { CITIES } from '../places/cities';
 
 export function UserBubble({ text, photos }: { text: string; photos?: string[] }) {
@@ -34,7 +34,7 @@ export function UserBubble({ text, photos }: { text: string; photos?: string[] }
 
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
-  return <Text style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
+  return <Text selectable selectionColor={c.borderStrong} style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
 }
 
 // Бірнеше нәтиже табылғанда: ықшам тізім, басқанда толық карточка ашылады.
@@ -97,15 +97,17 @@ export type ThreadActions = {
   onFeedback: (m: Message, v: 'up' | 'down') => void;
   onCopy: (m: Message) => void;
   onShare: (m: Message) => void;
-  onLongPress: (m: Message, y: number) => void;
+  onMore: (m: Message, y: number) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
 export function ChatThread({ messages, busy, actions: a }: { messages: Message[]; busy?: string; actions: ThreadActions }) {
   const seen = useRef(new Set(messages.map((m) => m.id))).current;
+  const typing = useRef(new Set<string>()).current;
+  const [typed, setTyped] = useState<Record<string, boolean>>({});
   const [fb, setFb] = useState<Record<string, 'up' | 'down'>>({});
   const cardActions = (m: Message): CardActions => ({
-    onLongPress: (y) => a.onLongPress(m, y),
+    onMore: (y) => a.onMore(m, y),
     onCopy: () => a.onCopy(m),
     onShare: () => a.onShare(m),
     onUp: () => { setFb((f) => ({ ...f, [m.id]: 'up' })); a.onFeedback(m, 'up'); },
@@ -125,14 +127,16 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
         else if (m.places) body = <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={(i) => a.onOpenMap(m, i)} />;
         else {
           const acts = cardActions(m);
+          // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
+          if (m.streaming) typing.add(m.id);
+          const live = typing.has(m.id) && !typed[m.id];
           body = (
             <View style={{ gap: 10 }}>
-              {m.html || m.text ? (
-                <Pressable onLongPress={(e) => a.onLongPress(m, e.nativeEvent.pageY)} delayLongPress={350}>
-                  {m.html ? <RichText html={m.html} /> : <AssistantText text={m.text} />}
-                </Pressable>
-              ) : null}
-              {m.card ? <AnswerCard m={m.card} a={acts} /> : null}
+              {m.html ? (live
+                ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
+                : <RichText html={m.html} />)
+                : m.text ? <AssistantText text={m.text} /> : null}
+              {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
               {m.choices ? <Choices items={m.choices} onPick={a.onPick} /> : null}
               {m.links ? <Links links={m.links} /> : null}
               {m.cities ? (
@@ -141,7 +145,7 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
                 </View>
               ) : null}
               {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
-              {!m.card && !m.ask && !m.streaming && (m.text || m.html) ? <Actions a={acts} /> : null}
+              {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <Actions a={acts} /> : null}
             </View>
           );
         }
