@@ -3201,6 +3201,11 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(p["links"][0]["url"], "https://halaldamu.kz/x")
         self.assertIn("c_1", p["memory"])
 
+    def test_branch_table_is_not_repeated_in_text(self):
+        import mobile_chat
+        res = self._result(rich_html="<p>2 филиал</p><table><tr><td>Абай 1</td></tr></table>")
+        self.assertEqual(mobile_chat.build_response(res)["text"], "2 филиал")
+
     def test_limits_and_errors(self):
         import mobile_chat
         run = MagicMock(return_value=self._result())

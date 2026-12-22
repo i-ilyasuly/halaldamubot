@@ -168,6 +168,9 @@ def build_response(res):
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
     if items and "<hr/>" in rich:
         rich = rich.rsplit("<hr/>", 1)[0]
+    # Бірнеше нәтиже карточкамен көрсетіледі: мәтіндегі сол тізімнің кестесі артық.
+    if len(items) > 1:
+        rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich)
     rich = re.sub(r"(?is)<img[^>]*>", "", rich)
     text, links = html_to_text(rich or res.fallback_html)
     return {
