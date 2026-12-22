@@ -4,7 +4,8 @@ import requests as _requests
 from bot_sender import send_message, send_rich_message, send_rich_message_draft, send_photo_message, edit_message, send_chat_action, download_photo, set_message_reaction, delete_message
 from db_core import (add_user, save_chat_history, log_to_bigquery, check_access,
                      increment_usage, get_user_gender,
-                     get_user_language, set_user_language)
+                     get_user_language, set_user_language,
+                     get_user_city, set_user_city)
 from translations import t
 from search_logic import search_data, get_nearby_companies, extract_coords
 from formatters import format_detail_message, format_detail_rich_html, clean_display_title
@@ -14,9 +15,10 @@ from classifier import classify_query, classify_query_rich, should_classify
 
 SYMBAT_ID = 1042456426
 
-# ── ДИАЛОГ КОНТЕКСТІ МЕН ЛОКАЦИЯ КЭШІ (Follow-up Memory + Location+Category) ──
+# ── ДИАЛОГ КОНТЕКСТІ МЕН ЛОКАЦИЯ КЭШІ (Follow-up Memory + Location+Category + City) ──
 _LAST_USER_LOCATION = {}       # chat_id -> (lat, lon, ts) — 30 мин TTL
 _PENDING_NEARBY_CATEGORY = {}  # chat_id -> (category_key, ts) — 10 мин TTL
+_PENDING_CITY_REQUERY = {}     # chat_id -> (original_query, ts) — 10 мин TTL
 _LAST_SEARCH_CONTEXT = {}      # chat_id -> {"type": ..., "category": ..., "items": ..., "ts": ...} — 15 мин TTL
 
 
@@ -121,17 +123,80 @@ def _extract_photo_file_id(msg):
     return None
 
 
+_LAST_BG_THREAD = None
+
+
+def _run_post_send_async(fn):
+    """Жауап жіберілгеннен кейінгі жазуларды (BigQuery, тарих, реакция, лимит) фонда орындайды."""
+    global _LAST_BG_THREAD
+    import threading
+
+    def _safe_run():
+        try:
+            fn()
+        except Exception as e:
+            print(f"[post_send_async] Фондық жазу қатесі: {e}")
+
+    t = threading.Thread(target=_safe_run, daemon=True)
+    _LAST_BG_THREAD = t
+    t.start()
+    return t
+
+
+def _preload_user_state_parallel(chat_id, is_symbat=False, include_history=True):
+    """
+    #3 Параллель Firestore оқуы:
+    get_user_language + check_access + get_chat_history үшеуін кезекпен емес, бір мезетте оқиды.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from db_core import get_chat_history
+
+    if is_symbat:
+        return "kz", (True, None), []
+
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_lang = ex.submit(get_user_language, chat_id)
+        f_acc = ex.submit(check_access, chat_id, is_symbat)
+        f_hist = ex.submit(get_chat_history, chat_id) if include_history else None
+        try:
+            lang = f_lang.result(timeout=5) or "kz"
+        except Exception:
+            lang = "kz"
+        try:
+            access_pair = f_acc.result(timeout=5)
+        except Exception:
+            access_pair = (True, None)
+        try:
+            hist = (f_hist.result(timeout=5) or []) if f_hist is not None else None
+        except Exception:
+            hist = []
+    return lang, access_pair, hist
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user_msg_id = msg["message_id"]
     first_name = msg["chat"].get("first_name", "Досым")
     username = msg["chat"].get("username", "жоқ")
     is_symbat = (chat_id == SYMBAT_ID)
-    lang = get_user_language(chat_id) if not is_symbat else 'kz'
 
     chat_type = msg["chat"].get("type", "private")
     is_group = chat_type in ("group", "supergroup")
     photo_file_id = _extract_photo_file_id(msg)
+    preloaded_access = None
+    preloaded_history = None
+
+    # Топтық чаттағы бот аталмаған мәтіндерді Firestore-ға жетпей бірден өткізіп жібереміз
+    if is_group and "text" in msg and not photo_file_id and "location" not in msg:
+        if "@halaldamu_bot" not in msg["text"].lower():
+            return
+
+    if not is_symbat and ("text" in msg or msg.get("voice")):
+        lang, preloaded_access, preloaded_history = _preload_user_state_parallel(
+            chat_id, is_symbat=is_symbat, include_history=True
+        )
+    else:
+        lang = get_user_language(chat_id) if not is_symbat else 'kz'
 
     # ── ТОПТАҒЫ СҰРАНЫСТАРДЫ СҮЗГІЛЕУ (Фильтрация топтағы хабарламалар үшін) ──
     if is_group:
@@ -243,6 +308,8 @@ def handle_message(msg):
                             send_message(chat_id, reply, reply_to_message_id=user_msg_id)
                         return
                     msg["text"] = spoken_text
+                    if not is_group:
+                        msg["_voice_transcript"] = spoken_text
             except Exception as ve:
                 print(f"[voice_handler] Жалпы қате: {ve}")
                 if v_placeholder:
@@ -302,6 +369,129 @@ def handle_message(msg):
         if image_bytes:
             analyze_lbl = "Анализирую продукт на фото..." if lang == "ru" else "Суреттегі өнім талдануда..."
             _update_thinking_indicator(chat_id, photo_draft_id, analyze_lbl, placeholder_id=placeholder_id)
+
+            # ── МУЛЬТИМОДАЛЬДЫ ХАЛАЛ ЖИ АГЕНТ (сурет + мәтін/подпись + тірі диалог жады!) ──
+            photo_caption = (msg.get("caption") or "").strip()
+            try:
+                from agent_core import is_agent_mode_enabled, run_halal_agent
+                if is_agent_mode_enabled() and not is_symbat:
+                    from ai_core import is_draft_stopped as _is_stopped
+                    photo_user_city = get_user_city(chat_id) or ""
+                    saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
+                    loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
+                    photo_stream_cb = (
+                        (lambda partial_html: send_rich_message_draft(
+                            chat_id, partial_html, photo_draft_id,
+                            can_stop=True, keep_on_stop=True, fallback_text=""
+                        ))
+                        if (photo_draft_id and not is_group)
+                        else None
+                    )
+                    t_pa = time.perf_counter()
+                    agent_res = run_halal_agent(
+                        user_id=chat_id,
+                        text=photo_caption,
+                        lang=lang,
+                        is_group=is_group,
+                        user_location=loc_pair,
+                        status_callback=lambda lbl: _update_thinking_indicator(
+                            chat_id, photo_draft_id, lbl, placeholder_id=placeholder_id
+                        ),
+                        stop_check=(lambda: _is_stopped(chat_id, photo_draft_id)) if photo_draft_id else None,
+                        stream_callback=photo_stream_cb,
+                        user_city=photo_user_city,
+                        image_bytes=image_bytes,
+                        image_mime="image/jpeg",
+                    )
+                    print(f"[photo agent] run_halal_agent орындалу уақыты: {time.perf_counter() - t_pa:.3f}с")
+                    if agent_res is not None:
+                        if placeholder_id:
+                            delete_message(chat_id, placeholder_id)
+                        if getattr(agent_res, "stopped", False):
+                            print(f"[photo agent] User stopped generation (chat_id={chat_id})")
+                            return
+
+                        if getattr(agent_res, "needs_city_clarification", False):
+                            _PENDING_CITY_REQUERY[chat_id] = (photo_caption or "суреттегі мекеме", time.time())
+                        if getattr(agent_res, "items", None):
+                            _LAST_SEARCH_CONTEXT[chat_id] = {
+                                "type": "agent",
+                                "category": getattr(agent_res, "last_category", None),
+                                "items": list(agent_res.items),
+                                "ts": time.time(),
+                            }
+
+                        btn_rows = []
+                        res_items = list(getattr(agent_res, "items", None) or [])
+                        if getattr(agent_res, "needs_city_clarification", False):
+                            pass
+                        elif len(res_items) >= 2:
+                            num_row = []
+                            for idx, it in enumerate(res_items[:5], start=1):
+                                iid = str(it.get("id") or "").strip()
+                                if not iid:
+                                    continue
+                                t_code = "c" if it.get("type") == "Мекеме" else "i"
+                                st_str = str(it.get("status") or "")
+                                btn = {"text": str(idx), "callback_data": f"itm:{t_code}:{iid}"}
+                                if "Белсенді" in st_str or "Рұқсат" in st_str:
+                                    btn["style"] = "success"
+                                elif "Мерзімі" in st_str or "Қайтарып" in st_str or "Харам" in st_str or "🚫" in st_str:
+                                    btn["style"] = "danger"
+                                num_row.append(btn)
+                            if num_row:
+                                btn_rows.append(num_row)
+                        else:
+                            for _m_title, m_url in (agent_res.map_links or [])[:1]:
+                                btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
+
+                        btn_rows.append([
+                            {"text": t("btn_good", lang), "callback_data": "fb:good:photo"},
+                            {"text": t("btn_bad", lang), "callback_data": "fb:bad:photo"},
+                        ])
+                        markup = {"inline_keyboard": btn_rows}
+
+                        eff = None
+                        if agent_res.effect_hint == "halal":
+                            eff = EFFECT_HALAL
+                        elif agent_res.effect_hint == "expired":
+                            eff = EFFECT_EXPIRED
+
+                        bot_msg_id = send_rich_message(
+                            chat_id,
+                            agent_res.rich_html,
+                            agent_res.fallback_html,
+                            reply_markup=markup,
+                            message_effect_id=eff,
+                            reply_to_message_id=user_msg_id,
+                        )
+
+                        _react_icon = agent_res.reaction_hint or "👨‍💻"
+                        _summary_to_save = agent_res.plain_summary
+                        _model_used = agent_res.model_used
+                        _tools_called = list(agent_res.tools_called or [])
+                        _user_hist_txt = f"[Сурет] {photo_caption}" if photo_caption else "[Сурет жіберілді]"
+
+                        def _bg_after_photo_agent():
+                            if bot_msg_id:
+                                set_message_reaction(chat_id, bot_msg_id, _react_icon)
+                            save_chat_history(chat_id, "user", _user_hist_txt)
+                            save_chat_history(chat_id, "model", _summary_to_save)
+                            log_to_bigquery(
+                                chat_id,
+                                "photo_agent",
+                                _user_hist_txt[:180],
+                                f"{_model_used} tools={','.join(_tools_called) or 'none'}",
+                                result_count=len(_tools_called),
+                            )
+                            increment_usage(chat_id)
+
+                        _run_post_send_async(_bg_after_photo_agent)
+                        print(f"[photo agent] ЖАЛПЫ орындалу уақыты: {time.perf_counter() - t0:.3f}с")
+                        return
+            except Exception as pa_err:
+                print(f"[handle_message] Photo Agent іркілді, классикалық сурет өңдеуге ауысуда: {pa_err}")
+
             try:
                 t_hp = time.perf_counter()
                 rich_html, result_msg, markup = handle_photo_rich(
@@ -390,6 +580,76 @@ def handle_message(msg):
         loc_step2 = "Ищу ближайшие халяльные заведения..." if lang == "ru" else "Жақын халал мекемелер ізделуде..."
         _update_thinking_indicator(chat_id, loc_draft_id, loc_step2, placeholder_id=loc_placeholder_id)
 
+        # Контекстке сай орын бөлісу: соңғы 10 мин ішінде көп филиал/нұсқа тізімі көрсетілсе — дәл сол тізімдегі ЕҢ ЖАҚЫНЫН көрсетеміз!
+        prev_loc_ctx = _get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 600) if not pending_cat else None
+        ctx_items = (prev_loc_ctx or {}).get("items") or []
+        if (
+            not pending_cat
+            and prev_loc_ctx
+            and prev_loc_ctx.get("type") in ("search", "agent")
+            and len(ctx_items) >= 2
+        ):
+            from search_logic import get_distance, extract_coords
+            best_item = None
+            best_dist = None
+            for it in ctx_items:
+                la, lo = it.get("lat"), it.get("lon")
+                if la is None or lo is None:
+                    c_pair = extract_coords(it.get("map_link", ""))
+                    if c_pair:
+                        la, lo = c_pair
+                if la is not None and lo is not None:
+                    try:
+                        d_km = get_distance(lat, lon, float(la), float(lo))
+                        if best_dist is None or d_km < best_dist:
+                            best_dist = d_km
+                            best_item = it
+                    except Exception:
+                        pass
+            if best_item is not None:
+                _LAST_SEARCH_CONTEXT.pop(chat_id, None)
+                dist_lbl = f"{int(round(best_dist * 1000))} м" if best_dist < 1.0 else f"{best_dist:.1f} км"
+                badge_rich = (
+                    f"<p>📍 <b>Ближайший к вам филиал (~{dist_lbl})</b></p>\n"
+                    if lang == "ru"
+                    else f"<p>📍 <b>Сізге ең жақын филиал (~{dist_lbl})</b></p>\n"
+                )
+                badge_plain = (
+                    f"📍 <b>Ближайший к вам филиал (~{dist_lbl})</b>\n\n"
+                    if lang == "ru"
+                    else f"📍 <b>Сізге ең жақын филиал (~{dist_lbl})</b>\n\n"
+                )
+                best_item = dict(best_item)
+                best_item.setdefault("desc", "")
+                best_item.setdefault("date_end", "")
+                det_text, det_markup = format_detail_message(best_item, confidence="exact", lang=lang)
+                det_rich = format_detail_rich_html(best_item, confidence="exact", lang=lang)
+                kb_rows = list((det_markup or {}).get("inline_keyboard") or [])
+                all_nearby_lbl = "📍 Все ближайшие заведения" if lang == "ru" else "📍 Барлық жақын мекемелер"
+                kb_rows.append([{"text": all_nearby_lbl, "callback_data": f"loc:1:{lat:.5f}:{lon:.5f}"}])
+                if loc_placeholder_id:
+                    delete_message(chat_id, loc_placeholder_id)
+                bot_msg_id = send_rich_message(
+                    chat_id, badge_rich + det_rich, badge_plain + det_text,
+                    reply_markup={"inline_keyboard": kb_rows},
+                    message_effect_id=EFFECT_HALAL,
+                    reply_to_message_id=user_msg_id,
+                )
+                if bot_msg_id:
+                    set_message_reaction(chat_id, bot_msg_id, "🎉")
+                city = _get_city(lat, lon)
+                if city and not is_symbat:
+                    try:
+                        from search_logic import extract_city_from_text
+                        canonical_city, _ = extract_city_from_text(city)
+                        if canonical_city:
+                            set_user_city(chat_id, canonical_city)
+                    except Exception:
+                        pass
+                log_to_bigquery(chat_id, "location_context_branch", f"{lat}, {lon}", f"Ең жақын филиал: {best_item.get('title')} ({dist_lbl})", platform=city)
+                increment_usage(chat_id)
+                return
+
         if pending_cat:
             from search_logic import get_nearby_companies_by_category, get_category_display_title
             from db_core import save_search_session
@@ -429,6 +689,14 @@ def handle_message(msg):
         if bot_msg_id:
             set_message_reaction(chat_id, bot_msg_id, "⚡")
         city = _get_city(lat, lon)
+        if city and not is_symbat:
+            try:
+                from search_logic import extract_city_from_text
+                canonical_city, _ = extract_city_from_text(city)
+                if canonical_city:
+                    set_user_city(chat_id, canonical_city)
+            except Exception as ce:
+                print(f"[location_handler] set_user_city қате: {ce}")
         log_to_bigquery(chat_id, "location_search", f"{lat}, {lon}", "Тізім берілді", platform=city)
         increment_usage(chat_id)
 
@@ -438,12 +706,64 @@ def handle_message(msg):
         # ── БАТЫРМАЛАР ─────────────────────────────────────────────────────
         if text in ("⚙️ Баптаулар", "⚙️ Настройки"):
             send_chat_action(chat_id, "typing")
-            access_text = t("settings_free_for_all", lang)
-            settings_text = t('settings_title', lang, name=first_name, access=access_text)
-            settings_btns = [[{"text": t('btn_change_language', lang),
-                                "callback_data": "settings:language"}]]
-            send_message(chat_id, settings_text, reply_markup={"inline_keyboard": settings_btns},
-                         reply_to_message_id=user_msg_id)
+            cur_city = get_user_city(chat_id) if not is_symbat else None
+            if lang == "ru":
+                lang_val = "Русский"
+                city_val = cur_city or "Не указан"
+                rich_settings = (
+                    "<h3>Настройки</h3>\n"
+                    "<hr/>\n"
+                    "<table><tbody>"
+                    f"<tr><td><b>Язык</b></td><td>{lang_val}</td></tr>"
+                    f"<tr><td><b>Город</b></td><td>{city_val}</td></tr>"
+                    "</tbody></table>\n"
+                    "<hr/>\n"
+                    "<p><i>Выберите нужный параметр ниже, чтобы изменить настройки.</i></p>"
+                )
+                fallback_settings = (
+                    f"<b>Настройки</b>\n"
+                    f"──────────\n"
+                    f"<b>Язык:</b> {lang_val}\n"
+                    f"<b>Город:</b> {city_val}\n"
+                    f"──────────\n"
+                    f"<i>Выберите нужный параметр ниже.</i>"
+                )
+                settings_btns = [[
+                    {"text": "Изменить язык", "callback_data": "settings:language"},
+                    {"text": "Изменить город", "callback_data": "settings:city"},
+                ]]
+            else:
+                lang_val = "Қазақша"
+                city_val = cur_city or "Көрсетілмеген"
+                rich_settings = (
+                    "<h3>Баптаулар</h3>\n"
+                    "<hr/>\n"
+                    "<table><tbody>"
+                    f"<tr><td><b>Тіл</b></td><td>{lang_val}</td></tr>"
+                    f"<tr><td><b>Қала</b></td><td>{city_val}</td></tr>"
+                    "</tbody></table>\n"
+                    "<hr/>\n"
+                    "<p><i>Төмендегі батырмалар арқылы тіл мен қалаңызды өзгерте аласыз.</i></p>"
+                )
+                fallback_settings = (
+                    f"<b>Баптаулар</b>\n"
+                    f"──────────\n"
+                    f"<b>Тіл:</b> {lang_val}\n"
+                    f"<b>Қала:</b> {city_val}\n"
+                    f"──────────\n"
+                    f"<i>Төмендегі батырмалар арқылы тіл мен қалаңызды өзгерте аласыз.</i>"
+                )
+                settings_btns = [[
+                    {"text": "Тілді өзгерту", "callback_data": "settings:language"},
+                    {"text": "Қаланы өзгерту", "callback_data": "settings:city"},
+                ]]
+            send_rich_message(
+                chat_id,
+                rich_settings,
+                fallback_settings,
+                reply_markup={"inline_keyboard": settings_btns},
+                reply_to_message_id=user_msg_id,
+            )
             return
 
         elif text.startswith("/start"):
@@ -474,7 +794,9 @@ def handle_message(msg):
                     save_chat_history(chat_id, "user", text)
                     log_to_bigquery(chat_id, "start", "/start", "Жаңа қолданушы (Тіл сұралды)")
                 else:
-                    welcome_text = t('welcome_back', lang, name=first_name)
+                    welcome_text = t('welcome_back', lang, name=first_name or "")
+                    if not (first_name or "").strip():
+                        welcome_text = welcome_text.replace(", !", "!")
                     send_message(chat_id, welcome_text, reply_markup=_main_keyboard(lang),
                                  reply_to_message_id=user_msg_id)
                     save_chat_history(chat_id, "user", text)
@@ -482,6 +804,39 @@ def handle_message(msg):
                     log_to_bigquery(chat_id, "start", "/start", "Ескі қолданушы")
 
         else:
+            import html as _html
+            import time as _t
+
+            voice_transcript = msg.get("_voice_transcript")
+            low_clean = re.sub(r"[!.,?]+$", "", text.strip().lower()).strip()
+
+            # ── ЖЫЛДАМ ЖОЛ (FAST PATH #1): Таза сәлемдесу — модельді бос күтпей лезде жауап ──
+            _PURE_GREETINGS = {
+                "сәлем", "салем", "сәлеметсіз бе", "салеметсиз бе", "сәлеметсіздер ме",
+                "ассалаумағалейкум", "ассалаумағалейкүм", "ассаляму алейкум", "ассаламу алейкум",
+                "салам", "қайырлы күн", "қайырлы таң", "қайырлы кеш",
+                "привет", "здравствуйте", "здравствуй", "добрый день", "доброе утро", "добрый вечер",
+                "hi", "hello", "hey",
+            }
+            if low_clean in _PURE_GREETINGS and not is_symbat:
+                greet_reply = (
+                    "Уағалейкум ассалам! Қош келдіңіз 🤝\n\n"
+                    "Қай мекемені, өнімді немесе Е-қоспаны тексергіңіз келеді? "
+                    "Атауын жазыңыз, суретін не штрих-кодын жіберіңіз — ҚМДБ базасынан лезде тексеріп беремін."
+                    if lang == "kz"
+                    else
+                    "Здравствуйте! Добро пожаловать 🤝\n\n"
+                    "Какое заведение, продукт или Е-добавку вы хотите проверить? "
+                    "Напишите название, отправьте фото или штрих-код — я сразу проверю по базе ДУМК «Халал Даму»."
+                )
+                if voice_transcript:
+                    vt_esc = _html.escape(voice_transcript, quote=False)
+                    greet_reply = f"🎙 <i>«{vt_esc}»</i>\n\n{greet_reply}"
+                send_message(chat_id, greet_reply, reply_to_message_id=user_msg_id)
+                save_chat_history(chat_id, "user", text)
+                save_chat_history(chat_id, "model", greet_reply)
+                return
+
             # ── THINKING / PLACEHOLDER ───────────────────────────────────────
             # Жеке чатта: Bot API 10.1–10.3 ресми <tg-thinking> + «Тоқтату» (can_stop=True).
             # Топтық чатта: fallback эмодзи placeholder.
@@ -490,97 +845,257 @@ def handle_message(msg):
                 chat_id, user_msg_id, is_group=is_group, label=think_lbl
             )
 
-            import time as _t
+            # ── ЖЫЛДАМ ЖОЛ (FAST PATH #2): тек штрих-код немесе таза Е-код ──
+            # Барлық бренд/мекеме сұраулары (1 сөз болса да!) бірыңғай ЖИ агенті арқылы өтеді —
+            # екі түрлі шаблон шықпауы үшін!
+            _is_barcode = bool(re.fullmatch(r"\d{8,14}", text.strip()))
+            _is_pure_ecode = bool(re.fullmatch(r"[eе]\s*\d{3,4}[a-zа-я]?", text.strip().lower()))
+            _fast_path_hit = _is_barcode or _is_pure_ecode
 
-            # ── 100% ХАЛАЛ ЖИ АГЕНТ РЕЖИМІ (Phase 2: Gemini 4 Hydrogen → 3.8 Flash) ──
-            try:
-                from agent_core import is_agent_mode_enabled, run_halal_agent
-                if is_agent_mode_enabled() and not is_symbat:
-                    has_access, access_reason = check_access(chat_id, is_symbat)
-                    if not has_access:
-                        if placeholder_id:
-                            delete_message(chat_id, placeholder_id)
-                        _msg, _markup = _access_denied_msg(lang, access_reason)
-                        log_to_bigquery(chat_id, "limit_hit", "halal_agent", "Лимит бітті")
-                        send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
-                        return
+            # ── ҚАЛА СҰРАҒАНЫНА ЖАУАП БЕРГЕНДЕ АВТО-САҚТАУ ЖӘНЕ ҚАЙТА ІЗДЕУ ──
+            user_city = ""
+            if not is_symbat:
+                try:
+                    user_city = get_user_city(chat_id) or ""
+                except Exception:
+                    user_city = ""
 
-                    saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
-                    loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
+            pending_city_entry = _get_fresh_entry(_PENDING_CITY_REQUERY, chat_id, 600)
+            if pending_city_entry and not is_symbat:
+                from search_logic import extract_city_from_text
+                detected_city, _ = extract_city_from_text(text)
+                if detected_city and len(text.strip().split()) <= 4:
+                    _PENDING_CITY_REQUERY.pop(chat_id, None)
+                    try:
+                        set_user_city(chat_id, detected_city)
+                    except Exception as ce:
+                        print(f"[handle_message] set_user_city error: {ce}")
+                    user_city = detected_city
+                    # Алдыңғы сұрауын автоматты түрде жаңа қаламен қайта іздейміз!
+                    orig_q = pending_city_entry[0]
+                    if orig_q and orig_q.lower() != text.strip().lower():
+                        text = orig_q
+                        _fast_path_hit = False
 
-                    from ai_core import is_draft_stopped as _is_stopped
-                    agent_res = run_halal_agent(
-                        user_id=chat_id,
-                        text=text,
-                        lang=lang,
-                        is_group=is_group,
-                        user_location=loc_pair,
-                        status_callback=lambda lbl: _update_thinking_indicator(
-                            chat_id, draft_id, lbl, placeholder_id=placeholder_id
-                        ),
-                        stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
-                    )
-                    if agent_res is not None:
-                        if placeholder_id:
-                            delete_message(chat_id, placeholder_id)
-
-                        if agent_res.needs_location_button and not is_group:
-                            one_time_loc_kb = {
-                                "keyboard": [[{"text": t("btn_location", lang), "request_location": True}]],
-                                "resize_keyboard": True,
-                                "one_time_keyboard": True,
-                            }
-                            send_message(
-                                chat_id,
-                                agent_res.fallback_html,
-                                reply_markup=one_time_loc_kb,
-                                reply_to_message_id=user_msg_id,
+            # ── КОНТЕКСТ БОЙЫНША МЕКЕНЖАЙМЕН ФИЛИАЛ ТАҢДАУ (мыс: 'Гоголь', 'Шахтеров 52') ──
+            prev_addr_ctx = _get_fresh_entry(_LAST_SEARCH_CONTEXT, chat_id, 600)
+            if (
+                prev_addr_ctx
+                and prev_addr_ctx.get("type") in ("search", "agent")
+                and len(prev_addr_ctx.get("items") or []) >= 2
+                and not is_group
+            ):
+                _low_addr = text.strip().lower()
+                _addr_words = _low_addr.split()
+                _stop_addr = {
+                    "көшесі", "көше", "көшедегі", "даңғылы", "даңғыл", "шағынаудан", "ықшамаудан",
+                    "улица", "ул", "проспект", "пр", "мкр", "филиал", "филиалы", "мекенжай",
+                    "адрес", "қаласы", "город", "г", "дом", "үй", "здание", "зд",
+                }
+                _q_block = ("халал", "харам", "бар ма", "есть ли", "қайда", "где", "қандай", "какие", "неге", "почему")
+                if 1 <= len(_addr_words) <= 6 and not any(qb in _low_addr for qb in _q_block):
+                    _raw_tokens = re.findall(r"[a-zа-яәіңғүұқөһ0-9]+", _low_addr)
+                    _tokens = []
+                    for tk in _raw_tokens:
+                        if tk in _stop_addr:
+                            continue
+                        if tk.isdigit() or len(tk) >= 3:
+                            # Қазақ/орыс септік жалғауларын жұмсақ қысқарту (мыс: 'гогольдегі' -> 'гоголь')
+                            stem = tk[:6] if (not tk.isdigit() and len(tk) >= 7) else tk
+                            _tokens.append(stem)
+                    if _tokens:
+                        _ctx_list = prev_addr_ctx["items"]
+                        _matched_br = []
+                        for _it in _ctx_list:
+                            _addr_hay = f"{_it.get('address') or ''} {_it.get('title') or ''}".lower()
+                            if all(tk in _addr_hay for tk in _tokens):
+                                _matched_br.append(_it)
+                        if 1 <= len(_matched_br) < len(_ctx_list):
+                            has_access, access_reason = (
+                                preloaded_access if preloaded_access is not None
+                                else check_access(chat_id, is_symbat)
                             )
-                        else:
-                            btn_rows = []
-                            for m_title, m_url in (agent_res.map_links or [])[:2]:
-                                m_lbl = (
-                                    f"📍 {m_title[:28]}" if len(agent_res.map_links) > 1
-                                    else t("btn_map", lang)
+                            if has_access:
+                                _send_search_results(
+                                    chat_id, user_msg_id, _matched_br, text, lang,
+                                    log_action="followup_address_pick", placeholder_id=placeholder_id
                                 )
-                                btn_rows.append([{"text": m_lbl, "url": m_url}])
-                            btn_rows.append([
-                                {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
-                                {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},
-                            ])
-                            markup = {"inline_keyboard": btn_rows}
+                                increment_usage(chat_id)
+                                return
 
-                            eff = None
-                            if agent_res.effect_hint == "halal":
-                                eff = EFFECT_HALAL
-                            elif agent_res.effect_hint == "expired":
-                                eff = EFFECT_EXPIRED
-
-                            bot_msg_id = send_rich_message(
-                                chat_id,
-                                agent_res.rich_html,
-                                agent_res.fallback_html,
-                                reply_markup=markup,
-                                message_effect_id=eff,
-                                reply_to_message_id=user_msg_id,
-                            )
-                            if bot_msg_id:
-                                react = agent_res.reaction_hint or "👨‍💻"
-                                set_message_reaction(chat_id, bot_msg_id, react)
-
-                        save_chat_history(chat_id, "user", text)
-                        save_chat_history(chat_id, "model", agent_res.plain_summary)
-                        log_to_bigquery(
-                            chat_id,
-                            "halal_agent",
-                            text,
-                            f"{agent_res.model_used} tools={','.join(agent_res.tools_called) or 'none'}",
-                            result_count=len(agent_res.tools_called),
+            # ── ХАЛАЛ ЖИ АГЕНТ РЕЖИМІ (күрделі/еркін сұрақтар үшін) ──
+            if not _fast_path_hit:
+                try:
+                    from agent_core import is_agent_mode_enabled, run_halal_agent
+                    if is_agent_mode_enabled() and not is_symbat:
+                        has_access, access_reason = (
+                            preloaded_access if preloaded_access is not None
+                            else check_access(chat_id, is_symbat)
                         )
-                        increment_usage(chat_id)
-                        return
-            except Exception as agent_err:
-                print(f"[handle_message] Halal Agent іркілді, классикалық режимге ауысуда: {agent_err}")
+                        if not has_access:
+                            if placeholder_id:
+                                delete_message(chat_id, placeholder_id)
+                            _msg, _markup = _access_denied_msg(lang, access_reason)
+                            log_to_bigquery(chat_id, "limit_hit", "halal_agent", "Лимит бітті")
+                            send_message(chat_id, _msg, reply_markup=_markup, reply_to_message_id=user_msg_id)
+                            return
+
+                        saved_loc = _get_fresh_entry(_LAST_USER_LOCATION, chat_id, 1800)
+                        loc_pair = (saved_loc[0], saved_loc[1]) if saved_loc else None
+
+                        from ai_core import is_draft_stopped as _is_stopped
+                        stream_cb = (
+                            (lambda partial_html: send_rich_message_draft(
+                                chat_id, partial_html, draft_id,
+                                can_stop=True, keep_on_stop=True, fallback_text=""
+                            ))
+                            if (draft_id and not is_group)
+                            else None
+                        )
+                        agent_res = run_halal_agent(
+                            user_id=chat_id,
+                            text=text,
+                            lang=lang,
+                            is_group=is_group,
+                            user_location=loc_pair,
+                            status_callback=lambda lbl: _update_thinking_indicator(
+                                chat_id, draft_id, lbl, placeholder_id=placeholder_id
+                            ),
+                            stop_check=(lambda: _is_stopped(chat_id, draft_id)) if draft_id else None,
+                            stream_callback=stream_cb,
+                            preloaded_history=preloaded_history,
+                            user_city=user_city,
+                        )
+                        if agent_res is not None:
+                            if placeholder_id:
+                                delete_message(chat_id, placeholder_id)
+
+                            # Пайдаланушы «Тоқтату» батырмасын басса — классикалық іздеуге ӨТПЕЙМІЗ!
+                            if getattr(agent_res, "stopped", False):
+                                print(f"[handle_message] Agent stopped by user (chat_id={chat_id}), suppressing fallback")
+                                return
+
+                            # Егер агент қала сұраған болса — алдыңғы сұрауын есте сақтаймыз
+                            if getattr(agent_res, "needs_city_clarification", False):
+                                _PENDING_CITY_REQUERY[chat_id] = (text, _t.time())
+
+                            # Диалог контекстін сақтау (Item 11: _LAST_SEARCH_CONTEXT & _PENDING_NEARBY_CATEGORY)
+                            if getattr(agent_res, "items", None):
+                                _LAST_SEARCH_CONTEXT[chat_id] = {
+                                    "type": "agent",
+                                    "category": getattr(agent_res, "last_category", None),
+                                    "items": list(agent_res.items),
+                                    "ts": _t.time(),
+                                }
+                            if agent_res.needs_location_button and getattr(agent_res, "pending_nearby_category", None):
+                                _PENDING_NEARBY_CATEGORY[chat_id] = (agent_res.pending_nearby_category, _t.time())
+
+                            rich_out = agent_res.rich_html
+                            fallback_out = agent_res.fallback_html
+                            if voice_transcript:
+                                vt_esc = _html.escape(voice_transcript, quote=False)
+                                rich_out = f"<blockquote>🎙 {vt_esc}</blockquote>\n{rich_out}"
+                                fallback_out = f"🎙 <i>«{vt_esc}»</i>\n\n{fallback_out}"
+
+                            bot_msg_id = None
+                            if agent_res.needs_location_button and not is_group:
+                                one_time_loc_kb = {
+                                    "keyboard": [[{"text": t("btn_location", lang), "request_location": True}]],
+                                    "resize_keyboard": True,
+                                    "one_time_keyboard": True,
+                                }
+                                send_message(
+                                    chat_id,
+                                    fallback_out,
+                                    reply_markup=one_time_loc_kb,
+                                    reply_to_message_id=user_msg_id,
+                                )
+                            else:
+                                btn_rows = []
+                                res_items = list(getattr(agent_res, "items", None) or [])
+                                if getattr(agent_res, "needs_city_clarification", False):
+                                    pass  # Қала сұрап тұрғанда бөтен қалалардың карта батырмасын көрсетпейміз
+                                elif len(res_items) >= 2:
+                                    # Бір қалада 2+ филиал болса — статусына қарай боялған 1, 2, 3, 4, 5 батырмалары!
+                                    num_row = []
+                                    for idx, it in enumerate(res_items[:5], start=1):
+                                        iid = str(it.get("id") or "").strip()
+                                        if not iid:
+                                            continue
+                                        t_code = "c" if it.get("type") == "Мекеме" else "i"
+                                        st_str = str(it.get("status") or "")
+                                        btn = {"text": str(idx), "callback_data": f"itm:{t_code}:{iid}"}
+                                        if "Белсенді" in st_str or "Рұқсат" in st_str:
+                                            btn["style"] = "success"
+                                        elif "Мерзімі" in st_str or "Қайтарып" in st_str or "Харам" in st_str or "🚫" in st_str:
+                                            btn["style"] = "danger"
+                                        num_row.append(btn)
+                                    if num_row:
+                                        btn_rows.append(num_row)
+                                    if len(res_items) > 5:
+                                        import math as _math
+                                        from db_core import save_search_session as _save_sess
+                                        _sess_id = _save_sess(chat_id, res_items)
+                                        _tot_pages = _math.ceil(len(res_items) / 5)
+                                        _next_lbl = f"{t('btn_next', lang)} (2/{_tot_pages})"
+                                        btn_rows.append([{"text": _next_lbl, "callback_data": f"srch:2:{_sess_id}"}])
+                                    if not is_group and any(it.get("type") == "Мекеме" for it in res_items):
+                                        _near_lbl = "📍 Найти ближайший филиал" if lang == "ru" else "📍 Ең жақын филиалды табу"
+                                        btn_rows.append([{"text": _near_lbl, "callback_data": "loc_nearest"}])
+                                else:
+                                    for m_title, m_url in (agent_res.map_links or [])[:1]:
+                                        btn_rows.append([{"text": t("btn_map", lang), "url": m_url}])
+
+                                btn_rows.append([
+                                    {"text": t("btn_good", lang), "callback_data": "fb:good:ai"},
+                                    {"text": t("btn_bad", lang), "callback_data": "fb:bad:ai"},
+                                ])
+                                markup = {"inline_keyboard": btn_rows}
+
+                                eff = None
+                                if agent_res.effect_hint == "halal":
+                                    eff = EFFECT_HALAL
+                                elif agent_res.effect_hint == "expired":
+                                    eff = EFFECT_EXPIRED
+
+                                bot_msg_id = send_rich_message(
+                                    chat_id,
+                                    rich_out,
+                                    fallback_out,
+                                    reply_markup=markup,
+                                    message_effect_id=eff,
+                                    reply_to_message_id=user_msg_id,
+                                )
+
+                            # #2 Async Post-Send: реакция, тарих, BigQuery, лимит — бәрін фонда орындаймыз!
+                            _react_icon = agent_res.reaction_hint or "👨‍💻"
+                            _summary_to_save = agent_res.plain_summary
+                            _model_used = agent_res.model_used
+                            _tools_called = list(agent_res.tools_called or [])
+
+                            def _bg_after_agent():
+                                if bot_msg_id:
+                                    set_message_reaction(chat_id, bot_msg_id, _react_icon)
+                                save_chat_history(chat_id, "user", text)
+                                save_chat_history(chat_id, "model", _summary_to_save)
+                                log_to_bigquery(
+                                    chat_id,
+                                    "halal_agent",
+                                    text,
+                                    f"{_model_used} tools={','.join(_tools_called) or 'none'}",
+                                    result_count=len(_tools_called),
+                                )
+                                increment_usage(chat_id)
+
+                            _run_post_send_async(_bg_after_agent)
+                            return
+                except Exception as agent_err:
+                    print(f"[handle_message] Halal Agent іркілді, классикалық режимге ауысуда: {agent_err}")
+
+            # Дауыстық хабарлама классикалық/жылдам жолмен өтсе — транскриптті пайдаланушыға көрсетеміз
+            if voice_transcript:
+                vt_esc = _html.escape(voice_transcript, quote=False)
+                send_message(chat_id, f"🎙 <i>«{vt_esc}»</i>", reply_to_message_id=user_msg_id)
 
             # ── #6 ШТРИХ-КОД (МӘТІНМЕН ЖІБЕРІЛГЕН 8–14 САН) ──────────────────
             if re.fullmatch(r'\d{8,14}', text.strip()):
@@ -936,6 +1451,79 @@ def _send_search_results(chat_id, user_msg_id, found_items, original_text, lang,
     if placeholder_id:
         delete_message(chat_id, placeholder_id)
 
+    # Қала сүзгісі + филиалдарды бөлу (1+ мекеме: агент, жылдам жол, классикалық іздеу — барлығында бірдей!)
+    if log_action in ("text_search", "ai_normalized_search", "barcode_search") and chat_id and chat_id > 0:
+        companies_only = [i for i in found_items if i.get("type") == "Мекеме"]
+        if len(companies_only) >= 1:
+            eff_city = ""
+            eff_stems = None
+            try:
+                import time as _t
+                from search_logic import extract_city_from_text
+                from agent_tools import _detect_distinct_cities, _match_company_city
+                query_city, query_stems = extract_city_from_text(original_text)
+                saved_city = get_user_city(chat_id) if chat_id != SYMBAT_ID else None
+                eff_city = query_city or saved_city or ""
+                distinct_cities = _detect_distinct_cities(companies_only)
+                if not eff_city and len(distinct_cities) >= 2:
+                    _PENDING_CITY_REQUERY[chat_id] = (original_text, _t.time())
+                    if lang == "ru":
+                        rich_ask = (
+                            "<h3>Укажите ваш город</h3>\n"
+                            "<p>У этого заведения есть филиалы в нескольких городах Казахстана.</p>\n"
+                            "<hr/>\n"
+                            "<p>Напишите название вашего города (например, <b>Астана</b> или <b>Алматы</b>) "
+                            "или выберите его кнопкой ниже — я сохраню город и буду показывать филиалы только в нём.</p>"
+                        )
+                        fb_ask = (
+                            "<b>Укажите ваш город</b>\n\n"
+                            "У этого заведения есть филиалы в нескольких городах.\n"
+                            "Напишите ваш город или выберите его ниже — я сохраню его и покажу только нужные филиалы."
+                        )
+                        city_btn = [[{"text": "Выбрать город", "callback_data": "settings:city"}]]
+                    else:
+                        rich_ask = (
+                            "<h3>Қалаңызды көрсетіңіз</h3>\n"
+                            "<p>Бұл мекеменің Қазақстанның бірнеше қаласында филиалдары бар.</p>\n"
+                            "<hr/>\n"
+                            "<p>Қай қалада тұратыныңызды жазып жіберіңіз (мысалы, <b>Астана</b> немесе <b>Алматы</b>) "
+                            "немесе төменнен таңдаңыз — қалаңызды сақтап алып, тек сіздің қалаңыздағы филиалдарын көрсетемін.</p>"
+                        )
+                        fb_ask = (
+                            "<b>Қалаңызды көрсетіңіз</b>\n\n"
+                            "Бұл мекеменің бірнеше қалада филиалдары бар.\n"
+                            "Қалаңызды жазып жіберіңіз немесе төменнен таңдаңыз — сақтап алып, тек сол қаладағы филиалдарын көрсетемін."
+                        )
+                        city_btn = [[{"text": "Қаланы таңдау", "callback_data": "settings:city"}]]
+                    send_rich_message(
+                        chat_id, rich_ask, fb_ask,
+                        reply_markup={"inline_keyboard": city_btn},
+                        reply_to_message_id=user_msg_id,
+                    )
+                    return
+                elif eff_city:
+                    _, eff_stems = extract_city_from_text(eff_city)
+                    eff_stems = eff_stems or [eff_city.lower()[:5]]
+                    city_matches = [i for i in companies_only if _match_company_city(i, eff_stems)]
+                    if city_matches:
+                        found_items = city_matches
+            except Exception as ce:
+                print(f"[_send_search_results] city filter қате: {ce}")
+
+            # Дәл сәйкестік бар болса, ұқсас (fuzzy) артық нәтижелерді (мыс: 'Хани' -> '❓ Bahandi') қоспаймыз
+            exact_only = [i for i in found_items if i.get("confidence") == "exact"]
+            if exact_only:
+                found_items = exact_only
+
+            # Көп-филиалды мекемелерді (Hani, Bahandi, Okadzaki т.б.) жеке-жеке филиалдарға бөлеміз!
+            try:
+                from agent_tools import _expand_companies_to_branches
+                found_items = _expand_companies_to_branches(
+                    found_items, city_stems=eff_stems, effective_city=eff_city
+                )
+            except Exception as be:
+                print(f"[_send_search_results] branch expand қате: {be}")
+
     # Fuzzy-іздеу 2..5 үміткер қайтарса (дәл сәйкестік жоқ болса) — gemini-decision-2 арқылы нақтылау
     if 2 <= len(found_items) <= 5 and all(i.get("confidence") != "exact" for i in found_items):
         try:
@@ -1079,6 +1667,19 @@ def _build_search_results_page_rich(all_items, page, per_page, session_id=None, 
                         "callback_data": f"srch:{page+1}:{session_id}"})
         if nav:
             keyboard.append(nav)
+
+    if total >= 2 and any(it.get("type") == "Мекеме" for it in items):
+        if session_id and not header_text:
+            near_lbl = "📍 Найти ближайший филиал" if lang == "ru" else "📍 Ең жақын филиалды табу"
+            keyboard.append([{"text": near_lbl, "callback_data": "loc_nearest"}])
+        hint_txt = (
+            "Нажмите номер, напишите улицу или нажмите «📍 Найти ближайший филиал»."
+            if lang == "ru"
+            else "Нөмірін басыңыз, көше атауын жазыңыз немесе «📍 Ең жақын филиалды табу» батырмасын басыңыз."
+        )
+        rich_parts.append("<hr/>")
+        rich_parts.append(f"<footer>{hint_txt}</footer>")
+        fallback_text += f"<i>{hint_txt}</i>\n"
 
     return "\n".join(rich_parts), fallback_text, keyboard
 

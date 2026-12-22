@@ -188,6 +188,22 @@ def add_user(user_id, first_name, username):
     _invalidate_user_cache(user_id)
 
 def get_item_by_id(item_type_code, item_id):
+    # 0. Жеке филиал ID-і (мыс: '18378#b2') болса — негізгі мекемеден дәл сол филиалды қайтарамыз
+    sid = str(item_id or "")
+    if item_type_code == 'c' and "#b" in sid:
+        base_id, b_part = sid.split("#b", 1)
+        try:
+            branch_idx = int(b_part)
+        except (TypeError, ValueError):
+            branch_idx = 0
+        if base_id and branch_idx >= 1:
+            parent_item = get_item_by_id('c', base_id)
+            if parent_item:
+                from formatters import format_branch_item
+                b_item = format_branch_item(parent_item, branch_idx)
+                return b_item or parent_item
+            return None
+
     # 1. Кэш жүктелген әрі жарамды болса, деректі жадтан жылдам іздейміз
     now = _now()
     cache_valid = (
@@ -197,7 +213,7 @@ def get_item_by_id(item_type_code, item_id):
     )
     if cache_valid:
         if item_type_code == 'c':
-            hit = (CACHE.get("companies_by_id") or {}).get(str(item_id))
+            hit = (CACHE.get("companies_by_id") or {}).get(sid)
             if hit is not None:
                 return format_item_dict(hit, "Мекеме")
             for c in CACHE["companies"]:

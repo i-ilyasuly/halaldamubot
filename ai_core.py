@@ -353,20 +353,44 @@ _STOPPED_DRAFTS = {}  # {(chat_id, draft_id): timestamp}
 
 
 def mark_draft_stopped(chat_id, draft_id):
-    """Қолданушы AI жауабын «Тоқтату» батырмасымен тоқтатқанда тіркейді."""
+    """Қолданушы AI жауабын «Тоқтату» батырмасымен тоқтатқанда тіркейді (көп инстансты Firestore синхронымен)."""
     if not chat_id or not draft_id:
         return
     now = time.time()
-    _STOPPED_DRAFTS[(int(chat_id), int(draft_id))] = now
+    c_id, d_id = int(chat_id), int(draft_id)
+    _STOPPED_DRAFTS[(c_id, d_id)] = now
     if len(_STOPPED_DRAFTS) > 200:
         cutoff = now - 300
         for k in [k for k, ts in _STOPPED_DRAFTS.items() if ts < cutoff]:
             _STOPPED_DRAFTS.pop(k, None)
+    try:
+        from db_core import db
+        if db is not None:
+            db.collection("stopped_drafts").document(f"{c_id}_{d_id}").set({"ts": now})
+    except Exception:
+        pass
 
 
 def is_draft_stopped(chat_id, draft_id):
-    """Берілген draft_id тоқтатылғанын тексереді."""
-    return (int(chat_id), int(draft_id)) in _STOPPED_DRAFTS
+    """Берілген draft_id тоқтатылғанын тексереді (жергілікті кэш + ортақ Firestore)."""
+    if not chat_id or not draft_id:
+        return False
+    c_id, d_id = int(chat_id), int(draft_id)
+    if (c_id, d_id) in _STOPPED_DRAFTS:
+        return True
+    try:
+        from db_core import db
+        if db is not None:
+            snap = db.collection("stopped_drafts").document(f"{c_id}_{d_id}").get()
+            if getattr(snap, "exists", False):
+                data = snap.to_dict() or {}
+                ts = data.get("ts", 0)
+                if isinstance(ts, (int, float)) and (time.time() - ts) <= 300:
+                    _STOPPED_DRAFTS[(c_id, d_id)] = ts
+                    return True
+    except Exception:
+        pass
+    return False
 
 
 # ════════════════════════════════════════════════════════════════

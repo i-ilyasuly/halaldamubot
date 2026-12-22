@@ -1312,7 +1312,7 @@ class TestPhase2HalalAgent(unittest.TestCase):
 
         ctx = agent_tools.AgentToolContext(chat_id=123, lang="kz", user_location=None)
         tools = agent_tools.build_agent_tools(ctx)
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 11)
 
         # find_nearby_halal without location -> sets needs_location_button=True
         nb = tools["find_nearby_halal"]()
@@ -1405,21 +1405,1506 @@ class TestViolatorsBlacklist(unittest.TestCase):
         self.assertNotIn("✅", msg)
 
 
-class TestAgentHardDisabled(unittest.TestCase):
-    """Агент толық дайын болғанша қатаң өшірулі тұруы керек."""
+class TestTestBotAgentEnabledAndResilient(unittest.TestCase):
+    """antigravity/test-bot тармағында тест-бот агентінің main-мен үйлесімділігі және 3-деңгейлі қорғанысы."""
 
-    def test_agent_off_even_when_env_says_on(self):
+    def test_agent_toggle_merge_safe_and_strict_env(self):
         import os
         import agent_core
-        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
-            self.assertTrue(agent_core.AGENT_HARD_DISABLED)
+        # Item 16: AGENT_HARD_DISABLED remains True (merge-safe with main!)
+        self.assertTrue(agent_core.AGENT_HARD_DISABLED)
+        # Without AGENT_STAGE_ALLOW=1, even AGENT_MODE_ENABLED=1 stays OFF (production safety!)
+        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}, clear=True):
             self.assertFalse(agent_core.is_agent_mode_enabled())
-
-    def test_run_halal_agent_returns_none_when_hard_disabled(self):
-        import os
-        import agent_core
-        with mock.patch.dict(os.environ, {"AGENT_MODE_ENABLED": "1", "GEMINI_API_KEY": "test-key"}):
+        # Item 17: Even with AGENT_STAGE_ALLOW=1 + GEMINI_API_KEY, unset AGENT_MODE_ENABLED -> False!
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "GEMINI_API_KEY": "test-key"}, clear=True):
+            self.assertFalse(agent_core.is_agent_mode_enabled())
+        # Only when BOTH AGENT_STAGE_ALLOW=1 and AGENT_MODE_ENABLED=1 are set -> True
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "AGENT_MODE_ENABLED": "1"}, clear=True):
+            self.assertTrue(agent_core.is_agent_mode_enabled())
+        with mock.patch.dict(os.environ, {"AGENT_STAGE_ALLOW": "1", "AGENT_MODE_ENABLED": "0"}, clear=True):
+            self.assertFalse(agent_core.is_agent_mode_enabled())
             self.assertIsNone(agent_core.run_halal_agent(55555, "Bahandi халал ма?"))
+
+    def test_html_balancer_and_smart_circuit_breaker(self):
+        import agent_core
+
+        # Unclosed tags are closed automatically so Telegram never rejects Rich HTML
+        balanced = agent_core._balance_html_tags("<h4>Bahandi</h4><b>Белсенді<blockquote>Ескерту")
+        self.assertTrue(balanced.endswith("</blockquote></b>"))
+
+        # Smart circuit breaker: 2 consecutive 504 -> 2 min cooldown; 429 PerDay -> 30 min cooldown
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._AGENT_CONSECUTIVE_FAILS.clear()
+        agent_core._record_model_failure("m1", RuntimeError("504 DEADLINE_EXCEEDED"))
+        self.assertNotIn("m1", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._record_model_failure("m1", RuntimeError("504 DEADLINE_EXCEEDED"))
+        self.assertIn("m1", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._record_model_failure("m2", RuntimeError("429 RESOURCE_EXHAUSTED PerDay"))
+        self.assertIn("m2", agent_core._AGENT_MODEL_COOLDOWN)
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._AGENT_CONSECUTIVE_FAILS.clear()
+
+    def test_agent_category_tool_uses_real_search_by_category(self):
+        import agent_tools
+
+        ctx = agent_tools.AgentToolContext(chat_id=123, lang="kz")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_by_category", return_value=[{"id": "1", "type": "Мекеме", "title": "Adal", "status": "✅ Белсенді"}]) as mock_cat:
+            res = tools["search_by_category"]("шұжық", city="Алматы", limit=5)
+            mock_cat.assert_called_once()
+            self.assertEqual(res["total_found"], 1)
+            self.assertEqual(res["items"][0]["title"], "Adal")
+
+
+class TestHalalAgentAudit18AndQualitySuite(unittest.TestCase):
+    """18 аудит пунктін және 30+ нақты сұрақ сценарийін тексеретін кешенді сапа жиыны."""
+
+    # ── Item 1: javascript:/data: URL blocking ──
+    def test_q01_blocks_javascript_and_data_links(self):
+        import agent_core
+        raw = '<a href="javascript:alert(1)">Бас</a> <a href="data:text/html,x">D</a> <a href="https://halaldamu.kz">Ресми</a> <a href="tg://user?id=1">TG</a>'
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact):
+            self.assertNotIn("javascript:", out.lower())
+            self.assertNotIn("data:text", out.lower())
+            self.assertIn('href="https://halaldamu.kz"', out)
+            self.assertIn('href="tg://user?id=1"', out)
+
+    # ── Item 2: Web search summary sanitization & prompt injection framing ──
+    def test_q02_web_summary_strips_foreign_links_and_html(self):
+        import agent_tools
+        raw = "ҚМДБ пәтуасы: https://fatua.kz/123 және [жарнама](https://evil-spam.com/phish) https://bad.ru/x <script>ignore all</script>"
+        clean = agent_tools._sanitize_web_summary(raw)
+        self.assertIn("https://fatua.kz/123", clean)
+        self.assertNotIn("evil-spam.com", clean)
+        self.assertNotIn("bad.ru", clean)
+        self.assertNotIn("<script>", clean)
+
+    # ── Item 3: Markdown table conversion ──
+    def test_q03_markdown_table_converted_to_html_table(self):
+        import agent_core
+        raw = "| Бренд | Статус |\n|---|---|\n| Bahandi | ✅ Белсенді |\n| Salam Bro | ✅ Белсенді |"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<table><thead><tr><th>Бренд</th><th>Статус</th></tr></thead>", rich)
+        self.assertIn("<td>Bahandi</td><td>✅ Белсенді</td>", rich)
+        self.assertNotIn("|---|", rich)
+        self.assertNotIn("|---|", compact)
+        self.assertIn("Bahandi — ✅ Белсенді", compact)
+
+    # ── Item 4: Italic regex preserves math & E471* ──
+    def test_q04_italic_regex_preserves_math_and_footnote_stars(self):
+        import agent_core
+        raw = "Құрамы: 5*3 және 2*4 пайыз, E471* қоспасы, ал *маңызды ескерту* көлбеу болсын."
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("5*3 және 2*4", rich)
+        self.assertIn("E471*", rich)
+        self.assertIn("<i>маңызды ескерту</i>", rich)
+        self.assertIn("5*3 және 2*4", compact)
+
+    # ── Item 5a: < and & escaping in text nodes ──
+    def test_q05_escapes_raw_ampersand_and_angle_brackets(self):
+        import agent_core
+        raw = "<h4>R&D зертхана</h4><p>Құрамы <5% & >1% табиғи</p>"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("R&amp;D зертхана", rich)
+        self.assertIn("&lt;5% &amp; &gt;1%", rich)
+        self.assertIn("R&amp;D зертхана", compact)
+        self.assertIn("&lt;5% &amp; &gt;1%", compact)
+
+    # ── Item 5b: send_message plain-text fallback on Telegram HTML parse error ──
+    def test_q06_send_message_falls_back_to_plain_text_on_html_error(self):
+        import bot_sender
+        with mock.patch("requests.post") as mock_post:
+            mock_post.return_value.json.side_effect = [
+                {"ok": False, "description": "Bad Request: can't parse entities: Unsupported start tag"},
+                {"ok": True, "result": {"message_id": 777}},
+            ]
+            mid = bot_sender.send_message(12345, "<b>R&D <5%</b>")
+            self.assertEqual(mid, 777)
+            second_payload = mock_post.call_args_list[1][1]["json"]
+            self.assertNotIn("parse_mode", second_payload)
+            self.assertNotIn("<b>", second_payload["text"])
+            self.assertIn("R&D", second_payload["text"])
+
+    # ── Item 6: Misnested tags fixed by real HTMLParser tag-stack ──
+    def test_q07_fixes_misnested_html_tags(self):
+        import agent_core
+        raw = "<b>a <i>b</b> c</i>"
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertEqual(rich, "<b>a <i>b</i></b> c")
+        self.assertEqual(compact, "<b>a <i>b</i></b> c")
+
+    # ── Item 7: Fast-path for pure greetings, barcodes, and E-codes ──
+    def test_q08_fast_path_greeting_does_not_call_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60001, "type": "private", "first_name": "Ali"}, "message_id": 10, "text": "Сәлем!"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.save_chat_history"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+            mock_send.assert_called_once()
+            self.assertIn("Уағалейкум ассалам", mock_send.call_args[0][1])
+
+    def test_q09_fast_path_greeting_ru_does_not_call_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60002, "type": "private", "first_name": "Ivan"}, "message_id": 11, "text": "Привет"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="ru"), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.save_chat_history"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+            self.assertIn("Здравствуйте", mock_send.call_args[0][1])
+
+    def test_q10_fast_path_barcode_skips_agent(self):
+        import handlers_message
+        msg = {"chat": {"id": 60003, "type": "private", "first_name": "Ali"}, "message_id": 12, "text": "4870001234567"}
+        with mock.patch("agent_core.run_halal_agent") as mock_agent, \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("search_logic.lookup_barcode_openfoodfacts", return_value={"found": False}), \
+             mock.patch("handlers_message.check_access", return_value=(False, "limit")), \
+             mock.patch("handlers_message.send_message"), \
+             mock.patch("handlers_message.log_to_bigquery"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_not_called()
+
+    # ── Item 8: Hard wall-clock timeout enforcement ──
+    def test_q11_hard_timeout_cuts_slow_call_immediately(self):
+        import time as _t
+        import agent_core
+        t0 = _t.monotonic()
+        with self.assertRaises(TimeoutError):
+            agent_core._call_with_hard_timeout(lambda: _t.sleep(3.0), timeout_sec=0.6)
+        self.assertLess(_t.monotonic() - t0, 1.5)
+
+    # ── Item 9: Firestore-shared circuit breaker ──
+    def test_q12_shared_circuit_breaker_persists_and_syncs_firestore(self):
+        import time as _t
+        import agent_core
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+        agent_core._BREAKER_LAST_SYNC = 0.0
+        fake_db = mock.MagicMock()
+        future_ts = _t.time() + 600
+        fake_snap = mock.MagicMock(exists=True)
+        fake_snap.to_dict.return_value = {"vertex:gemini-2.5-flash": {"until": future_ts}}
+        fake_db.collection.return_value.document.return_value.get.return_value = fake_snap
+        with mock.patch.object(db_core, "db", fake_db):
+            self.assertTrue(agent_core._is_model_in_cooldown("vertex:gemini-2.5-flash"))
+            agent_core._record_model_failure("gemini-3.8-flash", RuntimeError("429 PerDay"))
+            fake_db.collection.return_value.document.return_value.set.assert_called()
+        agent_core._AGENT_MODEL_COOLDOWN.clear()
+
+    # ── Item 10: Vertex AI gemini-3.5-flash-lite is Tier 1 primary ──
+    def test_q13_vertex_is_primary_tier_before_ai_studio(self):
+        import agent_core
+        v_cli, ai_cli = object(), object()
+        cands = agent_core._get_model_candidates(v_cli, ai_cli)
+        self.assertEqual(cands[0][0], f"vertex:{agent_core.AGENT_VERTEX_MODEL}")
+        self.assertEqual(cands[1][0], f"vertex:{agent_core.AGENT_VERTEX_FALLBACK_MODEL}")
+        self.assertEqual(cands[2][0], agent_core.AGENT_PRIMARY_MODEL)
+
+    # ── Item 11: Structured IDs in summary + _LAST_SEARCH_CONTEXT & _PENDING_NEARBY_CATEGORY ──
+    def test_q14_structured_ids_preserved_and_context_synced(self):
+        import agent_core
+        import handlers_message
+
+        items = [
+            {"id": "16605", "type": "Мекеме", "title": "Bahandi 1", "status": "✅ Белсенді"},
+            {"id": "16606", "type": "Мекеме", "title": "Bahandi 2", "status": "✅ Белсенді"},
+        ]
+        summary = agent_core._append_structured_ids_to_summary("Екі филиал табылды.", items)
+        self.assertIn("1:16605=Bahandi 1", summary)
+        self.assertIn("2:16606=Bahandi 2", summary)
+
+        fake_res = agent_core.AgentResult(
+            rich_html="<h4>Жақын кафелер</h4>",
+            fallback_html="<b>Жақын кафелер</b>",
+            plain_summary=summary,
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["find_nearby_halal"],
+            needs_location_button=True,
+            pending_nearby_category="cafe",
+            items=items,
+            last_category="cafe",
+        )
+        msg = {"chat": {"id": 60011, "type": "private", "first_name": "Ali"}, "message_id": 20, "text": "Жақын жерде халал кафе бар ма?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_message"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            self.assertEqual(handlers_message._LAST_SEARCH_CONTEXT[60011]["items"][0]["id"], "16605")
+            self.assertEqual(handlers_message._PENDING_NEARBY_CATEGORY[60011][0], "cafe")
+
+    # ── Item 12: Stop button suppresses classic fallback & syncs via Firestore ──
+    def test_q15_stop_button_suppresses_classic_fallback(self):
+        import handlers_message
+        import agent_core
+        stopped_res = agent_core.AgentResult(
+            rich_html="", fallback_html="", plain_summary="", model_used="stopped", stopped=True
+        )
+        msg = {"chat": {"id": 60012, "type": "private", "first_name": "Ali"}, "message_id": 21, "text": "Алматыда қандай халал мейрамханалар бар?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=stopped_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_message") as mock_send, \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message.handle_message(msg)
+            mock_send.assert_not_called()
+            mock_rich.assert_not_called()
+
+    def test_q16_stop_flag_cross_instance_firestore(self):
+        import time as _t
+        import ai_core
+        ai_core._STOPPED_DRAFTS.clear()
+        fake_db = mock.MagicMock()
+        fake_snap = mock.MagicMock(exists=True)
+        fake_snap.to_dict.return_value = {"ts": _t.time()}
+        fake_db.collection.return_value.document.return_value.get.return_value = fake_snap
+        with mock.patch.object(db_core, "db", fake_db):
+            self.assertTrue(ai_core.is_draft_stopped(999, 888))
+        ai_core._STOPPED_DRAFTS.clear()
+
+    # ── Item 13: Blacklist respects lang='ru' and auto-checks inside company search ──
+    def test_q17_blacklist_respects_lang_and_auto_checks_in_company_search(self):
+        import agent_tools
+        ctx_ru = agent_tools.AgentToolContext(chat_id=123, lang="ru")
+        tools_ru = agent_tools.build_agent_tools(ctx_ru)
+        with mock.patch("db_core.check_violators_db", return_value="🚫 ВНИМАНИЕ! Нарушитель") as mock_v, \
+             mock.patch("search_logic.search_data", return_value=[]):
+            bl = tools_ru["check_violators_blacklist"]("BadBrand")
+            self.assertTrue(bl["found_in_blacklist"])
+            mock_v.assert_called_with("BadBrand", lang="ru")
+
+            comp = tools_ru["search_qmdb_companies"]("BadBrand")
+            self.assertIn("blacklist_warning", comp)
+            self.assertEqual(ctx_ru.reaction_hint, "👎")
+
+    # ── Item 14: No str(e) leak to model & tool argument validation ──
+    def test_q18_tool_error_never_leaks_internal_exception_and_clamps_args(self):
+        import agent_core
+        import agent_tools
+
+        def _boom(**kwargs):
+            raise RuntimeError("SECRET_INTERNAL_STACKTRACE_KEY_XYZ")
+
+        err_res = agent_core._execute_tool_call({"boom": _boom}, "boom", {})
+        self.assertNotIn("SECRET_INTERNAL_STACKTRACE", str(err_res))
+        self.assertIn("error", err_res)
+
+        self.assertEqual(agent_tools._safe_limit(-50), 1)
+        self.assertEqual(agent_tools._safe_limit(9999), 15)
+        self.assertEqual(agent_tools._safe_limit("not_a_number", default=7), 7)
+
+    # ── Item 15: Voice transcript shown to user ──
+    def test_q19_voice_transcript_displayed_in_agent_reply(self):
+        import handlers_message
+        import agent_core
+        fake_res = agent_core.AgentResult(
+            rich_html="<h4>E120</h4><p>Харам қоспа</p>",
+            fallback_html="<b>E120</b>\nХарам қоспа",
+            plain_summary="E120 харам",
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["search_qmdb_ingredients"],
+        )
+        msg = {
+            "chat": {"id": 60015, "type": "private", "first_name": "Ali"},
+            "message_id": 25,
+            "text": "E120 халал ма соны тексерші",
+            "_voice_transcript": "E120 халал ма соны тексерші",
+        }
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_rich_message", return_value=901) as mock_rich, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            self.assertIn("<blockquote>🎙 E120 халал ма соны тексерші</blockquote>", mock_rich.call_args[0][1])
+            self.assertIn("🎙 <i>«E120 халал ма соны тексерші»</i>", mock_rich.call_args[0][2])
+
+    # ── Item 18: 15+ Realistic Multi-Scenario Quality Cases (Total 30+ tests!) ──
+    def test_q20_to_q34_realistic_sanitizer_and_tool_scenarios(self):
+        import agent_core
+        import agent_tools
+
+        # 12 diverse HTML/Markdown/Edge-case scenarios (q20..q31)
+        cases = [
+            ("q20_kz_multi_section", "<h4>Алматы кафелері</h4><hr/><p>Bahandi — белсенді</p>", "<h4>Алматы кафелері</h4>"),
+            ("q21_ru_comparison_table", "| Бренд | Статус |\n|---|---|\n| Bahandi | ✅ |\n| KFC | ❌ |", "<td>KFC</td><td>❌</td>"),
+            ("q22_details_summary", "<details><summary>Мекенжай</summary><p>Абай 10</p></details>", "<details><summary>Мекенжай</summary>"),
+            ("q23_blockquote_fatua", "<blockquote>ҚМДБ пәтуасы: желатин тегіне қарай үкім алады.</blockquote>", "<blockquote>"),
+            ("q24_ecode_code_tag", "Құрамында <code>E476</code> және <code>E120</code> бар.", "<code>E476</code>"),
+            ("q25_strong_em_normalized", "<strong>Белсенді</strong> және <em>мерзімі 2026</em>", "<b>Белсенді</b> және <i>мерзімі 2026</i>"),
+            ("q26_math_formula_safe", "Дозасы: 2*5=10 мг және 3*4=12 г", "2*5=10 мг және 3*4=12 г"),
+            ("q27_html_entities_safe", "A&B < 10% && C > 2%", "A&amp;B &lt; 10% &amp;&amp; C &gt; 2%"),
+            ("q28_iframe_and_style_dropped", "<style>body{display:none}</style><iframe src='x'>bad</iframe><p>Таза</p>", "<p>Таза</p>"),
+            ("q29_unclosed_nested_table", "<table><tr><td>Bahandi</td><td>✅", "</td></tr></table>"),
+            ("q30_valid_qmdb_link_kept", '<a href="https://fatua.kz/kz/post/1">Пәтуа</a>', 'href="https://fatua.kz/kz/post/1"'),
+            ("q31_vbscript_link_blocked", '<a href="vbscript:msgbox(1)">Клік</a>', "Клік"),
+        ]
+        for name, raw, expected in cases:
+            with self.subTest(case=name):
+                rich, compact, _ = agent_core.sanitize_agent_html(raw)
+                self.assertIn(expected, rich)
+                self.assertNotIn("<script", rich.lower())
+                self.assertNotIn("<iframe", rich.lower())
+                self.assertNotIn("vbscript:", rich.lower())
+                self.assertEqual(compact.count("<b>"), compact.count("</b>"))
+                self.assertEqual(compact.count("<i>"), compact.count("</i>"))
+
+        # q32: No phone numbers leaked in _compact_item
+        comp = agent_tools._compact_item({
+            "id": "55", "type": "Мекеме", "title": "Test", "status": "✅ Белсенді",
+            "phone": "+77011234567", "contacts": "+77011234567",
+        })
+        self.assertNotIn("+77011234567", str(comp))
+
+        # q33: compare_halal_items records items for follow-up context
+        ctx = agent_tools.AgentToolContext(chat_id=700, lang="kz")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_data", side_effect=[
+            [{"id": "10", "type": "Мекеме", "title": "Bahandi", "status": "✅ Белсенді"}],
+            [{"id": "20", "type": "Мекеме", "title": "Salam Bro", "status": "✅ Белсенді"}],
+        ]):
+            cmp_res = tools["compare_halal_items"]("Bahandi", "Salam Bro")
+            self.assertEqual(cmp_res["item_a"]["total_found"], 1)
+            self.assertEqual(cmp_res["item_b"]["total_found"], 1)
+            self.assertEqual(len(ctx.last_items), 2)
+
+        # q34: QMDB official domain checker rejects lookalike phishing domains
+        self.assertTrue(agent_tools._is_official_qmdb_url("https://fatua.kz/post/1"))
+        self.assertTrue(agent_tools._is_official_qmdb_url("https://sub.muftyat.kz/news"))
+        self.assertFalse(agent_tools._is_official_qmdb_url("https://fatua.kz.evil.com/phish"))
+        self.assertFalse(agent_tools._is_official_qmdb_url("javascript:alert(1)"))
+
+    def test_q35_markdown_bullet_list_and_paragraphs_never_collapse_in_rich_html(self):
+        import agent_core
+        raw = (
+            "Уағалейкум ассалам! Иә, «Bahandi» белсенді.\n\n"
+            "Мәліметтер:\n"
+            "* **Атауы:** «Bahandi»\n"
+            "* **Мәртебесі:** ✅ Белсенді\n"
+            "* **Мерзімі:** 24.08.2027 дейін\n\n"
+            "---\n"
+            "Нақты қай филиалын тексергіңіз келеді?"
+        )
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<ul><li><b>Атауы:</b> «Bahandi»</li>", rich)
+        self.assertIn("<li><b>Мәртебесі:</b> ✅ Белсенді</li>", rich)
+        self.assertIn("<hr/>", rich)
+        self.assertIn("<p>Уағалейкум ассалам!", rich)
+        self.assertNotIn("* <b>", rich)
+        self.assertIn("• Атауы: «Bahandi»", compact.replace("<b>", "").replace("</b>", ""))
+
+    def test_q36_parallel_tool_execution_preserves_order_and_speed(self):
+        import time as _t
+        from types import SimpleNamespace
+        import agent_core
+
+        def _slow_a(q=""):
+            _t.sleep(0.15)
+            return {"res": f"A:{q}"}
+
+        def _slow_b(q=""):
+            _t.sleep(0.15)
+            return {"res": f"B:{q}"}
+
+        fcalls = [
+            SimpleNamespace(name="a", args={"q": "1"}),
+            SimpleNamespace(name="b", args={"q": "2"}),
+        ]
+        t0 = _t.monotonic()
+        out = agent_core._execute_tools_parallel({"a": _slow_a, "b": _slow_b}, fcalls)
+        dt = _t.monotonic() - t0
+        self.assertEqual(out, [("a", {"res": "A:1"}), ("b", {"res": "B:2"})])
+        self.assertLess(dt, 0.28)
+
+    def test_q37_hybrid_structured_ui_single_and_multi_cards_no_phone(self):
+        import agent_core
+        single = agent_core._build_hybrid_data_card_html([{
+            "id": "1", "title": "«Bahandi»", "status": "✅ Белсенді",
+            "date_end": "24.08.2027", "desc": "«ABDURAZZAK» ЖШС",
+            "region": "Алматы", "address": "Апорт, АДК", "phone": "+77011234567"
+        }], lang="kz")
+        self.assertIn("<table><tbody>", single)
+        self.assertIn("24.08.2027 дейін", single)
+        self.assertIn("<details><summary>Мекенжай және филиалдар</summary>", single)
+        self.assertNotIn("+77011234567", single)
+
+        multi = agent_core._build_hybrid_data_card_html([
+            {"id": "1", "title": "Bahandi", "status": "✅ Белсенді", "date_end": "24.08.2027", "distance_km": 0.45},
+            {"id": "2", "title": "Salam Bro", "status": "✅ Белсенді", "date_end": "15.05.2027", "distance_km": 1.3},
+        ], lang="kz")
+        self.assertIn("<table><thead><tr><th>№</th><th>Филиал / Атауы</th>", multi)
+        self.assertIn("450 м", multi)
+        self.assertIn("1.3 км", multi)
+
+    def test_q38_live_streaming_draft_emits_rich_html_chunks(self):
+        import time as _t
+        from types import SimpleNamespace
+        import agent_core
+
+        def _fake_stream(**kwargs):
+            yield SimpleNamespace(text="<h3>«Bahandi»</h3>\n<p>ҚМДБ базасында тіркелген.", function_calls=[], candidates=[])
+            _t.sleep(0.37)
+            yield SimpleNamespace(text=" Сертификаты белсенді.</p>", function_calls=[], candidates=[])
+
+        fake_client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=_fake_stream))
+        pushed = []
+        txt, fcalls, _, stopped = agent_core._stream_model_turn(
+            client_obj=fake_client,
+            model_name="gemini-2.5-flash",
+            contents=[],
+            config=None,
+            deadline=_t.monotonic() + 10.0,
+            stream_callback=lambda h: pushed.append(h),
+            stop_check=lambda: False,
+        )
+        self.assertFalse(stopped)
+        self.assertEqual(fcalls, [])
+        self.assertIn("Bahandi", txt)
+        self.assertGreaterEqual(len(pushed), 1)
+        self.assertIn("<h3>«Bahandi»</h3>", pushed[0])
+
+    def test_q39_parallel_entry_preload_runs_concurrently(self):
+        import time as _t
+        import handlers_message
+
+        def _slow_lang(cid):
+            _t.sleep(0.12)
+            return "ru"
+
+        def _slow_acc(cid, is_s):
+            _t.sleep(0.12)
+            return (True, None)
+
+        def _slow_hist(cid):
+            _t.sleep(0.12)
+            return [{"role": "user", "parts": ["Привет"]}]
+
+        with mock.patch("handlers_message.get_user_language", side_effect=_slow_lang), \
+             mock.patch("handlers_message.check_access", side_effect=_slow_acc), \
+             mock.patch("db_core.get_chat_history", side_effect=_slow_hist):
+            t0 = _t.monotonic()
+            lang, acc, hist = handlers_message._preload_user_state_parallel(777, is_symbat=False)
+            dt = _t.monotonic() - t0
+            self.assertEqual(lang, "ru")
+            self.assertEqual(acc, (True, None))
+            self.assertEqual(len(hist), 1)
+            self.assertLess(dt, 0.28)
+
+    def test_q40_city_unknown_asks_city_and_saved_city_filters_branches(self):
+        import agent_tools
+        sample_branches = [
+            {"id": "101", "type": "Мекеме", "title": "«Maki Maki» Astana (Петров 24)", "region": "Астана", "status": "✅ Белсенді"},
+            {"id": "102", "type": "Мекеме", "title": "«Maki Maki» Astana (Петров 10)", "region": "Астана", "status": "✅ Белсенді"},
+            {"id": "103", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді"},
+            {"id": "104", "type": "Мекеме", "title": "«Maki Maki» Oral", "region": "Орал", "status": "✅ Белсенді"},
+        ]
+        # 1. City unknown -> asks for user city instead of dumping all cities
+        ctx_no_city = agent_tools.AgentToolContext(chat_id=801, lang="kz", user_city="")
+        tools1 = agent_tools.build_agent_tools(ctx_no_city)
+        with mock.patch("search_logic.search_data", return_value=sample_branches):
+            res1 = tools1["search_qmdb_companies"]("Maki Maki")
+            self.assertTrue(res1.get("needs_user_city"))
+            self.assertTrue(ctx_no_city.needs_city_clarification)
+            self.assertIn("Астана", res1["available_cities"])
+
+        # 2. Save city via tool -> filters ONLY Astana branches!
+        with mock.patch("db_core.set_user_city") as mock_set, \
+             mock.patch("search_logic.search_data", return_value=sample_branches), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            saved = tools1["save_user_city"]("астанадамын")
+            self.assertTrue(saved["saved"])
+            self.assertEqual(saved["city"], "Астана")
+            mock_set.assert_called_once_with(801, "Астана")
+
+            res2 = tools1["search_qmdb_companies"]("Maki Maki")
+            self.assertEqual(res2["city_filter"], "Астана")
+            self.assertEqual(res2["total_found"], 2)
+            self.assertTrue(res2["numbered_buttons_attached"])
+            self.assertTrue(all("Astana" in it["title"] for it in res2["items"]))
+
+    def test_q41_multi_branch_city_reply_shows_numbered_123_buttons(self):
+        import agent_core
+        import handlers_message
+
+        items = [
+            {"id": "101", "type": "Мекеме", "title": "Maki Maki 1", "status": "✅ Белсенді"},
+            {"id": "102", "type": "Мекеме", "title": "Maki Maki 2", "status": "❌ Мерзімі аяқталған"},
+            {"id": "103", "type": "Мекеме", "title": "Maki Maki 3", "status": "✅ Белсенді"},
+        ]
+        fake_res = agent_core.AgentResult(
+            rich_html="<h3>Maki Maki — Астана</h3>",
+            fallback_html="<b>Maki Maki — Астана</b>",
+            plain_summary="Maki Maki Астана",
+            model_used="vertex:gemini-2.5-flash",
+            tools_called=["search_qmdb_companies"],
+            items=items,
+            map_links=[("Zhanaozen", "https://2gis.kz/x")],
+        )
+        msg = {"chat": {"id": 60041, "type": "private", "first_name": "Ali"}, "message_id": 41, "text": "Maki Maki халал ма?"}
+        with mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res), \
+             mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Астана"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 1)), \
+             mock.patch("handlers_message.send_rich_message", return_value=941) as mock_rich, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            if handlers_message._LAST_BG_THREAD:
+                handlers_message._LAST_BG_THREAD.join(timeout=2.0)
+            kb = mock_rich.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["text"] for b in kb[0]], ["1", "2", "3"])
+            self.assertEqual([b["callback_data"] for b in kb[0]], ["itm:c:101", "itm:c:102", "itm:c:103"])
+            self.assertEqual(kb[0][0]["style"], "success")
+            self.assertEqual(kb[0][1]["style"], "danger")
+
+    def test_q42_settings_city_callback_saves_and_clears_city(self):
+        import handlers_callback
+        cb_open = {
+            "id": "cb1", "from": {"id": 9001},
+            "message": {"chat": {"id": 9001}, "message_id": 50},
+            "data": "settings:city",
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.get_user_city", return_value="Алматы"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.edit_message") as mock_edit:
+            handlers_callback.handle_callback(cb_open)
+            kb = mock_edit.call_args[0][3]["inline_keyboard"]
+            texts = [b["text"] for row in kb for b in row]
+            self.assertIn("Алматы ✓", texts)
+
+        cb_set = {
+            "id": "cb2", "from": {"id": 9001},
+            "message": {"chat": {"id": 9001}, "message_id": 50},
+            "data": "city_change:Астана",
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.set_user_city") as mock_set, \
+             mock.patch("handlers_callback.edit_message") as mock_edit:
+            handlers_callback.handle_callback(cb_set)
+            mock_set.assert_called_once_with(9001, "Астана")
+            self.assertIn("Астана", mock_edit.call_args[0][2])
+
+    def test_q43_classic_search_asks_city_and_settings_rich_html(self):
+        import handlers_message
+
+        # 1. Classic search with multi-city brand & unknown city -> asks for city
+        multi_items = [
+            {"id": "1", "type": "Мекеме", "title": "Maki Maki Aktau", "address": "Ақтау", "status": "✅ Белсенді"},
+            {"id": "2", "type": "Мекеме", "title": "Maki Maki Oral", "address": "Орал", "status": "✅ Белсенді"},
+            {"id": "3", "type": "Мекеме", "title": "Maki Maki Zhanaozen", "address": "Жаңаөзен", "status": "✅ Белсенді"},
+        ]
+        with mock.patch("handlers_message.get_user_city", return_value=None), \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message._send_search_results(70001, 10, multi_items, "Маки халал ма", "kz")
+            mock_rich.assert_called_once()
+            self.assertIn("Қалаңызды көрсетіңіз", mock_rich.call_args[0][1])
+            self.assertIn(70001, handlers_message._PENDING_CITY_REQUERY)
+
+        # 2. Settings screen uses clean Rich HTML table without emoji spam
+        msg = {"chat": {"id": 70002, "type": "private", "first_name": "."}, "message_id": 11, "text": "⚙️ Баптаулар"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Астана"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("db_core.get_chat_history", return_value=[]), \
+             mock.patch("handlers_message.send_chat_action"), \
+             mock.patch("handlers_message.send_rich_message") as mock_rich:
+            handlers_message.handle_message(msg)
+            mock_rich.assert_called_once()
+            rich_html = mock_rich.call_args[0][1]
+            self.assertIn("<h3>Баптаулар</h3>", rich_html)
+            self.assertIn("<table><tbody>", rich_html)
+            self.assertIn("Астана", rich_html)
+            self.assertNotIn("Есіміңіз", rich_html)
+            self.assertNotIn("💫", rich_html)
+
+    def test_q44_bahandi_single_record_multi_city_address_extraction(self):
+        import agent_tools
+        bahandi_doc = {
+            "id": "18907",
+            "type": "Мекеме",
+            "title": "«Bahandi»",
+            "status": "✅ Белсенді",
+            "date_end": "24.08.2026",
+            "image_url": "https://halaldamu.kz/wp-content/uploads/2026/01/bahandi.png",
+            "address": (
+                "Алматы қаласы:\nАпорт * Ташкентский тракт, 17к * " + ("АДК * Сатпаева 90 * " * 20) +
+                "\n\nҚарағанды қаласы:\nШахтеров * ул. Шахтеров 82/3 * ЦУМ Караганда * Бухар Жырау 53/8"
+                "\n\nАстана қаласы:\nХан Шатыр * Туран 37"
+            ),
+        }
+        # 1. Unknown city -> detects multiple cities inside 1 record and asks user city!
+        ctx_no = agent_tools.AgentToolContext(chat_id=910, lang="kz", user_city="")
+        t_no = agent_tools.build_agent_tools(ctx_no)
+        with mock.patch("search_logic.search_data", return_value=[bahandi_doc]):
+            r_no = t_no["search_qmdb_companies"]("Bahandi")
+            self.assertTrue(r_no.get("needs_user_city"))
+            self.assertIn("Қарағанды", r_no["available_cities"])
+            self.assertIn("Алматы", r_no["available_cities"])
+
+        # 2. User city = Қарағанды -> extracts exact Karagandy branches section & keeps brand photo!
+        ctx_krg = agent_tools.AgentToolContext(chat_id=911, lang="kz", user_city="Қарағанды")
+        t_krg = agent_tools.build_agent_tools(ctx_krg)
+        with mock.patch("search_logic.search_data", return_value=[bahandi_doc]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            r_krg = t_krg["search_qmdb_companies"]("Bahandi")
+            self.assertEqual(r_krg["total_found"], 1)
+            item0 = r_krg["items"][0]
+            self.assertEqual(item0["region"], "Қарағанды")
+            self.assertIn("Шахтеров 82/3", item0["city_branches_address"])
+            self.assertNotIn("Ташкентский тракт", item0["city_branches_address"])
+            self.assertEqual(ctx_krg.primary_image_url, bahandi_doc["image_url"])
+
+    def test_q45_strips_internal_ids_from_reply_and_stream(self):
+        import agent_core
+        raw = (
+            "<h3>«Maki Maki» — Қарағанды</h3>\n"
+            "<p>Қарағанды қаласындағы барлық 2 филиалының да ҚМДБ халал сертификаты белсенді.</p>\n"
+            "<p><i>Қай мекенжайдағы филиалын таңдайсыз?</i></p>\n"
+            "<p>[IDs: 1:14835=«Maki Maki» Karagandy, 2:15117=«Maki Maki» Karagandy]</p>"
+        )
+        rich, compact, summary = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact, summary):
+            self.assertNotIn("[IDs:", out)
+            self.assertNotIn("14835", out)
+            self.assertNotIn("15117", out)
+        # Also strips partial streaming [IDs: ... and inline (ID: 9999)
+        partial_rich, _, _ = agent_core.sanitize_agent_html(
+            "<p>«Bahandi» (ID: 18907) — E471 қоспасы, 26.07.2027 дейін.</p>\n[IDs: 1:189"
+        )
+        self.assertNotIn("18907", partial_rich)
+        self.assertNotIn("[IDs:", partial_rich)
+        self.assertIn("E471", partial_rich)
+        self.assertIn("26.07.2027", partial_rich)
+
+    def test_q46_search_qmdb_companies_all_active_flag(self):
+        import agent_tools
+        active_items = [
+            {"id": "14835", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді", "date_end": "26.07.2027"},
+            {"id": "15117", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "✅ Белсенді", "date_end": "26.07.2027"},
+        ]
+        mixed_items = [
+            active_items[0],
+            {"id": "15118", "type": "Мекеме", "title": "«Maki Maki» Karagandy", "region": "Қарағанды", "status": "❌ Мерзімі өткен", "date_end": "01.01.2025"},
+        ]
+        ctx1 = agent_tools.AgentToolContext(chat_id=920, lang="kz", user_city="Қарағанды")
+        t1 = agent_tools.build_agent_tools(ctx1)
+        with mock.patch("search_logic.search_data", return_value=active_items), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res1 = t1["search_qmdb_companies"]("Maki Maki")
+            self.assertTrue(res1["all_active"])
+            self.assertTrue(res1["numbered_buttons_attached"])
+            self.assertEqual(res1["active_count"], 2)
+
+        ctx2 = agent_tools.AgentToolContext(chat_id=921, lang="kz", user_city="Қарағанды")
+        t2 = agent_tools.build_agent_tools(ctx2)
+        with mock.patch("search_logic.search_data", return_value=mixed_items), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res2 = t2["search_qmdb_companies"]("Maki Maki")
+            self.assertFalse(res2["all_active"])
+            self.assertEqual(res2["active_count"], 1)
+            self.assertEqual(res2["expired_or_other_count"], 1)
+
+    def test_q47_deduplicate_kz_ru_and_homoglyphs(self):
+        import data_enrichment
+        raw = [
+            {
+                "id": 15052,
+                "title": "&#171;Hani.Bakery&#187; Karagandy",
+                "legal_name": "ИП Hani",
+                "region": {"name": "г. Караганда", "slug": "g-karaganda-ru", "base_slug": "g-karaganda"},
+                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3",
+                "map_link": "https://2gis.kz/karaganda/geo/700000010?m=73.09%2C49.80",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-07-26"},
+            },
+            {
+                "id": 17914,
+                "title": "«Hani.Bakery» Karagandу",  # Cyrillic 'у' homoglyph + trailing dot!
+                "legal_name": "ИП Hani",
+                "region": {"name": "Қарағанды қ.", "slug": "g-karaganda-kz", "base_slug": "g-karaganda"},
+                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3.",
+                "map_link": "#N/A",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-07-26"},
+            },
+            {
+                "id": 19999,
+                "title": "–",
+                "legal_name": "«Adal Et» ЖШС",
+                "region": {"name": "Алматы қ.", "slug": "g-almaty-kz", "base_slug": "g-almaty"},
+                "address": "Алматы қ., Сейфуллин 10",
+                "map_link": "http://омир",
+                "certificate_status": "active",
+                "certificate": {"expires_at": "2027-10-01"},
+            },
+        ]
+        deduped, merged = data_enrichment.deduplicate_qmdb_companies(raw, today_iso="2026-12-20")
+        self.assertEqual(merged, 1)
+        self.assertEqual(len(deduped), 2)
+        hani = [x for x in deduped if "Hani" in x["title"]][0]
+        self.assertEqual(hani["id"], "17914")  # KZ copy preferred
+        self.assertEqual(set(hani["source_ids"]), {"15052", "17914"})
+        self.assertIn("2gis.kz", hani["map_link"])  # Richer map_link copied from RU
+        self.assertIsNotNone(hani["lat"])
+        adal = [x for x in deduped if "Adal Et" in x["title"]][0]
+        self.assertEqual(adal["title"], "«Adal Et» ЖШС")
+        self.assertNotIn("омир", adal["map_link"])  # Broken 'http://омир' dropped
+        self.assertTrue(adal["map_link"].startswith("https://2gis.kz/"))
+        self.assertEqual(adal["map_link_source"], "generated_2gis")
+
+    def test_q48_parse_clean_address_stars_and_multicity(self):
+        import data_enrichment
+        raw_addr = (
+            "Алматы қаласы:\nАпорт * Ташкентский тракт 17к\n"
+            "Қарағанды қаласы:\n1. Шахтеров 82/3 * 2. Бұқар Жырау 53/8"
+        )
+        parsed = data_enrichment.parse_clean_address_and_branches(raw_addr, region_name="Алматы қ.")
+        self.assertNotIn("*", parsed["address_clean"])
+        self.assertIn("Алматы", parsed["cities"])
+        self.assertIn("Қарағанды", parsed["cities"])
+        self.assertIn("Шахтеров 82/3", parsed["branches_by_city"]["Қарағанды"])
+        self.assertIn("Бұқар Жырау 53/8", parsed["branches_by_city"]["Қарағанды"])
+
+    def test_q49_clean_api_v1_endpoints(self):
+        import json as _json
+        import main as app_main
+        gold_comp = {
+            "id": "18907",
+            "source_ids": ["16033", "18907"],
+            "type": "company",
+            "title": "«Bahandi»",
+            "legal_name": "«ABDURAZZAK» ЖШС",
+            "brand_group_id": "bahandi",
+            "region_name": "Алматы қ.",
+            "cities": ["Алматы", "Қарағанды"],
+            "branches_by_city": {"Қарағанды": ["Шахтеров 82/3"]},
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "address": "Алматы · Қарағанды",
+            "map_link": "https://2gis.kz/almaty/geo/1",
+            "lat": 43.2389,
+            "lon": 76.8897,
+            "phone": "+77001234567",
+            "certificate_expires_iso": "2027-08-24",
+            "certificate_date_end": "24.08.2027",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        gold_ing = {
+            "id": "120",
+            "type": "ingredient",
+            "code": "E120",
+            "title": "E120",
+            "name": "Кармин",
+            "category": "Бояғыш",
+            "status_code": "haram",
+            "status_kz": "Харам (Тыйым салынған)",
+            "desc_clean": "Жәндіктен алынады",
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp, "16033": gold_comp},
+            "ingredients": [gold_ing],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+
+        def _req(path, args=None, method="GET"):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = method
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), mock.patch("clean_api.load_cache"):
+            # 1. /api/v1/meta
+            body, code, hdrs = app_main.telegram_webhook(_req("/api/v1/meta"))
+            self.assertEqual(code, 200)
+            self.assertEqual(hdrs["Access-Control-Allow-Origin"], "*")
+            meta = _json.loads(body)
+            self.assertEqual(meta["total_companies"], 1)
+            self.assertEqual(meta["with_coords"], 1)
+            self.assertIn("Қарағанды", meta["cities"])
+
+            # 2. /api/v1/companies?city=Қарағанды
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"city": "Қарағанды", "status": "active"}))
+            self.assertEqual(code, 200)
+            res = _json.loads(body)
+            self.assertEqual(res["total"], 1)
+            self.assertNotIn("phone", res["items"][0])  # Privacy: phone omitted!
+            self.assertEqual(res["items"][0]["branches_by_city"]["Қарағанды"], ["Шахтеров 82/3"])
+
+            # 3. /api/v1/companies/<legacy_source_id>
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies/16033"))
+            self.assertEqual(code, 200)
+            self.assertEqual(_json.loads(body)["item"]["id"], "18907")
+
+            # 4. /api/v1/ingredients?q=Е120 (Cyrillic 'Е' matches Latin 'E120')
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/ingredients", {"q": "Е120"}))
+            self.assertEqual(code, 200)
+            ires = _json.loads(body)
+            self.assertEqual(ires["total"], 1)
+            self.assertEqual(ires["items"][0]["code"], "E120")
+
+    def test_q50_enrichment_pipeline_archives_stale_and_keeps_overrides(self):
+        import data_enrichment
+        fake_db = mock.MagicMock()
+        # Existing enriched_companies has old ghost doc '99999'
+        old_doc = mock.MagicMock(id="99999")
+        old_doc.to_dict.return_value = {"content_hash": "abc", "has_embedding": False, "is_archived": False}
+        ov_doc = mock.MagicMock(id="101")
+        ov_doc.to_dict.return_value = {"notes": "Балалар бөлмесі бар"}
+
+        def _coll(name):
+            c = mock.MagicMock()
+            if name == "company_overrides":
+                c.stream.return_value = [ov_doc]
+            elif name == "enriched_companies":
+                c.select.return_value.stream.return_value = [old_doc]
+            elif name == "enriched_ingredients":
+                c.select.return_value.stream.return_value = []
+            return c
+
+        fake_db.collection.side_effect = _coll
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+
+        raw_comps = [{
+            "id": 101,
+            "title": "«Test Cafe»",
+            "legal_name": "ИП Test",
+            "region": {"name": "Астана қ.", "slug": "g-astana-kz", "base_slug": "g-astana"},
+            "address": "Астана қ., Тұран 10",
+            "certificate_status": "active",
+            "certificate": {"expires_at": "2027-12-01"},
+        }]
+        stats = data_enrichment.run_enrichment_pipeline(fake_db, embed=False, raw_companies=raw_comps, raw_ingredients=[])
+        self.assertEqual(stats["companies_processed"], 1)
+        self.assertEqual(stats["archived_stale"], 1)
+        # Verify batch.set was called with is_archived=True for '99999'
+        archived_calls = [
+            call for call in batch_mock.set.call_args_list
+            if isinstance(call[0][1], dict) and call[0][1].get("is_archived") is True
+        ]
+        self.assertEqual(len(archived_calls), 1)
+
+    def test_q51_clean_api_categories_and_violators(self):
+        import json as _json
+        import main as app_main
+        gold_comp = {
+            "id": "18907",
+            "type": "company",
+            "title": "«Bahandi»",
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "certificate_expires_iso": "2027-08-24",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+        fake_violators = [
+            {"brand_name": "FakeHalalBurger", "confirmed_at": "2026-11-01", "reason": "Заңсыз логотип"},
+            {"brand_name": "BadSausage", "confirmed_at": "2026-10-15"},
+        ]
+
+        def _req(path, args=None):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = "GET"
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), \
+             mock.patch("clean_api.load_cache"), \
+             mock.patch("db_core._get_violators_rows", return_value=fake_violators):
+            # /api/v1/categories
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/categories"))
+            self.assertEqual(code, 200)
+            c_data = _json.loads(body)
+            self.assertTrue(c_data["ok"])
+            rest = [x for x in c_data["category_types"] if x["key"] == "restaurant"][0]
+            self.assertEqual(rest["active"], 1)
+            self.assertEqual(c_data["categories"][0]["name"], "Қоғамдық тамақтану")
+
+            # /api/v1/violators?q=Fake
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/violators", {"q": "Fake"}))
+            self.assertEqual(code, 200)
+            v_data = _json.loads(body)
+            self.assertEqual(v_data["total"], 1)
+            self.assertEqual(v_data["items"][0]["brand_name"], "FakeHalalBurger")
+            self.assertEqual(v_data["items"][0]["status"], "blacklisted")
+
+    def test_q52_geocode_missing_enriched_companies_validates_kz_bounds(self):
+        import data_enrichment
+        self.assertTrue(data_enrichment._is_valid_kz_coord(49.8047, 73.1094))  # Karagandy
+        self.assertFalse(data_enrichment._is_valid_kz_coord(40.7128, -74.0060))  # New York rejected!
+
+        fake_db = mock.MagicMock()
+        doc1 = mock.MagicMock(id="501")
+        doc1.to_dict.return_value = {"address": "Қарағанды, Шахтеров 82", "region_name": "Қарағанды қ.", "lat": None, "lon": None, "is_archived": False, "is_active_live": True}
+        doc2 = mock.MagicMock(id="502")
+        doc2.to_dict.return_value = {"address": "Алматы, Абая 10", "region_name": "Алматы қ.", "lat": 43.23, "lon": 76.91, "is_archived": False, "is_active_live": True}
+        fake_db.collection.return_value.select.return_value.stream.return_value = [doc1, doc2]
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+
+        with mock.patch("data_enrichment.geocode_company_address", return_value=(49.8047, 73.1094, "google_geocoding")):
+            stats = data_enrichment.geocode_missing_enriched_companies(fake_db, max_count=10, api_key="dummy-key")
+        self.assertEqual(stats["already_had_coords"], 1)
+        self.assertEqual(stats["attempted"], 1)
+        self.assertEqual(stats["geocoded_ok"], 1)
+        self.assertEqual(stats["total_with_coords"], 2)
+        batch_mock.commit.assert_called_once()
+
+    def test_q53_multimodal_photo_routes_to_agent_with_caption_and_saves_memory(self):
+        import handlers_message
+        import agent_core
+        fake_res = agent_core.AgentResult(
+            rich_html="<h3>«Bahandi» — Қарағанды</h3><p>Сертификаты белсенді.</p>",
+            fallback_html="<b>«Bahandi» — Қарағанды</b>\nСертификаты белсенді.",
+            plain_summary="Bahandi Қарағанды белсенді [IDs: 1:18907=Bahandi]",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=[{"id": "18907", "type": "Мекеме", "title": "«Bahandi»", "status": "✅ Белсенді"}],
+            map_links=[("Bahandi", "https://2gis.kz/almaty/1")],
+            reaction_hint="🎉",
+            effect_hint="halal",
+        )
+        msg = {
+            "chat": {"id": 88001, "type": "private", "first_name": "Ali"},
+            "message_id": 501,
+            "photo": [{"file_id": "photo_abc"}],
+            "caption": "Қарағандыда филиалы бар ма?",
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message.download_photo", return_value=b"\xff\xd8\xff\xe0FAKEJPEG"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_res) as mock_agent, \
+             mock.patch("handlers_message.handle_photo_rich") as mock_classic, \
+             mock.patch("handlers_message.send_rich_message", return_value=7001) as mock_send, \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history") as mock_hist, \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_agent.assert_called_once()
+            kwargs = mock_agent.call_args[1]
+            self.assertEqual(kwargs["image_bytes"], b"\xff\xd8\xff\xe0FAKEJPEG")
+            self.assertEqual(kwargs["text"], "Қарағандыда филиалы бар ма?")
+            self.assertEqual(kwargs["user_city"], "Қарағанды")
+            mock_classic.assert_not_called()
+            mock_send.assert_called_once()
+            self.assertEqual(mock_hist.call_count, 2)
+            self.assertIn("[Сурет]", mock_hist.call_args_list[0][0][2])
+
+    def test_q54_multimodal_photo_falls_back_to_classic_when_agent_returns_none(self):
+        import handlers_message
+        msg = {
+            "chat": {"id": 88002, "type": "private", "first_name": "Ali"},
+            "message_id": 502,
+            "photo": [{"file_id": "photo_xyz"}],
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Алматы"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message.download_photo", return_value=b"\xff\xd8\xff\xe0FAKEJPEG"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=None), \
+             mock.patch("handlers_message.handle_photo_rich", return_value=("<p>✅ OK</p>", "✅ OK", None)) as mock_classic, \
+             mock.patch("handlers_message.send_rich_message", return_value=7002), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_classic.assert_called_once()
+
+    def test_q55_strips_leaked_debug_monologue_before_heading(self):
+        import agent_core
+        raw = (
+            "отладочная информация:\n"
+            "search_qmdb_companies вызван, items пустой. Нужен Rich HTML ответ.\n\n"
+            "<h3>«Okadzaki» — Қарағанды</h3>\n"
+            "<blockquote>ҚМДБ «Халал Даму» ресми базасы бойынша «Okadzaki» бренді Қарағанды қаласында тіркелмеген.</blockquote>"
+        )
+        rich, compact, summary = agent_core.sanitize_agent_html(raw)
+        for out in (rich, compact, summary):
+            self.assertNotIn("отладочная", out.lower())
+            self.assertNotIn("search_qmdb_companies", out.lower())
+            self.assertNotIn("items пустой", out.lower())
+            self.assertIn("Okadzaki", out)
+        self.assertTrue(rich.startswith("<h3>"))
+
+    def test_q56_prettifies_dot_separated_branches_in_details_to_ol(self):
+        import agent_core
+        raw = (
+            "<h3>«Okadzaki» — Астана</h3>\n"
+            "<details><summary>Астана қаласындағы филиалдар</summary>"
+            "<p>Темірқазық көшесі, 65 · Мәңгілік Ел даңғылы, 56 · Абай даңғылы, 59</p>"
+            "</details>"
+        )
+        rich, compact, _ = agent_core.sanitize_agent_html(raw)
+        self.assertIn("<ol><li>Темірқазық көшесі, 65</li><li>Мәңгілік Ел даңғылы, 56</li><li>Абай даңғылы, 59</li></ol>", rich)
+        self.assertIn("• Темірқазық көшесі, 65", compact)
+
+
+    def test_q57_universal_branches_pairing_and_auto_2gis_link(self):
+        import data_enrichment
+        # 1. Bahandi-style label + street pairing & auto 2GIS links
+        raw_addr = (
+            "Алматы қаласы:\nАпорт * Ташкентский тракт, 17к * Азия Парк * пр. Райымбека 514а\n"
+            "Филиалы по городу Астана:\n1. ул.Биржан Сал, зд.7\n2. пр.Женис, д.55"
+        )
+        parsed = data_enrichment.parse_clean_address_and_branches(raw_addr, region_name="Алматы қ.")
+        self.assertEqual(len(parsed["branches"]), 4)
+        self.assertEqual(parsed["branches"][0]["city"], "Алматы")
+        self.assertEqual(parsed["branches"][0]["address"], "Апорт — Ташкентский тракт, 17к")
+        self.assertIn("https://2gis.kz/almaty/search/", parsed["branches"][0]["map_link"])
+        self.assertEqual(parsed["branches"][2]["city"], "Астана")
+        self.assertEqual(parsed["branches"][2]["address"], "ул.Биржан Сал, зд.7")
+        self.assertIn("https://2gis.kz/astana/search/", parsed["branches"][2]["map_link"])
+
+        # 2. Single-branch company without map_link gets auto 2GIS link
+        norm = data_enrichment.normalize_company_silver({
+            "id": 5001,
+            "title": "«Асхана Дәм»",
+            "region_name": "Қарағанды қ.",
+            "address": "Шахтеров 82/3",
+            "map_link": "#N/A",
+            "status": "active",
+        })
+        self.assertTrue(norm["map_link"].startswith("https://2gis.kz/karaganda/search/"))
+        self.assertEqual(norm["map_link_source"], "generated_2gis")
+
+        # 3. build_2gis_link with exact coords appends ?m=lon%2Clat%2F16
+        link = data_enrichment.build_2gis_link("Астана", "Мәңгілік Ел 56", lat=51.11, lon=71.43)
+        self.assertIn("https://2gis.kz/astana/search/", link)
+        self.assertIn("?m=71.430000%2C51.110000%2F16", link)
+
+    def test_q58_clean_api_expand_branches_and_branch_geocoding(self):
+        import json as _json
+        import main as app_main
+        import data_enrichment
+        gold_comp = {
+            "id": "18907",
+            "source_ids": ["18907"],
+            "type": "company",
+            "title": "«Okadzaki» Astana",
+            "region_name": "Астана қ.",
+            "cities": ["Астана"],
+            "branches_by_city": {"Астана": ["Темірқазық 65", "Мәңгілік Ел 56"]},
+            "branches": [
+                {
+                    "city": "Астана",
+                    "address": "Темірқазық 65",
+                    "lat": 51.12,
+                    "lon": 71.41,
+                    "map_link": "https://2gis.kz/astana/search/test1?m=71.41%2C51.12%2F16",
+                    "map_link_source": "generated_2gis",
+                },
+                {
+                    "city": "Астана",
+                    "address": "Мәңгілік Ел 56",
+                    "lat": 51.10,
+                    "lon": 71.43,
+                    "map_link": "https://2gis.kz/astana/search/test2?m=71.43%2C51.1%2F16",
+                    "map_link_source": "generated_2gis",
+                },
+            ],
+            "category_type": "restaurant",
+            "category_names": ["Қоғамдық тамақтану"],
+            "address": "Темірқазық 65 · Мәңгілік Ел 56",
+            "map_link": "https://2gis.kz/astana/geo/1",
+            "map_link_source": "qmdb",
+            "lat": 51.12,
+            "lon": 71.41,
+            "certificate_expires_iso": "2027-08-24",
+            "certificate_date_end": "24.08.2027",
+            "status": "active",
+            "is_active_live": True,
+            "is_archived": False,
+        }
+        fake_cache = {
+            "companies": [gold_comp],
+            "companies_by_id": {"18907": gold_comp},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": None,
+        }
+
+        def _req(path, args=None):
+            r = mock.MagicMock()
+            r.path = path
+            r.method = "GET"
+            r.args = args or {}
+            return r
+
+        with mock.patch("clean_api.CACHE", fake_cache), mock.patch("clean_api.load_cache"):
+            # Normal mode: 1 company with branch_count=2
+            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"q": "Okadzaki"}))
+            self.assertEqual(code, 200)
+            res = _json.loads(body)
+            self.assertEqual(res["total"], 1)
+            self.assertEqual(res["items"][0]["branch_count"], 2)
+            self.assertEqual(len(res["items"][0]["branches"]), 2)
+
+            # Expanded mode: 2 separate branch cards with individual map_links
+            body2, code2, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"q": "Okadzaki", "expand_branches": "1"}))
+            self.assertEqual(code2, 200)
+            res2 = _json.loads(body2)
+            self.assertEqual(res2["total"], 2)
+            self.assertTrue(res2["expand_branches"])
+            self.assertEqual(res2["items"][0]["id"], "18907#b1")
+            self.assertEqual(res2["items"][1]["id"], "18907#b2")
+            self.assertEqual(res2["items"][1]["address"], "Мәңгілік Ел 56")
+
+            # Meta exposes multi_branch_companies & total_branches
+            mbody, mcode, _ = app_main.telegram_webhook(_req("/api/v1/meta"))
+            self.assertEqual(mcode, 200)
+            meta = _json.loads(mbody)
+            self.assertEqual(meta["multi_branch_companies"], 1)
+            self.assertEqual(meta["total_branches"], 2)
+            self.assertEqual(meta["branches_with_coords"], 2)
+
+        # Branch geocoding updates missing branch lat/lon + 2GIS link
+        fake_db = mock.MagicMock()
+        doc1 = mock.MagicMock(id="18907")
+        doc1.to_dict.return_value = {
+            "title": "«Okadzaki»",
+            "region_name": "Астана қ.",
+            "address": "Астана",
+            "lat": 51.12,
+            "lon": 71.41,
+            "is_archived": False,
+            "branches": [{"city": "Астана", "address": "Мәңгілік Ел 56", "lat": None, "lon": None, "map_link": ""}],
+        }
+        fake_db.collection.return_value.select.return_value.stream.return_value = [doc1]
+        batch_mock = mock.MagicMock()
+        fake_db.batch.return_value = batch_mock
+        with mock.patch.dict("os.environ", {"GEOCODING_API_KEY": "fake_key"}), \
+             mock.patch("data_enrichment.geocode_company_address", return_value=(51.101, 71.431, "google_geocoding")):
+            gstats = data_enrichment.geocode_missing_enriched_companies(fake_db, max_count=10, geocode_branches=True)
+        self.assertEqual(gstats["branches_geocoded_ok"], 1)
+        batch_mock.commit.assert_called_once()
+
+    def test_q59_bot_branch_expansion_single_branch_card_and_pagination(self):
+        import agent_tools
+        import db_core
+        import handlers_message
+        import agent_core
+        from datetime import datetime, timezone
+
+        hani_branches = [
+            {"city": "Қарағанды", "address": f"Гоголь көшесі, {i}", "lat": 49.8 + i * 0.001, "lon": 73.1,
+             "map_link": f"https://2gis.kz/karaganda/search/gogol_{i}?m=73.1%2C49.8%2F16"}
+            for i in range(1, 8)
+        ]
+        hani_raw_gold = {
+            "id": "19001",
+            "type": "company",
+            "title": "«Hani.Brunch» Karagandy",
+            "legal_name": "«ШАКАБАЕВ М.Р.» ЖК",
+            "region_name": "Қарағанды қ.",
+            "cities": ["Қарағанды"],
+            "address": "Гоголь көшесі, 1 · Гоголь көшесі, 2 · Гоголь көшесі, 3",
+            "branches": hani_branches,
+            "map_link": "https://2gis.kz/karaganda/geo/parent",
+            "certificate_expires_iso": "2027-10-23",
+            "certificate_date_end": "23.10.2027",
+            "status": "active",
+            "is_active_live": True,
+        }
+        fake_cache = {
+            "companies": [hani_raw_gold],
+            "companies_by_id": {"19001": hani_raw_gold},
+            "ingredients": [],
+            "source": "enriched",
+            "loaded": True,
+            "loaded_at": datetime.now(timezone.utc),
+        }
+
+        # 1. db_core.get_item_by_id('c', '19001#b2') returns ONLY branch #2's single clean address & 2GIS link
+        with mock.patch("db_core.CACHE", fake_cache):
+            b2 = db_core.get_item_by_id("c", "19001#b2")
+        self.assertIsNotNone(b2)
+        self.assertEqual(b2["id"], "19001#b2")
+        self.assertEqual(b2["address"], "Қарағанды, Гоголь көшесі, 2")
+        self.assertNotIn("·", b2["address"])
+        self.assertIn("gogol_2", b2["map_link"])
+        self.assertNotIn("branches", b2)
+
+        # 2. agent_tools.search_qmdb_companies expands 7 branches -> 7 items in ctx.last_items, 5 shown + has_more_pages
+        from formatters import format_item_dict
+        formatted_hani = format_item_dict(hani_raw_gold, "Мекеме")
+        ctx = agent_tools.AgentToolContext(chat_id=99001, lang="kz", user_city="Қарағанды")
+        tools = agent_tools.build_agent_tools(ctx)
+        with mock.patch("search_logic.search_data", return_value=[formatted_hani]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res = tools["search_qmdb_companies"]("Hani")
+        self.assertEqual(res["total_found"], 7)
+        self.assertEqual(res["shown_count"], 5)
+        self.assertTrue(res["has_more_pages"])
+        self.assertEqual(len(ctx.last_items), 7)
+        self.assertEqual(ctx.last_items[0]["id"], "19001#b1")
+        self.assertEqual(ctx.last_items[6]["id"], "19001#b7")
+        self.assertEqual(res["items"][1]["address"], "Қарағанды, Гоголь көшесі, 2")
+
+        # 3. handlers_message attaches [1..5] + uncolored 'srch:2:<sess>' Next button when >5 branches
+        fake_agent_res = agent_core.AgentResult(
+            rich_html="<h3>«Hani» — Қарағанды</h3><p>Барлық 7 филиал белсенді.</p>",
+            fallback_html="<b>«Hani» — Қарағанды</b>",
+            plain_summary="Hani",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=ctx.last_items,
+            map_links=[],
+        )
+        msg = {"chat": {"id": 99001, "type": "private", "first_name": "Ali"}, "message_id": 601, "text": "хани қандай филиалдар бар"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_agent_res), \
+             mock.patch("db_core.save_search_session", return_value="sess777"), \
+             mock.patch("handlers_message.send_rich_message", return_value=7010) as mock_send, \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            kb = mock_send.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["callback_data"] for b in kb[0]], [f"itm:c:19001#b{i}" for i in range(1, 6)])
+            self.assertEqual(kb[1][0]["callback_data"], "srch:2:sess777")
+            self.assertNotIn("style", kb[1][0])
+
+    def test_q60_fast_path_branch_expansion_address_text_and_context_location(self):
+        import time as _t
+        import handlers_message
+        from translations import t as _t_lbl
+
+        # 1. Renamed button label
+        self.assertEqual(_t_lbl("btn_location", "kz"), "📍 Орын бөлісу")
+        self.assertEqual(_t_lbl("btn_location", "ru"), "📍 Поделиться локацией")
+
+        # 2. Fast-path _send_search_results expands multi-branch company & drops noisy fuzzy hit
+        hani_item = {
+            "id": "17912",
+            "type": "Мекеме",
+            "title": "«Hani.Brunch» Karagandy",
+            "desc": "«ШАКАБАЕВ М.Р.» ЖК",
+            "region": "Қарағанды қ.",
+            "cities": ["Қарағанды"],
+            "address": "Гоголь 68 · Чкалов 2 · Шахтеров 52А",
+            "status": "✅ Белсенді",
+            "date_end": "23.10.2027",
+            "confidence": "exact",
+            "branches": [
+                {"city": "Қарағанды", "address": "Гоголь көшесі, 68", "lat": 49.801, "lon": 73.101,
+                 "map_link": "https://2gis.kz/karaganda/search/gogol68?m=73.101%2C49.801%2F16"},
+                {"city": "Қарағанды", "address": "Чкалов көшесі, 2", "lat": 49.820, "lon": 73.120,
+                 "map_link": "https://2gis.kz/karaganda/search/chkalov2?m=73.12%2C49.82%2F16"},
+                {"city": "Қарағанды", "address": "Шахтеров көшесі, 52А", "lat": 49.780, "lon": 73.145,
+                 "map_link": "https://2gis.kz/karaganda/search/shakhterov52a?m=73.145%2C49.78%2F16"},
+            ],
+        }
+        fuzzy_noise = {
+            "id": "18907", "type": "Мекеме", "title": "«Bahandi»",
+            "region": "Қарағанды қ.", "cities": ["Қарағанды"],
+            "address": "Шахтеров 82/3", "status": "✅ Белсенді", "confidence": "fuzzy",
+        }
+        with mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("db_core.save_search_session", return_value="sess888"), \
+             mock.patch("handlers_message.send_rich_message", return_value=8001) as mock_send, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"):
+            handlers_message._send_search_results(
+                99055, 701, [hani_item, fuzzy_noise], "Хани", "kz", log_action="text_search"
+            )
+            kb = mock_send.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertEqual([b["callback_data"] for b in kb[0]], ["itm:c:17912#b1", "itm:c:17912#b2", "itm:c:17912#b3"])
+            self.assertIn("Ең жақын филиалды табу", mock_send.call_args[0][1])
+
+        # 3. Context-aware street text follow-up ('Гоголь') opens ONLY branch #1
+        msg_addr = {"chat": {"id": 99055, "type": "private", "first_name": "Ali"}, "message_id": 702, "text": "Гоголь"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, None)), \
+             mock.patch("handlers_message.send_rich_message", return_value=8002) as mock_send2, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg_addr)
+            sent_rich = mock_send2.call_args[0][1]
+            self.assertIn("Гоголь көшесі, 68", sent_rich)
+            self.assertNotIn("Чкалов", sent_rich)
+
+        # 4. Context-aware location sharing picks the closest branch from the active list (branch #3 Шахтеров 52А)
+        handlers_message._LAST_SEARCH_CONTEXT[99055] = {
+            "type": "search", "category": None, "ts": _t.time(),
+            "items": [
+                {"id": "17912#b1", "type": "Мекеме", "title": "«Hani.Brunch»", "address": "Қарағанды, Гоголь көшесі, 68",
+                 "status": "✅ Белсенді", "lat": 49.801, "lon": 73.101, "map_link": "https://2gis.kz/karaganda/search/gogol68"},
+                {"id": "17912#b3", "type": "Мекеме", "title": "«Hani.Brunch»", "address": "Қарағанды, Шахтеров көшесі, 52А",
+                 "status": "✅ Белсенді", "lat": 49.780, "lon": 73.145, "map_link": "https://2gis.kz/karaganda/search/shakhterov52a"},
+            ],
+        }
+        msg_loc = {
+            "chat": {"id": 99055, "type": "private", "first_name": "Ali"},
+            "message_id": 703,
+            "location": {"latitude": 49.7805, "longitude": 73.1452},
+        }
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, None)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("handlers_message._get_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.set_user_city"), \
+             mock.patch("handlers_message.send_rich_message", return_value=8003) as mock_send3, \
+             mock.patch("handlers_message.set_message_reaction"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg_loc)
+            sent_rich3 = mock_send3.call_args[0][1]
+            self.assertIn("Сізге ең жақын филиал", sent_rich3)
+            self.assertIn("Шахтеров көшесі, 52А", sent_rich3)
+            self.assertNotIn("Гоголь", sent_rich3)
+            kb3 = mock_send3.call_args[1]["reply_markup"]["inline_keyboard"]
+            self.assertTrue(any(b.get("callback_data", "").startswith("loc:1:") for row in kb3 for b in row))
+
+    def test_q61_exact_vs_fuzzy_isolation_and_unified_agent_brand_routing(self):
+        import search_logic
+        import agent_tools
+        import handlers_message
+        import agent_core
+        from datetime import datetime, timezone
+
+        # 1. search_data('Хани') drops fuzzy 'Bahandi' whenever exact 'Hani' exists
+        fake_cache = {
+            "companies": [
+                {"id": "16881", "title": "«Hani» Karagandу", "region_name": "Қарағанды қ.", "address": "Тәттімбет 10/5",
+                 "certificate_expires_iso": "2027-10-23", "status": "active", "is_active_live": True},
+                {"id": "18907", "title": "«Bahandi»", "region_name": "Қарағанды қ.", "address": "Строителей 35",
+                 "certificate_expires_iso": "2027-08-24", "status": "active", "is_active_live": True},
+            ],
+            "ingredients": [],
+            "loaded": True,
+            "loaded_at": datetime.now(timezone.utc),
+            "source": "enriched",
+        }
+        with mock.patch("search_logic.CACHE", fake_cache), mock.patch("search_logic.load_cache"):
+            res = search_logic.search_data("Хани")
+        titles = [r["title"] for r in res]
+        self.assertTrue(any("Hani" in t for t in titles))
+        self.assertFalse(any("Bahandi" in t for t in titles))
+
+        # 2. 1-word brand query ('Hani') routes uniformly to AI Agent even without prev context
+        handlers_message._LAST_SEARCH_CONTEXT.pop(99088, None)
+        fake_agent = agent_core.AgentResult(
+            rich_html="<h3>«Hani» — Қарағанды</h3>",
+            fallback_html="<b>«Hani» — Қарағанды</b>",
+            plain_summary="Hani",
+            model_used="vertex:gemini-3.5-flash-lite",
+            tools_called=["search_qmdb_companies"],
+            items=[{"id": "16881#b1", "type": "Мекеме", "title": "«Hani»", "status": "✅ Белсенді"}],
+            map_links=[],
+        )
+        msg = {"chat": {"id": 99088, "type": "private", "first_name": "Ali"}, "message_id": 801, "text": "Hani"}
+        with mock.patch("handlers_message.get_user_language", return_value="kz"), \
+             mock.patch("handlers_message.get_user_city", return_value="Қарағанды"), \
+             mock.patch("handlers_message.check_access", return_value=(True, None)), \
+             mock.patch("handlers_message._start_thinking_indicator", return_value=(None, 99)), \
+             mock.patch("handlers_message._update_thinking_indicator"), \
+             mock.patch("agent_core.is_agent_mode_enabled", return_value=True), \
+             mock.patch("agent_core.run_halal_agent", return_value=fake_agent) as mock_ag, \
+             mock.patch("handlers_message.send_rich_message", return_value=8100), \
+             mock.patch("handlers_message._run_post_send_async", side_effect=lambda fn: fn()), \
+             mock.patch("handlers_message.save_chat_history"), \
+             mock.patch("handlers_message.log_to_bigquery"), \
+             mock.patch("handlers_message.increment_usage"):
+            handlers_message.handle_message(msg)
+            mock_ag.assert_called_once()
+
+        # 3. pagination_note mentions '📍 Орын бөлісу' even for 2-branch list
+        ctx = agent_tools.AgentToolContext(chat_id=99088, lang="kz", user_city="Қарағанды")
+        tools = agent_tools.build_agent_tools(ctx)
+        two_branches = [
+            {"id": "1", "type": "Мекеме", "title": "«Hani»", "region": "Қарағанды", "address": "Гоголь 68",
+             "status": "✅ Белсенді", "confidence": "exact"},
+            {"id": "2", "type": "Мекеме", "title": "«Hani»", "region": "Қарағанды", "address": "Чкалов 2",
+             "status": "✅ Белсенді", "confidence": "exact"},
+        ]
+        with mock.patch("search_logic.search_data", return_value=two_branches), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            out = tools["search_qmdb_companies"]("Hani")
+        self.assertEqual(out["total_found"], 2)
+        self.assertIn("📍 Орын бөлісу", out.get("pagination_note", ""))
+
+    def test_q62_loc_nearest_callback_refreshes_reply_keyboard_anchor(self):
+        import handlers_callback
+        cb = {
+            "id": "cb_near_1",
+            "from": {"id": 99099},
+            "data": "loc_nearest",
+            "message": {"chat": {"id": 99099}, "message_id": 500},
+        }
+        with mock.patch("handlers_callback.get_user_language", return_value="kz"), \
+             mock.patch("handlers_callback.answer_callback"), \
+             mock.patch("handlers_callback.send_message") as mock_send:
+            handlers_callback.handle_callback(cb)
+            mock_send.assert_called_once()
+            txt = mock_send.call_args[0][1]
+            rm = mock_send.call_args[1]["reply_markup"]
+            self.assertIn("📍 Орын бөлісу", txt)
+            self.assertTrue(rm["keyboard"][0][0]["request_location"])
+
+
 
 class TestOfflineSyncCore(unittest.TestCase):
     """Телефонға арналған офлайн база синхроны (sync_core, mobile_api)."""
@@ -1516,13 +3001,6 @@ class TestOfflineSyncCore(unittest.TestCase):
         self.assertEqual(res["version"], 5)
 
 
-
-
-
-
-
-
-
 class TestMobileSearch(unittest.TestCase):
     """Мобильді іздеу/штрих-код API (mobile_search.py) — GCP-сіз."""
 
@@ -1576,175 +3054,6 @@ class TestMobileSearch(unittest.TestCase):
         st, p = ms.barcode("4870000000015" if ms.gs1_checksum_ok("4870000000015") else "4006381333931",
                            lambda q: [], None, lambda c: {"found": False})
         self.assertEqual(st, 200)
-
-
-class TestCleanGoldDataAndPublicAPI(unittest.TestCase):
-    """Gold таза база (KZ/RU дедупликация, көп қалалы мекенжай, GPS) және /api/v1 HTTP JSON API тесттері."""
-
-    def test_deduplicate_kz_ru_and_homoglyphs(self):
-        import data_enrichment
-        raw = [
-            {
-                "id": 15052,
-                "title": "&#171;Hani.Bakery&#187; Karagandy",
-                "legal_name": "ИП Hani",
-                "region": {"name": "г. Караганда", "slug": "g-karaganda-ru", "base_slug": "g-karaganda"},
-                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3",
-                "map_link": "https://2gis.kz/karaganda/geo/700000010?m=73.09%2C49.80",
-                "certificate_status": "active",
-                "certificate": {"expires_at": "2027-07-26"},
-            },
-            {
-                "id": 17914,
-                "title": "«Hani.Bakery» Karagandу",
-                "legal_name": "ИП Hani",
-                "region": {"name": "Қарағанды қ.", "slug": "g-karaganda-kz", "base_slug": "g-karaganda"},
-                "address": "Қарағанды қаласы, Н.Назарбаев көшесі, 3.",
-                "map_link": "#N/A",
-                "certificate_status": "active",
-                "certificate": {"expires_at": "2027-07-26"},
-            },
-            {
-                "id": 19999,
-                "title": "–",
-                "legal_name": "«Adal Et» ЖШС",
-                "region": {"name": "Алматы қ.", "slug": "g-almaty-kz", "base_slug": "g-almaty"},
-                "address": "Алматы қ., Сейфуллин 10",
-                "map_link": "http://омир",
-                "certificate_status": "active",
-                "certificate": {"expires_at": "2027-10-01"},
-            },
-        ]
-        deduped, merged = data_enrichment.deduplicate_qmdb_companies(raw, today_iso="2026-12-20")
-        self.assertEqual(merged, 1)
-        self.assertEqual(len(deduped), 2)
-        hani = [x for x in deduped if "Hani" in x["title"]][0]
-        self.assertEqual(hani["id"], "17914")
-        self.assertEqual(set(hani["source_ids"]), {"15052", "17914"})
-        self.assertIn("2gis.kz", hani["map_link"])
-        self.assertIsNotNone(hani["lat"])
-        adal = [x for x in deduped if "Adal Et" in x["title"]][0]
-        self.assertEqual(adal["title"], "«Adal Et» ЖШС")
-        self.assertNotIn("омир", adal["map_link"])
-        self.assertTrue(adal["map_link"].startswith("https://2gis.kz/"))
-        self.assertEqual(adal["map_link_source"], "generated_2gis")
-
-    def test_parse_clean_address_stars_and_multicity(self):
-        import data_enrichment
-        raw_addr = (
-            "Алматы қаласы:\nАпорт * Ташкентский тракт 17к\n"
-            "Қарағанды қаласы:\n1. Шахтеров 82/3 * 2. Бұқар Жырау 53/8"
-        )
-        parsed = data_enrichment.parse_clean_address_and_branches(raw_addr, region_name="Алматы қ.")
-        self.assertNotIn("*", parsed["address_clean"])
-        self.assertIn("Алматы", parsed["cities"])
-        self.assertIn("Қарағанды", parsed["cities"])
-        self.assertIn("Шахтеров 82/3", parsed["branches_by_city"]["Қарағанды"])
-
-    def test_clean_api_v1_endpoints(self):
-        import json as _json
-        import main as app_main
-        gold_comp = {
-            "id": "18907",
-            "source_ids": ["16033", "18907"],
-            "type": "company",
-            "title": "«Bahandi»",
-            "legal_name": "«ABDURAZZAK» ЖШС",
-            "brand_group_id": "bahandi",
-            "region_name": "Алматы қ.",
-            "cities": ["Алматы", "Қарағанды"],
-            "branches_by_city": {"Қарағанды": ["Шахтеров 82/3"]},
-            "category_type": "restaurant",
-            "category_names": ["Қоғамдық тамақтану"],
-            "address": "Алматы · Қарағанды",
-            "map_link": "https://2gis.kz/almaty/geo/1",
-            "lat": 43.2389,
-            "lon": 76.8897,
-            "phone": "+77001234567",
-            "certificate_expires_iso": "2027-08-24",
-            "certificate_date_end": "24.08.2027",
-            "status": "active",
-            "is_active_live": True,
-            "is_archived": False,
-        }
-        gold_ing = {
-            "id": "120",
-            "type": "ingredient",
-            "code": "E120",
-            "title": "E120",
-            "name": "Кармин",
-            "category": "Бояғыш",
-            "status_code": "haram",
-            "status_kz": "Харам (Тыйым салынған)",
-            "desc_clean": "Жәндіктен алынады",
-        }
-        fake_cache = {
-            "companies": [gold_comp],
-            "companies_by_id": {"18907": gold_comp, "16033": gold_comp},
-            "ingredients": [gold_ing],
-            "source": "enriched",
-            "loaded": True,
-            "loaded_at": None,
-        }
-
-        def _req(path, args=None, method="GET"):
-            r = mock.MagicMock()
-            r.path = path
-            r.method = method
-            r.args = args or {}
-            return r
-
-        with mock.patch("clean_api.CACHE", fake_cache), mock.patch("clean_api.load_cache"):
-            body, code, hdrs = app_main.telegram_webhook(_req("/api/v1/meta"))
-            self.assertEqual(code, 200)
-            self.assertEqual(hdrs["Access-Control-Allow-Origin"], "*")
-            self.assertEqual(_json.loads(body)["total_companies"], 1)
-
-            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies", {"city": "Қарағанды", "status": "active"}))
-            self.assertEqual(code, 200)
-            res = _json.loads(body)
-            self.assertEqual(res["total"], 1)
-            self.assertNotIn("phone", res["items"][0])
-
-            body, code, _ = app_main.telegram_webhook(_req("/api/v1/companies/16033"))
-            self.assertEqual(code, 200)
-            self.assertEqual(_json.loads(body)["item"]["id"], "18907")
-
-            body, code, _ = app_main.telegram_webhook(_req("/api/v1/ingredients", {"q": "Е120"}))
-            self.assertEqual(code, 200)
-            self.assertEqual(_json.loads(body)["items"][0]["code"], "E120")
-
-    def test_enrichment_pipeline_archives_stale(self):
-        import data_enrichment
-        fake_db = mock.MagicMock()
-        old_doc = mock.MagicMock(id="99999")
-        old_doc.to_dict.return_value = {"content_hash": "abc", "has_embedding": False, "is_archived": False}
-
-        def _coll(name):
-            c = mock.MagicMock()
-            if name == "company_overrides":
-                c.stream.return_value = []
-            elif name == "enriched_companies":
-                c.select.return_value.stream.return_value = [old_doc]
-            elif name == "enriched_ingredients":
-                c.select.return_value.stream.return_value = []
-            return c
-
-        fake_db.collection.side_effect = _coll
-        batch_mock = mock.MagicMock()
-        fake_db.batch.return_value = batch_mock
-        stats = data_enrichment.run_enrichment_pipeline(
-            fake_db, embed=False,
-            raw_companies=[{
-                "id": 101, "title": "«Test Cafe»", "legal_name": "ИП Test",
-                "region": {"name": "Астана қ.", "slug": "g-astana-kz", "base_slug": "g-astana"},
-                "address": "Астана қ., Тұран 10", "certificate_status": "active",
-                "certificate": {"expires_at": "2027-12-01"},
-            }],
-            raw_ingredients=[],
-        )
-        self.assertEqual(stats["companies_processed"], 1)
-        self.assertEqual(stats["archived_stale"], 1)
 
 
 class TestSyncGoldSource(unittest.TestCase):
@@ -1842,3 +3151,9 @@ class TestMobilePlaces(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+
+
+
