@@ -3154,6 +3154,14 @@ class TestMobilePlaces(unittest.TestCase):
 class TestMobileChat(unittest.TestCase):
     """POST /v1/chat: тексеру, шек, агент нәтижесін қауіпсіз JSON-ға айналдыру."""
 
+    def test_ai_studio_only_skips_vertex(self):
+        import agent_core
+        with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
+            self.assertTrue(agent_core.ai_studio_only())
+            keys = [c[0] for c in agent_core._get_model_candidates(None, object())]
+        self.assertTrue(keys)
+        self.assertFalse([k for k in keys if k.startswith("vertex:")])
+
     def _db(self, count=1):
         db = MagicMock()
         ref = db.collection.return_value.document.return_value

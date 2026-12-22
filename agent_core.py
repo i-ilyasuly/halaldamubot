@@ -105,6 +105,11 @@ def _get_agent_client():
         return None
 
 
+def ai_studio_only() -> bool:
+    """AGENT_AI_STUDIO_ONLY=1: ақылы Vertex AI мүлде шақырылмайды (мобильді қосымша сервері)."""
+    return (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _get_vertex_agent_client():
     """Негізгі деңгей: Vertex AI (кәсіби квота, күндік 20 сұрау Free Tier шегі жоқ!)."""
     global _AGENT_VERTEX_CLIENT
@@ -1052,7 +1057,7 @@ def run_halal_agent(
         print(f"[agent_core] google.genai.types import failed: {e}")
         return None
 
-    vertex_client = _get_vertex_agent_client()
+    vertex_client = None if ai_studio_only() else _get_vertex_agent_client()
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
     if not candidates:

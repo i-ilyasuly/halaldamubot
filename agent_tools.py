@@ -629,7 +629,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             from google.genai import types as gtypes
             resp = None
             try:
-                project_id = os.environ.get("PROJECT_ID", "momyn-t1")
+                if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
+                    raise RuntimeError("vertex_disabled")
                 v_client = genai.Client(vertexai=True, project=project_id, location="global", http_options={"timeout": 10000})
                 resp = v_client.models.generate_content(
                     model="gemini-2.5-flash",
