@@ -314,7 +314,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             }
         try:
             from db_core import set_user_city
-            set_user_city(ctx.chat_id, canonical)
+            if ctx.chat_id:  # мобильді қосымшада (chat_id=0) пайдаланушы жазбасы ашылмайды
+                set_user_city(ctx.chat_id, canonical)
         except Exception as e:
             print(f"[agent_tools] save_user_city error: {e}")
         ctx.user_city = canonical

@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""POST /v1/chat — мобильді қосымшаға тест ботындағы Халал ЖИ агенті.
+
+Боттағы `agent_core.run_halal_agent` өзгеріссіз қолданылады. Мұнда тек:
+  * кіріс тексеру мен күндік шек (ашық адрес, Vertex AI ақылы);
+  * агент нәтижесін қосымшаға ыңғайлы JSON-ға айналдыру (телефон нөмірі ЖОҚ).
+Пайдаланушы деректері серверде сақталмайды: тарихты қосымша өзі жібереді.
+"""
+import base64
+import binascii
+import datetime
+import hashlib
+import html
+import os
+import re
+
+MAX_TEXT = 1000
+MAX_HISTORY = 12
+MAX_HISTORY_TEXT = 1500
+MAX_IMAGE_BYTES = 3 * 1024 * 1024
+MAX_ITEMS = 30
+IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+
+# Күндік шектер (орта айнымалысымен өзгертіледі).
+LIMITS = {"d": ("APP_CHAT_PER_DEVICE", 80), "i": ("APP_CHAT_PER_IP", 300), "g": ("APP_CHAT_PER_DAY", 2000)}
+
+
+def _limit(kind):
+    name, default = LIMITS[kind]
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def check_quota(db, install_id, ip, today):
+    """True — рұқсат. Санағыштар app_chat_quota жинағында; жеке дерек емес, тек хэш."""
+    from google.cloud import firestore
+
+    keys = [("g", "all")]
+    if install_id:
+        keys.append(("d", install_id))
+    if ip:
+        keys.append(("i", ip))
+    for kind, value in keys:
+        digest = hashlib.sha256(f"{today}|{value}".encode("utf-8")).hexdigest()[:24]
+        ref = db.collection("app_chat_quota").document(f"{today}_{kind}_{digest}")
+        ref.set({"n": firestore.Increment(1), "day": today}, merge=True)
+        if (ref.get().to_dict() or {}).get("n", 0) > _limit(kind):
+            return False
+    return True
+
+
+def parse_request(data):
+    """-> (params, None) немесе (None, қате коды)."""
+    if not isinstance(data, dict):
+        return None, "bad_json"
+    text = str(data.get("text") or "").strip()
+    if len(text) > MAX_TEXT:
+        return None, "text_too_long"
+
+    image = None
+    mime = str(data.get("image_mime") or "image/jpeg")
+    raw = data.get("image_b64")
+    if raw:
+        if mime not in IMAGE_MIMES or not isinstance(raw, str) or len(raw) > MAX_IMAGE_BYTES * 4 // 3 + 16:
+            return None, "bad_image"
+        try:
+            image = base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError):
+            return None, "bad_image"
+    if not text and not image:
+        return None, "empty"
+
+    history = []
+    for h in (data.get("history") or [])[-MAX_HISTORY:]:
+        if not isinstance(h, dict) or h.get("role") not in ("user", "model"):
+            continue
+        t = str(h.get("text") or "").strip()[:MAX_HISTORY_TEXT]
+        if t:
+            history.append({"role": h["role"], "parts": [t]})
+
+    location = None
+    try:
+        lat, lon = float(data["lat"]), float(data["lon"])
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            location = (lat, lon)
+    except (KeyError, TypeError, ValueError):
+        pass
+
+    return {
+        "text": text,
+        "lang": "ru" if data.get("lang") == "ru" else "kz",
+        "history": history,
+        "location": location,
+        "city": str(data.get("city") or "").strip()[:60],
+        "image": image,
+        "mime": mime,
+    }, None
+
+
+def html_to_text(markup):
+    """Телеграм HTML-ін қосымшаға арналған таза мәтінге айналдырады; сілтемелер бөлек."""
+    links = []
+
+    def _link(m):
+        url, label = html.unescape(m.group(1)), re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        if url.startswith(("http://", "https://")) and all(u["url"] != url for u in links):
+            links.append({"title": html.unescape(label)[:80] or url, "url": url})
+        return m.group(2)
+
+    s = markup or ""
+    s = re.sub(r'(?is)<a\s[^>]*href="([^"]+)"[^>]*>(.*?)</a>', _link, s)
+    s = re.sub(r"(?i)<li[^>]*>", "• ", s)
+    s = re.sub(r"(?i)<br\s*/?>|</(p|li|tr|h[1-6]|blockquote|summary|details|ul|ol|table)>|<hr\s*/?>", "\n", s)
+    s = re.sub(r"(?i)</t[dh]>", "  ", s)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = html.unescape(s)
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip(), links[:5]
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def public_item(item):
+    """Агент тапқан элемент -> қосымша карточкасы. Телефон мен ішкі өрістер берілмейді."""
+    import mobile_search
+
+    status_text = str(item.get("status") or "")
+    kind_text = str(item.get("type") or "").lower()
+    title = str(item.get("title") or "")
+    if "қоспа" in kind_text or "добав" in kind_text or re.fullmatch(r"\s*[EeЕе]\s?\d{3,4}[a-zа-я]?\s*", title):
+        return {
+            "kind": "additive", "id": str(item.get("id") or title), "title": title,
+            "name": str(item.get("desc") or "")[:200], "info": str(item.get("info") or "")[:600],
+            "status": mobile_search._status_code(status_text, mobile_search._ADDITIVE_STATUS, "doubtful"),
+        }
+    address = str(item.get("address") or "").strip()
+    if address == "Мекенжай көрсетілмеген":
+        address = ""
+    out = {
+        "kind": "company", "id": str(item.get("id") or ""), "title": title,
+        "status": mobile_search._status_code(status_text, mobile_search._COMPANY_STATUS, "unknown"),
+        "date_end": str(item.get("date_end") or ""),
+        "region": str(item.get("region") or ""),
+        "address": re.sub(r"\s*\*\s*", " · ", address)[:300],
+        "lat": _num(item.get("lat")), "lon": _num(item.get("lon")),
+    }
+    for src, dst in (("map_link", "map_link"), ("image_url", "image_url")):
+        url = str(item.get(src) or "")
+        if url.startswith(("http://", "https://")):
+            out[dst] = url
+    dist = _num(item.get("distance_km"))
+    if dist is not None:
+        out["distance_m"] = int(round(dist * 1000))
+    return out
+
+
+def build_response(res):
+    rich = res.rich_html or ""
+    items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
+    # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
+    if items and "<hr/>" in rich:
+        rich = rich.rsplit("<hr/>", 1)[0]
+    rich = re.sub(r"(?is)<img[^>]*>", "", rich)
+    text, links = html_to_text(rich or res.fallback_html)
+    return {
+        "text": text,
+        "items": items,
+        "links": links,
+        "needs_location": bool(res.needs_location_button),
+        "needs_city": bool(res.needs_city_clarification),
+        "tools": list(res.tools_called or []),
+        # Келесі сұрауда тарих ретінде қайтарылады («екіншісін көрсет» жұмыс істеуі үшін).
+        "memory": (res.plain_summary or text)[:MAX_HISTORY_TEXT],
+    }
+
+
+def handle(db, data, install_id="", ip="", run_agent=None, today=None):
+    """-> (status, payload)."""
+    params, err = parse_request(data)
+    if err:
+        return 400, {"error": err}
+    today = today or datetime.date.today().isoformat()
+    try:
+        allowed = check_quota(db, install_id[:64], ip, today)
+    except Exception as e:  # санағыш істемесе, ақылы агентті бақылаусыз ашпаймыз
+        print(f"[mobile_chat] quota error: {type(e).__name__}: {e}")
+        return 503, {"error": "agent_unavailable"}
+    if not allowed:
+        return 429, {"error": "daily_limit"}
+
+    if run_agent is None:
+        from agent_core import run_halal_agent as run_agent
+    try:
+        res = run_agent(
+            user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
+            preloaded_history=params["history"], user_city=params["city"],
+            image_bytes=params["image"], image_mime=params["mime"],
+        )
+    except Exception as e:
+        print(f"[mobile_chat] agent error: {type(e).__name__}: {e}")
+        res = None
+    if res is None or res.stopped or not (res.rich_html or res.fallback_html):
+        return 503, {"error": "agent_unavailable"}
+    return 200, build_response(res)

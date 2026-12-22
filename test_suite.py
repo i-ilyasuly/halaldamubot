@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import unittest
+import json
 from unittest.mock import MagicMock, patch
 import sys
 
@@ -3148,6 +3149,59 @@ class TestMobilePlaces(unittest.TestCase):
         self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)
         self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 999)[0], 400)
 
+
+
+class TestMobileChat(unittest.TestCase):
+    """POST /v1/chat: тексеру, шек, агент нәтижесін қауіпсіз JSON-ға айналдыру."""
+
+    def _db(self, count=1):
+        db = MagicMock()
+        ref = db.collection.return_value.document.return_value
+        ref.get.return_value.to_dict.return_value = {"n": count}
+        return db
+
+    def _result(self, **kw):
+        base = dict(
+            rich_html='<p>2 орын <b>табылды</b>. <a href="https://halaldamu.kz/x">Дерек</a></p>\n<hr/>\n<table><tr><td>dup</td></tr></table>',
+            fallback_html="x", plain_summary="2 орын [c_1, c_2]", stopped=False,
+            needs_location_button=False, needs_city_clarification=False, tools_called=["search_qmdb_companies"],
+            items=[{"id": "c_1", "title": "A", "status": "Белсенді ✅", "date_end": "01.01.2027",
+                    "region": "Алматы", "address": "Абай 1", "phone": "+77000000000",
+                    "lat": "43.2", "lon": "76.9", "map_link": "https://2gis.kz/x"},
+                   {"id": "E471", "type": "Қоспа", "title": "E471", "status": "Күмәнді", "info": "i"}])
+        base.update(kw)
+        from types import SimpleNamespace
+        return SimpleNamespace(**base)
+
+    def test_response_has_cards_without_phone_or_duplicate_table(self):
+        import mobile_chat
+        seen = {}
+
+        def run(**kw):
+            seen.update(kw)
+            return self._result()
+
+        st, p = mobile_chat.handle(self._db(), {"text": "Bahandi", "history": [{"role": "user", "text": "сәлем"}, {"role": "system", "text": "x"}]}, "i1", "1.1.1.1", run)
+        self.assertEqual(st, 200)
+        self.assertEqual(seen["user_id"], 0)
+        self.assertEqual(seen["preloaded_history"], [{"role": "user", "parts": ["сәлем"]}])
+        self.assertNotIn("+77000000000", json.dumps(p, ensure_ascii=False))
+        self.assertEqual([i["kind"] for i in p["items"]], ["company", "additive"])
+        self.assertEqual(p["items"][0]["status"], "active")
+        self.assertNotIn("dup", p["text"])
+        self.assertIn("2 орын табылды", p["text"])
+        self.assertEqual(p["links"][0]["url"], "https://halaldamu.kz/x")
+        self.assertIn("c_1", p["memory"])
+
+    def test_limits_and_errors(self):
+        import mobile_chat
+        run = MagicMock(return_value=self._result())
+        self.assertEqual(mobile_chat.handle(self._db(), {"text": ""}, run_agent=run)[0], 400)
+        self.assertEqual(mobile_chat.handle(self._db(), {"text": "a" * 1001}, run_agent=run)[0], 400)
+        self.assertEqual(mobile_chat.handle(self._db(), {"image_b64": "@@@"}, run_agent=run)[0], 400)
+        self.assertEqual(mobile_chat.handle(self._db(10 ** 6), {"text": "q"}, "i", "ip", run)[0], 429)
+        run.assert_not_called()
+        self.assertEqual(mobile_chat.handle(self._db(), {"text": "q"}, run_agent=lambda **k: None)[0], 503)
 
 if __name__ == '__main__':
     unittest.main()

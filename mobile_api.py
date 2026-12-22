@@ -9,6 +9,7 @@
   /v1/sync/manifest
   /v1/sync/delta?since=N
   /v1/sync/snapshot?kind=companies|ingredients
+  POST /v1/chat   (ЖИ агенті, mobile_chat.py)
 Қосымша нұсқасын `?schema=N` не `X-App-Schema` тақырыбымен жібереді:
 ескі болса, 426 (жаңартыңыз) қайтарамыз.
 """
@@ -88,8 +89,16 @@ def _parse_schema(request):
 @functions_framework.http
 def mobile_api(request):
     from db_core import db  # кеш жүктелмейді, тек клиент
-    status, payload, cache_s = route(
-        db, request.method, request.path, request.args, _parse_schema(request))
+    if request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
+        import mobile_chat
+        # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
+        ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+        status, payload = mobile_chat.handle(
+            db, request.get_json(silent=True), request.headers.get("X-App-Install", ""), ip)
+        cache_s = 0
+    else:
+        status, payload, cache_s = route(
+            db, request.method, request.path, request.args, _parse_schema(request))
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json; charset=utf-8",
                "Cache-Control": f"public, max-age={cache_s}" if cache_s else "no-store"}
