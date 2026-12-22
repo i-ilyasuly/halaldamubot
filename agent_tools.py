@@ -627,31 +627,36 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         try:
             from google import genai
             from google.genai import types as gtypes
+            def _search(client, model, thinking=False):
+                cfg = {"tools": [gtypes.Tool(google_search=gtypes.GoogleSearch())]}
+                if thinking:
+                    cfg["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
+                return client.models.generate_content(
+                    model=model, contents=scoped_prompt, config=gtypes.GenerateContentConfig(**cfg))
+
+            def _flag(name):
+                return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+            def _vertex():
+                if _flag("AGENT_AI_STUDIO_ONLY"):
+                    raise RuntimeError("vertex_disabled")
+                project_id = os.environ.get("PROJECT_ID", "momyn-t1")
+                v_client = genai.Client(vertexai=True, project=project_id, location="global", http_options={"timeout": 10000})
+                return _search(v_client, (os.environ.get("AGENT_SEARCH_VERTEX_MODEL") or "gemini-2.5-flash").strip())
+
+            def _studio():
+                if not api_key:
+                    raise RuntimeError("no_api_key")
+                client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
+                return _search(client, (os.environ.get("AGENT_SEARCH_MODEL") or "gemini-3.8-flash").strip(), thinking=True)
+
+            order = (_studio, _vertex) if _flag("AGENT_PREFER_AI_STUDIO") else (_vertex, _studio)
             resp = None
             try:
-                if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
-                    raise RuntimeError("vertex_disabled")
-                v_client = genai.Client(vertexai=True, project=project_id, location="global", http_options={"timeout": 10000})
-                resp = v_client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=scoped_prompt,
-                    config=gtypes.GenerateContentConfig(
-                        tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],
-                    ),
-                )
-            except Exception as v_err:
-                if not api_key:
-                    raise v_err
-                print(f"[agent_tools] search_qmdb_official_sites Vertex іркілді ({type(v_err).__name__}), AI Studio резервіне өтуде...")
-                client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
-                resp = client.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=scoped_prompt,
-                    config=gtypes.GenerateContentConfig(
-                        tools=[gtypes.Tool(google_search=gtypes.GoogleSearch())],
-                        thinking_config=gtypes.ThinkingConfig(thinking_level="low"),
-                    ),
-                )
+                resp = order[0]()
+            except Exception as first_err:
+                print(f"[agent_tools] search_qmdb_official_sites бірінші жол іркілді ({type(first_err).__name__}), резервке өтуде...")
+                resp = order[1]()
             answer_text = _sanitize_web_summary(getattr(resp, "text", None) or "", max_len=1500)
             sources = []
             try:
