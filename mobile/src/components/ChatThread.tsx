@@ -11,6 +11,7 @@ import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
+import { RichText } from '../chat/RichText';
 
 const CITIES = ['Алматы', 'Астана', 'Шымкент', 'Қарағанды', 'Ақтөбе'];
 
@@ -24,8 +25,8 @@ export function UserBubble({ text, photos }: { text: string; photos?: string[] }
         </View>
       ) : null}
       {text ? (
-        <View style={{ maxWidth: '82%', backgroundColor: c.bubbleUser, borderRadius: 16, paddingVertical: 8, paddingHorizontal: 12 }}>
-          <Text selectable style={{ ...type.body, color: c.textPrimary }}>{text}</Text>
+        <View style={{ maxWidth: '82%', backgroundColor: c.bubbleUser, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 }}>
+          <Text selectable style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>
         </View>
       ) : null}
     </View>
@@ -34,7 +35,7 @@ export function UserBubble({ text, photos }: { text: string; photos?: string[] }
 
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
-  return <Text style={{ ...type.body, color: c.textPrimary }}>{text}</Text>;
+  return <Text style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
 }
 
 // Бірнеше нәтиже табылғанда: ықшам тізім, басқанда толық карточка ашылады.
@@ -127,9 +128,9 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
           const acts = cardActions(m);
           body = (
             <View style={{ gap: 10 }}>
-              {m.text ? (
+              {m.html || m.text ? (
                 <Pressable onLongPress={(e) => a.onLongPress(m, e.nativeEvent.pageY)} delayLongPress={350}>
-                  <AssistantText text={m.text} />
+                  {m.html ? <RichText html={m.html} /> : <AssistantText text={m.text} />}
                 </Pressable>
               ) : null}
               {m.card ? <AnswerCard m={m.card} a={acts} /> : null}
@@ -141,7 +142,7 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
                 </View>
               ) : null}
               {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={a.onTypeCity} /> : null}
-              {!m.card && !m.ask && m.text ? <Actions a={acts} /> : null}
+              {!m.card && !m.ask && !m.streaming && (m.text || m.html) ? <Actions a={acts} /> : null}
             </View>
           );
         }

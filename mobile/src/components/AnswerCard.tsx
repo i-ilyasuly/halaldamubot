@@ -1,5 +1,5 @@
-import React from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Image, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Icon, IconName } from './Icon';
 import { t } from '../i18n';
@@ -112,33 +112,50 @@ function Buttons({ items, onPress }: { items: { label: string; primary: boolean 
           style={{
             flexGrow: grow[i], flexBasis: 0, height: 38, borderRadius: 999, paddingHorizontal: 8,
             alignItems: 'center', justifyContent: 'center',
-            backgroundColor: b.primary ? c.brandPrimary : c.bgSurface,
+            backgroundColor: b.primary ? c.tonalBg : c.bgSurface,
             borderWidth: b.primary ? 0 : 1, borderColor: c.borderDefault,
           }}
         >
-          <Text style={{ ...type.bodyStrong, color: b.primary ? c.textOnBrand : c.textPrimary }}>{b.label}</Text>
+          <Text style={{ ...type.bodyStrong, color: b.primary ? c.tonalFg : c.textPrimary }}>{b.label}</Text>
         </Pressable>
       ))}
     </View>
   );
 }
 
-export function Actions({ a }: { a?: CardActions }) {
+function ActionButton({ icon, label, on, active }: { icon: IconName; label: string; on?: () => void; active?: boolean }) {
   const { c } = useTheme();
-  const items: { icon: IconName; label: string; on?: () => void }[] = [
-    { icon: 'copy', label: t('menu.copy'), on: a?.onCopy },
-    { icon: 'up', label: t('menu.good'), on: a?.onUp },
-    { icon: 'down', label: t('menu.bad'), on: a?.onDown },
-    { icon: 'share', label: t('menu.share'), on: a?.onShare },
-  ];
+  const v = useRef(new Animated.Value(1)).current;
+  const [done, setDone] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const press = () => {
+    v.setValue(0.7);
+    Animated.spring(v, { toValue: 1, friction: 3.5, tension: 160, useNativeDriver: true }).start();
+    if (icon === 'copy') { // көшірілгені белгішенің өзінен көрінеді
+      setDone(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setDone(false), 1200);
+    }
+    on?.();
+  };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: -6 }}>
-      {items.map((i) => (
-        <Pressable key={i.icon} onPress={i.on} hitSlop={6} accessibilityRole="button" accessibilityLabel={i.label}
-          style={({ pressed }) => ({ width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-          <Icon name={i.icon} color={a?.picked === i.icon ? c.brandPrimary : c.textTertiary} size={16} />
-        </Pressable>
-      ))}
+    <Pressable onPress={press} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+      <Animated.View style={{ transform: [{ scale: v }] }}>
+        <Icon name={done ? 'ok' : icon} color={active || done ? c.brandPrimary : c.textTertiary} size={17} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+export function Actions({ a }: { a?: CardActions }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: -7 }}>
+      <ActionButton icon="copy" label={t('menu.copy')} on={a?.onCopy} />
+      <ActionButton icon="up" label={t('menu.good')} on={a?.onUp} active={a?.picked === 'up'} />
+      <ActionButton icon="down" label={t('menu.bad')} on={a?.onDown} active={a?.picked === 'down'} />
+      <ActionButton icon="share" label={t('menu.share')} on={a?.onShare} />
     </View>
   );
 }

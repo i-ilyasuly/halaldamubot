@@ -1,3 +1,5 @@
+import { fetch as streamFetch } from 'expo/fetch';
+
 // Мобильді API клиенті (Cloud Function `mobile_api`). Базалық URL — ортадан.
 // Әдепкі — сынақ функциясы (Antigravity деплойы); өндіріске шығарғанда EXPO_PUBLIC_API_BASE арқылы ауыстырылады.
 const BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'https://halal-mobile-api-test-aemuxkh4bq-uc.a.run.app';
@@ -29,6 +31,7 @@ export const api = {
 export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number };
 export type AgentReply = {
   text: string;
+  html?: string;
   items: AgentItem[];
   links: { title: string; url: string }[];
   needs_location: boolean;
@@ -46,15 +49,34 @@ export type AgentRequest = {
 export class AgentUnavailable extends Error {}
 export class DailyLimit extends Error {}
 
-export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal): Promise<AgentReply> {
-  const res = await fetch(`${BASE}/v1/chat`, {
+// onDelta берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
+export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, onDelta?: (html: string) => void): Promise<AgentReply> {
+  const res = await streamFetch(`${BASE}/v1/chat`, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
-    body: JSON.stringify(body),
+    body: JSON.stringify(onDelta ? { ...body, stream: true } : body),
   });
   if (res.status === 429) throw new DailyLimit();
   // 404/405 — серверде бұл жол әлі жоқ; 5xx — агент уақытша қолжетімсіз. Екеуінде де қарапайым іздеуге өтеміз.
   if (res.status === 404 || res.status === 405 || res.status >= 500) throw new AgentUnavailable();
   if (!res.ok) throw new Error(`api_${res.status}`);
-  return res.json() as Promise<AgentReply>;
+  if (!res.headers.get('content-type')?.includes('ndjson') || !res.body) return (await res.json()) as AgentReply;
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    buf += value ? decoder.decode(value, { stream: true }) : '';
+    const lines = buf.split('\n');
+    buf = done ? '' : lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line) as { type: string; html?: string } & AgentReply;
+      if (ev.type === 'delta' && ev.html) onDelta?.(ev.html);
+      else if (ev.type === 'final') return ev;
+      else if (ev.type === 'error') throw new AgentUnavailable();
+    }
+    if (done) throw new AgentUnavailable();
+  }
 }

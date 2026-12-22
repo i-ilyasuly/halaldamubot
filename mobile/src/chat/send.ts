@@ -46,21 +46,33 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const stopper = new AbortController();
   running.set(chatId, stopper);
   chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : 'step.searchRun'));
+  // Жауап келе бастағанда бірден көрсетіледі, соңында карточкалармен толықтырылады.
+  let draft: string | null = null;
+  const onDelta = (html: string) => {
+    if (stopper.signal.aborted) return;
+    if (draft) { chatStore.patch(chatId, draft, { html }); return; }
+    const m = bot({ html, streaming: true });
+    draft = m.id;
+    chatStore.add(chatId, m);
+    chatStore.setBusy(chatId, t('chat.writing'));
+  };
   try {
     const chat = chatStore.get().chats.find((c) => c.id === chatId);
     const r = await askAgent({
       text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: chat?.memory ?? [],
       lat: extra.lat, lon: extra.lon, city: extra.city, image_b64: photo?.base64, image_mime: photo?.mime,
-    }, await installId(), stopper.signal);
+    }, await installId(), stopper.signal, onDelta);
     if (stopper.signal.aborted) return;
-    chatStore.add(chatId, bot({
-      text: r.text, ...results(r.items), links: r.links.length ? r.links : undefined,
+    const answer: Partial<Message> = {
+      text: r.text, html: r.html, streaming: false, ...results(r.items), links: r.html ? undefined : r.links.length ? r.links : undefined,
       cities: r.needs_city || undefined, ask: r.needs_location && extra.lat === undefined ? true : undefined,
       question: r.needs_city || r.needs_location ? q : undefined,
-    }));
+    };
+    if (draft) chatStore.patch(chatId, draft, answer); else chatStore.add(chatId, bot(answer));
     chatStore.remember(chatId, q || t('chat.photo'), r.memory);
   } catch (e) {
     if (stopper.signal.aborted) return;
+    if (draft) chatStore.drop(chatId, (m) => m.id === draft);
     try {
       if (e instanceof DailyLimit) chatStore.add(chatId, bot({ text: t('chat.limit') }));
       else if (e instanceof AgentUnavailable) await classic(chatId, q, photo);
@@ -75,6 +87,8 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
 
 export function stop(chatId: string) {
   running.get(chatId)?.abort();
+  // Жазылып үлгерген бөлігі қалады.
+  chatStore.get().chats.find((c) => c.id === chatId)?.messages.filter((m) => m.streaming).forEach((m) => chatStore.patch(chatId, m.id, { streaming: false }));
   running.delete(chatId);
   chatStore.setBusy(chatId, null);
 }

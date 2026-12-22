@@ -25,12 +25,12 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
   return (
     <View
       style={{
-        minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface,
-        flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 8,
+        minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface,
+        flexDirection: 'row', alignItems: 'center', paddingLeft: 6, paddingRight: 8, gap: 4,
       }}
     >
-      <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={{ width: 32, height: 32, borderRadius: 999, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="plus" color={c.iconPlus} />
+      <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 999, backgroundColor: pressed ? c.bgSurface2 : 'transparent', alignItems: 'center', justifyContent: 'center' })}>
+        <Icon name="plus" color={c.iconPlus} size={22} />
       </Pressable>
       <TextInput
         value={value}
@@ -40,18 +40,18 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         returnKeyType="send"
         blurOnSubmit={false}
         onSubmitEditing={() => { if (!busy) onSend(); }}
-        style={{ flex: 1, minWidth: 0, ...type.body, color: c.textPrimary, padding: 0, outlineStyle: 'none' as never }}
+        style={{ flex: 1, minWidth: 0, ...type.chat, lineHeight: 20, color: c.textPrimary, padding: 0, outlineStyle: 'none' as never }}
       />
       {(!hasText || listening) && !busy ? (
         <Pressable onPress={onMic} hitSlop={8} accessibilityRole="button" accessibilityLabel="mic"
-          style={{ width: 30, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: listening ? c.feedbackNegative : 'transparent' }}>
-          <Icon name="mic" color={listening ? '#ffffff' : c.iconMic} size={18} />
+          style={{ width: 34, height: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: listening ? c.feedbackNegative : 'transparent' }}>
+          <Icon name="mic" color={listening ? '#ffffff' : c.iconMic} size={22} />
         </Pressable>
       ) : null}
       <Pressable
         onPress={busy ? onStop : onSend}
         accessibilityRole="button" accessibilityLabel="send"
-        style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 999, backgroundColor: active ? c.brandPrimary : c.bgSurface2, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.88 : 1 }] })}
+        style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 999, backgroundColor: active ? c.brandPrimary : c.bgSurface2, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.88 : 1 }] })}
       >
         <Icon name={busy ? 'stop' : 'arrowup'} color={active ? '#ffffff' : c.iconSend} />
       </Pressable>

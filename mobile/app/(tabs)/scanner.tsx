@@ -1,4 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import { BackHandler } from 'react-native';
+import { ScanHistory } from '../../src/scanner/ScanHistory';
+import { scanStore, useScanView } from '../../src/scanner/scanStore';
+import { useTabSpace } from '../../src/components/TabBar';
 import { Platform, View } from 'react-native';
 import { CameraDenied } from '../../src/states/StateParts';
 import Svg, { Rect, Path } from 'react-native-svg';
@@ -72,9 +76,20 @@ function Overlay({ items }: { items: ScanItem[] }) {
 export default function Scanner() {
   const { scheme } = useTheme();
   const demo = useMemo(demoNumber, []);
+  const view = useScanView();
+  const space = useTabSpace();
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (scanStore.getView() !== 'history') return false;
+      scanStore.setView('camera');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
   const web = Platform.OS === 'web';
   const deniedDemo = web && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === 'scan-denied';
   if (deniedDemo) return <CameraDenied />;
+  if (view === 'history') return <ScanHistory bottom={space + 16} onBack={() => scanStore.setView('camera')} />;
   const st = demoStates[demo ?? 1];
   return (
     <View style={{ flex: 1, backgroundColor: scanColors[scheme].camBg }}>

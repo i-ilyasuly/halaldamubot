@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import * as Location from 'expo-location';
+import { useTabSpace } from '../../src/components/TabBar';
 import { api } from '../../src/api/client';
 import { toPlaceDetail } from '../../src/places/mapPlaces';
 import { currentLocation } from '../../src/chat/send';
@@ -27,6 +29,7 @@ function isDemo(): boolean {
 export default function Places() {
   const { c } = useTheme();
   const top = useTopInset();
+  const space = useTabSpace();
   const demo = useMemo(isDemo, []);
   const [list, setList] = useState<PlaceDetail[]>(placesStore.get());
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
@@ -45,6 +48,11 @@ export default function Places() {
       setStatus(r.items.length ? 'idle' : 'empty');
     } catch { setStatus('error'); }
   }, []);
+  // Фонда алдын ала жүктеу: рұқсат бұрын берілген болса, бет ашылғанша орындар мен карта дайын тұрады.
+  React.useEffect(() => {
+    if (demo || Platform.OS === 'web') return;
+    Location.getForegroundPermissionsAsync().then((p) => { if (p.status === 'granted' && !placesStore.get().length) locate(); }).catch(() => {});
+  }, [demo, locate]);
   useFocusEffect(React.useCallback(() => {
     if (!demo && Platform.OS !== 'web' && !placesStore.get().length) locate();
   }, [demo, locate]));
@@ -64,8 +72,8 @@ export default function Places() {
         <Icon name="chevL" color={c.textPrimary} size={22} />
       </Pressable>
       {sel ? (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'transparent' }}>
-          <View style={{ alignItems: 'center', gap: 12, paddingTop: 10, paddingBottom: 28, paddingHorizontal: 16, backgroundColor: c.bgBase, borderTopLeftRadius: 28, borderTopRightRadius: 28 }}>
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 28, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
+          <View style={{ alignItems: 'center', gap: 12, paddingTop: 10, paddingBottom: 16, paddingHorizontal: 16 }}>
             <View style={{ width: 40, height: 4, borderRadius: 999, backgroundColor: c.borderStrong }} />
             <View style={{ alignSelf: 'stretch', gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -90,7 +98,7 @@ export default function Places() {
           </View>
         </View>
       ) : (
-        <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
+        <View style={{ position: 'absolute', left: 16, right: 16, bottom: space + 8, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
           {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
           <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
             {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : 'place.emptyMap')}

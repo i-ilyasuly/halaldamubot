@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, Text, TextInput, Vibration, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -9,6 +9,7 @@ import { type } from '../theme/type';
 import { t } from '../i18n';
 import { api, ApiItem } from '../api/client';
 import { Icon } from '../components/Icon';
+import { useTabSpace } from '../components/TabBar';
 import { toneColors } from '../components/AnswerCard';
 import { toCardModel } from '../components/cardModel';
 import { FadeIn } from '../components/FadeIn';
@@ -16,7 +17,6 @@ import { CameraDenied } from '../states/StateParts';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { chatStore } from '../chat/store';
 import { ask } from '../chat/send';
-import { permStore } from './permStore';
 import { scanStore, ScanTone } from './scanStore';
 
 type Result = { code: string; loading?: boolean; items?: ApiItem[]; error?: boolean };
@@ -24,6 +24,7 @@ type Result = { code: string; loading?: boolean; items?: ApiItem[]; error?: bool
 export function LiveScanner() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const space = useTabSpace();
   const kb = useKeyboardHeight();
   const [perm, request] = useCameraPermissions();
   const [active, setActive] = useState(false);
@@ -35,11 +36,10 @@ export function LiveScanner() {
 
   // Камера тек осы таб көрініп тұрғанда жұмыс істейді.
   useFocusEffect(useCallback(() => { setActive(true); return () => { setActive(false); setTorch(false); }; }, []));
-  useEffect(() => {
+  // Камера рұқсаты тек сканер беті ашылғанда сұралады (бет фонда алдын ала салынады).
+  useFocusEffect(useCallback(() => {
     if (perm && !perm.granted && perm.canAskAgain && !asked.current) { asked.current = true; request(); }
-    permStore.set(!!perm && !perm.granted);
-    return () => permStore.set(false);
-  }, [perm, request]);
+  }, [perm, request]));
 
   const check = async (code: string) => {
     busy.current = true;
@@ -101,7 +101,7 @@ export function LiveScanner() {
         </View>
       ) : null}
       {manual !== null || result ? (
-        <FadeIn from={24} style={{ position: 'absolute', left: 10, right: 10, bottom: kb ? kb + 8 : Math.max(insets.bottom, 14) + 60 }}>
+        <FadeIn from={24} style={{ position: 'absolute', left: 10, right: 10, bottom: kb ? kb + 8 : space + 8 }}>
           <View style={{ borderRadius: 20, backgroundColor: c.bgBase, padding: 14, gap: 10 }}>
             {manual !== null ? (
               <>

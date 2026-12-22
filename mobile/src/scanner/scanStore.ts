@@ -6,6 +6,7 @@ export type ScanTone = 'halal' | 'soon' | 'expired' | 'missing';
 export type ScanRecord = { code: string; at: number; title: string; tone: ScanTone };
 const KEY = 'scans.v1';
 let items: ScanRecord[] = [];
+let view: 'camera' | 'history' = 'camera'; // сканер табын қайта басқанда ауысады
 let loaded = false;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -27,6 +28,10 @@ export const scanStore = {
     AsyncStorage.setItem(KEY, JSON.stringify(items)).catch(() => {});
   },
   get: () => items,
+  getView: () => view,
+  setView: (v: 'camera' | 'history') => { view = v; emit(); },
+  toggleView: () => { view = view === 'camera' ? 'history' : 'camera'; emit(); },
   subscribe: (f: () => void) => { load(); subs.add(f); return () => { subs.delete(f); }; },
 };
+export const useScanView = () => useSyncExternalStore(scanStore.subscribe, scanStore.getView, scanStore.getView);
 export const useScans = () => useSyncExternalStore(scanStore.subscribe, scanStore.get, scanStore.get);

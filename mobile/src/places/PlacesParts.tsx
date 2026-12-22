@@ -28,8 +28,8 @@ export function StatusBadge({ tone, text }: { tone: PlaceTone; text: string }) {
 export function PrimaryButton({ label, onPress, flex }: { label: string; onPress?: () => void; flex?: number }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandPrimary, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
-      <Text style={{ ...type.bodyStrong, color: c.textOnBrand }}>{label}</Text>
+    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+      <Text style={{ ...type.bodyStrong, color: c.tonalFg }}>{label}</Text>
     </Pressable>
   );
 }
@@ -126,8 +126,8 @@ export function PlaceRow({ n, item }: { n: number; item: PlaceItem }) {
 function RadiusChip({ label, active, onPress }: { label: string; active: boolean; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: active ? 14 : 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? c.brandPrimary : c.bgBase, ...(active ? {} : { borderWidth: 1, borderColor: c.borderStrong }), minWidth: 0 }}>
-      <Text style={{ ...type.labelStrong, color: active ? c.textOnBrand : c.textPrimary }}>{label}</Text>
+    <Pressable onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: active ? 14 : 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? c.tonalBg : c.bgBase, ...(active ? {} : { borderWidth: 1, borderColor: c.borderStrong }), minWidth: 0 }}>
+      <Text style={{ ...type.labelStrong, color: active ? c.tonalFg : c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }

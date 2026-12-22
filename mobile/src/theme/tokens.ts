@@ -12,6 +12,8 @@ export const colors = {
     expiredBg: '#fbd9d5', expiredFg: '#9a1f16', haramBg: '#8e1b16', haramFg: '#ffffff',
     doubtBg: '#ffe2c4', doubtFg: '#8a4300', unknownBg: '#e6e6ea', unknownFg: '#4a4a52',
     feedbackNegative: '#d1453b',
+    // Жасыл түйме: жеңіл фон, қою жасыл жазу (Патша 2026-12-22).
+    tonalBg: '#e0f4e7', tonalFg: '#00702e',
     // Figma-да айнымалыға байланбаған (бірақ күндізгі/түнгі әртүрлі) мәндер:
     tabActiveBg: '#ededf0', tabIcon: '#9a9aa2', tabIconActive: '#111111',
     iconMenu: '#111111', iconPlus: '#111111', iconMic: '#5c5c63', iconSend: '#707078',
@@ -27,6 +29,7 @@ export const colors = {
     expiredBg: '#4f1a16', expiredFg: '#ffaaa2', haramBg: '#b3261e', haramFg: '#ffffff',
     doubtBg: '#4d2d0e', doubtFg: '#ffc58a', unknownBg: '#2a302d', unknownFg: '#c9cecb',
     feedbackNegative: '#ff7a70',
+    tonalBg: '#153a25', tonalFg: '#7ee2a0',
     tabActiveBg: '#2e2e32', tabIcon: '#7a7a82', tabIconActive: '#f5f5f7',
     iconMenu: '#f2f4f3', iconPlus: '#f2f4f3', iconMic: '#aeb3b0', iconSend: '#8e9491',
     homeIndicator: '#f5f5f7',

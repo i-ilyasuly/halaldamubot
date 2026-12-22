@@ -60,6 +60,7 @@ export const chatStore = {
     return chat.id;
   },
   add: (id: string, ...m: Message[]) => edit(id, (c) => ({ ...c, updatedAt: Date.now(), messages: [...c.messages, ...m].slice(-MAX_MESSAGES) })),
+  patch: (id: string, msgId: string, p: Partial<Message>) => edit(id, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...p } : m)) })),
   drop: (id: string, pred: (m: Message) => boolean) => edit(id, (c) => ({ ...c, messages: c.messages.filter((m) => !pred(m)) })),
   remember: (id: string, user: string, model: string) =>
     edit(id, (c) => ({ ...c, memory: [...c.memory, { role: 'user' as const, text: user }, { role: 'model' as const, text: model }].slice(-12) })),

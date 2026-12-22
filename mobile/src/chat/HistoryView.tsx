@@ -34,8 +34,8 @@ export function HistoryView({ top }: { top: number }) {
           : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(needle ? 'hist.results' : 'hist.empty')}</Text>}
       </ScrollView>
       <Pressable onPress={() => chatStore.newChat()} accessibilityRole="button" accessibilityLabel={t('hist.new')}
-        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center', elevation: 6, transform: [{ scale: pressed ? 0.92 : 1 }] })}>
-        <Icon name="plus" color="#ffffff" />
+        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', elevation: 6, transform: [{ scale: pressed ? 0.92 : 1 }] })}>
+        <Icon name="plus" color={c.tonalFg} />
       </Pressable>
     </FadeIn>
   );

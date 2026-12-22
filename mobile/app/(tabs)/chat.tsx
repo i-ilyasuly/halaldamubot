@@ -8,6 +8,7 @@ import { File } from 'expo-file-system';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
+import { useTabSpace } from '../../src/components/TabBar';
 import { type } from '../../src/theme/type';
 import { MenuButton } from '../../src/components/MenuButton';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
@@ -29,7 +30,8 @@ import type { Message } from '../../src/chat/types';
 import { useVoice } from '../../src/voice/useVoice';
 import { t } from '../../src/i18n';
 
-const asText = (m: Message) => (m.card ? [m.card.title, m.card.bannerTitle, m.card.bannerSub, m.card.advice].filter(Boolean).join('\n') : m.text);
+const plain = (html: string) => html.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim();
+const asText = (m: Message) => (m.text || (m.html ? plain(m.html) : '') || (m.card ? [m.card.title, m.card.bannerTitle, m.card.bannerSub, m.card.advice].filter(Boolean).join('\n') : ''));
 
 async function readBase64(uri: string): Promise<string | undefined> {
   try { return await new File(uri).base64(); } catch { return undefined; }
@@ -39,6 +41,7 @@ export default function ChatScreen() {
   const { c } = useTheme();
   const top = useTopInset();
   const kb = useKeyboardHeight();
+  const space = useTabSpace();
   const { chats, currentId, view, busy } = useChats();
   const chat = chats.find((x) => x.id === currentId) ?? null;
   const loading = chat ? busy[chat.id] : undefined;
@@ -134,10 +137,10 @@ export default function ChatScreen() {
   };
 
   if (view === 'history') {
-    return <View style={{ flex: 1, backgroundColor: c.bgBase }}><HistoryView top={top} /></View>;
+    return <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: kb ? kb : space }}><HistoryView top={top} /></View>;
   }
   const empty = !chat || (chat.messages.length === 0 && !loading);
-  const pad = kb ? kb + 6 : 4;
+  const pad = kb ? kb + 8 : space + 4;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
       <View style={{ paddingTop: top + 6, paddingHorizontal: 14, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -162,7 +165,7 @@ export default function ChatScreen() {
           : <ChatThread key={chat!.id} messages={chat!.messages} busy={loading} actions={actions} />}
       </ScrollView>
 
-      <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
+      <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4, gap: 6  }}>
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
         <InputBar
           value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening}

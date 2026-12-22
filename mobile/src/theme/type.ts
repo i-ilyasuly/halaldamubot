@@ -9,5 +9,7 @@ export const type = {
   bodyStrong: { fontFamily: font.semibold, fontSize: 14, lineHeight: 20 }, // түймелер, тізім атауы
   label: { fontFamily: font.regular, fontSize: 12, lineHeight: 16 },    // қосымша мәтін
   labelStrong: { fontFamily: font.semibold, fontSize: 12, lineHeight: 16 }, // чип, белгі
+  chat: { fontFamily: font.regular, fontSize: 16, lineHeight: 24 },   // чат: пайдаланушы мен жауап бірдей
+  chatStrong: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
   micro: { fontFamily: font.regular, fontSize: 11, lineHeight: 14 },
 } as const;

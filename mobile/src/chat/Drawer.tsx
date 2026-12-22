@@ -57,13 +57,13 @@ export function Drawer() {
         </ScrollView>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
-            style={({ pressed }) => ({ height: 38, borderRadius: 19, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.brandPrimary, transform: [{ scale: pressed ? 0.95 : 1 }] })}>
-            <Icon name="pencil" color="#ffffff" size={15} />
-            <Text style={{ ...type.bodyStrong, color: '#ffffff' }}>{t('hist.new')}</Text>
+            style={({ pressed }) => ({ height: 38, borderRadius: 19, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.tonalBg, transform: [{ scale: pressed ? 0.95 : 1 }] })}>
+            <Icon name="pencil" color={c.tonalFg} size={15} />
+            <Text style={{ ...type.bodyStrong, color: c.tonalFg }}>{t('hist.new')}</Text>
           </Pressable>
           <Pressable onPress={() => close(() => router.push('/profile'))} accessibilityRole="button" accessibilityLabel={t('prof.title')}
-            style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="user" color="#ffffff" size={17} />
+            style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="user" color={c.tonalFg} size={17} />
           </Pressable>
         </View>
       </Animated.View>

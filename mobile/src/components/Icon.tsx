@@ -12,6 +12,8 @@ const ICONS = {
   pencil: { size: 18, sw: 1.6, d: ['M12.75 2.25C13.0455 1.95453 13.4463 1.78857 13.8642 1.78857C14.2821 1.78857 14.6829 1.95453 14.9783 2.25C15.2738 2.54547 15.4398 2.94622 15.4398 3.36412C15.4398 3.78201 15.2738 4.18276 14.9783 4.47823L5.625 13.8316L2.25 14.7316L3.15 11.3566L12.75 2.25Z'] },
   pinned: { size: 18, sw: 1.6, d: ['M9 12.75V16.5', 'M5.25 2.25H12.75L11.25 4.5V8.25L13.5 10.5V12H4.5V10.5L6.75 8.25V4.5L5.25 2.25Z'] },
   bolt: { size: 18, sw: 1.6, d: ['M10 1.5L3 10.5H9L8 16.5L15 7.5H9L10 1.5Z'] },
+  storeRoof: { size: 26, sw: 1.73333, d: ['M2.16666 7.58464L6.94416 2.80714C7.34725 2.40159 7.89669 2.16774 8.48249 2.16797H17.5175C18.1033 2.16774 18.6527 2.40159 19.0558 2.80714L23.8333 7.58464V10.832C23.8333 12.0287 22.8634 12.9987 21.6667 12.9987H4.33332C3.13665 12.9987 2.16666 12.0287 2.16666 10.832Z', 'M4.33334 13V21.6667C4.33334 22.8633 5.30338 23.8333 6.50001 23.8333H19.5C20.6966 23.8333 21.6667 22.8633 21.6667 21.6667V13Z'] },
+  storeDoor: { size: 26, sw: 1.73333, d: ['M9.75 23.832V19.4987C9.75 18.3021 10.7201 17.332 11.9167 17.332H14.0833C15.28 17.332 16.25 18.3021 16.25 19.4987V23.832', 'M3.5 8H22.5'] },
   menu: { size: 20, sw: 2, d: ['M3.33334 6.66797H16.6667', 'M3.33334 13.332H11.6667'] },
   check: { size: 34, sw: 2, d: ['M28.3333 8.5L12.75 24.0833L5.66667 17'] },
   plus: { size: 18, sw: 2, d: ['M3.75 9H14.25', 'M9 3.75V14.25'] },
@@ -84,13 +86,13 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
-export function Icon({ name, color, size }: { name: IconName; color: string; size?: number }) {
+export function Icon({ name, color, size, fill, sw }: { name: IconName; color: string; size?: number; fill?: string; sw?: number }) {
   const i = ICONS[name];
   const s = size ?? i.size;
   return (
     <Svg width={s} height={s} viewBox={`0 0 ${i.size} ${i.size}`} fill="none">
       {i.d.map((d, k) => (
-        <Path key={k} d={d} stroke={color} strokeWidth={i.sw} strokeLinecap="round" strokeLinejoin="round" />
+        <Path key={k} d={d} stroke={color} fill={fill ?? 'none'} strokeWidth={sw ?? i.sw} strokeLinecap="round" strokeLinejoin="round" />
       ))}
     </Svg>
   );

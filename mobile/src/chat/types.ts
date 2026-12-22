@@ -7,6 +7,8 @@ export type Message = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  html?: string;                       // боттағыдай пішімделген жауап
+  streaming?: boolean;                 // жауап әлі жазылып жатыр
   photos?: string[];
   card?: CardModel;
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
