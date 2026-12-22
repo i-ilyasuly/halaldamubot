@@ -9,7 +9,7 @@ export function MenuButton({ onPress }: { onPress?: () => void }) {
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      style={{ width: 36, height: 36, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}
+      style={{ width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}
     >
       <Icon name="menu" color={c.iconMenu} />
     </Pressable>

@@ -79,7 +79,7 @@ export function ReportSheet({ onCancel, onSubmit, initial = 0 }: { onCancel: () 
   );
 }
 
-export type PlusAction = 'cam' | 'gal' | 'file';
+export type PlusAction = 'cam' | 'gal' | 'file' | 'loc';
 // «+» мәзірі: ықшам, сол жақта, жазу жолағының дәл үстінде.
 export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
   const { c } = useTheme();
@@ -87,15 +87,16 @@ export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
     { a: 'cam', icon: 'cam24', k: 'plus.cam' },
     { a: 'gal', icon: 'gal24', k: 'plus.gal' },
     { a: 'file', icon: 'file24', k: 'plus.file' },
+    { a: 'loc', icon: 'pin', k: 'plus.loc' },
   ];
   return (
-    <View style={{ minWidth: 168, padding: 6, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault,
+    <View style={{ minWidth: 200, padding: 6, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault,
       shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8 }}>
       {rows.map((r) => (
         <Pressable key={r.a} onPress={() => onPick(r.a)} accessibilityRole="menuitem"
-          style={({ pressed }) => ({ height: 38, borderRadius: 10, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-          <Icon name={r.icon} color={c.textPrimary} size={18} />
-          <Text style={{ ...type.body, color: c.textPrimary }}>{t(r.k)}</Text>
+          style={({ pressed }) => ({ height: 46, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+          <Icon name={r.icon} color={c.textPrimary} size={20} />
+          <Text style={{ ...type.chat, color: c.textPrimary }}>{t(r.k)}</Text>
         </Pressable>
       ))}
     </View>

@@ -11,5 +11,6 @@ export const type = {
   labelStrong: { fontFamily: font.semibold, fontSize: 12, lineHeight: 16 }, // чип, белгі
   chat: { fontFamily: font.regular, fontSize: 16, lineHeight: 24 },   // чат: пайдаланушы мен жауап бірдей
   chatStrong: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
+  menu: { fontFamily: font.regular, fontSize: 17, lineHeight: 22 },
   micro: { fontFamily: font.regular, fontSize: 11, lineHeight: 14 },
 } as const;

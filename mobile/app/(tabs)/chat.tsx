@@ -25,8 +25,11 @@ import { placesStore } from '../../src/places/store';
 import { chatStore, useChats } from '../../src/chat/store';
 import { Drawer } from '../../src/chat/Drawer';
 import { HistoryView } from '../../src/chat/HistoryView';
-import { ask, choose, Photo, radius, retry, shareLocation, stop } from '../../src/chat/send';
+import { ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
 import type { Message } from '../../src/chat/types';
+import { prefsStore } from '../../src/prefs';
+import { CITIES } from '../../src/places/cities';
+import { OptionSheet } from '../../src/components/OptionSheet';
 import { useVoice } from '../../src/voice/useVoice';
 import { t } from '../../src/i18n';
 
@@ -35,6 +38,34 @@ const asText = (m: Message) => (m.text || (m.html ? plain(m.html) : '') || (m.ca
 
 async function readBase64(uri: string): Promise<string | undefined> {
   try { return await new File(uri).base64(); } catch { return undefined; }
+}
+
+const HEADER = 56;
+
+// Басып тұрғанда «Жаңа чат» атауы көрінеді, қолды жібергенде ашылады.
+function NewChatButton({ onPress }: { onPress: () => void }) {
+  const { c } = useTheme();
+  const [hint, setHint] = useState(false);
+  const held = useRef(false);
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      {hint ? (
+        <FadeIn style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, backgroundColor: c.textPrimary, justifyContent: 'center' }}>
+          <Text style={{ ...type.labelStrong, fontSize: 13, color: c.bgBase }}>{t('hist.new')}</Text>
+        </FadeIn>
+      ) : null}
+      <Pressable
+        onPress={() => { if (!held.current) onPress(); }}
+        onPressIn={() => { held.current = false; }}
+        onLongPress={() => { held.current = true; setHint(true); }}
+        onPressOut={() => { setHint(false); if (held.current) onPress(); }}
+        delayLongPress={300}
+        accessibilityRole="button" accessibilityLabel={t('hist.new')}
+        style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.92 : 1 }] })}>
+        <Icon name="newchat" color={c.iconMenu} size={21} />
+      </Pressable>
+    </View>
+  );
 }
 
 export default function ChatScreen() {
@@ -50,6 +81,7 @@ export default function ChatScreen() {
   const [plus, setPlus] = useState(false);
   const [menu, setMenu] = useState<{ y: number; m: Message } | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [cityFor, setCityFor] = useState<string | null>(null); // қала таңдау: қайта жіберілетін сұрақ
   const [inputH, setInputH] = useState(56);
   const [areaH, setAreaH] = useState(0);
   const scrollRef = useRef<any>(null);
@@ -81,6 +113,13 @@ export default function ChatScreen() {
 
   const onPlusPick = async (a: PlusAction) => {
     setPlus(false);
+    if (a === 'loc') {
+      if (loading) return;
+      const q = text.trim();
+      setText('');
+      sendLocation(q);
+      return;
+    }
     try {
       let asset: { uri: string; base64?: string | null; mimeType?: string | null } | undefined;
       if (a === 'cam') {
@@ -109,10 +148,10 @@ export default function ChatScreen() {
   const id = chat?.id ?? '';
   const actions: ThreadActions = {
     onShareLocation: (q) => shareLocation(id, q),
-    onCity: (city) => ask(city),
-    onTypeCity: () => setText(''),
+    onCity: (city) => { prefsStore.set({ city }); ask(city); },
+    onTypeCity: (q) => setCityFor(q ?? ''),
     onRadius: (i) => radius(id, i),
-    onOpenMap: (m) => { if (m.placeDetails) placesStore.set(m.placeDetails); router.navigate('/places'); },
+    onOpenMap: (m, i) => { if (m.placeDetails) placesStore.set(m.placeDetails, i ?? 0); router.navigate('/places'); },
     onRetry: () => retry(id),
     onPick: (i) => choose(id, i),
     onScan: () => router.navigate('/scanner'),
@@ -143,20 +182,10 @@ export default function ChatScreen() {
   const pad = kb ? kb + 8 : space + 4;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
-      <View style={{ paddingTop: top + 6, paddingHorizontal: 14, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <MenuButton onPress={() => { Keyboard.dismiss(); overlayStore.set(<Drawer />); }} />
-        {!empty ? (
-          <Pressable onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} accessibilityRole="button" accessibilityLabel={t('hist.new')}
-            style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="pencil" color={c.iconMenu} size={16} />
-          </Pressable>
-        ) : null}
-      </View>
-
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 } : { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 12 }}
+        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingTop: top + HEADER } : { paddingHorizontal: 14, paddingTop: top + HEADER, paddingBottom: 12 }}
         onContentSizeChange={() => { if (!empty) scrollRef.current?.scrollToEnd({ animated: true }); }}
         keyboardShouldPersistTaps="handled"
       >
@@ -164,6 +193,13 @@ export default function ChatScreen() {
           ? (kb ? <Text style={{ ...type.title, color: c.textPrimary }}>{t('chat.greeting')}</Text> : <ChatEmpty onPick={(s) => send(s)} />)
           : <ChatThread key={chat!.id} messages={chat!.messages} busy={loading} actions={actions} />}
       </ScrollView>
+
+      {/* Жоғарғы түймелер мәтіннің үстінде қалқып тұрады: чат бүкіл биіктікті алады. */}
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: c.bgBase, opacity: 0.92 }} />
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: top + 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <MenuButton onPress={() => { Keyboard.dismiss(); overlayStore.set(<Drawer />); }} />
+        {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
+      </View>
 
       <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4, gap: 6  }}>
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
@@ -180,6 +216,9 @@ export default function ChatScreen() {
           <FadeIn style={{ position: 'absolute', left: 14, bottom: pad + inputH }}><PlusMenu onPick={onPlusPick} /></FadeIn>
         </>
       ) : null}
+      <OptionSheet visible={cityFor !== null} title={t('chat.city')} options={CITIES.map((x) => ({ value: x, label: x }))}
+        onClose={() => setCityFor(null)}
+        onPick={(city) => { prefsStore.set({ city }); ask(cityFor || city, undefined, { city, silent: !!cityFor }); }} />
       {menu ? (
         <>
           <View style={{ position: 'absolute', inset: 0 }}><Dim onPress={() => setMenu(null)} /></View>

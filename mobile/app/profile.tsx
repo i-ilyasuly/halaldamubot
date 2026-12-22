@@ -1,76 +1,100 @@
-import React from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../src/theme/useTheme';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
-import { useSaved } from '../src/saved/savedStore';
-import { useScans } from '../src/scanner/scanStore';
-import { useChats } from '../src/chat/store';
+import { savedStore, useSaved } from '../src/saved/savedStore';
+import { scanStore, useScans } from '../src/scanner/scanStore';
+import { chatStore, useChats } from '../src/chat/store';
+import { placesStore } from '../src/places/store';
+import { offlineStore, useOffline } from '../src/offline';
+import { prefsStore, Prefs, usePrefs } from '../src/prefs';
+import { CITIES } from '../src/places/cities';
+import { InputSheet, OptionSheet } from '../src/components/OptionSheet';
 import { type } from '../src/theme/type';
 
-// Вебте салыстыру үшін ғана: ?part=2 — «Профиль төменгі» кадры (Figma 144:2371).
-function webPart(): number {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return 1;
-  return new URLSearchParams(window.location.search).get('part') === '2' ? 2 : 1;
+const BOT_URL = 'https://t.me/halaldamu_bot';
+
+async function wipe() {
+  await offlineStore.remove().catch(() => {});
+  // Орнату нөмірі (install.v1) қалады: ол жеке дерек емес, тек күндік шекті санайды.
+  await AsyncStorage.multiRemove(['chats.v1', 'saved.v1', 'scans.v1', 'prefs.v1']).catch(() => {});
+  chatStore.clear();
+  savedStore.seed([]);
+  scanStore.clear();
+  placesStore.set([]);
+  prefsStore.reset();
 }
 
 export default function Profile() {
   const { c } = useTheme();
+  const prefs = usePrefs();
   const saved = useSaved();
   const scans = useScans();
+  const off = useOffline();
   const { chats } = useChats();
-  const part = webPart();
+  const [sheet, setSheet] = useState<'lang' | 'theme' | 'city' | 'name' | null>(null);
+  const themes = [{ value: 'system', label: t('prof.themeVal') }, { value: 'light', label: t('prof.light') }, { value: 'dark', label: t('prof.dark') }];
+  const langs = [{ value: 'kk', label: 'Қазақша' }, { value: 'ru', label: 'Русский' }];
+  const name = prefs.name || t('prof.guest');
+  const confirmWipe = () => Alert.alert(t('prof.deleteData'), t('prof.deleteAsk'), [
+    { text: t('hist.cancel'), style: 'cancel' },
+    { text: t('hist.delete'), style: 'destructive', onPress: () => { wipe().then(() => Alert.alert(t('prof.deleted'))); } },
+  ]);
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <ProfileTopBar title={t('prof.title')} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 32, gap: 16 }}>
-        {part === 1 && (
-          <>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 64 }}>
-              <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ ...type.display, color: c.textOnBrand }}>Қ</Text>
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ ...type.heading, color: c.textPrimary }}>{t('prof.name')}</Text>
-                <Text style={{ ...type.label, color: c.textSecondary }}>{t('prof.sub')}</Text>
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <StatCard value={String(chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0))} label={t('prof.statQ')} />
-              <Pressable onPress={() => router.push('/saved')} accessibilityRole="button"><StatCard value={String(saved.length)} label={t('prof.statSaved')} /></Pressable>
-              <Pressable onPress={() => router.push('/scans')} accessibilityRole="button"><StatCard value={String(scans.length)} label={t('prof.statScan')} /></Pressable>
-            </View>
-            <Group title={t('prof.gApp')}>
-              <Row icon="globe" label={t('prof.lang')} value={t('prof.langVal')} chevron />
-              <Row icon="sun" label={t('prof.theme')} value={t('prof.themeVal')} chevron />
-              <Row icon="bell" label={t('prof.notif')} value={t('prof.notifVal')} chevron />
-            </Group>
-            <Group title={t('prof.gData')}>
-              <Row icon="db" label={t('prof.data')} value={t('prof.dataVal')} chevron onPress={() => router.push('/data')} />
-              <Row icon="download" label={t('prof.offline')} value={t('prof.offlineVal')} chevron onPress={() => router.push('/data')} />
-            </Group>
-          </>
-        )}
-        {part === 2 && (
-          <>
-            <Group title={t('prof.gAccount')}>
-              <Row icon="user" label={t('prof.edit')} chevron />
-              <Row icon="shield" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron />
-            </Group>
-            <Group title={t('prof.gHelp')}>
-              <Row icon="help" label={t('prof.faq')} chevron />
-              <Row icon="msg" label={t('prof.feedback')} chevron />
-              <Row icon="shield" label={t('prof.privacy')} chevron />
-            </Group>
-            <Group title={t('prof.gDanger')}>
-              <Row icon="trash" label={t('prof.deleteData')} danger />
-              <Row icon="logout" label={t('prof.logout')} danger />
-            </Group>
-            <Text style={{ textAlign: 'center', ...type.label, color: c.textTertiary }}>{t('prof.version')}</Text>
-          </>
-        )}
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 40, gap: 16 }}>
+        <Pressable onPress={() => setSheet('name')} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 64 }}>
+          <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ ...type.display, color: c.tonalFg }}>{name.slice(0, 1).toUpperCase()}</Text>
+          </View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ ...type.title, color: c.textPrimary }}>{name}</Text>
+            <Text style={{ ...type.label, color: c.textSecondary }}>{t('prof.sub')}</Text>
+          </View>
+        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {([
+            [chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0), 'prof.statQ', () => { chatStore.setView('history'); router.dismissTo('/chat'); }],
+            [saved.length, 'prof.statSaved', () => router.push('/saved')],
+            [scans.length, 'prof.statScan', () => router.push('/scans')],
+          ] as const).map(([v, k, go]) => (
+            <Pressable key={k} onPress={go} accessibilityRole="button" style={({ pressed }) => ({ flex: 1, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
+              <StatCard flex value={String(v)} label={t(k)} />
+            </Pressable>
+          ))}
+        </View>
+        <Group title={t('prof.gApp')}>
+          <Row icon="globe" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
+          <Row icon="sun" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => setSheet('theme')} />
+          <Row icon="pin" label={t('prof.city')} value={prefs.city || t('prof.none')} chevron onPress={() => setSheet('city')} />
+          <Row icon="bell" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
+        </Group>
+        <Group title={t('prof.gData')}>
+          <Row icon="db" label={t('prof.data')} chevron onPress={() => router.push('/data')} />
+          <Row icon="download" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.push('/data')} />
+        </Group>
+        <Group title={t('prof.gAccount')}>
+          <Row icon="user" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
+          <Row icon="shield" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
+        </Group>
+        <Group title={t('prof.gHelp')}>
+          <Row icon="help" label={t('prof.faq')} chevron onPress={() => router.push('/info?page=faq')} />
+          <Row icon="msg" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
+          <Row icon="shield" label={t('prof.privacy')} chevron onPress={() => router.push('/info?page=privacy')} />
+        </Group>
+        <Group title={t('prof.gDanger')}>
+          <Row icon="trash" label={t('prof.deleteData')} danger onPress={confirmWipe} />
+        </Group>
+        <Text style={{ textAlign: 'center', ...type.label, color: c.textTertiary }}>{t('prof.version')}</Text>
       </ScrollView>
+      <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />
+      <OptionSheet visible={sheet === 'theme'} title={t('prof.theme')} options={themes} value={prefs.theme} onPick={(v) => prefsStore.set({ theme: v as Prefs['theme'] })} onClose={() => setSheet(null)} />
+      <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: t('prof.none') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.city} onPick={(v) => prefsStore.set({ city: v })} onClose={() => setSheet(null)} />
+      <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name} onSave={(v) => prefsStore.set({ name: v })} onClose={() => setSheet(null)} />
     </View>
   );
 }

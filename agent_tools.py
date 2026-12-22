@@ -189,12 +189,13 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
 class AgentToolContext:
     """Бір пайдаланушы сұрауы барысындағы құралдар контексті мен жанама әсерлері (батырмалар, сурет, реакция)."""
 
-    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = ""):
+    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = "", items_callback=None):
         self.chat_id = chat_id
         self.lang = lang
         self.user_location = user_location  # (lat, lon) немесе None
         self.user_city = (user_city or "").strip()
         self.status_callback = status_callback
+        self.items_callback = items_callback
         self.needs_location_button = False
         self.needs_city_clarification = False
         self.pending_nearby_category = None
@@ -217,6 +218,11 @@ class AgentToolContext:
         if not items:
             return
         self.last_items = list(items[:50])
+        if self.items_callback:
+            try:
+                self.items_callback(self.last_items)
+            except Exception:
+                pass
         if category:
             self.last_category = category
         for it in items:

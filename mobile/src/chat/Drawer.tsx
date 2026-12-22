@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
+import { font } from '../theme/fonts';
 import { t } from '../i18n';
 import { Icon, IconName } from '../components/Icon';
 import { overlayStore } from '../menu/overlayStore';
@@ -16,7 +17,7 @@ export function Drawer() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { chats, currentId } = useChats();
-  const w = Math.min(300, width * 0.84);
+  const w = Math.min(330, width * 0.82);
   const v = useRef(new Animated.Value(0)).current;
   const run = (to: number, done?: () => void) =>
     Animated.timing(v, { toValue: to, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(done);
@@ -29,9 +30,9 @@ export function Drawer() {
 
   const nav = (icon: IconName, label: string, on: () => void) => (
     <Pressable onPress={() => close(on)} accessibilityRole="button"
-      style={({ pressed }) => ({ height: 40, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-      <Icon name={icon} color={c.textPrimary} size={17} />
-      <Text style={{ ...type.body, color: c.textPrimary }}>{label}</Text>
+      style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+      <View style={{ width: 24, alignItems: 'center' }}><Icon name={icon} color={c.textPrimary} size={22} /></View>
+      <Text style={{ ...type.menu, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );
   return (
@@ -39,31 +40,32 @@ export function Drawer() {
       <Animated.View style={{ position: 'absolute', inset: 0, backgroundColor: '#000', opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 0.45] }) }}>
         <Pressable onPress={() => close()} accessibilityLabel="close" style={{ flex: 1 }} />
       </Animated.View>
-      <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: w, backgroundColor: c.bgSurface, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, paddingHorizontal: 8,
+      <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: w, backgroundColor: c.bgSurface, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14, paddingHorizontal: 12,
         transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [-w, 0] }) }] }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingBottom: 12 }}>
-          <Text style={{ flex: 1, ...type.display, color: c.textPrimary }}>Halal Damu</Text>
-          <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.setView('history'); })} hitSlop={10} accessibilityLabel={t('hist.search')}>
-            <Icon name="search18" color={c.textPrimary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingBottom: 18 }}>
+          <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 24, lineHeight: 30, color: c.textPrimary }}>Halal Damu</Text>
+          <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.setView('history'); })} accessibilityRole="button" accessibilityLabel={t('hist.search')}
+            style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+            <Icon name="search18" color={c.textPrimary} size={22} />
           </Pressable>
         </View>
         {nav('bookmark', t('hist.saved'), () => router.push('/saved'))}
         {nav('tabScan', t('hist.scans'), () => router.push('/scans'))}
-        <Text style={{ ...type.labelStrong, color: c.textTertiary, paddingHorizontal: 10, paddingTop: 12, paddingBottom: 4 }}>{t('hist.chats')}</Text>
+        <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
         <ScrollView style={{ flex: 1 }}>
           {chats.length
             ? <ChatList chats={sortChats(chats)} active={currentId} onOpen={(id) => close(() => { router.navigate('/chat'); chatStore.open(id); })} />
-            : <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 10, paddingTop: 8 }}>{t('hist.empty')}</Text>}
+            : <Text style={{ ...type.chat, color: c.textTertiary, paddingHorizontal: 14, paddingTop: 8 }}>{t('hist.empty')}</Text>}
         </ScrollView>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 12 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
-            style={({ pressed }) => ({ height: 38, borderRadius: 19, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.tonalBg, transform: [{ scale: pressed ? 0.95 : 1 }] })}>
-            <Icon name="pencil" color={c.tonalFg} size={15} />
-            <Text style={{ ...type.bodyStrong, color: c.tonalFg }}>{t('hist.new')}</Text>
+            style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.tonalBg, transform: [{ scale: pressed ? 0.95 : 1 }] })}>
+            <Icon name="newchat" color={c.tonalFg} size={21} />
+            <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.tonalFg }}>{t('hist.new')}</Text>
           </Pressable>
           <Pressable onPress={() => close(() => router.push('/profile'))} accessibilityRole="button" accessibilityLabel={t('prof.title')}
-            style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="user" color={c.tonalFg} size={17} />
+            style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="user" color={c.textPrimary} size={23} />
           </Pressable>
         </View>
       </Animated.View>

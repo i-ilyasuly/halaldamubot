@@ -56,9 +56,9 @@ export default function Places() {
   useFocusEffect(React.useCallback(() => {
     if (!demo && Platform.OS !== 'web' && !placesStore.get().length) locate();
   }, [demo, locate]));
-  const [idx, setIdx] = useState(0);
+  const [idx, setIdx] = useState(() => placesStore.selected());
   const [sheetH, setSheetH] = useState(0);
-  useEffect(() => placesStore.subscribe(() => { setList(placesStore.get()); setIdx(0); }), []);
+  useEffect(() => placesStore.subscribe(() => { setList(placesStore.get()); setIdx(placesStore.selected()); }), []);
   const sel = demo ? DEMO : list[idx] ?? list[0];
   const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.max(list.length, 1)).map((p, i) => ({ ...p, selected: i === idx })) };
   const [boxH, setBoxH] = useState<number>(REF.height);
@@ -73,8 +73,7 @@ export default function Places() {
       </Pressable>
       {sel ? (
         <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 28, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
-          <View style={{ alignItems: 'center', gap: 12, paddingTop: 10, paddingBottom: 16, paddingHorizontal: 16 }}>
-            <View style={{ width: 40, height: 4, borderRadius: 999, backgroundColor: c.borderStrong }} />
+          <View style={{ alignItems: 'center', gap: 12, paddingTop: 16, paddingBottom: 16, paddingHorizontal: 16 }}>
             <View style={{ alignSelf: 'stretch', gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text numberOfLines={1} style={{ flex: 1, ...type.title, color: c.textPrimary }}>{sel.title}</Text>

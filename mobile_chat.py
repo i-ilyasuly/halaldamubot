@@ -170,6 +170,24 @@ def clean_rich(rich):
     return re.sub(r"(?is)<img[^>]*>", "", rich or "").strip()
 
 
+def strip_tables(rich):
+    """Бірнеше нәтиже карточкамен тұрғанда кесте артық (аяқталмаған кесте де көрсетілмейді)."""
+    rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich or "")
+    return re.sub(r"(?is)<table\b.*\Z", "", rich).strip()
+
+
+def status_step(label):
+    """Боттың ұзын күй жазуынан қосымшаға қысқа кезең аты."""
+    low = str(label or "").lower()
+    if "сайт" in low:
+        return "web"
+    if "орын" in low or "мест" in low:
+        return "places"
+    if "дайындал" in low or "готовлю" in low:
+        return "think"
+    return "search"
+
+
 def build_response(res):
     rich = res.rich_html or ""
     items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
@@ -210,15 +228,14 @@ def _admit(db, data, install_id, ip, today):
     return params, None
 
 
-def _run(params, run_agent, stream_callback=None):
+def _run(params, run_agent, **callbacks):
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent
-    extra = {"stream_callback": stream_callback} if stream_callback else {}
     try:
         res = run_agent(
             user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
             preloaded_history=params["history"], user_city=params["city"],
-            image_bytes=params["image"], image_mime=params["mime"], **extra,
+            image_bytes=params["image"], image_mime=params["mime"], **callbacks,
         )
     except Exception as e:
         print(f"[mobile_chat] agent error: {type(e).__name__}: {e}")
@@ -243,15 +260,34 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
-    {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
+    {"type":"status","step":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
     """
     params, refused = _admit(db, data, install_id, ip, today)
     if refused:
         return refused
     events = queue.Queue()
 
+    many = threading.Event()
+
+    def on_items(found):
+        # Мәтін жазылмай тұрып тізім беріледі: соңында бет «секіріп» өзгермейді.
+        cards = [public_item(i) for i in found[:MAX_ITEMS]]
+        if len(cards) > 1:
+            many.set()
+            events.put({"type": "items", "items": cards})
+        else:
+            many.clear()
+
+    def on_delta(rich):
+        rich = clean_rich(rich)
+        if many.is_set():
+            rich = strip_tables(rich)
+        if rich:
+            events.put({"type": "delta", "html": rich})
+
     def work():
-        res = _run(params, run_agent, lambda rich: events.put({"type": "delta", "html": clean_rich(rich)}))
+        res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
+                   status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}))
         events.put({"type": "final", **build_response(res)} if res else {"type": "error", "error": "agent_unavailable"})
 
     def lines():
@@ -262,7 +298,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None):
             except queue.Empty:
                 event = {"type": "error", "error": "agent_unavailable"}
             yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
-            if event["type"] != "delta":
+            if event["type"] in ("final", "error"):
                 return
 
     return 200, lines()

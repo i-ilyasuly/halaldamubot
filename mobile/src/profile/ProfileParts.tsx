@@ -63,7 +63,7 @@ export function Toggle({ on }: { on: boolean }) {
   const { c } = useTheme();
   return (
     <View style={{ width: 46, height: 26, borderRadius: 999, padding: 3, backgroundColor: on ? c.brandPrimary : c.borderStrong, alignItems: on ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>
-      <View style={{ width: 20, height: 20, borderRadius: 999, backgroundColor: '#ffffff' }} />
+      <View style={{ width: 20, height: 20, borderRadius: 999, backgroundColor: on ? c.textOnBrand : '#ffffff' }} />
     </View>
   );
 }

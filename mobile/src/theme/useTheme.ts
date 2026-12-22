@@ -1,5 +1,6 @@
 import { useColorScheme, Platform } from 'react-native';
 import { colors, Colors, ColorScheme } from './tokens';
+import { usePrefs } from '../prefs';
 
 // Вебте тексеру үшін: ?theme=dark / ?theme=light параметрі жүйелік тақырыпты ауыстырады.
 function webOverride(): ColorScheme | null {
@@ -10,6 +11,8 @@ function webOverride(): ColorScheme | null {
 
 export function useTheme(): { scheme: ColorScheme; c: Colors } {
   const sys = useColorScheme();
-  const scheme: ColorScheme = webOverride() ?? (sys === 'dark' ? 'dark' : 'light');
+  const { theme } = usePrefs();
+  const chosen = theme === 'system' ? (sys === 'dark' ? 'dark' : 'light') : theme;
+  const scheme: ColorScheme = webOverride() ?? chosen;
   return { scheme, c: colors[scheme] };
 }

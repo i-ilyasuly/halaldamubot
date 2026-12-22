@@ -28,6 +28,7 @@ export const scanStore = {
     AsyncStorage.setItem(KEY, JSON.stringify(items)).catch(() => {});
   },
   get: () => items,
+  clear: () => { items = []; view = 'camera'; emit(); },
   getView: () => view,
   setView: (v: 'camera' | 'history') => { view = v; emit(); },
   toggleView: () => { view = view === 'camera' ? 'history' : 'camera'; emit(); },

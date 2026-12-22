@@ -98,7 +98,7 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
         const s = p.selected ? 34 : 28;
         return (
           <View key={p.n} style={{ position: 'absolute', left: p.x, top: p.y, width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: p.selected ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ ...type.labelStrong, color: p.selected ? '#ffffff' : c.brandPrimary }}>{p.n}</Text>
+            <Text style={{ ...type.labelStrong, color: p.selected ? c.textOnBrand : c.brandPrimary }}>{p.n}</Text>
           </View>
         );
       })}
@@ -107,19 +107,20 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
   );
 }
 
-export function PlaceRow({ n, item }: { n: number; item: PlaceItem }) {
+export function PlaceRow({ n, item, onPress }: { n: number; item: PlaceItem; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
+    <Pressable onPress={onPress} accessibilityRole="button"
+      style={({ pressed }) => ({ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
       <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ ...type.labelStrong, color: '#ffffff' }}>{n}</Text>
+        <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{n}</Text>
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{item.title}</Text>
         <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text>
       </View>
       <StatusBadge tone={item.tone} text={item.badge} />
-    </View>
+    </Pressable>
   );
 }
 
@@ -135,7 +136,7 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
 export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
-export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: () => void }) {
+export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
   const { c } = useTheme();
   return (
     <View style={{ gap: 12 }}>
@@ -145,9 +146,9 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
       </View>
       <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} width="100%" height={150} radius={18} lite />
       <View style={{ gap: 8 }}>
-        {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} />)}
+        {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} onPress={() => onOpen?.(i)} />)}
       </View>
-      <PrimaryButton label={d.openLabel} onPress={onOpen} />
+      <PrimaryButton label={d.openLabel} onPress={() => onOpen?.()} />
     </View>
   );
 }

@@ -23,7 +23,8 @@ export const api = {
   places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
   barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible'; candidates: ApiItem[]; disclaimer: string }>(`/v1/barcode/${code}`),
-  manifest: () => get<{ version: number; schema_version: number }>('/v1/sync/manifest'),
+  manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number } }>('/v1/sync/manifest'),
+  snapshot: (kind: 'companies' | 'ingredients') => get<{ version: number; items: { k: string; data: Record<string, unknown> }[] }>('/v1/sync/snapshot', { kind }),
   delta: (since: number) => get<Record<string, unknown>>('/v1/sync/delta', { since }),
 };
 
@@ -49,12 +50,18 @@ export type AgentRequest = {
 export class AgentUnavailable extends Error {}
 export class DailyLimit extends Error {}
 
-// onDelta берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
-export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, onDelta?: (html: string) => void): Promise<AgentReply> {
+export type StreamHandlers = {
+  onDelta: (html: string) => void;
+  onStatus?: (step: string) => void;
+  onItems?: (items: AgentItem[]) => void;
+};
+
+// on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
+export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, on?: StreamHandlers): Promise<AgentReply> {
   const res = await streamFetch(`${BASE}/v1/chat`, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
-    body: JSON.stringify(onDelta ? { ...body, stream: true } : body),
+    body: JSON.stringify(on ? { ...body, stream: true } : body),
   });
   if (res.status === 429) throw new DailyLimit();
   // 404/405 — серверде бұл жол әлі жоқ; 5xx — агент уақытша қолжетімсіз. Екеуінде де қарапайым іздеуге өтеміз.
@@ -72,8 +79,10 @@ export async function askAgent(body: AgentRequest, installId: string, signal?: A
     buf = done ? '' : lines.pop() ?? '';
     for (const line of lines) {
       if (!line.trim()) continue;
-      const ev = JSON.parse(line) as { type: string; html?: string } & AgentReply;
-      if (ev.type === 'delta' && ev.html) onDelta?.(ev.html);
+      const ev = JSON.parse(line) as { type: string; html?: string; step?: string } & AgentReply;
+      if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
+      else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
+      else if (ev.type === 'items') on?.onItems?.(ev.items);
       else if (ev.type === 'final') return ev;
       else if (ev.type === 'error') throw new AgentUnavailable();
     }

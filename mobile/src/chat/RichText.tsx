@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, TextStyle, View } from 'react-native';
+import { Linking, Pressable, Text, TextStyle, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { type } from '../theme/type';
@@ -65,7 +65,7 @@ function Blocks({ nodes, style }: { nodes: (Node | string)[]; style?: TextStyle 
     else run.push(n);
   }
   flush();
-  return <View style={{ gap: 8 }}>{out}</View>;
+  return <View style={{ gap: 10 }}>{out}</View>;
 }
 
 function trim(run: (Node | string)[]) {
@@ -90,7 +90,7 @@ function Inline({ n }: { n: Node | string }) {
     case 'a': {
       const url = n.attrs.href ?? '';
       const ok = /^(https?:|tel:|tg:)/i.test(url);
-      return <Text onPress={ok ? () => { Linking.openURL(url).catch(() => {}); } : undefined} style={ok ? { color: c.brandPrimary } : undefined}>{kids}</Text>;
+      return <Text onPress={ok ? () => { Linking.openURL(url).catch(() => {}); } : undefined} style={ok ? { textDecorationLine: 'underline' } : undefined}>{kids}</Text>;
     }
     default: return <>{kids}</>;
   }
@@ -115,31 +115,57 @@ function Block({ n, style }: { n: Node; style?: TextStyle }) {
       </View>
     );
   }
-  if (n.tag === 'blockquote') return <View style={{ borderLeftWidth: 3, borderLeftColor: c.brandPrimary, paddingLeft: 10, paddingVertical: 2 }}><Blocks nodes={n.children} style={style} /></View>;
+  if (n.tag === 'blockquote') return <View style={{ borderLeftWidth: 3, borderLeftColor: c.borderStrong, paddingLeft: 12, paddingVertical: 2 }}><Blocks nodes={n.children} style={style} /></View>;
   if (n.tag === 'pre') return <View style={{ backgroundColor: c.bgSurface, borderRadius: 10, padding: 10 }}><Blocks nodes={n.children} style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 20 }} /></View>;
   if (n.tag === 'table') return <Table n={n} />;
   if (n.tag === 'details') return <Details n={n} />;
   return <Blocks nodes={n.children} style={style} />;
 }
 
+// Телефон экранына кесте: 2 баған — толық енге; 3 және одан көп баған — әр жол бөлек карточка (көлденең айналдырусыз).
 function Table({ n }: { n: Node }) {
   const { c } = useTheme();
   const rows = nodesOf(n, ['tr']).map((tr) => tr.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'td' || k.tag === 'th')));
+  if (!rows.length) return null;
   const cols = Math.max(1, ...rows.map((r) => r.length));
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-      <View style={{ borderWidth: 1, borderColor: c.borderDefault, borderRadius: 10, overflow: 'hidden' }}>
-        {rows.map((r, i) => (
-          <View key={i} style={{ flexDirection: 'row', borderTopWidth: i ? 1 : 0, borderTopColor: c.borderDefault, backgroundColor: r.some((x) => x.tag === 'th') ? c.bgSurface : 'transparent' }}>
-            {Array.from({ length: cols }, (_, j) => (
-              <View key={j} style={{ width: cols === 1 ? 300 : cols === 2 ? 156 : 130, paddingHorizontal: 8, paddingVertical: 6 }}>
-                {r[j] ? <Blocks nodes={r[j].children} style={{ fontSize: 13, lineHeight: 18, ...(r[j].tag === 'th' ? { fontFamily: font.semibold } : {}) }} /> : null}
+  const head = rows.length > 1 && rows[0].every((x) => x.tag === 'th') ? rows[0] : null;
+  const body = head ? rows.slice(1) : rows;
+  const cellStyle: TextStyle = { fontSize: 14, lineHeight: 20 };
+  const cell = (x: Node | undefined, style?: TextStyle) => (x ? <Blocks nodes={x.children} style={{ ...cellStyle, ...style }} /> : null);
+  const box = { borderWidth: 1, borderColor: c.borderDefault, borderRadius: 14, overflow: 'hidden' as const };
+
+  if (cols >= 3) {
+    return (
+      <View style={{ gap: 8 }}>
+        {body.map((r, i) => (
+          <View key={i} style={[box, { backgroundColor: c.bgSurface, padding: 12, gap: 6 }]}>
+            {cell(r[0], { fontFamily: font.semibold, fontSize: 15 })}
+            {r.slice(1).map((x, j) => (
+              <View key={j} style={{ flexDirection: 'row', gap: 10 }}>
+                {head ? <View style={{ flex: 2 }}>{cell(head[j + 1], { color: c.textSecondary })}</View> : null}
+                <View style={{ flex: 3 }}>{cell(x)}</View>
               </View>
             ))}
           </View>
         ))}
       </View>
-    </ScrollView>
+    );
+  }
+  return (
+    <View style={box}>
+      {rows.map((r, i) => {
+        const isHead = !!head && i === 0;
+        return (
+          <View key={i} style={{ flexDirection: 'row', borderTopWidth: i ? 1 : 0, borderTopColor: c.borderDefault, backgroundColor: isHead ? c.bgSurface2 : i % 2 ? c.bgSurface : 'transparent' }}>
+            {Array.from({ length: cols }, (_, j) => (
+              <View key={j} style={{ flex: cols === 2 && j === 1 ? 3 : 2, paddingHorizontal: 12, paddingVertical: 9 }}>
+                {cell(r[j], isHead ? { fontFamily: font.semibold } : j === 0 && cols === 2 ? { color: c.textSecondary } : undefined)}
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
   );
 }
 

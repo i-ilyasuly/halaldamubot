@@ -71,6 +71,7 @@ export const chatStore = {
   },
   rename: (id: string, title: string) => edit(id, (c) => ({ ...c, title: title.trim().slice(0, 60) || c.title })),
   togglePin: (id: string) => edit(id, (c) => ({ ...c, pinned: !c.pinned })),
+  clear: () => set({ chats: [], currentId: null, view: 'chat', busy: {} }),
   remove: (id: string) => {
     set({ chats: state.chats.filter((c) => c.id !== id), currentId: state.currentId === id ? null : state.currentId });
     persist();

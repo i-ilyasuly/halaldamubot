@@ -1,44 +1,72 @@
-import React from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../src/theme/useTheme';
 import { Icon } from '../src/components/Icon';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
+import { offlineStore, useOffline } from '../src/offline';
+import { prefsStore, usePrefs } from '../src/prefs';
+import { api } from '../src/api/client';
 import { type } from '../src/theme/type';
+
+const stamp = (iso: string | number) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 export default function DataScreen() {
   const { c } = useTheme();
-  const [auto, setAuto] = React.useState(true);
-  const [wifi, setWifi] = React.useState(false);
+  const prefs = usePrefs();
+  const off = useOffline();
+  const [server, setServer] = useState<Awaited<ReturnType<typeof api.manifest>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const check = () => api.manifest().then((m) => { setServer(m); setFailed(false); return m; }).catch(() => { setFailed(true); return null; });
+  useEffect(() => { check(); }, []);
+
+  const download = async () => {
+    if (busy) return;
+    if (!offlineStore.supported) { Alert.alert(t('data.noWeb')); return; }
+    setBusy(true);
+    try { await offlineStore.download(); await check(); } catch { Alert.alert(t('data.fail')); }
+    setBusy(false);
+  };
+  const update = async () => {
+    if (off) { await download(); return; }
+    setBusy(true);
+    const m = await check();
+    setBusy(false);
+    if (!m) Alert.alert(t('data.fail'));
+  };
+  const stale = !!(off && server && server.version > off.version);
+  const size = off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : '~2 MB';
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <ProfileTopBar title={t('data.title')} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 32, gap: 16 }}>
-        <View style={{ borderRadius: 18, backgroundColor: c.halalBg, padding: 16, gap: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 32 }}>
-            <View style={{ width: 32, height: 32, borderRadius: 999, backgroundColor: c.halalFg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="check18" color={c.halalBg} />
-            </View>
-            <Text style={{ ...type.heading, color: c.halalFg }}>{t('data.fresh')}</Text>
+        <View style={{ borderRadius: 18, backgroundColor: c.bgSurface, padding: 16, gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Icon name={failed || stale ? 'alert' : 'ok'} color={c.textPrimary} />
+            <Text style={{ flex: 1, ...type.heading, color: c.textPrimary }}>{t(failed ? 'data.noNet' : stale ? 'data.stale' : 'data.fresh')}</Text>
           </View>
-          <Text style={{ ...type.label, color: c.halalFg }}>{t('data.last')}</Text>
-          <Text style={{ ...type.label, color: c.halalFg }}>{t('data.source')}</Text>
+          {server?.updated_at ? <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.last', { d: stamp(server.updated_at) })}</Text> : null}
+          <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.source')}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <StatCard flex value="4 223" label={t('data.companies')} />
-          <StatCard flex value="230" label={t('data.additives')} />
+          <StatCard flex value={String(server?.counts?.companies ?? off?.companies ?? '—')} label={t('data.companies')} />
+          <StatCard flex value={String(server?.counts?.ingredients ?? off?.ingredients ?? '—')} label={t('data.additives')} />
         </View>
-        <Group title={t('data.gUpdate')}>
-          <Row icon="refresh" label={t('data.auto')} toggle={auto} onPress={() => setAuto(!auto)} />
-          <Row icon="clock" label={t('data.time')} value={t('data.timeVal')} chevron />
-          <Row icon="download" label={t('data.wifi')} toggle={wifi} onPress={() => setWifi(!wifi)} />
-        </Group>
         <Group title={t('data.gOffline')}>
-          <Row icon="download" label={t('data.download')} value={t('prof.offlineVal')} chevron />
-          <Row icon="trash" label={t('data.remove')} danger />
+          <Row icon="download" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />
+          <Row icon="refresh" label={t('data.auto')} toggle={prefs.autoData} onPress={() => prefsStore.set({ autoData: !prefs.autoData })} />
+          {off ? <Row icon="trash" label={`${t('data.remove')} · ${size}`} danger onPress={() => { offlineStore.remove(); }} /> : <Row icon="clock" label={t('data.time')} value={t('data.timeVal')} />}
         </Group>
-        <Pressable accessibilityRole="button" style={{ height: 48, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ ...type.bodyStrong, color: c.textOnBrand }}>{t('data.now')}</Text>
+        <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
+        <Pressable onPress={update} accessibilityRole="button"
+          style={({ pressed }) => ({ height: 50, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.97 : 1 }] })}>
+          {busy ? <ActivityIndicator color={c.tonalFg} /> : <Text style={{ ...type.chatStrong, color: c.tonalFg }}>{t('data.now')}</Text>}
         </Pressable>
       </ScrollView>
     </View>

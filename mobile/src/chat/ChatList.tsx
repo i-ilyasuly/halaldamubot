@@ -36,8 +36,8 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
     <View>
       {chats.map((ch) => (
         <Pressable key={ch.id} onPress={() => onOpen(ch.id)} onLongPress={() => setMenu(ch)} delayLongPress={350} accessibilityRole="button"
-          style={({ pressed }) => ({ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed || active === ch.id ? c.bgSurface2 : 'transparent' })}>
-          <Text numberOfLines={1} style={{ flex: 1, ...type.body, color: c.textPrimary }}>{ch.title}</Text>
+          style={({ pressed }) => ({ minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed || active === ch.id ? c.bgSurface2 : 'transparent' })}>
+          <Text numberOfLines={1} style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{ch.title}</Text>
           {ch.pinned ? <Icon name="pinned" color={c.textTertiary} size={13} /> : null}
           {showDate ? <Text style={{ ...type.micro, color: c.textTertiary }}>{dayLabel(ch.updatedAt)}</Text> : null}
         </Pressable>
@@ -45,13 +45,13 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
 
       <Modal visible={!!menu} transparent animationType="fade" onRequestClose={() => setMenu(null)}>
         <Pressable onPress={() => setMenu(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}>
-          <FadeIn style={{ width: 240, borderRadius: 16, padding: 6, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault }}>
+          <FadeIn style={{ width: 270, borderRadius: 18, padding: 6, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault }}>
             <Text numberOfLines={1} style={{ ...type.labelStrong, color: c.textTertiary, paddingHorizontal: 10, paddingVertical: 8 }}>{menu?.title}</Text>
             {items.map((i) => (
               <Pressable key={i.icon} onPress={() => { const ch = menu!; setMenu(null); i.on(ch); }} accessibilityRole="menuitem"
-                style={({ pressed }) => ({ height: 40, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-                <Icon name={i.icon} color={i.danger ? c.feedbackNegative : c.textPrimary} size={16} />
-                <Text style={{ ...type.body, color: i.danger ? c.feedbackNegative : c.textPrimary }}>{i.label}</Text>
+                style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+                <Icon name={i.icon} color={i.danger ? c.feedbackNegative : c.textPrimary} size={20} />
+                <Text style={{ ...type.menu, color: i.danger ? c.feedbackNegative : c.textPrimary }}>{i.label}</Text>
               </Pressable>
             ))}
           </FadeIn>

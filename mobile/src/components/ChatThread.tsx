@@ -12,8 +12,7 @@ import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
 import { RichText } from '../chat/RichText';
-
-const CITIES = ['Алматы', 'Астана', 'Шымкент', 'Қарағанды', 'Ақтөбе'];
+import { CITIES } from '../places/cities';
 
 export function UserBubble({ text, photos }: { text: string; photos?: string[] }) {
   const { c } = useTheme();
@@ -88,9 +87,9 @@ function Busy({ label }: { label: string }) {
 export type ThreadActions = {
   onShareLocation: (question?: string) => void;
   onCity: (city: string) => void;
-  onTypeCity: () => void;
+  onTypeCity: (question?: string) => void;
   onRadius: (i: number) => void;
-  onOpenMap: (m: Message) => void;
+  onOpenMap: (m: Message, i?: number) => void;
   onRetry: () => void;
   onPick: (i: AgentItem) => void;
   onScan: () => void;
@@ -123,7 +122,7 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
         else if (m.state?.kind === 'failed') body = <FailedBlock onRetry={a.onRetry} />;
         else if (m.state?.kind === 'error') body = <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
         else if (m.state?.kind === 'nodb') body = <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
-        else if (m.places) body = <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={() => a.onOpenMap(m)} />;
+        else if (m.places) body = <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={(i) => a.onOpenMap(m, i)} />;
         else {
           const acts = cardActions(m);
           body = (
@@ -138,10 +137,10 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
               {m.links ? <Links links={m.links} /> : null}
               {m.cities ? (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {CITIES.map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
+                  {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
                 </View>
               ) : null}
-              {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={a.onTypeCity} /> : null}
+              {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
               {!m.card && !m.ask && !m.streaming && (m.text || m.html) ? <Actions a={acts} /> : null}
             </View>
           );

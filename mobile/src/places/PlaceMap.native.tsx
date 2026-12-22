@@ -63,7 +63,7 @@ export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, widt
           return (
             <Marker key={`${p.id}-${sel}`} coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: 0.5, y: 0.5 }} onPress={() => onSelect?.(i)}>
               <View style={{ width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: sel ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ ...type.labelStrong, color: sel ? '#ffffff' : c.brandPrimary }}>{i + 1}</Text>
+                <Text style={{ ...type.labelStrong, color: sel ? c.textOnBrand : c.brandPrimary }}>{i + 1}</Text>
               </View>
             </Marker>
           );

@@ -5,9 +5,13 @@ import type { PlaceDetail } from './store';
 const query = (p: PlaceDetail) =>
   typeof p.lat === 'number' && typeof p.lon === 'number' ? `${p.lat},${p.lon}` : [p.title, p.address].filter(Boolean).join(', ');
 
-// Google Maps-тың ашық сілтемесі (кілт керек емес): телефонда Maps қосымшасы, болмаса браузер ашылады.
-export const routeUrl = (p: PlaceDetail) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query(p))}`;
-export const placeUrl = (p: PlaceDetail) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query(p))}`;
+const hasPoint = (p: PlaceDetail) => typeof p.lat === 'number' && typeof p.lon === 'number';
+
+// 2GIS-тің ашық сілтемесі (кілт керек емес): телефонда 2GIS қосымшасы, болмаса браузер ашылады. Реті: lon,lat.
+export const routeUrl = (p: PlaceDetail) =>
+  hasPoint(p) ? `https://2gis.kz/routeSearch/rsType/car/to/${p.lon},${p.lat}` : `https://2gis.kz/search/${encodeURIComponent(query(p))}`;
+export const placeUrl = (p: PlaceDetail) =>
+  hasPoint(p) ? `https://2gis.kz/geo/${p.lon},${p.lat}` : `https://2gis.kz/search/${encodeURIComponent(query(p))}`;
 
 // Бөлісу мәтініне қашықтық пен пайдаланушының орналасуы ӘДЕЙІ кірмейді.
 export const shareText = (p: PlaceDetail) => [`${p.title} — ${p.badge}`, p.address, p.cert, placeUrl(p)].filter(Boolean).join('\n');

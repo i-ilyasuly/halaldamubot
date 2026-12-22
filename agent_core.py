@@ -1041,6 +1041,7 @@ def run_halal_agent(
     user_city: str = "",
     image_bytes: bytes = None,
     image_mime: str = "image/jpeg",
+    items_callback=None,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1088,6 +1089,7 @@ def run_halal_agent(
         lang=lang,
         user_location=user_location,
         status_callback=status_callback,
+        items_callback=items_callback,
         user_city=user_city,
     )
     if auto_blacklist_warning:

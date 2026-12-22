@@ -53,7 +53,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         accessibilityRole="button" accessibilityLabel="send"
         style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 999, backgroundColor: active ? c.brandPrimary : c.bgSurface2, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.88 : 1 }] })}
       >
-        <Icon name={busy ? 'stop' : 'arrowup'} color={active ? '#ffffff' : c.iconSend} />
+        <Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} />
       </Pressable>
     </View>
   );
