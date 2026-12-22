@@ -23,7 +23,7 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
     // Сканер: камера толық экран, таб-бар — үстінде қалқып тұратын 264×64 «таблетка» (Figma: төменнен 20px).
     return (
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(insets.bottom, 20), alignItems: 'center' }}>
-        <View style={{ width: 264, height: 64, borderRadius: 34, backgroundColor: scanColors[scheme].floatBg, boxShadow: `0px 4px 14px ${scanColors[scheme].floatShadow}`, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <View style={{ width: 228, height: 50, borderRadius: 25, backgroundColor: scanColors[scheme].floatBg, boxShadow: `0px 4px 14px ${scanColors[scheme].floatShadow}`, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           {children}
         </View>
       </View>
@@ -32,7 +32,7 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
   const places = path.includes('places');
   return (
     <View style={{ paddingBottom: Math.max(insets.bottom, REF.bottomReserve), ...(places ? { paddingTop: 8, backgroundColor: c.bgBase } : {}), ...(path.includes('scanner') && denied ? { backgroundColor: scheme === 'dark' ? '#000000' : '#111111' } : {}) }}>
-      <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
+      <View style={{ height: REF.tabBarHeight, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 36 }}>
         {children}
       </View>
       {dim ? <View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: c.bgOverlay, opacity: 0.5 }} /> : null}
@@ -40,20 +40,22 @@ export function TabBarContainer({ children }: { children: React.ReactNode }) {
   );
 }
 
-type Props = PressableProps & { icon: IconName; isFocused?: boolean; label: string; ref?: React.Ref<any> };
+type Props = PressableProps & { icon: IconName; isFocused?: boolean; label: string; ref?: React.Ref<any>; onReselect?: () => void };
 
-export function TabButton({ icon, isFocused, label, ref, ...rest }: Props) {
+export function TabButton({ icon, isFocused, label, ref, onReselect, onPress, ...rest }: Props) {
   const { c } = useTheme();
   return (
     <Pressable
       ref={ref}
       {...rest}
+      // Белсенді табты қайта басу (чат ⇄ тарих): навигация орнына өз әрекетіміз.
+      onPress={(e) => { if (isFocused && onReselect) { e.preventDefault?.(); onReselect(); } else onPress?.(e); }}
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: !!isFocused }}
-      style={{ width: 76, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: isFocused ? c.tabActiveBg : 'transparent' }}
+      style={{ width: 60, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: isFocused ? c.tabActiveBg : 'transparent' }}
     >
-      <Icon name={icon} color={isFocused ? c.tabIconActive : c.tabIcon} />
+      <Icon name={icon} color={isFocused ? c.tabIconActive : c.tabIcon} size={21} />
     </Pressable>
   );
 }

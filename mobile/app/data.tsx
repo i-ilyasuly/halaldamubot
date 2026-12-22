@@ -1,10 +1,10 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../src/theme/useTheme';
-import { font } from '../src/theme/fonts';
 import { Icon } from '../src/components/Icon';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
+import { type } from '../src/theme/type';
 
 export default function DataScreen() {
   const { c } = useTheme();
@@ -19,10 +19,10 @@ export default function DataScreen() {
             <View style={{ width: 32, height: 32, borderRadius: 999, backgroundColor: c.halalFg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="check18" color={c.halalBg} />
             </View>
-            <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: c.halalFg }}>{t('data.fresh')}</Text>
+            <Text style={{ ...type.heading, color: c.halalFg }}>{t('data.fresh')}</Text>
           </View>
-          <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.halalFg }}>{t('data.last')}</Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.halalFg }}>{t('data.source')}</Text>
+          <Text style={{ ...type.label, color: c.halalFg }}>{t('data.last')}</Text>
+          <Text style={{ ...type.label, color: c.halalFg }}>{t('data.source')}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <StatCard flex value="4 223" label={t('data.companies')} />
@@ -38,7 +38,7 @@ export default function DataScreen() {
           <Row icon="trash" label={t('data.remove')} danger />
         </Group>
         <Pressable accessibilityRole="button" style={{ height: 48, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.textOnBrand }}>{t('data.now')}</Text>
+          <Text style={{ ...type.bodyStrong, color: c.textOnBrand }}>{t('data.now')}</Text>
         </Pressable>
       </ScrollView>
     </View>

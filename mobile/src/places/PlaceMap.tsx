@@ -5,6 +5,7 @@ export type MapPoint = { id: string; lat: number; lon: number };
 export type PlaceMapProps = {
   spec: MapSpec; // кілт/координат жоқта көрсетілетін стильдендірілген карта
   points: MapPoint[];
+  me?: { lat: number; lon: number }; // орын табылмаса да картаны пайдаланушы тұрған жерден ашу
   selected?: number;
   onSelect?: (i: number) => void;
   width: number | string;

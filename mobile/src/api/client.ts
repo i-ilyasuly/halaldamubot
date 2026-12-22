@@ -24,3 +24,37 @@ export const api = {
   manifest: () => get<{ version: number; schema_version: number }>('/v1/sync/manifest'),
   delta: (since: number) => get<Record<string, unknown>>('/v1/sync/delta', { since }),
 };
+
+// ---- ЖИ агенті (POST /v1/chat) ----
+export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number };
+export type AgentReply = {
+  text: string;
+  items: AgentItem[];
+  links: { title: string; url: string }[];
+  needs_location: boolean;
+  needs_city: boolean;
+  tools: string[];
+  memory: string;
+};
+export type AgentRequest = {
+  text: string;
+  lang: 'kz' | 'ru';
+  history: { role: 'user' | 'model'; text: string }[];
+  lat?: number; lon?: number; city?: string;
+  image_b64?: string; image_mime?: string;
+};
+export class AgentUnavailable extends Error {}
+export class DailyLimit extends Error {}
+
+export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal): Promise<AgentReply> {
+  const res = await fetch(`${BASE}/v1/chat`, {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 429) throw new DailyLimit();
+  // 404/405 — серверде бұл жол әлі жоқ; 5xx — агент уақытша қолжетімсіз. Екеуінде де қарапайым іздеуге өтеміз.
+  if (res.status === 404 || res.status === 405 || res.status >= 500) throw new AgentUnavailable();
+  if (!res.ok) throw new Error(`api_${res.status}`);
+  return res.json() as Promise<AgentReply>;
+}

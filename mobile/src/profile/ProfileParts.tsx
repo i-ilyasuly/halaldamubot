@@ -3,9 +3,9 @@ import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
-import { font } from '../theme/fonts';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
+import { type } from '../theme/type';
 
 export function goBack() {
   if (router.canGoBack()) router.back();
@@ -26,7 +26,7 @@ export function ProfileTopBar({ title }: { title: string }) {
       >
         <Icon name="chevL20" color={c.textPrimary} />
       </Pressable>
-      <Text style={{ marginLeft: 12, fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary }}>{title}</Text>
+      <Text style={{ marginLeft: 12, ...type.title, color: c.textPrimary }}>{title}</Text>
     </View>
   );
 }
@@ -35,8 +35,8 @@ export function StatCard({ value, label, flex }: { value: string; label: string;
   const { c } = useTheme();
   return (
     <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: 68, borderRadius: 14, backgroundColor: c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary }}>{value}</Text>
-      <Text style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{label}</Text>
+      <Text style={{ ...type.title, color: c.textPrimary }}>{value}</Text>
+      <Text style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
     </View>
   );
 }
@@ -46,7 +46,7 @@ export function Group({ title, children }: { title: string; children: React.Reac
   const items = React.Children.toArray(children);
   return (
     <View style={{ gap: 6 }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{title}</Text>
+      <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{title}</Text>
       <View style={{ borderRadius: 14, backgroundColor: c.bgSurface, overflow: 'hidden' }}>
         {items.map((it, i) => (
           <React.Fragment key={i}>
@@ -81,8 +81,8 @@ export function Row({ icon, label, value, chevron, danger, toggle, onPress }: {
       style={{ minHeight: hasToggle ? 52 : 48, paddingVertical: 13, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
       <Icon name={icon} color={ic} />
-      <Text style={{ flex: 1, fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>
-      {value ? <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{value}</Text> : null}
+      <Text style={{ flex: 1, ...type.body, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>
+      {value ? <Text style={{ ...type.label, color: c.textSecondary }}>{value}</Text> : null}
       {hasToggle ? <Toggle on={toggle!} /> : null}
       {chevron ? <Icon name="chevR" color={c.textTertiary} /> : null}
     </Pressable>

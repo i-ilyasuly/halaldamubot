@@ -3,12 +3,12 @@ import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
-import { font } from '../src/theme/fonts';
 import { Icon } from '../src/components/Icon';
 import { goBack } from '../src/profile/ProfileParts';
 import { savedStore, useSaved, SavedItem } from '../src/saved/savedStore';
 import type { Tone } from '../src/components/AnswerCard';
 import { t } from '../src/i18n';
+import { type } from '../src/theme/type';
 
 // Figma 134:2219 «Сақталғандар». Маркер түстері: күндізгі — Figma-дан, түнгі — шамамен.
 const MARK: Record<'light' | 'dark', Record<Tone, string>> = {
@@ -35,28 +35,28 @@ export default function Saved() {
         style={{ position: 'absolute', left: 20, top: 58 + dy, width: 44, height: 44, borderRadius: 22, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="backBig" color={c.textPrimary} />
       </Pressable>
-      <Text style={{ position: 'absolute', left: 76, top: 66 + dy, fontFamily: font.semibold, fontSize: 22, color: c.textPrimary }}>{t('st.saved')}</Text>
+      <Text style={{ position: 'absolute', left: 76, top: 66 + dy, ...type.title, color: c.textPrimary }}>{t('st.saved')}</Text>
       <View style={{ position: 'absolute', left: 20, right: 20, top: 126 + dy, height: 44, borderRadius: 18, padding: 4, gap: 4, flexDirection: 'row', backgroundColor: c.bgSurface }}>
         {(['product', 'place'] as const).map((k) => (
           <Pressable key={k} onPress={() => setTab(k)} accessibilityRole="tab"
             style={[{ flex: 1, height: 36, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }, tab === k ? { backgroundColor: scheme === 'dark' ? c.bgSurface2 : '#ffffff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : null]}>
-            <Text style={{ fontFamily: font.semibold, fontSize: 14, color: tab === k ? c.textPrimary : c.textSecondary }}>{t(k === 'product' ? 'saved.products' : 'saved.places')}</Text>
+            <Text style={{ ...type.bodyStrong, color: tab === k ? c.textPrimary : c.textSecondary }}>{t(k === 'product' ? 'saved.products' : 'saved.places')}</Text>
           </Pressable>
         ))}
       </View>
       <ScrollView style={{ position: 'absolute', left: 0, right: 0, top: 192 + dy, bottom: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24, gap: 10 }}>
         {list.length === 0 ? (
-          <Text style={{ fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(tab === 'product' ? 'saved.empty' : 'saved.emptyPlaces')}</Text>
+          <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(tab === 'product' ? 'saved.empty' : 'saved.emptyPlaces')}</Text>
         ) : list.map((i) => (
           <View key={i.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: c.bgSurface }}>
             <View style={{ width: 56, height: 56, borderRadius: 14, backgroundColor: scheme === 'dark' ? c.bgSurface2 : '#e6eae6', alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="savedImg" color="#a5a5ad" />
             </View>
             <View style={{ flex: 1, gap: 3, alignItems: 'flex-start' }}>
-              <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 19, color: c.textPrimary }}>{i.title}</Text>
-              <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 16, color: c.textSecondary }}>{i.sub}</Text>
+              <Text style={{ ...type.heading, color: c.textPrimary }}>{i.title}</Text>
+              <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{i.sub}</Text>
               <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, backgroundColor: MARK[scheme === 'dark' ? 'dark' : 'light'][i.tone] }}>
-                <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: c.textPrimary }}>{i.badge}</Text>
+                <Text style={{ ...type.labelStrong, color: c.textPrimary }}>{i.badge}</Text>
               </View>
             </View>
             <Pressable onPress={() => savedStore.remove(i.key)} hitSlop={10} accessibilityRole="button" accessibilityLabel="remove">

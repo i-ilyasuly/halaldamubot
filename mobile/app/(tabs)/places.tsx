@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Platform, Pressable, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { api } from '../../src/api/client';
+import { toPlaceDetail } from '../../src/places/mapPlaces';
+import { currentLocation } from '../../src/chat/send';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { REF } from '../../src/theme/tokens';
-import { font } from '../../src/theme/fonts';
 import { Icon } from '../../src/components/Icon';
 import { PlaceMap } from '../../src/places/PlaceMap';
 import { toPoints } from '../../src/places/points';
@@ -12,6 +14,7 @@ import { openRoute, sharePlace } from '../../src/places/actions';
 import { MAP_FULL, OutlineButton, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
+import { type } from '../../src/theme/type';
 
 const DEMO: PlaceDetail = { id: '1', title: '«Улан» кафесі', subtitle: 'Кафе · Абай даңғ. 12 · 350 м · жаяу 5 мин', cert: 'Сертификат № 0451-KZ · 31.12.2027 дейін жарамды', tone: 'halal', badge: 'Халал' };
 
@@ -26,6 +29,24 @@ export default function Places() {
   const top = useTopInset();
   const demo = useMemo(isDemo, []);
   const [list, setList] = useState<PlaceDetail[]>(placesStore.get());
+  const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'empty' | 'error'>('idle');
+  // Бет ашылғанда чаттан нәтиже келмеген болса, жақын орындарды өзіміз жүктейміз (2 → 5 км).
+  const locate = React.useCallback(async () => {
+    setStatus('loading');
+    try {
+      const loc = await currentLocation();
+      if (!loc) { setStatus('denied'); return; }
+      setMe(loc);
+      let r = await api.places(loc.lat, loc.lon, 2, 5);
+      if (!r.items.length) r = await api.places(loc.lat, loc.lon, 5, 5);
+      if (r.items.length) placesStore.set(r.items.map((p) => toPlaceDetail(p)));
+      setStatus(r.items.length ? 'idle' : 'empty');
+    } catch { setStatus('error'); }
+  }, []);
+  useFocusEffect(React.useCallback(() => {
+    if (!demo && Platform.OS !== 'web' && !placesStore.get().length) locate();
+  }, [demo, locate]));
   const [idx, setIdx] = useState(0);
   const [sheetH, setSheetH] = useState(0);
   useEffect(() => placesStore.subscribe(() => { setList(placesStore.get()); setIdx(0); }), []);
@@ -35,7 +56,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : toPoints(list)} selected={idx} onSelect={setIdx} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : toPoints(list)} me={me ?? undefined} selected={idx} onSelect={setIdx} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       <Pressable onPress={() => router.navigate('/chat')} accessibilityLabel="Артқа"
         style={{ position: 'absolute', left: 16, top: top + (56 - REF.insetTop), width: 44, height: 44, borderRadius: 999, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
@@ -47,15 +68,15 @@ export default function Places() {
             <View style={{ width: 40, height: 4, borderRadius: 999, backgroundColor: c.borderStrong }} />
             <View style={{ alignSelf: 'stretch', gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary }}>{sel.title}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, ...type.title, color: c.textPrimary }}>{sel.title}</Text>
                 <StatusBadge tone={sel.tone} text={sel.badge} />
               </View>
-              <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{sel.subtitle}</Text>
+              <Text style={{ ...type.label, color: c.textSecondary }}>{sel.subtitle}</Text>
             </View>
             {sel.cert ? (
               <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
                 <Icon name="info" color={c.textSecondary} size={16} />
-                <Text style={{ flex: 1, fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{sel.cert}</Text>
+                <Text style={{ flex: 1, ...type.label, color: c.textSecondary }}>{sel.cert}</Text>
               </View>
             ) : null}
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 8 }}>
@@ -68,8 +89,14 @@ export default function Places() {
           </View>
         </View>
       ) : (
-        <View style={{ position: 'absolute', left: 32, right: 32, top: 300, alignItems: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.textSecondary, textAlign: 'center' }}>{t('place.emptyMap')}</Text>
+        <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
+          {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
+          <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
+            {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : 'place.emptyMap')}
+          </Text>
+          {status === 'denied' || status === 'error' || status === 'idle' ? (
+            <View style={{ alignSelf: 'stretch' }}><PrimaryButton label={t('map.locate')} onPress={locate} /></View>
+          ) : null}
         </View>
       )}
     </View>

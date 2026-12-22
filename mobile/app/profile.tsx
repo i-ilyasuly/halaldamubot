@@ -2,10 +2,12 @@ import React from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../src/theme/useTheme';
-import { font } from '../src/theme/fonts';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
 import { useSaved } from '../src/saved/savedStore';
+import { useScans } from '../src/scanner/scanStore';
+import { useChats } from '../src/chat/store';
+import { type } from '../src/theme/type';
 
 // Вебте салыстыру үшін ғана: ?part=2 — «Профиль төменгі» кадры (Figma 144:2371).
 function webPart(): number {
@@ -16,6 +18,8 @@ function webPart(): number {
 export default function Profile() {
   const { c } = useTheme();
   const saved = useSaved();
+  const scans = useScans();
+  const { chats } = useChats();
   const part = webPart();
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
@@ -25,17 +29,17 @@ export default function Profile() {
           <>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 64 }}>
               <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontFamily: font.semibold, fontSize: 28, lineHeight: 34, color: c.textOnBrand }}>Қ</Text>
+                <Text style={{ ...type.display, color: c.textOnBrand }}>Қ</Text>
               </View>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: c.textPrimary }}>{t('prof.name')}</Text>
-                <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{t('prof.sub')}</Text>
+                <Text style={{ ...type.heading, color: c.textPrimary }}>{t('prof.name')}</Text>
+                <Text style={{ ...type.label, color: c.textSecondary }}>{t('prof.sub')}</Text>
               </View>
             </View>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <StatCard value="128" label={t('prof.statQ')} />
+              <StatCard value={String(chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0))} label={t('prof.statQ')} />
               <Pressable onPress={() => router.push('/saved')} accessibilityRole="button"><StatCard value={String(saved.length)} label={t('prof.statSaved')} /></Pressable>
-              <StatCard value="52" label={t('prof.statScan')} />
+              <Pressable onPress={() => router.push('/scans')} accessibilityRole="button"><StatCard value={String(scans.length)} label={t('prof.statScan')} /></Pressable>
             </View>
             <Group title={t('prof.gApp')}>
               <Row icon="globe" label={t('prof.lang')} value={t('prof.langVal')} chevron />
@@ -63,7 +67,7 @@ export default function Profile() {
               <Row icon="trash" label={t('prof.deleteData')} danger />
               <Row icon="logout" label={t('prof.logout')} danger />
             </Group>
-            <Text style={{ textAlign: 'center', fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textTertiary }}>{t('prof.version')}</Text>
+            <Text style={{ textAlign: 'center', ...type.label, color: c.textTertiary }}>{t('prof.version')}</Text>
           </>
         )}
       </ScrollView>

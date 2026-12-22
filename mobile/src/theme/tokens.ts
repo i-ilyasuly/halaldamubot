@@ -39,4 +39,4 @@ export const radius = { sm: 8, md: 14, lg: 18, xl: 28, pill: 999 } as const;
 export const space = { 4: 4, 8: 8, 12: 12, 16: 16, 20: 20, 24: 24 } as const;
 
 // Эталон экран (Figma кадры): 393×852. Жоғарғы inset эталонда 48 деп алынды.
-export const REF = { width: 393, height: 852, insetTop: 48, tabBarHeight: 64, bottomReserve: 18 } as const;
+export const REF = { width: 393, height: 852, insetTop: 48, tabBarHeight: 52, bottomReserve: 8 } as const;

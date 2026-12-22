@@ -1,11 +1,11 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
 import { Icon } from '../components/Icon';
 import type { Colors } from '../theme/tokens';
 import { PlaceMap } from './PlaceMap';
 import { toPoints } from './points';
+import { type } from '../theme/type';
 
 export type PlaceTone = 'halal' | 'warn' | 'expired';
 export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; badge: string; lat?: number; lon?: number };
@@ -20,7 +20,7 @@ export function StatusBadge({ tone, text }: { tone: PlaceTone; text: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 4, paddingBottom: 4, paddingLeft: 8, paddingRight: 10, borderRadius: 999, backgroundColor: bg, height: 24 }}>
       <Icon name={tone === 'halal' ? 'check12' : 'clock12'} color={fg} size={12} />
-      <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 16, color: fg }}>{text}</Text>
+      <Text style={{ ...type.labelStrong, color: fg }}>{text}</Text>
     </View>
   );
 }
@@ -28,16 +28,16 @@ export function StatusBadge({ tone, text }: { tone: PlaceTone; text: string }) {
 export function PrimaryButton({ label, onPress, flex }: { label: string; onPress?: () => void; flex?: number }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: 48, borderRadius: 999, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandPrimary, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.textOnBrand }}>{label}</Text>
+    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandPrimary, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+      <Text style={{ ...type.bodyStrong, color: c.textOnBrand }}>{label}</Text>
     </Pressable>
   );
 }
 export function OutlineButton({ label, onPress, flex }: { label: string; onPress?: () => void; flex?: number }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: 48, borderRadius: 999, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.textPrimary }}>{label}</Text>
+    <Pressable onPress={onPress} style={{ height: 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+      <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }
@@ -50,8 +50,8 @@ export function AskLocationCard({ title, desc, share, city, onShare, onCity }: {
       <View style={{ width: 44, height: 44, borderRadius: 999, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="pin" color={c.brandPrimary} size={22} />
       </View>
-      <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: c.textPrimary }}>{title}</Text>
-      <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{desc}</Text>
+      <Text style={{ ...type.heading, color: c.textPrimary }}>{title}</Text>
+      <Text style={{ ...type.label, color: c.textSecondary }}>{desc}</Text>
       <PrimaryButton label={share} onPress={onShare} />
       <OutlineButton label={city} onPress={onCity} />
     </View>
@@ -98,7 +98,7 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
         const s = p.selected ? 34 : 28;
         return (
           <View key={p.n} style={{ position: 'absolute', left: p.x, top: p.y, width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: p.selected ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: p.selected ? '#ffffff' : c.brandPrimary }}>{p.n}</Text>
+            <Text style={{ ...type.labelStrong, color: p.selected ? '#ffffff' : c.brandPrimary }}>{p.n}</Text>
           </View>
         );
       })}
@@ -112,11 +112,11 @@ export function PlaceRow({ n, item }: { n: number; item: PlaceItem }) {
   return (
     <View style={{ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
       <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: '#ffffff' }}>{n}</Text>
+        <Text style={{ ...type.labelStrong, color: '#ffffff' }}>{n}</Text>
       </View>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.textPrimary }}>{item.title}</Text>
-        <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{item.sub}</Text>
+        <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{item.title}</Text>
+        <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text>
       </View>
       <StatusBadge tone={item.tone} text={item.badge} />
     </View>
@@ -127,7 +127,7 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
   const { c } = useTheme();
   return (
     <Pressable onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: active ? 14 : 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? c.brandPrimary : c.bgBase, ...(active ? {} : { borderWidth: 1, borderColor: c.borderStrong }), minWidth: 0 }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: active ? c.textOnBrand : c.textPrimary }}>{label}</Text>
+      <Text style={{ ...type.labelStrong, color: active ? c.textOnBrand : c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }
@@ -139,7 +139,7 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
   const { c } = useTheme();
   return (
     <View style={{ gap: 12 }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: c.textPrimary }}>{d.title}</Text>
+      <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
         {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
       </View>

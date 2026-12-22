@@ -1,11 +1,11 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
 import { Icon } from '../components/Icon';
 import { toneColors } from '../components/AnswerCard';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { t } from '../i18n';
+import { type } from '../theme/type';
 
 function IconCircle({ children }: { children: React.ReactNode }) {
   const { c } = useTheme();
@@ -16,15 +16,15 @@ function IconCircle({ children }: { children: React.ReactNode }) {
 export function NoResult({ query, onScan, onReport }: { query: string; onScan?: () => void; onReport?: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ width: 361, gap: 16, alignItems: 'center' }}>
+    <View style={{ alignSelf: 'stretch', gap: 16, alignItems: 'center' }}>
       <View style={{ paddingHorizontal: 16, gap: 10, alignItems: 'center' }}>
         <IconCircle><Icon name="search" color={c.textSecondary} /></IconCircle>
-        <Text style={{ fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary, textAlign: 'center' }}>{t('st.noneTitle')}</Text>
-        <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary, textAlign: 'center' }}>{t('st.noneText', { q: query })}</Text>
+        <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>{t('st.noneTitle')}</Text>
+        <Text style={{ ...type.label, color: c.textSecondary, textAlign: 'center' }}>{t('st.noneText', { q: query })}</Text>
       </View>
       <View style={{ alignSelf: 'stretch', backgroundColor: c.bgSurface, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14, gap: 6 }}>
         {(['st.tip1', 'st.tip2', 'st.tip3'] as const).map((k) => (
-          <Text key={k} style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary }}>{t(k)}</Text>
+          <Text key={k} style={{ ...type.label, color: c.textSecondary }}>{t(k)}</Text>
         ))}
       </View>
       <View style={{ alignSelf: 'stretch' }}><PrimaryButton label={t('st.scan')} onPress={onScan} /></View>
@@ -40,8 +40,8 @@ export function OfflineBanner() {
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: c.warnBg }}>
       <Icon name="wifioff" color={c.warnFg} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 22, color: c.warnFg }}>{t('st.offTitle')}</Text>
-        <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.warnFg }}>{t('st.offSub')}</Text>
+        <Text style={{ ...type.bodyStrong, color: c.warnFg }}>{t('st.offTitle')}</Text>
+        <Text style={{ ...type.label, color: c.warnFg }}>{t('st.offSub')}</Text>
       </View>
     </View>
   );
@@ -54,11 +54,11 @@ export function FailedBlock({ onRetry, onOffline }: { onRetry?: () => void; onOf
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: c.bgSurface }}>
         <Icon name="alert" color={c.feedbackNegative} size={18} />
-        <Text style={{ flex: 1, fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textPrimary }}>{t('st.failed')}</Text>
+        <Text style={{ flex: 1, ...type.label, color: c.textPrimary }}>{t('st.failed')}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <PrimaryButton label={t('st.retry')} onPress={onRetry} flex={175.5} />
-        <OutlineButton label={t('st.offSearch')} onPress={onOffline} flex={177.5} />
+        {onOffline ? <OutlineButton label={t('st.offSearch')} onPress={onOffline} flex={177.5} /> : null}
       </View>
     </View>
   );
@@ -71,9 +71,9 @@ export function ErrorCard({ onRetry, onReport }: { onRetry?: () => void; onRepor
     <View style={{ padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.expiredBg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 22 }}>
         <Icon name="alert" color={c.feedbackNegative} />
-        <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: c.expiredFg }}>{t('st.errTitle')}</Text>
+        <Text style={{ ...type.heading, color: c.expiredFg }}>{t('st.errTitle')}</Text>
       </View>
-      <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.expiredFg }}>{t('st.errText')}</Text>
+      <Text style={{ ...type.label, color: c.expiredFg }}>{t('st.errText')}</Text>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <PrimaryButton label={t('st.retry')} onPress={onRetry} flex={161.5} />
         <OutlineButton label={t('st.report')} onPress={onReport} flex={163.5} />
@@ -93,15 +93,15 @@ export function NotInDb({ query, onScan, onAsk, onRetype }: { query: string; onS
           <Icon name="help" color={bg} />
         </View>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: fg }}>{t('st.ndTitle')}</Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: fg }}>{t('st.ndSub', { q: query })}</Text>
+          <Text style={{ ...type.heading, color: fg }}>{t('st.ndTitle')}</Text>
+          <Text style={{ ...type.label, color: fg }}>{t('st.ndSub', { q: query })}</Text>
         </View>
       </View>
-      <Text style={{ fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: c.textPrimary }}>{t('st.ndAdvice')}</Text>
+      <Text style={{ ...type.body, color: c.textPrimary }}>{t('st.ndAdvice')}</Text>
       <View style={{ gap: 8 }}>
         <PrimaryButton label={t('st.ndScan')} onPress={onScan} />
-        <OutlineButton label={t('st.ndAsk')} onPress={onAsk} />
-        <OutlineButton label={t('st.ndRetype')} onPress={onRetype} />
+        {onAsk ? <OutlineButton label={t('st.ndAsk')} onPress={onAsk} /> : null}
+        {onRetype ? <OutlineButton label={t('st.ndRetype')} onPress={onRetype} /> : null}
       </View>
     </View>
   );
@@ -113,7 +113,7 @@ export function SavedSkeleton() {
   const bar = (w: number, h: number, r = 8) => <View style={{ width: w, height: h, borderRadius: r, backgroundColor: c.bgSurface2 }} />;
   return (
     <View style={{ gap: 12 }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary }}>{t('st.saved')}</Text>
+      <Text style={{ ...type.title, color: c.textPrimary }}>{t('st.saved')}</Text>
       {[0, 1, 2, 3, 4, 5].slice(0, 6).map((i) => (
         <View key={i} style={{ height: 72, borderRadius: 14, backgroundColor: c.bgSurface, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {bar(48, 48, 14)}
@@ -129,10 +129,10 @@ export function SavedSkeleton() {
 export function CameraDenied({ onSettings, onManual }: { onSettings?: () => void; onManual?: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ width: 333, borderRadius: 28, backgroundColor: c.bgBase, paddingVertical: 24, paddingHorizontal: 20, gap: 12, alignItems: 'center' }}>
+    <View style={{ width: '100%', maxWidth: 333, borderRadius: 24, backgroundColor: c.bgBase, paddingVertical: 24, paddingHorizontal: 20, gap: 12, alignItems: 'center' }}>
       <IconCircle><Icon name="camoff" color={c.textSecondary} /></IconCircle>
-      <Text style={{ fontFamily: font.semibold, fontSize: 20, lineHeight: 26, color: c.textPrimary, textAlign: 'center' }}>{t('st.camTitle')}</Text>
-      <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.textSecondary, textAlign: 'center' }}>{t('st.camText')}</Text>
+      <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>{t('st.camTitle')}</Text>
+      <Text style={{ ...type.label, color: c.textSecondary, textAlign: 'center' }}>{t('st.camText')}</Text>
       <View style={{ alignSelf: 'stretch', gap: 12, paddingTop: 0 }}>
         <PrimaryButton label={t('st.openSettings')} onPress={onSettings} />
         <OutlineButton label={t('st.manual')} onPress={onManual} />

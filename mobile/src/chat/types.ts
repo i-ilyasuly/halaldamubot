@@ -1,0 +1,29 @@
+import type { CardModel } from '../components/AnswerCard';
+import type { PlacesData } from '../places/PlacesParts';
+import type { PlaceDetail } from '../places/store';
+import type { AgentItem } from '../api/client';
+
+export type Message = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  photos?: string[];
+  card?: CardModel;
+  choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
+  links?: { title: string; url: string }[];
+  cities?: boolean;                    // «қай қала?» чиптері
+  ask?: boolean;                       // орналасуды сұрау карточкасы
+  question?: string;                   // ask/cities кезінде қайта жіберілетін сұрақ
+  places?: PlacesData;
+  placeDetails?: PlaceDetail[];
+  state?: { kind: 'failed' | 'error' | 'nodb'; q?: string };
+};
+
+export type Chat = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  pinned?: boolean;
+  messages: Message[];
+  memory: { role: 'user' | 'model'; text: string }[]; // агентке жіберілетін тарих
+};

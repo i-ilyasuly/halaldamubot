@@ -3,9 +3,9 @@ import { Platform, Text, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
 import { MapCanvas } from './PlacesParts';
 import type { PlaceMapProps } from './PlaceMap';
+import { type } from '../theme/type';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
 
@@ -31,14 +31,16 @@ function regionOf(points: { lat: number; lon: number }[]) {
   };
 }
 
-export function PlaceMap({ spec, points, selected = 0, onSelect, width, height, radius = 0, lite, bottomPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, width, height, radius = 0, lite, bottomPadding = 0 }: PlaceMapProps) {
   const { c, scheme } = useTheme();
   const ref = useRef<MapView>(null);
-  const key = points.map((p) => p.id).join(',');
+  const points = found;
+  const focus = points.length ? points : me ? [me] : [];
+  const key = focus.map((p) => `${p.lat},${p.lon}`).join(';');
   useEffect(() => {
-    if (!lite && points.length) ref.current?.animateToRegion(regionOf(points), 300);
+    if (!lite && focus.length) ref.current?.animateToRegion(regionOf(focus), 300);
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!ready || !points.length) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
+  if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
   return (
     <View style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
       <MapView
@@ -47,7 +49,7 @@ export function PlaceMap({ spec, points, selected = 0, onSelect, width, height, 
         key={lite ? key : 'full'}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         style={{ flex: 1 }}
-        initialRegion={regionOf(points)}
+        initialRegion={focus.length ? regionOf(focus) : { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 }}
         liteMode={lite}
         customMapStyle={scheme === 'dark' ? DARK : []}
         showsUserLocation
@@ -61,7 +63,7 @@ export function PlaceMap({ spec, points, selected = 0, onSelect, width, height, 
           return (
             <Marker key={`${p.id}-${sel}`} coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: 0.5, y: 0.5 }} onPress={() => onSelect?.(i)}>
               <View style={{ width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: sel ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: sel ? '#ffffff' : c.brandPrimary }}>{i + 1}</Text>
+                <Text style={{ ...type.labelStrong, color: sel ? '#ffffff' : c.brandPrimary }}>{i + 1}</Text>
               </View>
             </Marker>
           );

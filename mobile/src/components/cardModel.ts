@@ -52,7 +52,7 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
     const n = daysLeft(it.date_end, now);
     if (n !== null && n <= 30) {
       return { ...base, tone: 'warn', icon: 'clock', bannerTitle: t('card.soon', { n: Math.max(n, 0) }), bannerSub: t('card.soonSub', { d: it.date_end }),
-        advice: t('card.soonAdvice'), buttons: [{ label: t('card.remind'), primary: true }] };
+        advice: t('card.soonAdvice') };
     }
     return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: t('card.halalSub'),
       advice: it.date_end ? t('card.validUntil', { d: it.date_end }) : undefined };

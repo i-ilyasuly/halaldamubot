@@ -4,6 +4,7 @@ import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-nativ
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { STEP_ICONS } from './icons';
+import { type } from '../theme/type';
 
 // Figma 112:1991 «Агент құралдары · тізім»: бейдж 24, қатар 24, аралық сызық 2×14, тақырып SemiBold 14.
 export type StepKind = 'think' | 'store' | 'barcode' | 'pin';
@@ -60,7 +61,7 @@ export function StepsBlock({ steps, open: openInit = false, width }: { steps: St
   const head = (
     <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" style={{ height: 24, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Badge kind={cur.kind} spin={cur.state === 'active'} />
-      <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textSecondary }}>{cur.head ?? cur.label}</Text>
+      <Text style={{ ...type.bodyStrong, color: c.textSecondary }}>{cur.head ?? cur.label}</Text>
       <View style={{ flex: 1 }} />
       {arrow(open)}
     </Pressable>
@@ -75,7 +76,7 @@ export function StepsBlock({ steps, open: openInit = false, width }: { steps: St
           <View style={{ height: 24, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             {s.state === 'pending' ? <View style={{ opacity: 0.6 }}><Badge kind={s.kind} /></View> : <Badge kind={s.kind} spin={s.state === 'active'} />}
             <Text style={{ flex: 1, fontFamily: s.state === 'active' ? font.semibold : font.regular, fontSize: 14, color: s.state === 'pending' ? c.textTertiary : c.textPrimary }}>{s.label}</Text>
-            {s.state === 'done' && s.ms !== undefined ? <Text style={{ fontFamily: font.regular, fontSize: 12, color: c.textTertiary }}>{fmt(s.ms)}</Text> : null}
+            {s.state === 'done' && s.ms !== undefined ? <Text style={{ ...type.label, color: c.textTertiary }}>{fmt(s.ms)}</Text> : null}
           </View>
           {i < steps.length - 1 ? (
             <Svg width={2} height={14} style={{ marginLeft: 11 }}>

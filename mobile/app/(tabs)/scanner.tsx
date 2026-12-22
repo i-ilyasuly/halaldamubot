@@ -1,21 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, Pressable, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import React, { useMemo } from 'react';
+import { Platform, View } from 'react-native';
 import { CameraDenied } from '../../src/states/StateParts';
-import { permStore } from '../../src/scanner/permStore';
-import { goBack } from '../../src/profile/ProfileParts';
-import { Icon } from '../../src/components/Icon';
-import { useTopInset } from '../../src/theme/useTopInset';
 import Svg, { Rect, Path } from 'react-native-svg';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useTheme } from '../../src/theme/useTheme';
 import { font } from '../../src/theme/fonts';
 import { scanColors, ph as phColors } from '../../src/scanner/scanTheme';
 import { ScanCards, ScanCell, ScanItem, ScanLabel, ScanCardData, Rect4 } from '../../src/scanner/ScanParts';
 import { demoStates, DemoState } from '../../src/scanner/demoStates';
-import { api } from '../../src/api/client';
-import { daysLeft } from '../../src/components/cardModel';
-import { t } from '../../src/i18n';
+import { LiveScanner } from '../../src/scanner/LiveScanner';
 
 function demoNumber(): number | null {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
@@ -67,72 +59,6 @@ function Placeholder({ r, color, qr }: { r: Rect4; color: string; qr?: boolean }
   );
 }
 
-// ---- Нақты камера (Android/iOS) ----
-type Live = { id: string; frame: Rect4; tone: ScanItem['tone']; label: string; card?: ScanCardData; seen: number };
-
-async function resolve(code: string): Promise<{ tone: ScanItem['tone']; label: string; card?: ScanCardData }> {
-  try {
-    const r = await api.barcode(code);
-    const c = r.candidates?.[0];
-    if (!c || c.kind !== 'company') return { tone: 'missing', label: t('scan.notFound') };
-    const left = daysLeft(c.date_end);
-    const tone: ScanItem['tone'] = c.status === 'active' ? (left !== null && left <= 30 ? 'soon' : 'halal') : 'expired';
-    const text = tone === 'halal' ? t('scan.halal') : tone === 'soon' ? t('scan.soon') : t('scan.expired');
-    return { tone, label: text, card: { title: c.title, subtitle: c.region || '', tone, markerText: tone === 'soon' ? t('scan.soonLong') : text } };
-  } catch { return { tone: 'missing', label: t('scan.notFound') }; }
-}
-
-function LiveCamera() {
-  const [perm, ask] = useCameraPermissions();
-  const [items, setItems] = useState<Live[]>([]);
-  const cache = useRef(new Map<string, Awaited<ReturnType<typeof resolve>>>());
-  useEffect(() => { if (perm && !perm.granted && perm.canAskAgain) ask(); }, [perm]);
-  useEffect(() => {
-    const id = setInterval(() => setItems((l) => l.filter((x) => Date.now() - x.seen < 1200)), 400);
-    return () => clearInterval(id);
-  }, []);
-  const onScan = async (e: any) => {
-    const b = e.bounds; const code: string = e.data;
-    if (!b) return;
-    const pad = 24;
-    const frame = { x: Math.max(0, b.origin.x - pad), y: Math.max(40, b.origin.y - pad * 2), w: b.size.width + pad * 2, h: b.size.height + pad * 4 };
-    let info = cache.current.get(code);
-    if (!info) { setItems((l) => upsert(l, code, frame, { tone: 'searching', label: t('scan.searching') })); info = await resolve(code); cache.current.set(code, info); }
-    setItems((l) => upsert(l, code, frame, info!));
-  };
-  useEffect(() => { permStore.set(!!perm && !perm.granted && !perm.canAskAgain); return () => permStore.set(false); }, [perm]);
-  if (perm && !perm.granted && !perm.canAskAgain) return <Denied />;
-  if (!perm?.granted) return null;
-  const shown: ScanItem[] = items.map((x, i) => ({ id: x.id, frame: x.frame, tone: x.tone, label: items.length > 1 ? `${i + 1} · ${x.label}` : x.label, card: x.card && { ...x.card, num: i + 1 } }));
-  return (
-    <View style={{ flex: 1 }}>
-      <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" onBarcodeScanned={onScan}
-        barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'qr'] }} />
-      <Overlay items={shown} />
-    </View>
-  );
-}
-function Denied() {
-  const { c, scheme } = useTheme();
-  const top = useTopInset();
-  return (
-    <View style={{ flex: 1, backgroundColor: scheme === 'dark' ? '#000000' : '#111111' }}>
-      <Pressable onPress={goBack} accessibilityRole="button" style={{ position: 'absolute', left: 20, top: top + 8, width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="chevL20" color={c.textPrimary} />
-      </Pressable>
-      <View style={{ position: 'absolute', left: 30, top: top + (280 - 48) }}>
-        <CameraDenied onSettings={() => Linking.openSettings()} onManual={() => router.navigate('/chat')} />
-      </View>
-    </View>
-  );
-}
-function upsert(l: Live[], id: string, frame: Rect4, info: { tone: ScanItem['tone']; label: string; card?: ScanCardData }): Live[] {
-  const rest = l.filter((x) => x.id !== id);
-  const prev = l.find((x) => x.id === id);
-  const next = { id, frame, ...info, seen: Date.now() };
-  return prev ? l.map((x) => (x.id === id ? next : x)) : [...rest, next];
-}
-
 function Overlay({ items }: { items: ScanItem[] }) {
   return (
     <>
@@ -148,7 +74,7 @@ export default function Scanner() {
   const demo = useMemo(demoNumber, []);
   const web = Platform.OS === 'web';
   const deniedDemo = web && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === 'scan-denied';
-  if (deniedDemo) return <Denied />;
+  if (deniedDemo) return <CameraDenied />;
   const st = demoStates[demo ?? 1];
   return (
     <View style={{ flex: 1, backgroundColor: scanColors[scheme].camBg }}>
@@ -157,7 +83,7 @@ export default function Scanner() {
           <DemoBackdrop st={st} />
           <Overlay items={st.items} />
         </>
-      ) : <LiveCamera />}
+      ) : <LiveScanner />}
     </View>
   );
 }

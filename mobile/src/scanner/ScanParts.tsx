@@ -2,9 +2,9 @@ import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
 import { Icon } from '../components/Icon';
 import { labelBg, labelText, scanColors, scanTone, ScanTone } from './scanTheme';
+import { type } from '../theme/type';
 
 export type Rect4 = { x: number; y: number; w: number; h: number };
 // Ұяшық: Figma-да кадр = тік төртбұрыш + 4px (әр жағынан), ішінде r14, толтыру .16, бұрыш қапсырмалары 4px.
@@ -36,7 +36,7 @@ export function ScanLabel({ frame, tone, text }: { frame: Rect4; tone: ScanTone;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: frame.x + frame.w / 2 - 200, width: 400, top: frame.y - 17, alignItems: 'center' }}>
       <View style={{ paddingVertical: 4, paddingHorizontal: 9, borderRadius: 9, backgroundColor: labelBg[tone], boxShadow: '0px 4px 14px rgba(0,0,0,0.18)' }}>
-        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: labelText[tone] }}>{text}</Text>
+        <Text numberOfLines={1} style={{ ...type.labelStrong, color: labelText[tone] }}>{text}</Text>
       </View>
     </View>
   );
@@ -47,7 +47,7 @@ function Marker({ tone, text }: { tone: ScanTone; text: string }) {
   const sc = scanColors[scheme];
   return (
     <View style={{ alignSelf: 'flex-start', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8, backgroundColor: sc.marker[tone] }}>
-      <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: sc.markerText }}>{text}</Text>
+      <Text style={{ ...type.labelStrong, color: sc.markerText }}>{text}</Text>
     </View>
   );
 }
@@ -66,8 +66,8 @@ export function WideCard({ d }: { d: ScanCardData }) {
         {place ? <Icon name="store" color="#1f9d55" size={32} /> : <ImageIcon color={sc.cardImgIcon} />}
       </View>
       <View style={{ flex: 1, height: 64, gap: 3 }}>
-        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 19, color: sc.title }}>{d.title}</Text>
-        <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 16, color: sc.sub }}>{d.subtitle}</Text>
+        <Text numberOfLines={1} style={{ ...type.heading, color: sc.title }}>{d.title}</Text>
+        <Text numberOfLines={1} style={{ ...type.label, color: sc.sub }}>{d.subtitle}</Text>
         <Marker tone={d.tone} text={d.markerText} />
       </View>
     </View>
@@ -82,12 +82,12 @@ export function TileCard({ d, width, height, oneLine }: { d: ScanCardData; width
       <View style={{ height: 78, borderRadius: 14, backgroundColor: sc.cardImg, alignItems: 'center', justifyContent: 'center' }}>
         <ImageIcon color={sc.cardImgIcon} />
         <View style={{ position: 'absolute', left: 6, top: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: scanTone[d.tone], alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: sc.badgeText[d.tone] }}>{d.num}</Text>
+          <Text style={{ ...type.labelStrong, color: sc.badgeText[d.tone] }}>{d.num}</Text>
         </View>
       </View>
       <View style={{ paddingHorizontal: 4, gap: 2 }}>
-        <Text numberOfLines={oneLine ? 1 : undefined} ellipsizeMode="clip" style={{ fontFamily: font.semibold, fontSize: 14, lineHeight: 17, color: sc.title }}>{d.title}</Text>
-        <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 15, color: sc.sub }}>{d.subtitle}</Text>
+        <Text numberOfLines={oneLine ? 1 : undefined} ellipsizeMode="clip" style={{ ...type.bodyStrong, color: sc.title }}>{d.title}</Text>
+        <Text numberOfLines={1} style={{ ...type.label, color: sc.sub }}>{d.subtitle}</Text>
       </View>
       <View style={{ paddingHorizontal: 4 }}><Marker tone={d.tone} text={d.markerText} /></View>
     </View>

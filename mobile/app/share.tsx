@@ -6,12 +6,12 @@ import * as MediaLibrary from 'expo-media-library';
 import { router } from 'expo-router';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
-import { font } from '../src/theme/fonts';
 import { Icon, IconName } from '../src/components/Icon';
 import { ShareCard } from '../src/share/ShareCard';
 import { shareStore, ShareData } from '../src/share/shareStore';
 import { goBack } from '../src/profile/ProfileParts';
 import { t } from '../src/i18n';
+import { type } from '../src/theme/type';
 
 const DEMO: ShareData = { tone: 'halal', title: 'Рахат шоколады', sub: 'Өнім · «Рахат» АҚ', date: '20.12.2026', lines: [{ label: 'Сертификат:', value: '№ 0451-KZ' }, { label: 'Жарамдылығы:', value: '31.12.2027 дейін' }, { label: 'Өндіруші:', value: '«Рахат» АҚ, Алматы' }] };
 
@@ -48,24 +48,24 @@ export default function ShareScreen() {
       <Pressable onPress={goBack} accessibilityRole="button" style={{ position: 'absolute', left: 20, top: top + 10, width: 40, height: 40, borderRadius: 20, backgroundColor: chipBg, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="close" color={c.textPrimary} />
       </Pressable>
-      <Text style={{ position: 'absolute', left: 0, right: 0, top: top + 20, textAlign: 'center', fontFamily: font.semibold, fontSize: 18, lineHeight: 22, color: c.textPrimary }}>{t('share.title')}</Text>
+      <Text style={{ position: 'absolute', left: 0, right: 0, top: top + 20, textAlign: 'center', ...type.title, color: c.textPrimary }}>{t('share.title')}</Text>
       <View style={{ position: 'absolute', left: 29.1, top: top + 76, borderRadius: 22.32, boxShadow: '0px 12px 30px rgba(0,0,0,0.25)' } as never}>
         <ShareCard d={data} s={0.62} />
       </View>
-      <Text style={{ position: 'absolute', left: 21, right: 21, top: top + 563.2, textAlign: 'center', fontFamily: font.regular, fontSize: 13, lineHeight: 16, color: c.textSecondary }}>{t('share.ready')}</Text>
+      <Text style={{ position: 'absolute', left: 21, right: 21, top: top + 563.2, textAlign: 'center', ...type.label, color: c.textSecondary }}>{t('share.ready')}</Text>
       <View style={{ position: 'absolute', left: 0, right: 0, top: top + 599.2, flexDirection: 'row', justifyContent: 'center', gap: 22 }}>
         {apps.map((a) => (
           <Pressable key={a.label} onPress={send} style={{ alignItems: 'center', gap: 6 }}>
             <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: chipBg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={a.icon} color={c.textPrimary} />
             </View>
-            <Text style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 15, color: c.textSecondary }}>{a.label}</Text>
+            <Text style={{ ...type.label, color: c.textSecondary }}>{a.label}</Text>
           </Pressable>
         ))}
       </View>
       <Pressable onPress={save} accessibilityRole="button" style={{ position: 'absolute', left: 20, right: 20, top: top + 680, height: 54, borderRadius: 18, backgroundColor: dark ? '#f5f5f7' : '#111111', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
         <Icon name="save" color={dark ? '#111111' : '#ffffff'} />
-        <Text style={{ fontFamily: font.semibold, fontSize: 16, lineHeight: 19, color: dark ? '#111111' : '#ffffff' }}>{t('share.save')}</Text>
+        <Text style={{ ...type.heading, color: dark ? '#111111' : '#ffffff' }}>{t('share.save')}</Text>
       </Pressable>
       {/* Жасырын толық өлшемді карточка — суретке түсіру үшін (540×760) */}
       {Platform.OS !== 'web' ? (
