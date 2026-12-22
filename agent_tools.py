@@ -6,6 +6,8 @@ agent_tools.py — Халал ЖИ Агентінің 10 ресми құралы
 
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
 # ҚМДБ-ның ресми 22 сайты + 8 онлайн платформасы (https://digital.muftyat.kz/)
 QMDB_OFFICIAL_DOMAINS = (
@@ -288,6 +290,41 @@ def _expand_companies_to_branches(companies: list, city_stems: list = None, effe
             if b_item:
                 expanded.append(b_item)
     return expanded
+
+
+# Ресми сайттардан іздеу агенттің 22 секундтық бюджетін жеп қоймауы керек.
+SEARCH_BUDGET_SECONDS = 9.0     # екі жолға ортақ қатаң шек
+SEARCH_FIRST_SECONDS = 5.0      # бірінші жолға (резервке уақыт қалуы үшін)
+SEARCH_COOLDOWN_SECONDS = 600   # қате берген жолды 10 минут айналып өтеміз
+_SEARCH_PATH_FAILED = {}
+
+
+def _run_search_paths(paths):
+    """paths: [(атауы, функция)] кезегімен. Уақыт бітсе не бәрі құласа — None."""
+    now = time.monotonic()
+    ready = [p for p in paths if now - _SEARCH_PATH_FAILED.get(p[0], -SEARCH_COOLDOWN_SECONDS) >= SEARCH_COOLDOWN_SECONDS] or list(paths)
+    deadline = now + SEARCH_BUDGET_SECONDS
+    for n, (name, fn) in enumerate(ready):
+        left = deadline - time.monotonic()
+        if n < len(ready) - 1:
+            left = min(left, SEARCH_FIRST_SECONDS)
+        if left <= 0.5:
+            break
+        ex = ThreadPoolExecutor(max_workers=1)
+        try:
+            resp = ex.submit(fn).result(timeout=left)
+            _SEARCH_PATH_FAILED.pop(name, None)
+            return resp
+        except FutureTimeoutError:
+            _SEARCH_PATH_FAILED[name] = time.monotonic()
+            print(f"[agent_tools] ресми сайт іздеуі: {name} {left:.1f}с ішінде үлгермеді")
+        except Exception as e:
+            _SEARCH_PATH_FAILED[name] = time.monotonic()
+            msg = re.sub(r"(?i)(AIza[\w-]+|(?:api[_-]?key|token|bearer)\s*[=:]\s*\S+)", "***", str(e))[:200]
+            print(f"[agent_tools] ресми сайт іздеуі: {name} іркілді ({type(e).__name__}: {msg})")
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    return None
 
 
 def build_agent_tools(ctx: AgentToolContext) -> dict:
@@ -650,13 +687,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 client = genai.Client(api_key=api_key, http_options={"timeout": 10000})
                 return _search(client, (os.environ.get("AGENT_SEARCH_MODEL") or "gemini-3.8-flash").strip(), thinking=True)
 
-            order = (_studio, _vertex) if _flag("AGENT_PREFER_AI_STUDIO") else (_vertex, _studio)
-            resp = None
-            try:
-                resp = order[0]()
-            except Exception as first_err:
-                print(f"[agent_tools] search_qmdb_official_sites бірінші жол іркілді ({type(first_err).__name__}), резервке өтуде...")
-                resp = order[1]()
+            studio, vertex = ("ai_studio", _studio), ("vertex", _vertex)
+            paths = [studio, vertex] if _flag("AGENT_PREFER_AI_STUDIO") else [vertex, studio]
+            resp = _run_search_paths(paths)
+            if resp is None:
+                raise TimeoutError("official search unavailable")
             answer_text = _sanitize_web_summary(getattr(resp, "text", None) or "", max_len=1500)
             sources = []
             try:

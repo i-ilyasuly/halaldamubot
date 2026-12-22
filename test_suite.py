@@ -1325,6 +1325,31 @@ class TestPhase2HalalAgent(unittest.TestCase):
         self.assertEqual(res["resources"]["call_center"]["phone"], "1511")
         self.assertEqual(res["resources"]["fatua"]["url"], "https://fatua.kz")
 
+    def test_official_search_paths_are_time_bounded(self):
+        import time
+        import agent_tools
+
+        calls = []
+
+        def bad():
+            calls.append("bad")
+            raise ValueError("boom")
+
+        def slow():
+            time.sleep(1)
+
+        agent_tools._SEARCH_PATH_FAILED.clear()
+        self.assertEqual(agent_tools._run_search_paths([("a", bad), ("b", lambda: "ok")]), "ok")
+        self.assertEqual(agent_tools._run_search_paths([("a", bad), ("b", lambda: "ok")]), "ok")
+        self.assertEqual(calls, ["bad"])  # қате берген жол екінші рет шақырылмайды
+        agent_tools._SEARCH_PATH_FAILED.clear()
+        with mock.patch.object(agent_tools, "SEARCH_BUDGET_SECONDS", 0.8), \
+                mock.patch.object(agent_tools, "SEARCH_FIRST_SECONDS", 0.6):
+            t = time.monotonic()
+            self.assertIsNone(agent_tools._run_search_paths([("s1", slow), ("s2", slow)]))
+            self.assertLess(time.monotonic() - t, 1.0)
+        agent_tools._SEARCH_PATH_FAILED.clear()
+
     def test_agent_html_sanitizer_private_and_group(self):
         import agent_core
 
