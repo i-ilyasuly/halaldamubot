@@ -231,7 +231,8 @@ def _title_model(prompt):
                                           location="global", http_options={"timeout": 4000}))
     for make in paths:
         try:
-            return make().models.generate_content(model=model, contents=prompt).text
+            client = make()  # сұрау біткенше сақталуы керек, әйтпесе байланыс жабылып қалады
+            return client.models.generate_content(model=model, contents=prompt).text
         except Exception as e:
             print(f"[mobile_chat] title error: {type(e).__name__}")
     return ""
