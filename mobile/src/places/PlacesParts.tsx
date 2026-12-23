@@ -144,7 +144,12 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
         {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
       </View>
-      <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} width="100%" height={150} radius={18} lite />
+      <View>
+        <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} width="100%" height={150} radius={18} lite />
+        {/* Картаның үстін кез келген жерінен басса, толық карта ашылады (Google-дың өз қосымшасына кетпейді). */}
+        <Pressable onPress={() => onOpen?.()} accessibilityRole="button" accessibilityLabel={d.openLabel}
+          style={({ pressed }) => ({ position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: pressed ? 'rgba(127,127,127,0.18)' : 'transparent' })} />
+      </View>
       <View style={{ gap: 8 }}>
         {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} onPress={() => onOpen?.(i)} />)}
       </View>

@@ -24,7 +24,7 @@ const LINE = 22, MAX_LINES = 6;
 
 // Жазу жолағы мәтінмен бірге өседі (6 жолға дейін); Enter — жаңа жол, жіберу тек батырмамен.
 export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening }: Props) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const hasText = value.trim().length > 0 || !!hasAttachment;
   const active = busy || hasText;
 
@@ -41,16 +41,17 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
   const off = c.bgSurface2, on = c.brandPrimary;
   const sendStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(lit.get(), [0, 1], [off, on]), transform: [{ scale: pop.get() }] }), [off, on]);
 
+  // Claude-тағыдай: бос кезде бір қатарлы «таблетка», жаза бастағанда мәтін үстіде, түймелер астында.
+  // TextInput екі күйде де сол орнында қалады (пернетақта жабылмасын) — тек шегіністері ауысады.
+  const stacked = value.length > 0 || !!hasAttachment;
+  const circle = { width: 36, height: 36, borderRadius: 18, alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
     <View
       style={{
-        minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface,
-        flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 6, paddingRight: 7, paddingVertical: 5, gap: 4,
+        borderRadius: stacked ? 24 : 28, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
+        shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3,
       }}
     >
-      <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 999, backgroundColor: pressed ? c.bgSurface2 : 'transparent', alignItems: 'center', justifyContent: 'center' })}>
-        <Animated.View style={plusStyle}><Icon name="plus" color={c.iconPlus} size={22} /></Animated.View>
-      </Pressable>
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -60,20 +61,25 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         numberOfLines={Platform.OS === 'web' ? 1 : undefined}
         submitBehavior="newline"
         selectionColor={c.textTertiary}
-        style={{ flex: 1, minWidth: 0, ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 2, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never }}
+        style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
+          ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: 56, marginRight: 98, marginVertical: 9 }) }}
       />
-      {(!hasText || listening) && !busy ? (
-        <Pressable onPress={onMic} hitSlop={8} accessibilityRole="button" accessibilityLabel="mic"
-          style={{ width: 34, height: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: listening ? c.feedbackNegative : 'transparent' }}>
-          <Icon name="mic" color={listening ? '#ffffff' : c.iconMic} size={22} />
-        </Pressable>
-      ) : null}
-      <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send"
-        style={({ pressed }) => ({ height: 36, justifyContent: 'center', transform: [{ scale: pressed ? 0.88 : 1 }] })}>
-        <Animated.View style={[{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' }, sendStyle]}>
-          <Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} />
-        </Animated.View>
+      <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={({ pressed }) => ({ ...circle, position: 'absolute', left: 9, bottom: 9, backgroundColor: pressed ? c.borderDefault : c.bgSurface2 })}>
+        <Animated.View style={plusStyle}><Icon name="plus" color={c.iconPlus} size={21} /></Animated.View>
       </Pressable>
+      <View style={{ position: 'absolute', right: 9, bottom: 9, flexDirection: 'row', gap: 8 }}>
+        {!busy ? (
+          <Pressable onPress={onMic} hitSlop={6} accessibilityRole="button" accessibilityLabel="mic"
+            style={{ ...circle, backgroundColor: listening ? c.feedbackNegative : c.bgSurface2 }}>
+            <Icon name="mic" color={listening ? '#ffffff' : c.iconPlus} size={20} />
+          </Pressable>
+        ) : null}
+        <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.88 : 1 }] })}>
+          <Animated.View style={[circle, sendStyle]}>
+            <Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} />
+          </Animated.View>
+        </Pressable>
+      </View>
     </View>
   );
 }

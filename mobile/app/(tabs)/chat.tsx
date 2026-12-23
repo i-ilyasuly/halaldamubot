@@ -201,13 +201,13 @@ export default function ChatScreen() {
           stick.current = gap < 80;
           setAway(gap > 120);
         }}
-        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingTop: top + HEADER } : { paddingHorizontal: 14, paddingTop: top + HEADER, paddingBottom: 12 }}
+        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: top + HEADER } : { paddingHorizontal: 14, paddingTop: top + HEADER, paddingBottom: 12 }}
         // Пайдаланушы жоғары шығып оқып жатса, жауап жазылып жатқанда төмен тартпаймыз.
         onContentSizeChange={() => { if (!empty && stick.current) scrollRef.current?.scrollToEnd({ animated: shown.current === id }); shown.current = id; }}
         keyboardShouldPersistTaps="handled"
       >
         {empty
-          ? (kb ? <Text style={{ ...type.title, color: c.textPrimary }}>{t('chat.greeting')}</Text> : <ChatEmpty onPick={(s) => send(s)} />)
+          ? (kb ? <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>{t('chat.greeting')}</Text> : <ChatEmpty onPick={(s) => send(s)} onScan={() => router.navigate('/scanner')} />)
           : <ChatThread key={chat!.id} messages={chat!.messages} busy={loading} actions={actions} />}
       </ScrollView>
 
@@ -218,7 +218,7 @@ export default function ChatScreen() {
         {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
       </View>
 
-      <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 4, gap: 6  }}>
+      <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
         <InputBar
           value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening}
@@ -239,7 +239,7 @@ export default function ChatScreen() {
       {plus ? (
         <>
           <Pressable onPress={() => setPlus(false)} style={{ position: 'absolute', inset: 0, bottom: pad + inputH }} />
-          <Animated.View entering={FadeInDown.springify().damping(18).stiffness(220)} exiting={FadeOutDown.duration(130)} style={{ position: 'absolute', left: 14, bottom: pad + inputH }}>
+          <Animated.View entering={FadeInDown.springify().damping(18).stiffness(220)} exiting={FadeOutDown.duration(130)} style={{ position: 'absolute', left: 16, bottom: pad + inputH }}>
             <PlusMenu onPick={onPlusPick} />
           </Animated.View>
         </>

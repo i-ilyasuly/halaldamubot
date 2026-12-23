@@ -1,6 +1,6 @@
-// Төменгі мәзір — Medeo қосымшасының таб-барымен дәлме-дәл (jazl mobile/src/ui/TabBar.tsx, «Навигация 6-раунд, A»):
-// қалқымалы капсула (64, бұрыш 32), белсенді таб астында 61×43 «таблетка»; басқанда ескі орнында сөніп, жаңасында пайда болады;
-// саусақпен сырғытуға болады (жабысқақ созылу, шеттен резеңке); ұзақ басқанда атау көпіршігі. Айырма: бізде 3 таб, ортада QR жоқ.
+// Төменгі мәзір: көрінісі Claude қосымшасындағыдай (жақтаусыз, белгішелер алшақ, астында жалпақ фон),
+// қимылдары Medeo таб-барынікі: белсенді таб астында 61×43 «таблетка»; басқанда ескі орнында сөніп, жаңасында пайда болады;
+// саусақпен сырғытуға болады (жабысқақ созылу, шеттен резеңке); ұзақ басқанда атау көпіршігі.
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -20,7 +20,7 @@ import { dimStore } from '../menu/dimStore';
 export type TabName = 'chat' | 'scanner' | 'places' | 'profile';
 const TABS: Record<TabName, { label: Key }> = { chat: { label: 'tab.chat' }, scanner: { label: 'tab.scanner' }, places: { label: 'tab.places' }, profile: { label: 'prof.title' } };
 
-const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 22;
+const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 23;
 export const TAB_BAR_HEIGHT = 64;
 /** Экран астынан таб-бардың үстіңгі шетіне дейін. */
 export function useTabSpace(): number {
@@ -40,8 +40,8 @@ const SEL_EASE = Easing.bezier(0.2, 0, 0, 1);
 
 // Medeo палитрасының рөлдері: elevated / line / dSurface / ink / ink3.
 const PALETTE = {
-  light: { elevated: '#ffffff', line: '#e8e8ea', pill: '#f3f3f3', ink: '#111111', ink3: '#9a9aa2' },
-  dark: { elevated: '#181c1a', line: '#2c3330', pill: '#2a302d', ink: '#f5f5f7', ink3: '#7a807d' },
+  light: { elevated: '#ffffff', pill: '#f2f2f3', ink: '#111111', ink3: '#6e6e73' },
+  dark: { elevated: '#0e1110', pill: '#222826', ink: '#f5f5f7', ink3: '#8e9491' },
 };
 
 type Props = { names: TabName[]; active: number; onTab: (i: number) => void };
@@ -55,11 +55,11 @@ export function TabBar({ names, active, onTab }: Props) {
   const kb = useKeyboardVisible();
   const dim = useSyncExternalStore(dimStore.subscribe, dimStore.get);
   const n = names.length;
-  // Ұяшық ені Medeo-дағыдай (360-тық капсуланың 5 ұясының бірі); капсула 3 ұяға қысқарады.
-  const slot = (Math.min(MAX_W, width - 2 * EDGE) - 2 * PAD - 2) / 5;
-  const capW = n * slot + 2 * PAD + 2;
+  // Белгішелер экранды тең бөледі (Claude-тағыдай): орталары width/(n+1) қадаммен.
+  const slot = Math.min(width, MAX_W + 2 * EDGE) / (n + 1);
+  const capW = n * slot + 2 * PAD;
   const capLeft = (width - capW) / 2;
-  const innerW = capW - 2;
+  const innerW = capW;
   const slots = names.map((_, k) => PAD + k * slot + slot / 2);
   const last = n - 1;
   const rest = active;
@@ -158,7 +158,7 @@ export function TabBar({ names, active, onTab }: Props) {
       dragging.set(true);
       swallow.set(true);
       lift.set(withTiming(0, { duration: 120 }));
-      const x = e.x - 1;
+      const x = e.x;
       fx.set(x); dir.set(0);
       const a = nearest(x);
       if (at.get() !== a) {
@@ -172,7 +172,7 @@ export function TabBar({ names, active, onTab }: Props) {
       scheduleOnRN(onHover, a);
     })
     .onUpdate((e) => {
-      const x = e.x - 1;
+      const x = e.x;
       const dx = x - fx.get();
       if (Math.abs(dx) > 0.5) dir.set(dx > 0 ? 1 : -1);
       fx.set(x);
@@ -221,10 +221,10 @@ export function TabBar({ names, active, onTab }: Props) {
 
   if (kb) return null;
   return (
-    <View pointerEvents="box-none" style={[s.wrap, { paddingBottom: Math.max(ins.bottom, 12) }]}>
-      <View style={[s.shadow, { shadowOpacity: 0.1, shadowColor: '#000000' }]}>
+    <View style={[s.wrap, { paddingBottom: Math.max(ins.bottom, 12), backgroundColor: c.elevated }]}>
+      <View>
         <GestureDetector gesture={pan}>
-          <View style={[s.capsule, { width: capW, backgroundColor: c.elevated, borderColor: c.line }]}>
+          <View style={[s.capsule, { width: capW }]}>
             <Animated.View style={[s.pill, { width: PILL_W, backgroundColor: c.pill }, ghost]} />
             <Animated.View style={[s.pill, { backgroundColor: c.pill }, pillSt]} />
             {names.map((name, i) => (
@@ -247,10 +247,10 @@ export function TabBar({ names, active, onTab }: Props) {
             {tip >= 0 && names[tip] ? (
               <Bubble label={t(TABS[names[tip]].label)} x={bx} fixedX={slots[tip]} lo={EDGE - capLeft} hi={width - EDGE - capLeft} bg={c.ink} fg={c.elevated} />
             ) : null}
-            {dim ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 32, backgroundColor: '#000', opacity: 0.45 }]} /> : null}
-          </View>
+                      </View>
         </GestureDetector>
       </View>
+      {dim ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: 0.45 }]} /> : null}
     </View>
   );
 }
@@ -340,9 +340,8 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, play, tick, name
 
 const s = StyleSheet.create({
   wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
-  shadow: { borderRadius: 32, shadowRadius: 12, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
-  capsule: { height: TAB_BAR_HEIGHT, borderRadius: 32, borderWidth: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD },
-  pill: { position: 'absolute', left: 0, top: (TAB_BAR_HEIGHT - 2 - PILL_H) / 2, height: PILL_H, borderRadius: PILL_H / 2 },
+  capsule: { height: TAB_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD },
+  pill: { position: 'absolute', left: 0, top: (TAB_BAR_HEIGHT - PILL_H) / 2, height: PILL_H, borderRadius: PILL_H / 2 },
   tab: { height: TAB_H, alignItems: 'center', justifyContent: 'center' },
   tipAnchor: { position: 'absolute', left: 0, right: 0, bottom: TAB_BAR_HEIGHT + 12, height: 32 },
   measure: { position: 'absolute', left: 0, top: 0, opacity: 0, flexDirection: 'row', width: 400 },
