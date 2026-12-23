@@ -1,11 +1,12 @@
 import React, { useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, Text, View } from 'react-native';
+import { Image, Linking, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel, toneColors, Tone } from './AnswerCard';
 import { Chip } from './Chip';
 import { FadeIn } from './FadeIn';
+import { LogoLoader } from './LogoLoader';
 import { toCardModel } from './cardModel';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
@@ -77,9 +78,9 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
 function Busy({ label }: { label: string }) {
   const { c } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 22 }}>
-      <ActivityIndicator size="small" color={c.brandPrimary} />
-      <Text style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
+      <LogoLoader size={44} />
+      <Text style={{ ...type.chat, color: c.textSecondary }}>{label}</Text>
     </View>
   );
 }
