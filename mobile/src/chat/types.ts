@@ -27,5 +27,5 @@ export type Chat = {
   updatedAt: number;
   pinned?: boolean;
   messages: Message[];
-  memory: { role: 'user' | 'model'; text: string }[]; // агентке жіберілетін тарих
+  memory: { role: 'user' | 'model'; text: string; of?: string }[]; // агентке жіберілетін тарих; of — қай сұрақтан шықты
 };

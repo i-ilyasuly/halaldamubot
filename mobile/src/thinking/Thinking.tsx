@@ -5,6 +5,7 @@ import Svg, { Defs, G, LinearGradient, Mask, Rect, Stop, Text as SvgText } from 
 import { font } from '../theme/fonts';
 import type { ColorScheme } from '../theme/tokens';
 import { useTheme } from '../theme/useTheme';
+import { ASCENT, DESCENT } from './metrics';
 import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, measure, SHEET, sheetFrame } from './model';
 
 const ART = {
@@ -40,8 +41,8 @@ function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseli
   const sigma = EM.glowSigma * em;
   const pad = Math.ceil(sigma * 3);
   const line = Math.round(em * 1.25);
-  // Inter: жазу сызығы қатар үстінен (line + (0.96875 − 0.2412) em) / 2 төмен.
-  const base = (line + 0.72755 * em) / 2;
+  // Жазу сызығы қатардың үстінен осынша төмен (қаріптің өз биіктіктерінен).
+  const base = (line + (ASCENT - DESCENT) * em) / 2;
   return (
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: g.x * em - pad, top: baseline - base - pad, width: g.w * em + 2 * pad, height: line + 2 * pad }, style]}>
       <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip"

@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
-import Animated, { interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
+import { dimmed, EASE, QUICK, show } from '../theme/motion';
 import { Icon } from './Icon';
 import { type } from '../theme/type';
 
@@ -17,42 +18,53 @@ type Props = {
   onMic?: () => void;
   hasAttachment?: boolean;
   listening?: boolean;
+  inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  shed?: { key: number; h: number }; // жіберілгенде жолақ осынша биіктіктен жұмсақ түседі
 };
 
-const SPRING = { damping: 13, stiffness: 240, mass: 0.6 };
 const LINE = 22, MAX_LINES = 6;
+/** Жазылған мәтіннің жолақтың сол жақ жоғарғы бұрышынан қашықтығы (екі қабатты күйде). */
+export const TEXT_AT = { x: 1 + 17, y: 1 + 8 + 7 } as const;
+
+// Жолақтың фоны. Мазмұны бірден жаңа биіктігіне көшеді, ал фонның үстіңгі шеті соңынан жұмсақ түседі.
+function Frame({ from, radius }: { from: number; radius: number }) {
+  const { c, scheme } = useTheme();
+  const rest = useSharedValue(from);
+  useEffect(() => { if (from) rest.set(withDelay(63, withTiming(0, { duration: 220, easing: Easing.out(Easing.exp) }))); }, [from, rest]);
+  const st = useAnimatedStyle(() => ({ top: -rest.get() }));
+  return (
+    <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
+      shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }, st]} />
+  );
+}
 
 // Жазу жолағы мәтінмен бірге өседі (6 жолға дейін); Enter — жаңа жол, жіберу тек батырмамен.
-export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening }: Props) {
-  const { c, scheme } = useTheme();
+export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening, inputRef, shed }: Props) {
+  const { c } = useTheme();
   const hasText = value.trim().length > 0 || !!hasAttachment;
   const active = busy || hasText;
 
+  // «+» пен «×»: 45° жеңіл бұрылыс, серіппесіз.
   const turn = useSharedValue(0);
-  useEffect(() => { turn.set(withSpring(plusOpen ? 1 : 0, SPRING)); }, [plusOpen, turn]);
-  const plusStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 135}deg` }] }));
+  useEffect(() => { turn.set(withTiming(plusOpen ? 1 : 0, { duration: QUICK, easing: EASE })); }, [plusOpen, turn]);
+  const plusStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() * 45}deg` }] }));
 
   const lit = useSharedValue(active ? 1 : 0);
-  const pop = useSharedValue(1);
-  useEffect(() => {
-    lit.set(withTiming(active ? 1 : 0, { duration: 180 }));
-    if (active) pop.set(withSequence(withTiming(0.8, { duration: 70 }), withSpring(1, SPRING)));
-  }, [active, lit, pop]);
+  useEffect(() => { lit.set(withTiming(active ? 1 : 0, { duration: QUICK })); }, [active, lit]);
   const off = c.bgSurface2, on = c.brandPrimary;
-  const sendStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(lit.get(), [0, 1], [off, on]), transform: [{ scale: pop.get() }] }), [off, on]);
+  const sendStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(lit.get(), [0, 1], [off, on]) }), [off, on]);
 
   // Claude-тағыдай: бос кезде бір қатарлы «таблетка», жаза бастағанда мәтін үстіде, түймелер астында.
   // TextInput екі күйде де сол орнында қалады (пернетақта жабылмасын) — тек шегіністері ауысады.
   const stacked = value.length > 0 || !!hasAttachment;
   const circle = { width: 36, height: 36, borderRadius: 18, alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
-    <View
-      style={{
-        borderRadius: stacked ? 24 : 28, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
-        shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3,
-      }}
-    >
+    <View>
+      <Frame key={shed?.key ?? 0} from={shed?.h ?? 0} radius={stacked ? 24 : 28} />
+      {/* elevation: Android-та фонның көлеңкесі түймелердің үстінен түспеуі үшін. */}
+      <View style={{ margin: 1, elevation: 4 }}>
       <TextInput
+        ref={inputRef}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -74,11 +86,12 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
             <Icon name="mic" color={listening ? '#ffffff' : c.iconPlus} size={20} />
           </Pressable>
         ) : null}
-        <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.88 : 1 }] })}>
+        <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ opacity: dimmed(pressed) })}>
           <Animated.View style={[circle, sendStyle]}>
-            <Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} />
+            <Animated.View key={busy ? 'stop' : 'send'} entering={show}><Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} /></Animated.View>
           </Animated.View>
         </Pressable>
+      </View>
       </View>
     </View>
   );

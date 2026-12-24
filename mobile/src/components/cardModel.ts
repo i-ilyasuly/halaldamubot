@@ -37,13 +37,11 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
     const base = { title: it.title, subtitle: `${t('card.additive')}${it.name ? ` · ${it.name}` : ''}` };
     if (it.status === 'haram') {
       return { ...base, tone: 'haram', icon: 'ban', bannerTitle: t('card.haramAdd'), bannerSub: t('card.haramAddSub', { c: code }),
-        rows: [{ code, label: it.info || it.name, tone: 'haram' }],
-        buttons: [{ label: t('card.askQmdb'), primary: true }, { label: t('card.aboutAdd'), primary: false }] };
+        rows: [{ code, label: it.info || it.name, tone: 'haram' }] };
     }
     if (it.status === 'doubtful') {
       return { ...base, tone: 'doubt', icon: 'flask', bannerTitle: t('card.doubt'), bannerSub: t('card.doubtSub', { c: code }),
-        advice: t('card.doubtAdvice'),
-        buttons: [{ label: t('card.askQmdb'), primary: true }, { label: t('card.aboutAdd'), primary: false }] };
+        advice: t('card.doubtAdvice') };
     }
     return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };
   }

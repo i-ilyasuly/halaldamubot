@@ -1,31 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Alert, BackHandler, Keyboard, Linking, Pressable, ScrollView, Share, Text, View } from 'react-native';
+import React, { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, BackHandler, Keyboard, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import Animated, { FadeIn as ReFadeIn, FadeInDown, FadeOut, FadeOutDown, SlideInLeft, SlideOutLeft, ZoomIn, ZoomOut } from 'react-native-reanimated';
+import Animated, { SlideInLeft, SlideOutLeft, useReducedMotion } from 'react-native-reanimated';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
 import { useTabSpace } from '../../src/components/TabBar';
 import { type } from '../../src/theme/type';
+import { dimmed, fromAbove, fromBelow, hide, show } from '../../src/theme/motion';
 import { MenuButton } from '../../src/components/MenuButton';
-import { FadeIn } from '../../src/components/FadeIn';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
-import { InputBar } from '../../src/components/InputBar';
+import { InputBar, TEXT_AT } from '../../src/components/InputBar';
 import { Icon } from '../../src/components/Icon';
-import { ChatThread, ThreadActions } from '../../src/components/ChatThread';
-import { ContextMenu, Dim, MenuAction, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
+import { BUBBLE, ChatThread, Spot, ThreadActions } from '../../src/components/ChatThread';
+import { ContextMenu, Dim, EditStrip, MenuAction, OWN_MENU_H, OwnMenu, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
 import { dimStore } from '../../src/menu/dimStore';
 import { overlayStore } from '../../src/menu/overlayStore';
 import { shareStore } from '../../src/share/shareStore';
 import { savedStore } from '../../src/saved/savedStore';
 import { placesStore } from '../../src/places/store';
-import { chatStore, useChats } from '../../src/chat/store';
+import { chatStore, uid, useChats } from '../../src/chat/store';
 import { Drawer } from '../../src/chat/Drawer';
 import { HistoryView } from '../../src/chat/HistoryView';
+import { FLIGHT, Launch, SendFlight } from '../../src/chat/SendFlight';
+import { toTurns } from '../../src/chat/turns';
+import { overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
 import { ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
 import type { Message } from '../../src/chat/types';
 import { prefsStore } from '../../src/prefs';
@@ -56,9 +59,9 @@ function NewChatButton({ onPress }: { onPress: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {hint ? (
-        <FadeIn style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, backgroundColor: c.textPrimary, justifyContent: 'center' }}>
+        <Animated.View entering={show} style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, backgroundColor: c.textPrimary, justifyContent: 'center' }}>
           <Text style={{ ...type.labelStrong, fontSize: 13, color: c.bgBase }}>{t('hist.new')}</Text>
-        </FadeIn>
+        </Animated.View>
       ) : null}
       <Pressable
         onPress={() => { if (!held.current) onPress(); }}
@@ -67,11 +70,20 @@ function NewChatButton({ onPress }: { onPress: () => void }) {
         onPressOut={() => { setHint(false); if (held.current) onPress(); }}
         delayLongPress={300}
         accessibilityRole="button" accessibilityLabel={t('hist.new')}
-        style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.92 : 1 }] })}>
+        style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
         <Icon name="newchat" color={c.iconMenu} size={21} />
       </Pressable>
     </View>
   );
+}
+
+const NO_MESSAGES: Message[] = [];
+
+/** Мәзір хабарламаның астында ашылады; орын жетпесе, үстінде. */
+function ownTop(at: Spot, head: number, floor: number): number {
+  if (at.bottom + 6 + OWN_MENU_H <= floor - 6) return Math.max(head, at.bottom + 6);
+  if (at.top - 6 - OWN_MENU_H >= head) return at.top - 6 - OWN_MENU_H;
+  return floor - 6 - OWN_MENU_H;
 }
 
 export default function ChatScreen() {
@@ -79,22 +91,42 @@ export default function ChatScreen() {
   const top = useTopInset();
   const kb = useKeyboardHeight();
   const space = useTabSpace();
-  const { chats, currentId, view, busy } = useChats();
+  const still = useReducedMotion();
+  const { width } = useWindowDimensions();
+  const { chats, currentId, view, busy, opened } = useChats();
   const chat = chats.find((x) => x.id === currentId) ?? null;
+  const id = chat?.id ?? '';
   const loading = chat ? busy[chat.id] : undefined;
+  const turns = useMemo(() => toTurns(chat?.messages ?? NO_MESSAGES), [chat?.messages]);
   const [text, setText] = useState('');
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [plus, setPlus] = useState(false);
   const [menu, setMenu] = useState<{ y: number; m: Message } | null>(null);
+  const [own, setOwn] = useState<{ m: Message; at: Spot } | null>(null);          // өз хабарламасын басып тұрғандағы мәзір
+  const [edit, setEdit] = useState<{ chat: string; id: string; more: boolean; back: string } | null>(null);
   const [sheet, setSheet] = useState(false);
   const [cityFor, setCityFor] = useState<string | null>(null); // қала таңдау: қайта жіберілетін сұрақ
-  const [inputH, setInputH] = useState(56);
+  const [inputH, setInputH] = useState(66);
+  const [restH, setRestH] = useState(66);   // бос жазу жолағының биіктігі
+  const [bar, setBar] = useState({ y: 4, h: 56 });
   const [areaH, setAreaH] = useState(0);
-  const scrollRef = useRef<any>(null);
-  const stick = useRef(true);
-  const shown = useRef('');
-  const [away, setAway] = useState(false);
+  const [launch, setLaunch] = useState<Launch | null>(null);
+  const [shed, setShed] = useState({ key: 0, h: 0 });
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const sentAt = useRef(0);
   const voice = useVoice(setText, () => Alert.alert(t('chat.noVoice')));
+
+  const empty = !chat || (chat.messages.length === 0 && !loading);
+  const pad = kb ? kb + 8 : space + 4;
+  const head = top + HEADER;
+  const room = Math.max(0, areaH - space - 4 - restH - head - 12);
+  const scroll = useTurnScroll({
+    chatId: id, turn: turns[turns.length - 1], busy: !!loading, opened, head, room,
+    wait: () => Math.max(0, FLIGHT.start - (Date.now() - sentAt.current)),
+  });
+  // Басқа чатқа өткенде өзгерту күйі мен мәзір жабылады.
+  if (edit && edit.chat !== id) { setEdit(null); setText(edit.back); setPhoto(null); }
+  if (own && !chat?.messages.some((m) => m.id === own.m.id)) setOwn(null);
 
   useEffect(() => { dimStore.set(!!menu || sheet); return () => dimStore.set(false); }, [menu, sheet]);
   useEffect(() => {
@@ -110,16 +142,36 @@ export default function ChatScreen() {
     });
     return () => sub.remove();
   }, []);
-  useEffect(() => { if (kb) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50); }, [kb]);
 
   const send = (value?: string) => {
     const q = (value ?? text).trim();
     if ((!q && !photo) || loading) return;
     voice.cancel();
-    setText(''); setPhoto(null); setPlus(false);
-    stick.current = true;
-    ask(q, photo ?? undefined);
+    const mid = uid();
+    sentAt.current = Date.now();
+    // Жазылған сұрақ жазу жолағынан орнына ұшады; дайын ұсыныс басылса не сұрақ өте ұзын болса, бірден орнында шығады.
+    if (value === undefined && q && !still) {
+      const y = areaH - pad - inputH + bar.y;
+      const above = photo ? BUBBLE.photo + BUBBLE.gap : 0;
+      setLaunch({ id: mid, text: q, x: 16 + TEXT_AT.x - BUBBLE.padX, y: y + TEXT_AT.y - BUBBLE.padY - 10, land: (h) => head + above - overlong(h + above, room) });
+      setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
+    }
+    setText(''); setPhoto(null); setPlus(false); setEdit(null);
+    ask(q, photo ?? undefined, { id: mid, replace: edit?.id });
   };
+  const land = () => setLaunch(null);
+
+  const startEdit = async (m: Message) => {
+    if (loading) stop(id);
+    const at = chat?.messages.findIndex((x) => x.id === m.id) ?? -1;
+    const more = !!chat?.messages.slice(at + 1).some((x) => x.role === 'user');
+    setEdit({ chat: id, id: m.id, more, back: edit ? edit.back : text });
+    setText(m.text);
+    const uri = m.photos?.[0];
+    setPhoto(uri ? { uri, base64: await readBase64(uri), mime: 'image/jpeg' } : null);
+    input.current?.focus();
+  };
+  const cancelEdit = () => { if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
 
   const onPlusPick = async (a: PlusAction) => {
     setPlus(false);
@@ -156,7 +208,6 @@ export default function ChatScreen() {
     const cm = m.card;
     if (cm) savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone });
   };
-  const id = chat?.id ?? '';
   const actions: ThreadActions = {
     onShareLocation: (q) => shareLocation(id, q),
     onCity: (city) => { prefsStore.set({ city }); ask(city); },
@@ -171,10 +222,8 @@ export default function ChatScreen() {
     onCopy: (m) => { Clipboard.setStringAsync(asText(m)); },
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
-    onCardButton: (card, label) => {
-      if (label === t('card.askQmdb')) Linking.openURL('tel:1511').catch(() => {});
-      else ask(t('card.aboutAsk', { c: card.title }));
-    },
+    onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
+    onCardButton: (card) => { ask(t('card.aboutAsk', { c: card.title })); },
   };
   const onMenuPick = (a: MenuAction) => {
     const m = menu?.m;
@@ -186,51 +235,51 @@ export default function ChatScreen() {
     else if (a === 'save') save(m);
   };
 
-  const empty = !chat || (chat.messages.length === 0 && !loading);
-  const pad = kb ? kb + 8 : space + 4;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
-      <ScrollView
-        ref={scrollRef}
+      <Animated.ScrollView
+        ref={scroll.ref}
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
-        scrollEventThrottle={32}
-        onScroll={(e) => {
-          const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-          const gap = contentSize.height - layoutMeasurement.height - contentOffset.y;
-          stick.current = gap < 80;
-          setAway(gap > 120);
-        }}
-        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: top + HEADER } : { paddingHorizontal: 14, paddingTop: top + HEADER, paddingBottom: 12 }}
-        // Пайдаланушы жоғары шығып оқып жатса, жауап жазылып жатқанда төмен тартпаймыз.
-        onContentSizeChange={() => { if (!empty && stick.current) scrollRef.current?.scrollToEnd({ animated: shown.current === id }); shown.current = id; }}
+        scrollEventThrottle={16}
+        onScroll={scroll.onScroll}
+        onLayout={scroll.onView}
+        onScrollBeginDrag={() => { scroll.stop(); land(); }}
+        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: head } : { paddingHorizontal: BUBBLE.edge, paddingTop: head, paddingBottom: 12, opacity: scroll.hidden ? 0 : 1 }}
         keyboardShouldPersistTaps="handled"
       >
         {empty
           ? (kb ? <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>{t('chat.greeting')}</Text> : <ChatEmpty onPick={(s) => send(s)} onScan={() => router.navigate('/scanner')} />)
-          : <ChatThread key={chat!.id} messages={chat!.messages} busy={loading} actions={actions} />}
-      </ScrollView>
+          : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={own?.m.id} later={launch ? 380 : 0} />}
+      </Animated.ScrollView>
 
       {/* Жоғарғы түймелер мәтіннің үстінде қалқып тұрады: чат бүкіл биіктікті алады. */}
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: c.bgBase, opacity: 0.92 }} />
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: c.bgBase }} />
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: top + 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <MenuButton onPress={() => { Keyboard.dismiss(); overlayStore.set(<Drawer />); }} />
         {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
       </View>
 
-      <View onLayout={(e) => setInputH(e.nativeEvent.layout.height)} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
+      {/* collapsable={false}: жолақтың elevation-ы өз ішінде қалады, әйтпесе Android оны ұшқан көпіршік пен мәзір күңгіртінің үстіне шығарады. */}
+      <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
+        {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
+        <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
+          inputRef={input} shed={shed}
           value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening}
           placeholder={voice.listening ? t('chat.listening') : t('chat.placeholder')}
           plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
         />
+        </View>
       </View>
 
-      {away && !empty ? (
-        <Animated.View entering={ZoomIn.duration(160)} exiting={ZoomOut.duration(140)} style={{ position: 'absolute', alignSelf: 'center', bottom: pad + inputH + 8 }}>
-          <Pressable onPress={() => { stick.current = true; setAway(false); scrollRef.current?.scrollToEnd({ animated: true }); }} accessibilityRole="button" accessibilityLabel="down"
-            style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, elevation: 4 }}>
+      {launch ? <SendFlight key={launch.id} launch={launch} onLand={land} /> : null}
+
+      {scroll.away && !empty ? (
+        <Animated.View entering={show} exiting={hide} style={{ position: 'absolute', alignSelf: 'center', bottom: pad + inputH + 8 }}>
+          <Pressable onPress={scroll.toEnd} accessibilityRole="button" accessibilityLabel="down"
+            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, elevation: 4 })}>
             <Icon name="arrowdown" color={c.textPrimary} size={18} />
           </Pressable>
         </Animated.View>
@@ -239,8 +288,16 @@ export default function ChatScreen() {
       {plus ? (
         <>
           <Pressable onPress={() => setPlus(false)} style={{ position: 'absolute', inset: 0, bottom: pad + inputH }} />
-          <Animated.View entering={FadeInDown.springify().damping(18).stiffness(220)} exiting={FadeOutDown.duration(130)} style={{ position: 'absolute', left: 16, bottom: pad + inputH }}>
+          <Animated.View entering={fromBelow} exiting={hide} style={{ position: 'absolute', left: 16, bottom: pad + inputH }}>
             <PlusMenu onPick={onPlusPick} />
+          </Animated.View>
+        </>
+      ) : null}
+      {own ? (
+        <>
+          <Pressable onPress={() => setOwn(null)} accessibilityLabel="close" style={{ position: 'absolute', inset: 0 }} />
+          <Animated.View entering={fromAbove} exiting={hide} style={{ position: 'absolute', right: BUBBLE.edge, top: ownTop(own.at, head, areaH - pad - inputH) }}>
+            <OwnMenu canEdit={!!own.m.text && !own.m.text.startsWith('📍')} onCopy={() => { Clipboard.setStringAsync(own.m.text); }} onEdit={() => startEdit(own.m)} onClose={() => setOwn(null)} />
           </Animated.View>
         </>
       ) : null}
@@ -249,8 +306,8 @@ export default function ChatScreen() {
         onPick={(city) => { prefsStore.set({ city }); ask(cityFor || city, undefined, { city, silent: !!cityFor }); }} />
       {menu ? (
         <>
-          <Animated.View entering={ReFadeIn.duration(160)} exiting={FadeOut.duration(130)} style={{ position: 'absolute', inset: 0 }}><Dim onPress={() => setMenu(null)} /></Animated.View>
-          <Animated.View entering={ZoomIn.springify().damping(18).stiffness(240)} exiting={ZoomOut.duration(130)} style={{ position: 'absolute', right: 20, top: Math.max(top + 40, Math.min(menu.y - 260, areaH - 300)) }}>
+          <Animated.View entering={show} exiting={hide} style={{ position: 'absolute', inset: 0 }}><Dim onPress={() => setMenu(null)} /></Animated.View>
+          <Animated.View entering={fromAbove} exiting={hide} style={{ position: 'absolute', right: 20, top: Math.max(top + 40, Math.min(menu.y - 260, areaH - 300)) }}>
             <ContextMenu onPick={onMenuPick} />
           </Animated.View>
         </>

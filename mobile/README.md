@@ -23,7 +23,7 @@ URL параметрлері (тек вебте): `?theme=dark|light`, `?inset=4
 
 ## Құрылым
 - `app/` — Expo Router (`(tabs)/chat|scanner|places`)
-- `src/theme/` — токендер, `useTheme`, қаріптер (Inter)
+- `src/theme/` — токендер, `useTheme`, қаріптер (Source Serif 4), `motion.ts` — қимыл ережесі
 - `src/components/` — Icon, Chip, InputBar, TabBar, ChatEmpty…
 - `src/thinking/` — күту белгісі: фонсыз нүктелі белгі және үстімен жарық жүгіретін жазу (tools/thinking/README.md)
 - `src/i18n/` — қазақша/орысша (орысша — ұсыныс, Патша бекітуі керек)

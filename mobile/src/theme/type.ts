@@ -1,6 +1,6 @@
 import { font } from './fonts';
 
-// Бірыңғай мәтін стандарты (Inter). Жаңа экранда тек осы өлшемдерді қолданыңыз.
+// Бірыңғай мәтін стандарты (қаріпі fonts.ts ішінде). Жаңа экранда тек осы өлшемдерді қолданыңыз.
 export const type = {
   display: { fontFamily: font.semibold, fontSize: 22, lineHeight: 28 }, // бренд, аватар
   title: { fontFamily: font.semibold, fontSize: 18, lineHeight: 24 },   // экран тақырыбы

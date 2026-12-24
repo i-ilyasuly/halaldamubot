@@ -13,8 +13,9 @@ type State = {
   currentId: string | null;      // null — бос жаңа чат
   view: 'chat' | 'history';      // чат табын қайта басқанда ауысады
   busy: Record<string, string>;  // chatId -> жүктелу жазуы
+  opened: number;                // тарихтан чат ашылған сайын өседі: чат соңғы сұрақтан бастап көрсетіледі
 };
-let state: State = { ready: false, chats: [], currentId: null, view: 'chat', busy: {} };
+let state: State = { ready: false, chats: [], currentId: null, view: 'chat', busy: {}, opened: 0 };
 const subs = new Set<() => void>();
 let loading = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,6 +36,8 @@ function load() {
   AsyncStorage.getItem(KEY)
     .then((s) => {
       const old: Chat[] = s ? JSON.parse(s) : [];
+      // Бұрын сақталған жауаптардағы «ҚМДБ-ға сұрау» мен «Қоспа туралы» жұбы да алынады (Патша, 2026-12-24).
+      for (const c of old) for (const m of c.messages) if (m.card?.buttons && m.card.buttons.length > 1) delete m.card.buttons;
       set({ ready: true, chats: [...state.chats, ...old.filter((o) => !state.chats.some((n) => n.id === o.id))] });
     })
     .catch(() => set({ ready: true }));
@@ -50,7 +53,7 @@ export const chatStore = {
   setView: (view: State['view']) => set({ view }),
   toggleView: () => set({ view: state.view === 'chat' ? 'history' : 'chat' }),
   newChat: () => set({ currentId: null, view: 'chat' }),
-  open: (id: string) => set({ currentId: id, view: 'chat' }),
+  open: (id: string) => set({ currentId: id, view: 'chat', opened: state.opened + 1 }),
   // Ағымдағы чат жоқ болса, алғашқы хабарлама атауымен ашылады.
   ensure: (title: string): string => {
     if (state.currentId && state.chats.some((c) => c.id === state.currentId)) return state.currentId;
@@ -61,9 +64,21 @@ export const chatStore = {
   },
   add: (id: string, ...m: Message[]) => edit(id, (c) => ({ ...c, updatedAt: Date.now(), messages: [...c.messages, ...m].slice(-MAX_MESSAGES) })),
   patch: (id: string, msgId: string, p: Partial<Message>) => edit(id, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...p } : m)) })),
+  // Өзгертілген сұрақ: ескісі және одан кейінгі жазбалар жаңасымен бір-ақ сәтте ауысады. Агенттің жады да сол жерден қысқарады.
+  replaceFrom: (id: string, msgId: string, m: Message) => edit(id, (c) => {
+    const i = c.messages.findIndex((x) => x.id === msgId);
+    if (i < 0) return { ...c, updatedAt: Date.now(), messages: [...c.messages, m] };
+    const gone = c.messages.slice(i).filter((x) => x.role === 'user');
+    const old = (x: Chat['memory'][number]) => (x.of ? gone.some((g) => g.id === x.of) : x.role === 'user' && gone.some((g) => g.text === x.text));
+    const from = c.memory.findIndex(old);
+    return { ...c, updatedAt: Date.now(), messages: [...c.messages.slice(0, i), m], memory: from < 0 ? c.memory : c.memory.slice(0, from) };
+  }),
   drop: (id: string, pred: (m: Message) => boolean) => edit(id, (c) => ({ ...c, messages: c.messages.filter((m) => !pred(m)) })),
   remember: (id: string, user: string, model: string) =>
-    edit(id, (c) => ({ ...c, memory: [...c.memory, { role: 'user' as const, text: user }, { role: 'model' as const, text: model }].slice(-12) })),
+    edit(id, (c) => {
+      const of = c.messages.filter((m) => m.role === 'user').pop()?.id;
+      return { ...c, memory: [...c.memory, { role: 'user' as const, text: user, of }, { role: 'model' as const, text: model, of }].slice(-12) };
+    }),
   setBusy: (id: string, label: string | null) => {
     const busy = { ...state.busy };
     if (label) busy[id] = label; else delete busy[id];

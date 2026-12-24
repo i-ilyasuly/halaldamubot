@@ -38,7 +38,7 @@ export function StatCard({ value, label, flex }: { value: string; label: string;
   return (
     <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: 68, borderRadius: 14, backgroundColor: c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
       <Text style={{ ...type.title, color: c.textPrimary }}>{value}</Text>
-      <Text style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
     </View>
   );
 }

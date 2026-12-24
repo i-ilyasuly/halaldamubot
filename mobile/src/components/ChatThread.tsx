@@ -1,33 +1,49 @@
-import React, { useRef, useState } from 'react';
-import { Image, Linking, Pressable, Text, View } from 'react-native';
+import React, { ComponentRef, useRef, useState } from 'react';
+import { Image, LayoutChangeEvent, Linking, Pressable, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
+import { QUICK } from '../theme/motion';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel, toneColors, Tone } from './AnswerCard';
 import { Chip } from './Chip';
-import { FadeIn } from './FadeIn';
 import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
+import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
 import { CITIES } from '../places/cities';
 
-export function UserBubble({ text, photos }: { text: string; photos?: string[] }) {
+// Жіберу қимылындағы көпіршік пен чаттағысы дәл бірдей болуы керек: өлшемдері осы жерде ғана.
+export const BUBBLE = { edge: 14, radius: 20, padX: 14, padY: 8, photo: 120, gap: 6, max: (screen: number) => (screen - 28) * 0.82 } as const;
+
+export function BubbleText({ text }: { text: string }) {
   const { c } = useTheme();
+  return <Text style={{ ...type.chat, color: c.textPrimary, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>{text}</Text>;
+}
+
+/** Басып тұрған көпіршіктің экрандағы орны. */
+export type Spot = { top: number; bottom: number };
+
+export function UserBubble({ m, flying, held, onHold }: { m: Message; flying?: boolean; held?: boolean; onHold: (m: Message, at: Spot) => void }) {
+  const { c } = useTheme();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const hold = () => ref.current?.measureInWindow((_x, y, _w, h) => onHold(m, { top: y, bottom: y + h }));
   return (
-    <View style={{ alignItems: 'flex-end', gap: 6 }}>
-      {photos?.length ? (
+    <View style={{ alignItems: 'flex-end', gap: BUBBLE.gap }}>
+      {m.photos?.length ? (
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {photos.map((u, i) => <Image key={u + i} source={{ uri: u }} style={{ width: 120, height: 120, borderRadius: 14 }} />)}
+          {m.photos.map((u, i) => <Image key={u + i} source={{ uri: u }} style={{ width: BUBBLE.photo, height: BUBBLE.photo, borderRadius: 14 }} />)}
         </View>
       ) : null}
-      {text ? (
-        <View style={{ maxWidth: '82%', backgroundColor: c.bubbleUser, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 }}>
-          <Text selectable style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>
-        </View>
+      {m.text ? (
+        <Pressable ref={ref} onLongPress={hold} delayLongPress={350} accessibilityHint={t('own.hint')}
+          style={{ maxWidth: '82%', backgroundColor: held ? c.borderDefault : c.bubbleUser, borderRadius: BUBBLE.radius, opacity: flying ? 0 : 1 }}>
+          <BubbleText text={m.text} />
+        </Pressable>
       ) : null}
     </View>
   );
@@ -95,11 +111,30 @@ export type ThreadActions = {
   onCopy: (m: Message) => void;
   onShare: (m: Message) => void;
   onMore: (m: Message, y: number) => void;
+  onHold: (m: Message, at: Spot) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
-export function ChatThread({ messages, busy, actions: a }: { messages: Message[]; busy?: string; actions: ThreadActions }) {
-  const seen = useRef(new Set(messages.map((m) => m.id))).current;
+// Екі сұрақтың арасы: сұрақ экранның басында тұрғанда алдыңғы жауаптың соңы жоғарғы түймелердің астынан шығып тұрмайды.
+const TURN_GAP = 56;
+
+/** Соңғы сұрақтың чаттағы орны: сырғыту осыған қарайды (src/chat/useTurnScroll.ts). */
+export type TurnLayout = {
+  onTurn: (id: string, y: number) => void;
+  onHead: (id: string, height: number) => void;
+  onEnd: (id: string, y: number) => void;
+};
+
+type Props = {
+  turns: Turn[]; busy?: string; actions: ThreadActions; layout: TurnLayout;
+  room: number;       // соңғы сұрақ пен жауабына кемінде осынша биіктік беріледі: сұрақ экранның басына көтеріле алады
+  flying?: string;    // ұшып бара жатқан хабарлама: орны бар, өзі әлі көрінбейді
+  held?: string;      // мәзірі ашық хабарлама
+  later: number;      // жаңа сұрақтың белгісі мен жауабы көпіршік қонған соң шығады, мс
+};
+
+export function ChatThread({ turns, busy, actions: a, layout, room, flying, held, later }: Props) {
+  const seen = useRef(new Set(turns.flatMap((x) => x.items.map((m) => m.id)))).current;
   const typing = useRef(new Set<string>()).current;
   const [typed, setTyped] = useState<Record<string, boolean>>({});
   const [fb, setFb] = useState<Record<string, 'up' | 'down'>>({});
@@ -112,43 +147,56 @@ export function ChatThread({ messages, busy, actions: a }: { messages: Message[]
     onButton: (label) => m.card && a.onCardButton(m.card, label),
     picked: fb[m.id],
   });
+  const answer = (m: Message) => {
+    if (m.state?.kind === 'failed') return <FailedBlock onRetry={a.onRetry} />;
+    if (m.state?.kind === 'error') return <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
+    if (m.state?.kind === 'nodb') return <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
+    if (m.places) return <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={(i) => a.onOpenMap(m, i)} />;
+    const acts = cardActions(m);
+    // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
+    if (m.streaming) typing.add(m.id);
+    const live = typing.has(m.id) && !typed[m.id];
+    return (
+      <View style={{ gap: 10 }}>
+        {m.html ? (live
+          ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
+          : <RichText html={m.html} />)
+          : m.text ? <AssistantText text={m.text} /> : null}
+        {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
+        {m.choices ? <Choices items={m.choices} onPick={a.onPick} /> : null}
+        {m.links ? <Links links={m.links} /> : null}
+        {m.cities ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
+          </View>
+        ) : null}
+        {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
+        {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <Actions a={acts} /> : null}
+      </View>
+    );
+  };
   return (
-    <View style={{ gap: 12 }}>
-      {messages.map((m) => {
-        const fresh = !seen.has(m.id);
-        let body: React.ReactNode;
-        if (m.role === 'user') body = <UserBubble text={m.text} photos={m.photos} />;
-        else if (m.state?.kind === 'failed') body = <FailedBlock onRetry={a.onRetry} />;
-        else if (m.state?.kind === 'error') body = <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
-        else if (m.state?.kind === 'nodb') body = <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
-        else if (m.places) body = <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={(i) => a.onOpenMap(m, i)} />;
-        else {
-          const acts = cardActions(m);
-          // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
-          if (m.streaming) typing.add(m.id);
-          const live = typing.has(m.id) && !typed[m.id];
-          body = (
-            <View style={{ gap: 10 }}>
-              {m.html ? (live
-                ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
-                : <RichText html={m.html} />)
-                : m.text ? <AssistantText text={m.text} /> : null}
-              {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
-              {m.choices ? <Choices items={m.choices} onPick={a.onPick} /> : null}
-              {m.links ? <Links links={m.links} /> : null}
-              {m.cities ? (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
-                </View>
-              ) : null}
-              {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
-              {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <Actions a={acts} /> : null}
-            </View>
-          );
-        }
-        return <FadeIn key={m.id} on={fresh}>{body}</FadeIn>;
+    <View style={{ gap: TURN_GAP }}>
+      {turns.map((turn, i) => {
+        const last = i === turns.length - 1;
+        // Орны соңғы сұраққа ғана керек. key өзгермейді: жаңа сұрақ келгенде ескілері қайта салынбайды.
+        const at = (f: (id: string, v: number) => void, k: 'y' | 'height') => (last ? (e: LayoutChangeEvent) => f(turn.id, e.nativeEvent.layout[k]) : undefined);
+        return (
+          <View key={turn.id} onLayout={at(layout.onTurn, 'y')} style={{ gap: 12, minHeight: last ? room : undefined }}>
+            {turn.items.map((m, k) => {
+              const mine = m.role === 'user';
+              const fresh = !seen.has(m.id) && flying !== m.id;
+              return (
+                <Animated.View key={m.id} entering={fresh ? FadeIn.delay(mine ? 0 : later).duration(QUICK) : undefined} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
+                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} /> : answer(m)}
+                </Animated.View>
+              );
+            })}
+            {last && busy ? <Animated.View key="busy" entering={FadeIn.delay(later).duration(QUICK)}><Busy label={busy} /></Animated.View> : null}
+            <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -12 }} />
+          </View>
+        );
       })}
-      {busy ? <Busy label={busy} /> : null}
     </View>
   );
 }

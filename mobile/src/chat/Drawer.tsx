@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { font } from '../theme/fonts';
+import { dimmed } from '../theme/motion';
 import { t } from '../i18n';
 import { Icon, IconName } from '../components/Icon';
 import { overlayStore } from '../menu/overlayStore';
@@ -59,7 +60,7 @@ export function Drawer() {
         </ScrollView>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 12 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
-            style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.tonalBg, transform: [{ scale: pressed ? 0.95 : 1 }] })}>
+            style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.tonalBg, opacity: dimmed(pressed) })}>
             <Icon name="newchat" color={c.tonalFg} size={21} />
             <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.tonalFg }}>{t('hist.new')}</Text>
           </Pressable>

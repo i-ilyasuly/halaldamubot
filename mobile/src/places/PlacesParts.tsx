@@ -111,7 +111,7 @@ export function PlaceRow({ n, item, onPress }: { n: number; item: PlaceItem; onP
   const { c } = useTheme();
   return (
     <Pressable onPress={onPress} accessibilityRole="button"
-      style={({ pressed }) => ({ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
+      style={({ pressed }) => ({ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
       <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{n}</Text>
       </View>

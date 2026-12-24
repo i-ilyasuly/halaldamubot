@@ -12,7 +12,8 @@ import { searchOffline } from '../offline';
 import { matchCity } from '../places/cities';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
-type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean };
+// id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
+type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string };
 
 const NEARBY = /жақын|маңай|рядом|ближайш|near/i;
 const RADII = [1, 2, 5];
@@ -46,7 +47,10 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const asked = chatStore.get().chats.find((c) => c.id === chatId)?.messages.slice(-1)[0]?.cities;
   const typed = matchCity(q);
   if (asked && typed) prefsStore.set({ city: typed });
-  if (!extra.silent) chatStore.add(chatId, { id: uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined });
+  if (!extra.silent) {
+    const mine: Message = { id: extra.id ?? uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined };
+    if (extra.replace) chatStore.replaceFrom(chatId, extra.replace, mine); else chatStore.add(chatId, mine);
+  }
   if (q && !photo && NEARBY.test(q) && extra.lat === undefined) {
     // Рұқсат бұрын берілген болса — қайта сұрамай, бірден көрсетеміз.
     const granted = await Location.getForegroundPermissionsAsync().then((p) => p.status === 'granted').catch(() => false);
@@ -80,7 +84,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   try {
     const chat = chatStore.get().chats.find((c) => c.id === chatId);
     const r = await askAgent({
-      text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: chat?.memory ?? [], want_title: !chat?.memory.length,
+      text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: (chat?.memory ?? []).map(({ role, text }) => ({ role, text })), want_title: !chat?.memory.length,
       lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined, image_b64: photo?.base64, image_mime: photo?.mime,
     }, await installId(), stopper.signal, handlers);
     if (stopper.signal.aborted) return;

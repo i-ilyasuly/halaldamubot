@@ -62,7 +62,7 @@ export default function Profile() {
             [saved.length, 'prof.statSaved', () => router.push('/saved')],
             [scans.length, 'prof.statScan', () => router.push('/scans')],
           ] as const).map(([v, k, go]) => (
-            <Pressable key={k} onPress={go} accessibilityRole="button" style={({ pressed }) => ({ flex: 1, transform: [{ scale: pressed ? 0.96 : 1 }] })}>
+            <Pressable key={k} onPress={go} accessibilityRole="button" style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.6 : 1 })}>
               <StatCard flex value={String(v)} label={t(k)} />
             </Pressable>
           ))}

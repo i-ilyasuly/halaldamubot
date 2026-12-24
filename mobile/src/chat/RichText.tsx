@@ -46,10 +46,11 @@ const HEAD: Record<string, TextStyle> = {
   h4: { fontSize: 16, lineHeight: 24 }, h5: { fontSize: 16, lineHeight: 24 }, h6: { fontSize: 14, lineHeight: 20 },
 };
 
-export function RichText({ html }: { html: string }) {
+// memo: хабарлама жіберілген сәтте ескі жауаптар қайта салынбайды, қимыл бірқалыпты өтеді.
+export const RichText = React.memo(function RichText({ html }: { html: string }) {
   const tree = useMemo(() => parseHtml(html), [html]);
   return <Blocks nodes={tree.children} />;
-}
+});
 
 // Ағынды жауап: сервер мәтінді бөлшектеп береді, ал экранда әріптеп бірқалыпты шығады.
 export function StreamingText({ html, live, onDone }: { html: string; live: boolean; onDone?: () => void }) {

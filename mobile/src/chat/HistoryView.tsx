@@ -4,7 +4,7 @@ import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { FadeIn } from '../components/FadeIn';
+import { dimmed } from '../theme/motion';
 import { ChatList, chatText } from './ChatList';
 import { chatStore, sortChats, useChats } from './store';
 
@@ -16,7 +16,7 @@ export function HistoryView({ top }: { top: number }) {
   const needle = q.trim().toLowerCase();
   const list = sortChats(chats).filter((ch) => !needle || ch.title.toLowerCase().includes(needle) || chatText(ch).toLowerCase().includes(needle));
   return (
-    <FadeIn style={{ flex: 1 }} from={12}>
+    <View style={{ flex: 1 }}>
       <View style={{ paddingTop: top + 8, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Pressable onPress={() => chatStore.setView('chat')} accessibilityRole="button" accessibilityLabel={t('prof.back')}
           style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
@@ -34,9 +34,9 @@ export function HistoryView({ top }: { top: number }) {
           : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(needle ? 'hist.results' : 'hist.empty')}</Text>}
       </ScrollView>
       <Pressable onPress={() => chatStore.newChat()} accessibilityRole="button" accessibilityLabel={t('hist.new')}
-        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', elevation: 6, transform: [{ scale: pressed ? 0.92 : 1 }] })}>
+        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', elevation: 6, opacity: dimmed(pressed) })}>
         <Icon name="plus" color={c.tonalFg} />
       </Pressable>
-    </FadeIn>
+    </View>
   );
 }

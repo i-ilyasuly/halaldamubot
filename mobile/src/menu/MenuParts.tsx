@@ -79,6 +79,53 @@ export function ReportSheet({ onCancel, onSubmit, initial = 0 }: { onCancel: () 
   );
 }
 
+// Өз хабарламасын басып тұрғанда: көшіру, өзгерту. Көрінісі «+» мәзірімен бірдей.
+const OWN_ROW = 46;
+export const OWN_MENU_H = 2 * OWN_ROW + 14;
+export function OwnMenu({ canEdit, onCopy, onEdit, onClose }: { canEdit: boolean; onCopy: () => void; onEdit: () => void; onClose: () => void }) {
+  const { c } = useTheme();
+  const [done, setDone] = React.useState(false); // көшірілгені мәзірдің өзінен көрінеді, сосын жабылады
+  const close = React.useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => close.current(), 700);
+    return () => clearTimeout(timer);
+  }, [done]);
+  const row = (icon: IconName, label: string, on: () => void) => (
+    <Pressable onPress={on} accessibilityRole="menuitem"
+      style={({ pressed }) => ({ height: OWN_ROW, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+      <View style={{ width: 20, alignItems: 'center' }}><Icon name={icon} color={c.textPrimary} size={19} /></View>
+      <Text style={{ ...type.chat, color: c.textPrimary }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ minWidth: 176, padding: 6, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault,
+      shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8 }}>
+      {row(done ? 'ok' : 'copy', t(done ? 'menu.copied' : 'menu.copy'), () => { if (!done) { onCopy(); setDone(true); } })}
+      {canEdit ? row('pencil', t('own.edit'), () => { onClose(); onEdit(); }) : null}
+    </View>
+  );
+}
+
+// Хабарлама өзгертіліп жатқанда жазу жолағының үстінде тұрады.
+export function EditStrip({ more, onCancel }: { more: boolean; onCancel: () => void }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 14, paddingRight: 4, paddingVertical: 6, borderRadius: 16, backgroundColor: c.bgSurface }}>
+      <Icon name="pencil" color={c.textSecondary} size={17} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ ...type.labelStrong, color: c.textPrimary }}>{t('own.title')}</Text>
+        <Text style={{ ...type.label, color: c.textSecondary }}>{t(more ? 'own.noteMore' : 'own.note')}</Text>
+      </View>
+      <Pressable onPress={onCancel} hitSlop={6} accessibilityRole="button" accessibilityLabel={t('hist.cancel')}
+        style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+        <Icon name="close" color={c.textSecondary} size={15} />
+      </Pressable>
+    </View>
+  );
+}
+
 export type PlusAction = 'cam' | 'gal' | 'file' | 'loc';
 // «+» мәзірі: ықшам, сол жақта, жазу жолағының дәл үстінде.
 export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {

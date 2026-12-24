@@ -65,7 +65,7 @@ export default function DataScreen() {
         </Group>
         <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
         <Pressable onPress={update} accessibilityRole="button"
-          style={({ pressed }) => ({ height: 50, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.97 : 1 }] })}>
+          style={({ pressed }) => ({ height: 50, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
           {busy ? <ActivityIndicator color={c.tonalFg} /> : <Text style={{ ...type.chatStrong, color: c.tonalFg }}>{t('data.now')}</Text>}
         </Pressable>
       </ScrollView>

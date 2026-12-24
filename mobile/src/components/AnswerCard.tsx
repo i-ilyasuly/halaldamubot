@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Image, Pressable, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
 import { Icon, IconName } from './Icon';
 import { t } from '../i18n';
 import type { Colors } from '../theme/tokens';
 import type { ShareData } from '../share/shareStore';
 import { type } from '../theme/type';
+import { show } from '../theme/motion';
 
 // Figma «Жауап карточкасы» (A нұсқасы — статус жолағы). 6 күй, пиксельге-пиксел.
 export type Tone = 'halal' | 'warn' | 'expired' | 'haram' | 'doubt' | 'unknown';
@@ -125,13 +127,10 @@ function Buttons({ items, onPress }: { items: { label: string; primary: boolean 
 
 function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label: string; on?: () => void; onAt?: (pageY: number) => void; active?: boolean }) {
   const { c } = useTheme();
-  const v = useRef(new Animated.Value(1)).current;
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const press = () => {
-    v.setValue(0.7);
-    Animated.spring(v, { toValue: 1, friction: 3.5, tension: 160, useNativeDriver: true }).start();
     if (icon === 'copy') { // көшірілгені белгішенің өзінен көрінеді
       setDone(true);
       if (timer.current) clearTimeout(timer.current);
@@ -142,7 +141,8 @@ function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label
   return (
     <Pressable onPress={(e) => { press(); onAt?.(e.nativeEvent.pageY); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-      <Animated.View style={{ transform: [{ scale: v }] }}>
+      {/* Белгіше серпілмейді: түсі не өзі жұмсақ ауысады. */}
+      <Animated.View key={`${done}${active}`} entering={done || active ? show : undefined}>
         <Icon name={done ? 'ok' : icon} color={active || done ? c.brandPrimary : c.textTertiary} size={17} />
       </Animated.View>
     </Pressable>

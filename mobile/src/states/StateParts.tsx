@@ -83,7 +83,7 @@ export function ErrorCard({ onRetry, onReport }: { onRetry?: () => void; onRepor
 }
 
 // Figma «6 · Базада жоқ»: unknown тонды баннер + кеңес + 3 қадам түймесі.
-export function NotInDb({ query, onScan, onAsk, onRetype }: { query: string; onScan?: () => void; onAsk?: () => void; onRetype?: () => void }) {
+export function NotInDb({ query, onScan, onRetype }: { query: string; onScan?: () => void; onRetype?: () => void }) {
   const { c } = useTheme();
   const { bg, fg } = toneColors(c, 'unknown');
   return (
@@ -100,7 +100,6 @@ export function NotInDb({ query, onScan, onAsk, onRetype }: { query: string; onS
       <Text style={{ ...type.body, color: c.textPrimary }}>{t('st.ndAdvice')}</Text>
       <View style={{ gap: 8 }}>
         <PrimaryButton label={t('st.ndScan')} onPress={onScan} />
-        {onAsk ? <OutlineButton label={t('st.ndAsk')} onPress={onAsk} /> : null}
         {onRetype ? <OutlineButton label={t('st.ndRetype')} onPress={onRetype} /> : null}
       </View>
     </View>

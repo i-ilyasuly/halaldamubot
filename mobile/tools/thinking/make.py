@@ -8,21 +8,21 @@ from scipy.ndimage import gaussian_filter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 D = json.load(open(os.path.join(HERE, 'curves.json')))
-SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 90   # 22.5 dp × 4
+SIZE = int(sys.argv[1]) if len(sys.argv) > 1 else 64   # 16 dp × 4
 SS = 4                                                 # артық дәлдікпен салып, кішірейтеміз
 N = SIZE * SS
 S = N / 160.0                                          # видео пикселінен сурет пикселіне
 PITCH = N / 7.0
 yy, xx = np.mgrid[0:N, 0:N] + 0.5
 CI, RI = np.minimum((xx / PITCH).astype(int), 6), np.minimum((yy / PITCH).astype(int), 6)
+# Патша 2026-12-24: белгі шаршы емес, дөңгелек. 7×7 тордың бұрыштары алынады (37 нүкте қалады), нүктелердің өзі де дөңгелек.
+DISC = np.array([[(r - 3) ** 2 + (c - 3) ** 2 <= 10 for c in range(7)] for r in range(7)])
+ROUND = 1.1                                            # дөңгелек нүкте шаршыдан кіші көрінбеуі үшін
 DX, DY = np.abs(xx - (CI + 0.5) * PITCH), np.abs(yy - (RI + 0.5) * PITCH)
 
-def squares(half, corner):
-    h = half[RI, CI] * S
-    r = np.minimum(corner * S, h)
-    qx, qy = DX - h + r, DY - h + r
-    d = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
-    return np.clip(0.5 - d, 0, 1) * (h > 0)
+def dots(half):
+    h = np.where(DISC, half, 0)[RI, CI] * S * ROUND
+    return np.clip(0.5 + h - np.hypot(DX, DY), 0, 1) * (h > 0)
 
 K = {}
 
@@ -34,10 +34,10 @@ def over(top, alpha, under):
 def draw(level):
     on = level > 0
     color = np.stack([np.interp(level, K['levels'], [c[i] for c in K['color']]) for i in range(3)], -1)
-    lit = squares(np.where(on, np.interp(level, K['sizeLevels'], K['halfSize']), 0), K['corner'])
+    lit = dots(np.where(on, np.interp(level, K['sizeLevels'], K['halfSize']), 0))
     strength = np.interp(level, K['sizeLevels'], K['glow']) * on * K.get('glowScale', 1)
     glow = gaussian_filter(lit * strength[RI, CI], K['glowSigma'] * S).clip(0, 1)
-    im = over(K['restColor'], squares(np.full((7, 7), K['restHalf']), K['restCorner']), np.zeros((N, N, 4)))
+    im = over(K['restColor'], dots(np.full((7, 7), K['restHalf'])), np.zeros((N, N, 4)))
     im = over(K['glowColor'], glow, im)
     im = over(color[RI, CI], lit, im)
     return im.reshape(SIZE, SS, SIZE, SS, 4).mean((1, 3))

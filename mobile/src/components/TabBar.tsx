@@ -1,5 +1,6 @@
 // Төменгі мәзір: көрінісі Claude қосымшасындағыдай (жақтаусыз, белгішелер алшақ, астында жалпақ фон),
-// қимылдары Medeo таб-барынікі: белсенді таб астында 61×43 «таблетка»; басқанда ескі орнында сөніп, жаңасында пайда болады;
+// қимылдары Medeo таб-барынан: белсенді таб астында 61×43 «таблетка»; басқанда ескі орнында сөніп, жаңасында пайда болады;
+// Патшаның 2026-12-24 сөзімен серпіліп-секіретін бөлігі алынды: белгішелер секірмейді, таблетка үлкейіп шықпайды;
 // саусақпен сырғытуға болады (жабысқақ созылу, шеттен резеңке); ұзақ басқанда атау көпіршігі.
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
@@ -27,14 +28,12 @@ export function useTabSpace(): number {
   return Math.max(useSafeAreaInsets().bottom, 12) + TAB_BAR_HEIGHT;
 }
 
-const SNAP = { damping: 14, stiffness: 300, mass: 0.7 };
 const HOP = { stiffness: 420, damping: 42, mass: 1 };
-const JELLY = { damping: 22, stiffness: 260 };
+const JELLY = { damping: 34, stiffness: 260, mass: 1 }; // серпілмей қайтады
 const PULL = { stiffness: 700, damping: 45, mass: 0.6 };
 const GLIDE = { stiffness: 180, damping: 27, mass: 1 };
 const STICK = 0.15, STICK_MAX = 5, HYST = 1, FLING_LO = 300, FLING_HI = 1400, STRETCH_MAX = 0.8;
 const OVER_MAX = 6, OVER_K = 20, OVER_SQUEEZE = 2, EDGE_MIN = 2.5, TAB_H = 48;
-const BOUNCE = { damping: 9, stiffness: 260, mass: 0.6 };
 const PREVIEW = 0.3, HOVER_GROW = 0.15;
 const SEL_EASE = Easing.bezier(0.2, 0, 0, 1);
 
@@ -68,7 +67,6 @@ export function TabBar({ names, active, onTab }: Props) {
   const vis = useSharedValue(rest >= 0 ? 1 : 0);
   const gx = useSharedValue(0);
   const gop = useSharedValue(0);
-  const grow = useSharedValue(1);
   const lift = useSharedValue(0);
   const pull = useSharedValue(0);
   const squeeze = useSharedValue(0);
@@ -84,11 +82,7 @@ export function TabBar({ names, active, onTab }: Props) {
   const selT = useSharedValue(1);
   const bx = useSharedValue(slots[Math.max(0, rest)]);
   const [tip, setTip] = useState(-1);
-  const [focus, setFocus] = useState(active);
-  const [tick, setTick] = useState(0);
   const held = useRef(-1);
-  const [seen, setSeen] = useState(active);
-  if (seen !== active) { setSeen(active); if (active >= 0 && focus !== active) { setFocus(active); setTick((v) => v + 1); } }
 
   const select = (k: number, duration: number) => {
     'worklet';
@@ -105,8 +99,6 @@ export function TabBar({ names, active, onTab }: Props) {
     px.set(slots[k]);
     vis.set(0);
     vis.set(withTiming(1, { duration: reduce ? 80 : 200, easing: Easing.out(Easing.quad) }));
-    grow.set(reduce ? 1 : 0.86);
-    if (!reduce) grow.set(withSpring(1, SNAP));
   };
   const hide = () => { at.set(-1); vis.set(withTiming(0, { duration: 160 })); };
   const moveTo = (k: number) => { if (k < 0) hide(); else fade(k); };
@@ -121,7 +113,6 @@ export function TabBar({ names, active, onTab }: Props) {
   const goTo = (i: number) => {
     setTip(-1);
     if (i < 0 || i >= n) return;
-    setFocus(i); setTick((v) => v + 1);
     onTab(i);
   };
   const tapTab = (i: number) => {
@@ -209,9 +200,9 @@ export function TabBar({ names, active, onTab }: Props) {
     });
 
   const pillSt = useAnimatedStyle(() => {
-    const l = lift.get(), g = grow.get(), x = px.get(), pl = pull.get(), fl = fling.get();
-    const w = PILL_W * (1 + l * 0.1) * g;
-    const h = (PILL_H * (1 + l * 0.05) - OVER_SQUEEZE * squeeze.get()) * g;
+    const l = lift.get(), x = px.get(), pl = pull.get(), fl = fling.get();
+    const w = PILL_W * (1 + l * 0.1);
+    const h = PILL_H * (1 + l * 0.05) - OVER_SQUEEZE * squeeze.get();
     const fw = PILL_W * STRETCH_MAX;
     const left = Math.max(EDGE_MIN, x - w / 2 - Math.max(Math.max(0, -pl), Math.max(0, -fl) * fw));
     const right = Math.min(innerW - EDGE_MIN, x + w / 2 + Math.max(Math.max(0, pl), Math.max(0, fl) * fw));
@@ -238,10 +229,10 @@ export function TabBar({ names, active, onTab }: Props) {
                 onLongPress={() => { if (dragging.get() || swallow.get()) return; held.current = i; bx.set(slots[i]); setTip(i); }}
                 onPressOut={() => { if (!dragging.get()) press(0); if (held.current === i) { held.current = -1; if (!dragging.get() && !swallow.get()) tapTab(i); } }}
                 onPress={() => { if (!swallow.get()) tapTab(i); }}
-                style={({ pressed }) => [s.tab, { width: slot, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+                style={({ pressed }) => [s.tab, { width: slot, opacity: pressed ? 0.7 : 1 }]}
               >
                 <TabIcon idx={i} cx={slots[i]} slot={slot} px={px} drag={drag} sel={sel} prevSel={prevSel} selT={selT}
-                  play={focus === i} tick={tick} name={name} ink={c.ink} ink3={c.ink3} cut={c.pill} />
+                  name={name} ink={c.ink} ink3={c.ink3} cut={c.pill} />
               </Pressable>
             ))}
             {tip >= 0 && names[tip] ? (
@@ -274,7 +265,7 @@ function Bubble({ label, x, fixedX, lo, hi, bg, fg }: { label: string; x?: Share
     const half = bw / 2;
     const center = Math.min(hi - half, Math.max(lo + half, cx));
     const p = appear.get();
-    return { width: bw, opacity: Math.min(1, p * 1.25), transform: [{ translateX: center - half }, { translateY: (1 - p) * 10 }, { scale: 0.72 + 0.28 * p }] };
+    return { width: bw, opacity: Math.min(1, p * 1.25), transform: [{ translateX: center - half }, { translateY: (1 - p) * 4 }] };
   });
   return (
     <View pointerEvents="none" style={s.tipAnchor}>
@@ -289,32 +280,14 @@ function Bubble({ label, x, fixedX, lo, hi, bg, fg }: { label: string; x?: Share
 }
 
 // Белгіше төрт қабат: сұр сызық, қара сызық (сырғытқанда 30%), толған сұр, толған қара.
-function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, play, tick, name, ink, ink3, cut }: {
+function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, name, ink, ink3, cut }: {
   idx: number; cx: number; slot: number; px: SharedValue<number>; drag: SharedValue<number>;
   sel: SharedValue<number>; prevSel: SharedValue<number>; selT: SharedValue<number>;
-  play: boolean; tick: number; name: TabName; ink: string; ink3: string; cut: string;
+  name: TabName; ink: string; ink3: string; cut: string;
 }) {
-  const reduce = useReducedMotion();
-  const a = useSharedValue(0);
-  useEffect(() => {
-    if (tick === 0 || !play || reduce) return;
-    const e = Easing.out(Easing.quad);
-    // Medeo қимылдары: чат — «секіру», сканер — бұрылу, мекеме — қиғаш ығысу.
-    if (name === 'chat') a.set(withSequence(withTiming(-0.16, { duration: 90, easing: e }), withSpring(0, BOUNCE)));
-    else if (name === 'scanner') a.set(withSequence(withTiming(0.2, { duration: 110, easing: e }), withSpring(0, BOUNCE)));
-    else if (name === 'profile') a.set(withSequence(withTiming(-0.18, { duration: 110, easing: e }), withSpring(0, BOUNCE)));
-    else a.set(withSequence(withTiming(1, { duration: 120, easing: e }), withSpring(0, BOUNCE)));
-  }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const near = (xv: number) => { 'worklet'; return Math.max(0, Math.min(1, 1 - Math.abs(xv - cx) / slot)); };
   const onK = (s0: number, p0: number, t0: number) => { 'worklet'; return s0 === idx ? (p0 === idx ? 1 : t0) : p0 === idx ? 1 - t0 : 0; };
-  const move = useAnimatedStyle(() => {
-    const v = a.get();
-    const z = 1 + HOVER_GROW * near(px.get()) * drag.get();
-    if (name === 'chat') return { transform: [{ scale: z }, { translateY: -v * 10 }, { scaleY: 1 + v }, { scaleX: 1 - v * 0.5 }] };
-    if (name === 'scanner') return { transform: [{ scale: z * (1 + v) }] };
-    if (name === 'profile') return { transform: [{ scale: z }, { translateY: v * 14 }] };
-    return { transform: [{ scale: z }, { translateX: v * 2.5 }, { translateY: -v * 2.5 }] };
-  });
+  const move = useAnimatedStyle(() => ({ transform: [{ scale: 1 + HOVER_GROW * near(px.get()) * drag.get() }] }));
   const line = useAnimatedStyle(() => ({ opacity: 1 - Math.min(1, onK(sel.get(), prevSel.get(), selT.get()) * 2.5) }));
   const lineInk = useAnimatedStyle(() => {
     const k = onK(sel.get(), prevSel.get(), selT.get());
