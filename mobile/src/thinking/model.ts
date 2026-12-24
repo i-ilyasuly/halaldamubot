@@ -5,20 +5,19 @@ import { advance } from './metrics';
 export const FONT = 18;
 
 export const EM = {
-  padLeft: 100.2 / 128, padRight: 140.1 / 128, padY: 72 / 128, // қара пилюланың ішкі шеттері
-  icon: 160 / 128, gap: 64.4 / 128, radius: 120 / 128,
+  icon: 160 / 128, gap: 64.4 / 128,
   baseline: 125.5 / 128,        // белгінің үстінен жазу сызығына дейін
   letterSpacing: -0.02,
   bandHalf: 236 / 128,          // жарық сәулесінің жарты ені
   bandOverrun: 457 / 128,       // сәуле жазудың екі шетінен қанша шығады (барлығы)
   bandSpeed: (8.05 * 60) / 128, // em/с
   glowSigma: 20 / 128,          // жарықтың бұлдырлығы
-  shadowY: 44 / 128, shadowBlur: 77 / 128,
 } as const;
 
+// Түнде түстер видеодағыдай. Күндіз ақ бетте ақ жарық көрінбейді, сондықтан керісінше: сұр жазу сәуле астында қараяды.
 export const COLOR = {
-  pill: '#000000', text: '#666666', light: '#ffffff',
-  glow: 'rgba(255,132,29,0.9)', shadow: 'rgba(0,0,0,0.49)',
+  dark: { text: '#666666', light: '#ffffff', glow: [255, 132, 29, 0.9] },
+  light: { text: '#85858c', light: '#111111', glow: [255, 140, 40, 0.75] },
 } as const;
 
 export type IconKind = 'ring' | 'walk';
@@ -63,23 +62,21 @@ export function bandLevel(x: number, center: number): number {
   return Math.max(0, 1 - Math.abs(x - center) / EM.bandHalf);
 }
 
-const pillWidth = (textWidth: number) => EM.padLeft + EM.icon + EM.gap + textWidth + EM.padRight;
-
-/** Пилюланың барлық өлшемі, dp. round — экран пикселіне дейін дөңгелектеу (кадрлар бұлдырамауы үшін). */
-export function pillLayout(label: string, fontScale: number, screen: number, round: (v: number) => number) {
+/** Белгі мен жазудың барлық өлшемі, dp. round — экран пикселіне дейін дөңгелектеу (кадрлар бұлдырамауы үшін). */
+export function measure(label: string, fontScale: number, screen: number, round: (v: number) => number) {
   const text = layoutText(label);
+  const total = EM.icon + EM.gap + text.width;
   // Ұзын жазу тар экранға сыймаса, белгі тұтасымен кішірейеді.
-  const em = Math.min(FONT * Math.min(fontScale, 1.3), (screen - 32) / pillWidth(text.width));
+  const em = Math.min(FONT * Math.min(fontScale, 1.3), (screen - 32) / total);
   const icon = round(EM.icon * em);
-  const top = round(EM.padY * em);
+  // Чат жолының биіктігімен бірдей: белгі жауапқа ауысқанда бет секірмейді.
+  const height = Math.max(round(24 * Math.min(fontScale, 1.3)), icon);
+  const top = round((height - icon) / 2);
   const baseline = top + EM.baseline * em;
   // Жарық жолағы әріптердің биіктігін ғана алады.
   const stripTop = round(baseline - em);
-  const stripHeight = round(1.35 * em);
   return {
-    glyphs: text.glyphs, textEm: text.width, em, icon, top, baseline, stripTop,
-    left: round(EM.padLeft * em), gap: round(EM.gap * em), bleed: round(2),
-    width: pillWidth(text.width) * em, height: icon + 2 * top, textWidth: round(text.width * em),
-    stripHeight, bandWidth: 2 * EM.bandHalf * em,
+    glyphs: text.glyphs, textEm: text.width, em, icon, height, top, baseline, stripTop, gap: round(EM.gap * em), bleed: round(2),
+    width: total * em, textWidth: round(text.width * em), stripHeight: round(1.35 * em), bandWidth: 2 * EM.bandHalf * em,
   };
 }

@@ -3,13 +3,18 @@ import { PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-nat
 import Animated, { FrameInfo, SharedValue, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import Svg, { Defs, G, LinearGradient, Mask, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { font } from '../theme/fonts';
-import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, pillLayout, SHEET, sheetFrame } from './model';
+import type { ColorScheme } from '../theme/tokens';
+import { useTheme } from '../theme/useTheme';
+import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, measure, SHEET, sheetFrame } from './model';
 
-const ART = { ring: require('../../assets/thinking/ring.png'), walk: require('../../assets/thinking/walk.png') };
+const ART = {
+  dark: { ring: require('../../assets/thinking/ring-dark.png'), walk: require('../../assets/thinking/walk-dark.png') },
+  light: { ring: require('../../assets/thinking/ring-light.png'), walk: require('../../assets/thinking/walk-light.png') },
+};
 const fill = { position: 'absolute' as const, left: 0, top: 0 };
 
 // Нүктелі белгі: дайын кадрлар парағы терезе артында жылжиды, сондықтан телефон әр кадрда бір ғана қозғалыс жасайды.
-function DotIcon({ kind, size, clock, on }: { kind: IconKind; size: number; clock: SharedValue<number>; on: boolean }) {
+function DotIcon({ kind, scheme, size, clock, on }: { kind: IconKind; scheme: ColorScheme; size: number; clock: SharedValue<number>; on: boolean }) {
   const { cols, rows } = SHEET[kind];
   const at = useDerivedValue(() => (on ? sheetFrame(kind, clock.get()) : 0)); // жасырын белгі қозғалмайды
   const move = useAnimatedStyle(() => ({
@@ -17,7 +22,7 @@ function DotIcon({ kind, size, clock, on }: { kind: IconKind; size: number; cloc
   }));
   return (
     <View style={{ ...fill, width: size, height: size, overflow: 'hidden', opacity: on ? 1 : 0 }}>
-      <Animated.Image source={ART[kind]} resizeMode="stretch" fadeDuration={0} style={[{ ...fill, width: cols * size, height: rows * size }, move]} />
+      <Animated.Image source={ART[scheme][kind]} resizeMode="stretch" fadeDuration={0} style={[{ ...fill, width: cols * size, height: rows * size }, move]} />
     </View>
   );
 }
@@ -28,7 +33,8 @@ function glowRadius(sigma: number) {
 }
 
 // Бір әріптің қызғылт сары жарығы. Әріптің өзі көрінбейді, тек көлеңкесі; күші сәуле жақындаған сайын артады.
-function Glow({ g, em, baseline, center }: { g: Glyph; em: number; baseline: number; center: SharedValue<number> }) {
+function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseline: number; center: SharedValue<number>; color: readonly [number, number, number, number] }) {
+  const [r, gr, b, a] = color;
   const mid = g.x + g.w / 2;
   const style = useAnimatedStyle(() => ({ opacity: bandLevel(mid, center.get()) }));
   const sigma = EM.glowSigma * em;
@@ -40,18 +46,20 @@ function Glow({ g, em, baseline, center }: { g: Glyph; em: number; baseline: num
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: g.x * em - pad, top: baseline - base - pad, width: g.w * em + 2 * pad, height: line + 2 * pad }, style]}>
       <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip"
         style={{ width: g.w * em + 2 * pad, height: line + 2 * pad, paddingTop: pad, textAlign: 'center', includeFontPadding: false, fontFamily: font.medium, fontSize: em, lineHeight: line,
-          color: 'rgba(255,132,29,0.01)', textShadowColor: COLOR.glow, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: glowRadius(sigma) }}>
+          color: `rgba(${r},${gr},${b},0.01)`, textShadowColor: `rgba(${r},${gr},${b},${a})`, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: glowRadius(sigma) }}>
         {g.ch}
       </Text>
     </Animated.View>
   );
 }
 
-/** Күту белгісі: қара пилюла, нүктелі белгі және үстімен жарық жүгіретін жазу (Ш-025). */
-export const ThinkingPill = React.memo(function ThinkingPill({ label, icon }: { label: string; icon: IconKind }) {
+/** Күту белгісі: нүктелі белгі және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025). */
+export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: IconKind }) {
   const { width: screen, fontScale } = useWindowDimensions();
   const still = useReducedMotion();
-  const L = useMemo(() => pillLayout(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
+  const { scheme, c } = useTheme();
+  const tone = COLOR[scheme];
+  const L = useMemo(() => measure(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
   const { em, icon: size, textEm } = L;
 
   const clock = useSharedValue(0);
@@ -70,19 +78,18 @@ export const ThinkingPill = React.memo(function ThinkingPill({ label, icon }: { 
 
   return (
     <View accessible accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}
-      style={{ alignSelf: 'flex-start', flexDirection: 'row', width: L.width, height: L.height, paddingLeft: L.left, marginBottom: 6,
-        borderRadius: EM.radius * em, backgroundColor: COLOR.pill, boxShadow: `0px ${EM.shadowY * em}px ${EM.shadowBlur * em}px ${COLOR.shadow}` } as never}>
+      style={{ alignSelf: 'flex-start', flexDirection: 'row', width: L.width, height: L.height }}>
       <View style={{ width: size, height: size, marginTop: L.top }}>
-        <DotIcon kind="ring" size={size} clock={iconClock} on={icon === 'ring'} />
-        <DotIcon kind="walk" size={size} clock={iconClock} on={icon === 'walk'} />
+        <DotIcon kind="ring" scheme={scheme} size={size} clock={iconClock} on={icon === 'ring'} />
+        <DotIcon kind="walk" scheme={scheme} size={size} clock={iconClock} on={icon === 'walk'} />
       </View>
       <View style={{ width: L.textWidth, height: L.height, marginLeft: L.gap }}>
-        <View style={{ position: 'absolute', left: 0, top: L.stripTop, width: L.textWidth, height: L.stripHeight, overflow: 'hidden', backgroundColor: COLOR.text }}>
+        <View style={{ position: 'absolute', left: 0, top: L.stripTop, width: L.textWidth, height: L.stripHeight, overflow: 'hidden', backgroundColor: tone.text }}>
           <Animated.View style={[{ ...fill, width: L.bandWidth, height: L.stripHeight }, sweep]}>
             <Svg width={L.bandWidth} height={L.stripHeight}>
               <Defs>
                 <LinearGradient id="band" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0" stopColor={COLOR.text} /><Stop offset="0.5" stopColor={COLOR.light} /><Stop offset="1" stopColor={COLOR.text} />
+                  <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.light} /><Stop offset="1" stopColor={tone.text} />
                 </LinearGradient>
               </Defs>
               <Rect width={L.bandWidth} height={L.stripHeight} fill="url(#band)" />
@@ -90,15 +97,16 @@ export const ThinkingPill = React.memo(function ThinkingPill({ label, icon }: { 
           </Animated.View>
         </View>
         {/* Маска жарық жолағынан жан-жағынан сәл кең: шетінен сұр сызық көрінбейді. */}
-        <Letters glyphs={L.glyphs} em={em} left={-L.bleed} top={L.stripTop - L.bleed} width={L.textWidth + 2 * L.bleed} height={L.stripHeight + 2 * L.bleed} baseline={L.baseline} />
-        {L.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={L.baseline} center={center} />))}
+        <Letters glyphs={L.glyphs} em={em} left={-L.bleed} top={L.stripTop - L.bleed} width={L.textWidth + 2 * L.bleed} height={L.stripHeight + 2 * L.bleed} baseline={L.baseline} page={c.bgBase} />
+        {L.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={L.baseline} center={center} color={tone.glow} />))}
       </View>
     </View>
   );
 });
 
-// Қара бет, әріптердің орны тесік: астындағы жарық сол тесіктерден көрінеді. Бір рет салынады, қозғалмайды.
-const Letters = React.memo(function Letters({ glyphs, em, left, top, width, height, baseline }: { glyphs: Glyph[]; em: number; left: number; top: number; width: number; height: number; baseline: number }) {
+// Чат бетінің түсімен бірдей парақ, әріптердің орны тесік: астындағы жарық сол тесіктерден көрінеді.
+// Парақтың өзі көрінбейді, бір рет салынады, қозғалмайды.
+const Letters = React.memo(function Letters({ glyphs, em, left, top, width, height, baseline, page }: { glyphs: Glyph[]; em: number; left: number; top: number; width: number; height: number; baseline: number; page: string }) {
   return (
     <Svg width={width} height={height} style={{ position: 'absolute', left, top }}>
       <Defs>
@@ -109,7 +117,7 @@ const Letters = React.memo(function Letters({ glyphs, em, left, top, width, heig
           </G>
         </Mask>
       </Defs>
-      <Rect width={width} height={height} fill={COLOR.pill} mask="url(#holes)" />
+      <Rect width={width} height={height} fill={page} mask="url(#holes)" />
     </Svg>
   );
 });

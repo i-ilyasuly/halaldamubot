@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel, toneColors, Tone } from './AnswerCard';
 import { Chip } from './Chip';
 import { FadeIn } from './FadeIn';
-import { ThinkingPill } from '../thinking/ThinkingPill';
+import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
@@ -78,7 +78,7 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
 // Іздеу қадамдарында нүктелер ортаға жиналады, қалғанында ортадан сақина жайылады.
 const SEARCHING = ['step.searchRun', 'step.web', 'step.placesRun'] as const;
 function Busy({ label }: { label: string }) {
-  return <ThinkingPill label={label} icon={SEARCHING.some((k) => t(k) === label) ? 'walk' : 'ring'} />;
+  return <Thinking label={label} icon={SEARCHING.some((k) => t(k) === label) ? 'walk' : 'ring'} />;
 }
 
 export type ThreadActions = {

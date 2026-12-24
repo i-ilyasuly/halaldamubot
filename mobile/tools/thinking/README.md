@@ -4,9 +4,11 @@
 
 - `curves.json` — 49 нүктенің әр кадрдағы жарықтығы (0 = сөніп тұр) және жарықтыққа сай түсі, өлшемі, сәулесі.
   `ring`: ортадан қашықтық квадраты → 80 кадр (1,33 с). `walk`: [қатар][баған] → 240 кадр (4 с).
-- `make.py` — осыдан `assets/thinking/ring.png` мен `walk.png` кадр парақтарын салады (numpy, scipy, pillow керек).
-- Түсін өзгерту: `curves.json` ішіндегі `look.color`, `look.glowColor`, `look.restColor`, сосын `python3 tools/thinking/make.py`.
-- Жазудың жарығы, жылдамдығы, пилюла өлшемі: `src/thinking/model.ts`.
+- `make.py` — осыдан `assets/thinking/{ring,walk}-{dark,light}.png` кадр парақтарын салады, фоны мөлдір (numpy, scipy, pillow керек).
+- Түсін өзгерту: `curves.json` ішіндегі `dark` не `light`: `color`, `glowColor`, `restColor`, сосын `python3 tools/thinking/make.py`.
+- Жазудың жарығы, жылдамдығы, өлшемі: `src/thinking/model.ts`.
 - Әріп ендері (`src/thinking/metrics.ts`): `ImageFont.truetype('Inter_500Medium.ttf', 2048).getlength('а')`.
+
+Видеодағы қара пилюла Патшаның сөзімен алынды (2026-12-24): белгі чат бетінің үстінде тікелей тұрады.
 
 Бұрынғы айналатын логотип сақтаулы: `src/components/LogoLoader.tsx`, `assets/loader/`.
