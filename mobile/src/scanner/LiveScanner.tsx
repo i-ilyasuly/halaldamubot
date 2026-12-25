@@ -20,19 +20,20 @@ import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { chatStore } from '../chat/store';
 import { ask } from '../chat/send';
 import { ScanCell, ScanLabel } from './ScanParts';
-import HalalOcr, { OcrFrame } from '../../modules/halal-ocr';
+import HalalOcr, { OcrFrame, OcrMove } from '../../modules/halal-ocr';
 import { BaseItem, loadCompanies, offlineStore, useOffline } from '../offline';
 import { BrandIndex, buildBrands, findBrands } from './brands';
 import type { ScanTone } from './scanTheme';
 import { scanStore } from './scanStore';
 
 type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; error?: boolean; brand?: boolean };
-type Track = { code: string; x: number; y: number; w: number; h: number; seen: number };
+type Track = { code: string; x: number; y: number; w: number; h: number; seen: number; read?: number; held?: boolean }; // held: ұяшықты телефондағы бақылаушы ұстап тұр
 
 const LOST_MS = 650;        // осынша уақыт көрінбесе, ұяшық өшеді
 const WARM_MS = 120_000;    // табтан шыққан соң камера осынша уақыт дайын тұрады (қайта ашу лезде)
 const MAX_TRACKS = 4;
 const LOST_TEXT_MS = 1400;  // жазу баяуырақ оқылады; баяу телефонда бұдан да ұзарады (pace)
+const REREAD_MS = 12_000;    // бақылауда тұрса да, осы уақыт ішінде бір рет қайта оқылмаса, өшеді
 const CONFIRM_MS = 2500;    // бренд осы уақыт ішінде екі кадрда оқылса ғана көрсетіледі
 const LABEL: Record<ScanTone, Key> = { searching: 'scan.searching', halal: 'scan.maybeHalal', soon: 'scan.soon', expired: 'scan.expired', missing: 'scan.notFound' };
 
@@ -64,6 +65,9 @@ export function LiveScanner() {
   const size = useRef({ w: 0, h: 0 });
   const [reader, setReader] = useState<'wait' | 'ok' | 'text' | { problem: string }>('wait'); // жазу оқудың күйі: экрандағы нұсқау осыдан
   const [baseFail, setBaseFail] = useState(false);
+  const lastHit = useRef(0);
+  const ms = useRef({ fast: '–', deep: '–' });
+  const movers = useRef(new Map<string, (x: number, y: number) => void>()); // ұяшықты React-ті қайта салмай жылжытады
   const [speed, setSpeed] = useState(''); // УАҚЫТША: бір кадрды оқу уақыты, нақты телефонда өлшеу үшін
   const pace = useRef(0); // осы телефонда бір кадр неше мс оқылады
   const live = useRef(new Map<string, Track>());
@@ -121,7 +125,7 @@ export function LiveScanner() {
     if (!focused) return;
     const timer = setInterval(() => {
       let changed = false;
-      live.current.forEach((tr, code) => { if (Date.now() - tr.seen > (code.startsWith('brand:') ? Math.max(LOST_TEXT_MS, pace.current * 2.5) : LOST_MS)) { live.current.delete(code); changed = true; } });
+      live.current.forEach((tr, code) => { if (Date.now() - tr.seen > (code.startsWith('brand:') ? Math.max(LOST_TEXT_MS, tr.held ? 0 : pace.current * 2.5) : LOST_MS)) { live.current.delete(code); HalalOcr?.drop(code); changed = true; } });
       if (changed) paint();
     }, 150);
     return () => clearInterval(timer);
@@ -153,26 +157,53 @@ export function LiveScanner() {
     if (!HalalOcr || !reading) return;
     setReader('wait');
     const sub = HalalOcr.addListener('onText', (f) => { clearTimeout(silent); onText(f); });
+    const move = HalalOcr.addListener('onMove', onMove);
     const bad = HalalOcr.addListener('onProblem', (p) => { clearTimeout(silent); setReader({ problem: `${p.stage}: ${p.message}` }); });
     const silent = setTimeout(() => setReader({ problem: 'no camera frames' }), 12_000);
     HalalOcr.start();
-    return () => { clearTimeout(silent); sub.remove(); bad.remove(); HalalOcr!.stop(); maybe.current.clear(); };
+    return () => { clearTimeout(silent); sub.remove(); move.remove(); bad.remove(); HalalOcr!.stop(); maybe.current.clear(); };
   }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onText = (f: OcrFrame) => {
-    const index = brands.current;
+  // Камера кадры экранды толтырып тұрады (артығы шетінен қиылады): кадр нүктесі → экран нүктесі.
+  const fit = (fw: number, fh: number) => {
     // Өлшем оқиғасы келмей қалса да, терезе өлшемі бар: жазу ешқашан үнсіз лақтырылмайды.
     const win = Dimensions.get('window');
     const vw = size.current.w || win.width, vh = size.current.h || win.height;
+    const k = Math.max(vw / fw, vh / fh);
+    return { vw, vh, k, ox: (vw - fw * k) / 2, oy: (vh - fh * k) / 2 };
+  };
+  // Экран шетінде ұяшық пен жазуы сыртқа шығып кетпейді.
+  const cellX = (cx: number, w: number, vw: number) => (w + 12 < vw ? Math.min(Math.max(cx - w / 2, 6), vw - w - 6) : cx - w / 2);
+
+  // Секундына ~20 рет: бақылаушы ұяшықты тауармен бірге жылжытады, оқуды күтпейді.
+  const onMove = (m: OcrMove) => {
+    const { vw, k, ox, oy } = fit(m.width, m.height);
     const now = Date.now();
-    pace.current = f.ms;
-    setSpeed((f.ms / 1000).toFixed(1));
+    m.ids.forEach((code, i) => {
+      const tr = live.current.get(code);
+      if (!tr) { HalalOcr?.drop(code); return; }
+      tr.x = cellX(m.at[2 * i] * m.width * k + ox, tr.w, vw);
+      tr.y = m.at[2 * i + 1] * m.height * k + oy - tr.h / 2;
+      if (now - (tr.read ?? 0) < REREAD_MS) tr.seen = now;
+      movers.current.get(code)?.(tr.x, tr.y);
+    });
+    let gone = false;
+    m.lost.forEach((code) => { gone = live.current.delete(code) || gone; });
+    if (gone) paint();
+  };
+
+  const onText = (f: OcrFrame) => {
+    const index = brands.current;
+    const { vw, vh, k, ox, oy } = fit(f.width, f.height);
+    const now = Date.now();
+    if (f.reader === 'deep') pace.current = f.ms;
+    ms.current[f.reader] = (f.ms / 1000).toFixed(1);
+    setSpeed(`${ms.current.fast} / ${ms.current.deep}`);
     if (!index) { setReader('ok'); return; }
-    // Камера кадры экранды толтырып тұрады (артығы шетінен қиылады).
-    const k = Math.max(vw / f.width, vh / f.height), ox = (vw - f.width * k) / 2, oy = (vh - f.height * k) / 2;
     let fresh = false;
     const hits = findBrands(f.lines, index);
-    setReader(!hits.length && f.lines.some((l) => l.score > 0.8 && l.text.length > 3) ? 'text' : 'ok');
+    if (hits.length) lastHit.current = now;
+    if (f.reader === 'deep' || hits.length) setReader(now - lastHit.current > 2000 && f.lines.some((l) => l.score > 0.8 && l.text.length > 3) ? 'text' : 'ok');
     for (const hit of hits) {
       const code = `brand:${hit.key}`;
       const known = live.current.get(code);
@@ -188,8 +219,10 @@ export function LiveScanner() {
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
       if (cx < 0 || cy < 0 || cx > vw || cy > vh) continue;
       const w = Math.max(Math.max(...xs) - Math.min(...xs) + 40, 140), h = Math.max(Math.max(...ys) - Math.min(...ys) + 56, 116);
-      // Экран шетінде ұяшық пен жазуы сыртқа шығып кетпейді.
-      live.current.set(code, { code, w, h, x: w + 12 < vw ? Math.min(Math.max(cx - w / 2, 6), vw - w - 6) : cx - w / 2, y: cy - h / 2, seen: now });
+      const held = !!HalalOcr?.follow(code, f.shot, [(cx - ox) / k / f.width, (cy - oy) / k / f.height, (Math.max(...xs) - Math.min(...xs)) / k / f.width, (Math.max(...ys) - Math.min(...ys)) / k / f.height]);
+      // Оқу біткенше камера жылжып кетеді: бақылаудағы ұяшықтың орнын ескі кадрдан емес, бақылаушыдан аламыз.
+      const stay = held && known?.held;
+      live.current.set(code, { code, w, h, x: stay ? known.x + (known.w - w) / 2 : cellX(cx, w, vw), y: stay ? known.y + (known.h - h) / 2 : cy - h / 2, seen: now, read: now, held });
       fresh = true;
       if (!results.current.has(code)) {
         // Бір брендтің бірнеше жазбасы болса, қолданыстағы сертификат бірінші алынады.
@@ -235,7 +268,7 @@ export function LiveScanner() {
           onBarcodeScanned={focused && manual === null && !typed ? onScan : undefined}
           barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'] }} />
       ) : null}
-      {tracks.map((tr) => <Frame key={tr.code} tr={tr} tone={found[tr.code]?.tone ?? 'searching'} label={found[tr.code]?.error ? t('scan.error') : t(LABEL[found[tr.code]?.tone ?? 'searching'])} />)}
+      {tracks.map((tr) => <Frame key={tr.code} movers={movers.current} tr={tr} tone={found[tr.code]?.tone ?? 'searching'} label={found[tr.code]?.error ? t('scan.error') : t(LABEL[found[tr.code]?.tone ?? 'searching'])} />)}
       <View style={{ position: 'absolute', left: 14, right: 14, top: insets.top + 8, flexDirection: 'row', justifyContent: 'space-between' }}>
         {round('chevL20', t('prof.back'), () => router.navigate('/chat'))}
         {round('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
@@ -281,9 +314,13 @@ export function LiveScanner() {
 }
 
 // Ұяшық өніммен бірге жылжиды; қозғалысы жұмсартылған.
-function Frame({ tr, tone, label }: { tr: Track; tone: ScanTone; label: string }) {
+function Frame({ tr, tone, label, movers }: { movers: Map<string, (x: number, y: number) => void>; tr: Track; tone: ScanTone; label: string }) {
   const x = useSharedValue(tr.x), y = useSharedValue(tr.y);
   useEffect(() => { x.set(withTiming(tr.x, { duration: 90 })); y.set(withTiming(tr.y, { duration: 90 })); }, [tr.x, tr.y, x, y]);
+  useEffect(() => {
+    movers.set(tr.code, (nx, ny) => { x.set(withTiming(nx, { duration: 60 })); y.set(withTiming(ny, { duration: 60 })); });
+    return () => { movers.delete(tr.code); };
+  }, [movers, tr.code, x, y]);
   const st = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }, { translateY: y.get() }] }));
   const rect = { x: 0, y: 0, w: Math.round(tr.w), h: Math.round(tr.h) };
   return (

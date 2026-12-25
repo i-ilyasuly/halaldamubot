@@ -21,24 +21,28 @@ index a676d64..85906fb 100644
            } catch (e: Exception) {
              Log.e(CameraViewModule.TAG, "Failed to initialize BarcodeAnalyzer: ${e.message}")
 diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/BarcodeAnalyzer.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/BarcodeAnalyzer.kt
-index bbe51c0..5970000 100644
+index bbe51c0..c756493 100644
 --- a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/BarcodeAnalyzer.kt
 +++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/BarcodeAnalyzer.kt
-@@ -32,6 +32,13 @@ class BarcodeAnalyzer(
+@@ -32,6 +32,17 @@ class BarcodeAnalyzer(
  
      if (mediaImage != null) {
        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-+      if (FrameTap.wants()) {
-+        try {
-+          FrameTap.onFrame?.invoke(imageProxy.toBitmap(), rotationDegrees)
-+        } catch (e: Throwable) {
-+          Log.w("SCANNER", "frame tap failed: ${e.message}")
++      try {
++        FrameTap.onLuma?.let { tap ->
++          val y = imageProxy.planes[0]
++          tap(y.buffer.duplicate(), y.rowStride, imageProxy.width, imageProxy.height, rotationDegrees)
 +        }
++        if (FrameTap.wants()) {
++          FrameTap.onFrame?.invoke(imageProxy.toBitmap(), rotationDegrees)
++        }
++      } catch (e: Throwable) {
++        Log.w("SCANNER", "frame tap failed: ${e.message}")
 +      }
        val image = InputImage.fromMediaImage(mediaImage, rotationDegrees)
  
        // MLKit returns coordinates in the upright (rotated) coordinate space,
-@@ -53,31 +60,33 @@ class BarcodeAnalyzer(
+@@ -53,31 +64,33 @@ class BarcodeAnalyzer(
            if (barcodes.isEmpty()) {
              return@addOnSuccessListener
            }
@@ -96,18 +100,26 @@ index bbe51c0..5970000 100644
            Log.d("SCANNER", it.cause?.message ?: "Barcode scanning failed")
 diff --git a/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/FrameTap.kt b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/FrameTap.kt
 new file mode 100644
-index 0000000..9fbf0d7
+index 0000000..49a5cd2
 --- /dev/null
 +++ b/node_modules/expo-camera/android/src/main/java/expo/modules/camera/analyzers/FrameTap.kt
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,19 @@
 +package expo.modules.camera.analyzers
 +
 +import android.graphics.Bitmap
++import java.nio.ByteBuffer
++import java.util.concurrent.Executor
++import java.util.concurrent.Executors
 +
 +/** Halal Damu: камера кадрын қосымшаның өз модуліне (halal-ocr) береді. Ешкім сұрамаса, ештеңе істемейді. */
 +object FrameTap {
 +  /** Кадр талдауы негізгі ағынды бөгемейді. */
-+  val executor: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor()
++  val executor: Executor = Executors.newSingleThreadExecutor()
++
++  /** Әр кадрдың жарықтық қабаты (бақылаушыға): буфер, жол қадамы, ені, биіктігі, бұрылысы. Буферді сақтауға болмайды. */
++  @Volatile var onLuma: ((ByteBuffer, Int, Int, Int, Int) -> Unit)? = null
++
++  /** Толық кадр тек сұралғанда ғана көшіріледі. */
 +  @Volatile var wants: () -> Boolean = { false }
 +  @Volatile var onFrame: ((Bitmap, Int) -> Unit)? = null
 +}

@@ -47,6 +47,16 @@ class Ocr(context: Context) {
       if (text.isBlank()) null else Line(q, h, text, score)
     }
 
+  /** Кадрдың ортасын кішірейтпей оқиды: алыстағы ұсақ жазу осылай көрінеді. */
+  fun readCenter(frame: Bitmap, part: Float, side: Int, maxLines: Int): List<Line> {
+    val w = (frame.width * part).toInt(); val h = (frame.height * part).toInt()
+    val x = (frame.width - w) / 2; val y = (frame.height - h) / 2
+    val crop = Bitmap.createBitmap(frame, x, y, w, h)
+    val lines = read(crop, side, maxLines)
+    if (crop !== frame) crop.recycle()
+    return lines.map { l -> Line(FloatArray(8) { i -> l.corners[i] + if (i % 2 == 0) x else y }, l.height, l.text, l.score) }
+  }
+
   private fun tensor(b: Bitmap, mean: FloatArray, std: FloatArray): OnnxTensor {
     val w = b.width; val h = b.height; val n = w * h
     val px = IntArray(n); b.getPixels(px, 0, w, 0, 0, w, h)

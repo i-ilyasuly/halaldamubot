@@ -1,11 +1,16 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo-modules-core';
 
 export type OcrLine = { text: string; score: number; height: number; corners: number[] };
-export type OcrFrame = { width: number; height: number; ms: number; lines: OcrLine[] };
-declare class HalalOcr extends NativeModule<{ onText: (f: OcrFrame) => void; onProblem: (p: { stage: string; message: string }) => void }> {
+/** reader: fast = латын (ML Kit), deep = кирилл мен қазақша (PaddleOCR). */
+export type OcrFrame = { reader: 'fast' | 'deep'; shot: number; width: number; height: number; ms: number; lines: OcrLine[] };
+/** Бақылаудағы ұяшықтардың жаңа орталары: at = [x0, y0, x1, y1…], кадрдың 0..1 үлесі. */
+export type OcrMove = { width: number; height: number; ids: string[]; at: number[]; lost: string[] };
+declare class HalalOcr extends NativeModule<{ onText: (f: OcrFrame) => void; onMove: (m: OcrMove) => void; onProblem: (p: { stage: string; message: string }) => void }> {
   start(): void;
   stop(): void;
-  readFile(uri: string): Promise<OcrFrame>;
+  /** Жазуды бақылауға алады: box = [ортасы x, y, ені, биіктігі], 0..1. Таппаса, false. */
+  follow(id: string, shot: number, box: number[]): boolean;
+  drop(id: string): void;
 }
 // Вебте және модульсіз құрастыруда — null.
 export default requireOptionalNativeModule<HalalOcr>('HalalOcr');
