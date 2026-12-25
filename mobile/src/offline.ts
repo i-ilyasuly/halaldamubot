@@ -44,6 +44,22 @@ export const offlineStore = {
 };
 export const useOffline = () => useSyncExternalStore(offlineStore.subscribe, offlineStore.get, offlineStore.get);
 
+export type BaseItem = ApiItem & { image_url?: string };
+const toCompany = (r: Row): BaseItem => ({
+  kind: 'company', id: r.k, title: r.data.title ?? '', status: r.data.status === 'active' ? 'active' : r.data.status === 'expired' ? 'expired' : 'unknown',
+  date_end: r.data.certificate_date_end ?? '', region: r.data.region_name ?? '', address: r.data.address ?? '', lat: r.data.lat ?? null, lon: r.data.lon ?? null,
+  image_url: r.data.image_url || undefined,
+});
+
+/** Сканерге: базадағы барлық мекеме (телефондағы файлдан). База жүктелмеген болса — null. */
+export async function loadCompanies(): Promise<BaseItem[] | null> {
+  if (!supported) return null;
+  try {
+    if (!file().exists) return null;
+    return (JSON.parse(await file().text()) as { companies: Row[] }).companies.map(toCompany);
+  } catch { return null; }
+}
+
 const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[«»"'\-\s]+/g, '');
 
 /** Атауы бойынша қарапайым іздеу. База жүктелмеген болса — null. */
@@ -63,10 +79,7 @@ export async function searchOffline(q: string): Promise<ApiItem[] | null> {
       });
     const companies: ApiItem[] = db.companies
       .filter((r) => norm(r.data.title).includes(needle) || norm(r.data.title_ru).includes(needle) || norm(r.data.legal_name).includes(needle))
-      .map((r) => ({
-        kind: 'company', id: r.k, title: r.data.title ?? '', status: r.data.status === 'active' ? 'active' : r.data.status === 'expired' ? 'expired' : 'unknown',
-        date_end: r.data.certificate_date_end ?? '', region: r.data.region_name ?? '', address: r.data.address ?? '', lat: r.data.lat ?? null, lon: r.data.lon ?? null,
-      }));
+      .map(toCompany);
     return [...additives, ...companies].slice(0, 10);
   } catch { return null; }
 }

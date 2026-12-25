@@ -1,7 +1,7 @@
-// Ш-018: тірі камера. Әр штрих-кодқа бөлек «ұяшық» жабысады, статусы ұяшық үстінде тұрады,
+// Ш-018: тірі камера. Қаптамадағы бренд жазуына не штрих-кодқа бөлек «ұяшық» жабысады, статусы ұяшық үстінде тұрады,
 // базада бар болса астында карточка шыға келеді; өнім кадрдан кетсе, белгілері де өшеді.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -20,15 +20,20 @@ import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { chatStore } from '../chat/store';
 import { ask } from '../chat/send';
 import { ScanCell, ScanLabel } from './ScanParts';
+import HalalOcr, { OcrFrame } from '../../modules/halal-ocr';
+import { BaseItem, loadCompanies, offlineStore, useOffline } from '../offline';
+import { BrandIndex, buildBrands, findBrands } from './brands';
 import type { ScanTone } from './scanTheme';
 import { scanStore } from './scanStore';
 
-type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; error?: boolean };
+type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; error?: boolean; brand?: boolean };
 type Track = { code: string; x: number; y: number; w: number; h: number; seen: number };
 
 const LOST_MS = 650;        // осынша уақыт көрінбесе, ұяшық өшеді
 const WARM_MS = 120_000;    // табтан шыққан соң камера осынша уақыт дайын тұрады (қайта ашу лезде)
 const MAX_TRACKS = 4;
+const LOST_TEXT_MS = 1400;  // жазу баяуырақ оқылады; баяу телефонда бұдан да ұзарады (pace)
+const CONFIRM_MS = 2500;    // бренд осы уақыт ішінде екі кадрда оқылса ғана көрсетіледі
 const LABEL: Record<ScanTone, Key> = { searching: 'scan.searching', halal: 'scan.maybeHalal', soon: 'scan.soon', expired: 'scan.expired', missing: 'scan.notFound' };
 
 const toneOfItem = (item?: ApiItem): ScanTone => {
@@ -42,6 +47,7 @@ export function LiveScanner() {
   const insets = useSafeAreaInsets();
   const space = useTabSpace();
   const kb = useKeyboardHeight();
+  const { width } = useWindowDimensions();
   const [perm, request] = useCameraPermissions();
   const [camera, setCamera] = useState(false); // камера қосулы ма
   const [focused, setFocused] = useState(false);
@@ -50,6 +56,13 @@ export function LiveScanner() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [typed, setTyped] = useState<string | null>(null); // қолмен енгізілген код
   const [found, setFound] = useState<Record<string, Found>>({});
+  const offline = useOffline();
+  const [preparing, setPreparing] = useState(false);
+  const brands = useRef<BrandIndex<BaseItem> | null>(null);
+  const builtFor = useRef<string | number | undefined>(undefined); // brands базаның қай нұсқасынан жасалған
+  const maybe = useRef(new Map<string, number>()); // бір рет көрінген, әлі расталмаған брендтер
+  const size = useRef({ w: 0, h: 0 });
+  const pace = useRef(0); // осы телефонда бір кадр неше мс оқылады
   const live = useRef(new Map<string, Track>());
   const results = useRef(new Map<string, Found>());
   const asked = useRef(false);
@@ -105,11 +118,77 @@ export function LiveScanner() {
     if (!focused) return;
     const timer = setInterval(() => {
       let changed = false;
-      live.current.forEach((tr, code) => { if (Date.now() - tr.seen > LOST_MS) { live.current.delete(code); changed = true; } });
+      live.current.forEach((tr, code) => { if (Date.now() - tr.seen > (code.startsWith('brand:') ? Math.max(LOST_TEXT_MS, pace.current * 2.5) : LOST_MS)) { live.current.delete(code); changed = true; } });
       if (changed) paint();
     }, 150);
     return () => clearInterval(timer);
   }, [focused]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Бренд базасы телефонда тұрады; жоқ болса, бірінші ашқанда өзі жүктеледі (шамамен 2 МБ).
+  useEffect(() => {
+    if (!HalalOcr || !focused || (brands.current && builtFor.current === offline?.version)) return;
+    let gone = false;
+    (async () => {
+      let list = await loadCompanies();
+      if (!list?.length) {
+        setPreparing(true);
+        try { await offlineStore.download(); list = await loadCompanies(); } catch { /* интернет жоқ: штрих-код қана істейді */ }
+        if (!gone) setPreparing(false);
+      }
+      if (gone || !list?.length) return;
+      brands.current = buildBrands(list);
+      builtFor.current = offline?.version;
+      results.current.forEach((_, code) => { if (code.startsWith('brand:') && !live.current.has(code)) results.current.delete(code); });
+    })();
+    return () => { gone = true; setPreparing(false); };
+  }, [focused, offline?.version]);
+
+  const reading = focused && !!perm?.granted && manual === null && !typed;
+  useEffect(() => {
+    if (!HalalOcr || !reading) return;
+    const sub = HalalOcr.addListener('onText', onText);
+    HalalOcr.start();
+    return () => { sub.remove(); HalalOcr!.stop(); maybe.current.clear(); };
+  }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onText = (f: OcrFrame) => {
+    const index = brands.current;
+    const { w: vw, h: vh } = size.current;
+    if (!index || !vw) return;
+    const now = Date.now();
+    pace.current = f.ms;
+    // Камера кадры экранды толтырып тұрады (артығы шетінен қиылады).
+    const k = Math.max(vw / f.width, vh / f.height), ox = (vw - f.width * k) / 2, oy = (vh - f.height * k) / 2;
+    let fresh = false;
+    for (const hit of findBrands(f.lines, index)) {
+      const code = `brand:${hit.key}`;
+      const known = live.current.get(code);
+      if (!known) {
+        const first = maybe.current.get(code);
+        maybe.current.set(code, now);
+        if (first === undefined || now - first > Math.max(CONFIRM_MS, pace.current * 2.5) || live.current.size >= MAX_TRACKS) continue;
+      }
+      const xs = [0, 2, 4, 6].map((i) => hit.line.corners[i] * k + ox), ys = [1, 3, 5, 7].map((i) => hit.line.corners[i] * k + oy);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      if (cx < 0 || cy < 0 || cx > vw || cy > vh) continue;
+      const w = Math.max(Math.max(...xs) - Math.min(...xs) + 40, 140), h = Math.max(Math.max(...ys) - Math.min(...ys) + 56, 116);
+      // Экран шетінде ұяшық пен жазуы сыртқа шығып кетпейді.
+      live.current.set(code, { code, w, h, x: w + 12 < vw ? Math.min(Math.max(cx - w / 2, 6), vw - w - 6) : cx - w / 2, y: cy - h / 2, seen: now });
+      fresh = true;
+      if (!results.current.has(code)) {
+        // Бір брендтің бірнеше жазбасы болса, қолданыстағы сертификат бірінші алынады.
+        const rows = index.rows.get(hit.key)!;
+        const item = rows.find((r) => r.status === 'active') ?? rows[0];
+        const tone = toneOfItem(item);
+        const found: Found = { tone, item, brand: true };
+        results.current.set(code, found);
+        setFound((v) => ({ ...v, [code]: found }));
+        scanStore.add({ code, at: now, title: item.title, tone: tone === 'searching' ? 'missing' : tone });
+      }
+      if (!known) Vibration.vibrate(30);
+    }
+    if (fresh) paint();
+  };
 
   const askChat = (q: string) => { setTyped(null); chatStore.newChat(); router.navigate('/chat'); ask(q); };
 
@@ -129,9 +208,9 @@ export function LiveScanner() {
   );
   // Карточка: кадрда тұрған (немесе қолмен енгізілген) және базадан табылғандар.
   const codes = typed ? [typed] : tracks.map((x) => x.code);
-  const cards = codes.filter((code) => found[code]?.item);
+  const cards = codes.filter((code, i) => found[code]?.item && codes.findIndex((x) => found[x]?.item?.id === found[code].item!.id) === i);
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }}>
+    <View style={{ flex: 1, backgroundColor: '#000' }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }}>
       {camera ? (
         <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" enableTorch={torch}
           onBarcodeScanned={focused && manual === null && !typed ? onScan : undefined}
@@ -160,11 +239,17 @@ export function LiveScanner() {
                 {found[typed]?.tone === 'searching' ? <ActivityIndicator color={c.brandPrimary} /> : <Text style={{ ...type.body, color: c.textPrimary }}>{t(found[typed]?.error ? 'scan.error' : 'scan.notInDb')}</Text>}
               </View>
             ) : null}
-            <ScrollView style={{ maxHeight: 250, flexGrow: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {cards.map((code) => <Card key={code} item={found[code].item!} onPress={() => askChat(found[code].item!.title)} />)}
-            </ScrollView>
+            {/* Ш-018: біреу — кең, екеу — қатар, үшеу және көп — сырғытып (келесісі шетінен көрініп тұрады). */}
+            {cards.length ? (
+              <ScrollView horizontal scrollEnabled={cards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {cards.map((code) => (
+                  <Card key={code} item={found[code].item!} brand={!!found[code].brand} narrow={cards.length > 1}
+                    width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25} onPress={() => askChat(found[code].item!.title)} />
+                ))}
+              </ScrollView>
+            ) : null}
             <View pointerEvents="box-none" style={{ alignItems: 'center', gap: 8 }}>
-              {!cards.length && !tracks.length && !typed ? <Text style={{ ...type.body, color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{t('scan.hint')}</Text> : null}
+              {!cards.length && !tracks.length && !typed ? <Text style={{ ...type.body, color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{t(preparing ? 'scan.base' : HalalOcr ? 'scan.hintText' : 'scan.hint')}</Text> : null}
               <Pressable onPress={() => (typed ? setTyped(null) : setManual(''))} accessibilityRole="button" style={{ paddingHorizontal: 16, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center' }}>
                 <Text style={{ ...type.bodyStrong, color: '#ffffff' }}>{t(typed ? 'scan.again' : 'scan.manual')}</Text>
               </Pressable>
@@ -190,20 +275,21 @@ function Frame({ tr, tone, label }: { tr: Track; tone: ScanTone; label: string }
   );
 }
 
-function Card({ item, onPress }: { item: ApiItem & { image_url?: string }; onPress: () => void }) {
+function Card({ item, brand, narrow, width, onPress }: { item: ApiItem & { image_url?: string }; brand: boolean; narrow: boolean; width: number; onPress: () => void }) {
   const { c } = useTheme();
   const m = toCardModel(item);
   const tone = toneColors(c, m.tone as Tone);
+  const logo = narrow ? 40 : 52;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={{ flexDirection: 'row', gap: 12, padding: 12, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
-      {item.image_url ? <Image source={{ uri: item.image_url }} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: c.bgSurface }} />
-        : <View style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="tabPlaces" color={c.textTertiary} size={22} /></View>}
-      <View style={{ flex: 1, gap: 4 }}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={{ width, flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, padding: 12, borderRadius: 18, backgroundColor: c.bgBase, alignItems: narrow ? 'flex-start' : 'center' }}>
+      {item.image_url ? <Image source={{ uri: item.image_url }} resizeMode="contain" style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: '#ffffff' }} />
+        : <View style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="tabPlaces" color={c.textTertiary} size={22} /></View>}
+      <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
         <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{m.title}</Text>
         <View style={{ alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: tone.bg }}>
-          <Text numberOfLines={1} style={{ ...type.labelStrong, color: tone.fg }}>{m.bannerTitle}</Text>
+          <Text numberOfLines={1} style={{ ...type.labelStrong, color: tone.fg }}>{t(LABEL[toneOfItem(item)])}</Text>
         </View>
-        <Text numberOfLines={2} style={{ ...type.micro, color: c.textSecondary }}>{t('scan.possible')}</Text>
+        <Text numberOfLines={narrow ? 5 : 2} style={{ ...type.micro, color: c.textSecondary }}>{t(brand ? 'scan.brandOnly' : 'scan.possible')}</Text>
       </View>
     </Pressable>
   );

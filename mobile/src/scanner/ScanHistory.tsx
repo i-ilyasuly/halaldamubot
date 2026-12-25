@@ -51,7 +51,7 @@ export function ScanHistory({ bottom = 32, onBack }: { bottom?: number; onBack?:
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, opacity: pressed ? 0.6 : 1 })}>
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{x.title}</Text>
-                  <Text style={{ ...type.micro, color: c.textTertiary }}>{`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${x.code}`}</Text>
+                  <Text style={{ ...type.micro, color: c.textTertiary }}>{`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}${x.code.startsWith('brand:') ? '' : ` · ${x.code}`}`}</Text>
                 </View>
                 <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: bg }}>
                   <Text style={{ ...type.labelStrong, color: fg }}>{t(TONE[x.tone].label)}</Text>
