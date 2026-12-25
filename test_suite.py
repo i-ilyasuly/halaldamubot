@@ -3298,6 +3298,44 @@ class TestMobileChat(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(mobile_chat.handle(self._db(), {"text": "q"}, run_agent=lambda **k: None)[0], 503)
 
+
+class TestMobileIdentify(unittest.TestCase):
+    """Сканер: сурет -> бренд -> ҚМДБ (mobile_identify.py), GCP-сіз."""
+    ROWS = [
+        {"k": "c1", "data": {"title": "«Natige»", "legal_name": "«Natige» ЖШС", "certificate_expires_iso": "2027-05-01", "category_type": "manufacturer"}},
+        {"k": "c2", "data": {"title": "«ЭМИЛЬ»", "legal_name": "«ЭМИЛЬ» ЖШС", "certificate_expires_iso": "2027-05-01", "category_type": "manufacturer"}},
+        {"k": "c3", "data": {"title": "«Тәттім»", "legal_name": "«Бөбей» ЖК", "certificate_expires_iso": "2026-01-01"}},
+        {"k": "c4", "data": {"title": "«Айран»", "legal_name": "«Айран» ЖК", "certificate_expires_iso": "2027-05-01", "category_type": "restaurant"}},
+    ]
+
+    def run_one(self, links=None, **seen):
+        import mobile_identify as mi
+        full = mi.clean_seen({"is_product": True, "confidence": 0.9, **seen})
+        return mi.handle(None, {"image_b64": "aGk="}, look_fn=lambda *_: full, admit_fn=lambda *_: True, today="2026-12-26",
+                         load_fn=lambda _: (mi.build_index(self.ROWS), links or {}))
+
+    def test_brand_and_status_come_from_base(self):
+        st, p = self.run_one(brand="Нәтиге")
+        self.assertEqual((st, p["match"], p["item"]["status"]), (200, "brand", "active"))
+        self.assertEqual(self.run_one(brand="Tattim")[1]["item"]["status"], "expired")
+
+    def test_generic_word_and_unknown_never_match(self):
+        self.assertEqual(self.run_one(brand="Айран")[1]["match"], "none")
+        self.assertEqual(self.run_one(brand="Foodland")[1]["match"], "none")
+        self.assertEqual(self.run_one(brand="Natige", is_product=False)[1]["match"], "none")
+
+    def test_maker_must_be_printed(self):
+        self.assertEqual(self.run_one(brand="Emblem", maker_printed="ТОО «Эмиль»")[1]["match"], "maker")
+        self.assertEqual(self.run_one(brand="Emblem", maker_known="Эмиль")[1]["match"], "guess")
+        self.assertEqual(self.run_one({"emblem": "c2"}, brand="EMBLEM")[1]["match"], "link")
+
+    def test_bad_input_and_limits(self):
+        import mobile_identify as mi
+        self.assertEqual(mi.handle(None, {"image_b64": "@@"}, admit_fn=lambda *_: True)[0], 400)
+        self.assertEqual(mi.handle(None, {"image_b64": "aGk="}, admit_fn=lambda *_: False)[0], 429)
+        self.assertEqual(mi.handle(None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=lambda _: ({}, {}), look_fn=lambda *_: None)[0], 503)
+
+
 if __name__ == '__main__':
     unittest.main()
 

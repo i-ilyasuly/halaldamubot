@@ -10,6 +10,7 @@
   /v1/sync/delta?since=N
   /v1/sync/snapshot?kind=companies|ingredients
   POST /v1/chat   (ЖИ агенті, mobile_chat.py)
+  POST /v1/identify   (сканер: бір тауардың суреті, mobile_identify.py)
 Қосымша нұсқасын `?schema=N` не `X-App-Schema` тақырыбымен жібереді:
 ескі болса, 426 (жаңартыңыз) қайтарамыз.
 """
@@ -102,6 +103,11 @@ def mobile_api(request):
                                       "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
         else:
             status, payload = mobile_chat.handle(db, data, install_id, ip)
+        cache_s = 0
+    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/identify":
+        import mobile_identify
+        ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+        status, payload = mobile_identify.handle(db, request.get_json(silent=True), request.headers.get("X-App-Install", ""), ip)
         cache_s = 0
     else:
         status, payload, cache_s = route(

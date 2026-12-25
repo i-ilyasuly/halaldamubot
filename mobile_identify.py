@@ -1,0 +1,275 @@
+# -*- coding: utf-8 -*-
+"""POST /v1/identify — сканердегі бір тауардың қиылған суретін тану.
+
+Бөлініс қатаң:
+  * Gemini тек қаптамада НЕ ЖАЗЫЛҒАНЫН айтады (бренд, өндіруші, халал белгісі);
+  * халал мәртебесі ТЕК ҚМДБ базасынан, қатаң атау сәйкестігімен алынады.
+Модельдің өз білімінен айтқан өндірушісі ешқашан «халал» бермейді: match = "guess".
+Сурет сақталмайды. Үйренетініміз тек мәтін: «бренд → мекеме» байланысы (app_brand_links).
+"""
+import base64
+import binascii
+import concurrent.futures
+import datetime
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+
+MAX_IMAGE_BYTES = 1024 * 1024
+LIMITS = {"d": ("APP_IDENTIFY_PER_DEVICE", 400), "i": ("APP_IDENTIFY_PER_IP", 1500), "g": ("APP_IDENTIFY_PER_DAY", 5000)}
+LINKS = "app_brand_links"
+LINK_MIN_SEEN = 2          # байланыс екі бөлек рет расталғанда ғана қолданылады
+INDEX_TTL = 600
+
+# ── Атау салыстыру: mobile/src/scanner/brands.ts ішіндегі ережемен бірдей ────
+_MAP = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+                "a b v g d e e j z i i k l m n o p r s t u f h c ch sh sh _ y _ e yu ya".split()))
+_MAP.update(zip("әғқңөұүһі", "a g k n o u u h i".split()))
+_MAP.update(zip("əäáğģñńóöúüūıíïýşšçqwx", "a a a g g n n o o u u u i i i y sh sh ch k v ks".split()))
+_GENERIC_WORDS = (
+    "фабрика fabrika fabrica завод компания company продукт product айран ayran airan airany кефир kefir қаймақ qaimaq сүт sut "
+    "milk молоко йогурт iogurt yogurt құлпынай клубника premium премиум halal халал хлеб нан чипсы chips kebab шашлык донер doner "
+    "пицца pizza burger бургер кафе cafe coffee кофе sushi суши classic классик алғыс детское mango новинка сметана томат сыр масло "
+    "колбаса сосиски товар акция sticks marshmallow gelatine мясо кумыс қымыз шубат тәтті tatti sweet fresh sabi baby original "
+    "оригинал kazakhstan қазақстан алматы almaty астана astana")
+
+
+def brand_key(s):
+    out = "".join(_MAP.get(c, c) for c in str(s or "").lower()).replace("_", "")
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[^a-z0-9]+", "", out))
+
+
+GENERIC = {brand_key(w) for w in _GENERIC_WORDS.split()}
+_FORMS = re.compile(r"(?i)\b(жшс|жк|тоо|ип|ооо|ао|ақ|оао|зао|llp|llc|ltd|товарищество с ограниченной ответственностью|"
+                    r"жауапкершілігі шектеулі серіктестігі|индивидуальный предприниматель|жеке кәсіпкер)\b\.?")
+
+
+def legal_key(s):
+    return brand_key(_FORMS.sub(" ", str(s or "")))
+
+
+def build_index(items):
+    """ҚМДБ снапшоты -> атау кілттері. Мейрамхана мен дүкен қаптама бренді болмайды, сондықтан соңғы кезекте тұрады."""
+    brands, legal = {}, {}
+    for it in items:
+        d = it.get("data") or {}
+        title = d.get("title") or d.get("title_kz") or ""
+        row = {"k": it.get("k"), "d": d}
+        quoted = re.findall(r"[«\"“]([^»\"”]+)[»\"”]", title) or [re.sub(r"\(.*", "", title)]
+        for name in quoted:
+            for part in re.split(r"[,/]", name):
+                k = brand_key(part)
+                if len(k) >= 4 and k not in GENERIC:
+                    brands.setdefault(k, []).append(row)
+        k = legal_key(d.get("legal_name"))
+        if len(k) >= 4 and k not in GENERIC:
+            legal.setdefault(k, []).append(row)
+    return {"brands": brands, "legal": legal}
+
+
+def _status(d, today):
+    end = str(d.get("certificate_expires_iso") or "")[:10]
+    if d.get("is_stopped"):
+        return "revoked"
+    if end:
+        return "active" if end >= today else "expired"
+    return d.get("status") if d.get("status") in ("active", "expired") else "unknown"
+
+
+def _pick(rows, today):
+    """Бір атаудың бірнеше жазбасы: қолданыстағысы, сосын өндіруші бірінші."""
+    kind = {"manufacturer": 0, "other": 1, "store": 2, "restaurant": 3}
+    return min(rows, key=lambda r: (_status(r["d"], today) != "active", kind.get(r["d"].get("category_type"), 1)))
+
+
+def _public(row, today):
+    d = row["d"]
+    return {"kind": "company", "id": str(row["k"] or ""), "title": d.get("title") or "", "legal_name": d.get("legal_name") or "",
+            "status": _status(d, today), "date_end": d.get("certificate_date_end") or "", "region": d.get("region_name") or "",
+            "address": d.get("address") or "", "lat": d.get("lat"), "lon": d.get("lon"), "image_url": d.get("image_url") or ""}
+
+
+def resolve(seen, index, links, today):
+    """Модель көргені -> (match, item). match: brand | maker | link | guess | none."""
+    names = [seen.get("brand")] + list(seen.get("other_names") or [])
+    for n in names:
+        rows = index["brands"].get(brand_key(n))
+        if rows:
+            return "brand", _public(_pick(rows, today), today)
+    # Өндіруші қаптамада ЖАЗЫЛЫП тұрса ғана дәлел болады.
+    maker = seen.get("maker_printed")
+    rows = index["legal"].get(legal_key(maker)) or index["brands"].get(brand_key(maker))
+    if maker and rows:
+        return "maker", _public(_pick(rows, today), today)
+    link = links.get(brand_key(seen.get("brand")))
+    if link:
+        rows = [r for rs in index["brands"].values() for r in rs if str(r["k"]) == link]
+        if rows:
+            return "link", _public(rows[0], today)
+    maker = seen.get("maker_known")
+    rows = index["legal"].get(legal_key(maker)) or index["brands"].get(brand_key(maker))
+    if maker and rows:
+        return "guess", _public(_pick(rows, today), today)
+    return "none", None
+
+
+# ── Gemini ───────────────────────────────────────────────────────────────────
+PROMPT = (
+    "Дүкендегі бір тауардың суреті. Қаптамада не ЖАЗЫЛҒАНЫН айт. Сурет төңкерілген не қиғаш болуы мүмкін.\n"
+    "is_product: суретте тауар не қаптама бар ма.\n"
+    "brand: ең негізгі бренд атауы, қаптамадағы жазылуымен (мысалы Natige, Slang). Тауар түрін (сүт, чипсы, кефир) бренд деп жазба. "
+    "Анық көрмесең, бос қалдыр, ешқашан ойдан шығарма.\n"
+    "other_names: қаптамада көрінген басқа бренд атаулары.\n"
+    "product: тауар не екені, қысқа.\n"
+    "maker_printed: өндіруші атауы, тек қаптамада жазылып тұрса.\n"
+    "maker_known: өндірушіні қаптамадан емес, өз біліміңнен білсең, соны осында жаз; сенімді болмасаң, бос.\n"
+    "halal_mark: қаптамада көрінген халал белгісі: none, qmdb (ҚМДБ, QMDB, Halal Damu), other.\n"
+    "confidence: брендке сенімділік, 0-ден 1-ге дейін.")
+SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "is_product": {"type": "BOOLEAN"}, "brand": {"type": "STRING"},
+        "other_names": {"type": "ARRAY", "items": {"type": "STRING"}}, "product": {"type": "STRING"},
+        "maker_printed": {"type": "STRING"}, "maker_known": {"type": "STRING"},
+        "halal_mark": {"type": "STRING", "enum": ["none", "qmdb", "other"]}, "confidence": {"type": "NUMBER"},
+    },
+    "required": ["is_product", "brand", "halal_mark", "confidence"],
+}
+_clients = {}
+_cool = {}
+
+
+def _paths():
+    """Чат агентінің төлем ережесімен бірдей: AGENT_AI_STUDIO_ONLY болса, Vertex шақырылмайды."""
+    out = []
+    model = (os.environ.get("APP_IDENTIFY_MODEL") or "gemini-3.5-flash-lite").strip()
+    backup = (os.environ.get("APP_IDENTIFY_BACKUP_MODEL") or "gemini-3.8-flash").strip()
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    studio_only = (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on")
+    if key:
+        out += [("studio", model), ("studio", backup)]
+    if not studio_only:
+        vertex = [("vertex", model), ("vertex", backup)]
+        prefer = (os.environ.get("AGENT_PREFER_AI_STUDIO") or "").strip().lower() in ("1", "true", "yes")
+        out = out + vertex if prefer else vertex + out
+    return out
+
+
+def _client(kind):
+    if kind not in _clients:
+        from google import genai
+        opts = {"timeout": 10000}
+        _clients[kind] = (genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip(), http_options=opts) if kind == "studio"
+                          else genai.Client(vertexai=True, project=os.environ.get("PROJECT_ID", "momyn-t1"), location="global", http_options=opts))
+    return _clients[kind]
+
+
+def look(image, mime):
+    """Gemini қаптамадан көргені (dict) немесе None."""
+    from google.genai import types
+    deadline = time.time() + 14
+    for path in _paths():
+        if time.time() < _cool.get(path, 0) or time.time() > deadline:
+            continue
+        kind, model = path
+        try:
+            r = _client(kind).models.generate_content(
+                model=model, contents=[types.Part.from_bytes(data=image, mime_type=mime), PROMPT],
+                config=types.GenerateContentConfig(temperature=0, max_output_tokens=400, response_mime_type="application/json",
+                                                   response_schema=SCHEMA, thinking_config=types.ThinkingConfig(thinking_level="minimal")))
+            return clean_seen(json.loads(r.text))
+        except Exception as e:
+            code = getattr(e, "code", None)
+            print(f"[identify] {kind}:{model} failed: {type(e).__name__} {code}")
+            if code in (404, 429, 503):
+                _cool[path] = time.time() + (600 if code == 404 else 30)
+    return None
+
+
+def clean_seen(j):
+    s = lambda v: re.sub(r"\s+", " ", str(v or "")).strip()[:80]
+    try:
+        conf = max(0.0, min(1.0, float(j.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        conf = 0.0
+    return {"is_product": bool(j.get("is_product")), "brand": s(j.get("brand")),
+            "other_names": [s(x) for x in (j.get("other_names") or [])[:4] if s(x)], "product": s(j.get("product")),
+            "maker_printed": s(j.get("maker_printed")), "maker_known": s(j.get("maker_known")),
+            "halal_mark": j.get("halal_mark") if j.get("halal_mark") in ("qmdb", "other") else "none", "confidence": round(conf, 2)}
+
+
+# ── Сервер күйі ──────────────────────────────────────────────────────────────
+_state = {"at": 0.0, "index": None, "links": {}}
+_lock = threading.Lock()
+
+
+def _load(db):
+    with _lock:
+        if _state["index"] is None or time.time() - _state["at"] > INDEX_TTL:
+            import sync_core
+            snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
+            _state["index"] = build_index(snap.get("items", []))
+            try:
+                _state["links"] = {d.id: (d.to_dict() or {}).get("company") for d in db.collection(LINKS).where("n", ">=", LINK_MIN_SEEN).stream()}
+            except Exception as e:
+                print(f"[identify] links: {type(e).__name__}")
+            _state["at"] = time.time()
+    return _state["index"], _state["links"]
+
+
+def _admit(db, install_id, ip, today):
+    from google.cloud import firestore
+
+    def one(kind, value):
+        digest = hashlib.sha256(f"{today}|identify|{value}".encode()).hexdigest()[:24]
+        ref = db.collection("app_chat_quota").document(f"{today}_s{kind}_{digest}")
+        ref.set({"n": firestore.Increment(1), "day": today}, merge=True)
+        name, default = LIMITS[kind]
+        return (ref.get().to_dict() or {}).get("n", 0) <= int(os.environ.get(name) or default)
+
+    keys = [("g", "all")] + ([("d", install_id)] if install_id else []) + ([("i", ip)] if ip else [])
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        return all(pool.map(lambda kv: one(*kv), keys))
+
+
+def _learn(db, seen, item):
+    """Қаптамада бренд те, өндіруші де жазылып, өндіруші базада болса, байланысын есте сақтаймыз (тек мәтін)."""
+    k = brand_key(seen["brand"])
+    if len(k) < 4 or k in GENERIC or seen["confidence"] < 0.8:
+        return
+    try:
+        from google.cloud import firestore
+        db.collection(LINKS).document(k).set({"brand": seen["brand"], "company": item["id"], "title": item["title"],
+                                              "maker": seen["maker_printed"], "n": firestore.Increment(1)}, merge=True)
+    except Exception as e:
+        print(f"[identify] learn: {type(e).__name__}")
+
+
+def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None):
+    """-> (status, payload)."""
+    if not isinstance(data, dict):
+        return 400, {"error": "bad_json"}
+    raw, mime = data.get("image_b64"), str(data.get("image_mime") or "image/jpeg")
+    if mime not in ("image/jpeg", "image/png", "image/webp") or not isinstance(raw, str) or not raw or len(raw) > MAX_IMAGE_BYTES * 4 // 3 + 16:
+        return 400, {"error": "bad_image"}
+    try:
+        image = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        return 400, {"error": "bad_image"}
+    today = today or datetime.date.today().isoformat()
+    if not (admit_fn or _admit)(db, install_id, ip, today):
+        return 429, {"error": "daily_limit"}
+    t = time.time()
+    index, links = (load_fn or _load)(db)
+    t_index = time.time()
+    seen = (look_fn or look)(image, mime)
+    if seen is None:
+        return 503, {"error": "vision_unavailable"}
+    match, item = resolve(seen, index, links, today) if seen["is_product"] else ("none", None)
+    if match == "maker" and look_fn is None:
+        _learn(db, seen, item)
+    return 200, {"seen": seen, "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
+                 "ms": {"base": int((t_index - t) * 1000), "vision": int((time.time() - t_index) * 1000)}}
