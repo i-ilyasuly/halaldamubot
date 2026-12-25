@@ -82,7 +82,9 @@ def _status(d, today):
 def _pick(rows, today):
     """Бір атаудың бірнеше жазбасы: қолданыстағысы, сосын өндіруші бірінші."""
     kind = {"manufacturer": 0, "other": 1, "store": 2, "restaurant": 3}
-    return min(rows, key=lambda r: (_status(r["d"], today) != "active", kind.get(r["d"].get("category_type"), 1)))
+    # Аты тек осы бренд болатын мекеме он брендті тізген мекемеден дәлірек.
+    names = lambda r: len(re.findall(r"[«\"“]", str(r["d"].get("title") or ""))) or 1
+    return min(rows, key=lambda r: (_status(r["d"], today) != "active", names(r), kind.get(r["d"].get("category_type"), 1)))
 
 
 def _public(row, today):
