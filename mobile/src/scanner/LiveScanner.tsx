@@ -1,7 +1,7 @@
 // Ш-018: тірі камера. Қаптамадағы бренд жазуына не штрих-кодқа бөлек «ұяшық» жабысады, статусы ұяшық үстінде тұрады,
 // базада бар болса астында карточка шыға келеді; өнім кадрдан кетсе, белгілері де өшеді.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Image, Linking, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -62,6 +62,9 @@ export function LiveScanner() {
   const builtFor = useRef<string | number | undefined>(undefined); // brands базаның қай нұсқасынан жасалған
   const maybe = useRef(new Map<string, number>()); // бір рет көрінген, әлі расталмаған брендтер
   const size = useRef({ w: 0, h: 0 });
+  const [reader, setReader] = useState<'wait' | 'ok' | 'text' | { problem: string }>('wait'); // жазу оқудың күйі: экрандағы нұсқау осыдан
+  const [baseFail, setBaseFail] = useState(false);
+  const [speed, setSpeed] = useState(''); // УАҚЫТША: бір кадрды оқу уақыты, нақты телефонда өлшеу үшін
   const pace = useRef(0); // осы телефонда бір кадр неше мс оқылады
   const live = useRef(new Map<string, Track>());
   const results = useRef(new Map<string, Found>());
@@ -132,10 +135,12 @@ export function LiveScanner() {
       let list = await loadCompanies();
       if (!list?.length) {
         setPreparing(true);
-        try { await offlineStore.download(); list = await loadCompanies(); } catch { /* интернет жоқ: штрих-код қана істейді */ }
+        try { await offlineStore.download(); list = await loadCompanies(); } catch { if (!gone) setBaseFail(true); }
         if (!gone) setPreparing(false);
       }
-      if (gone || !list?.length) return;
+      if (gone) return;
+      if (!list?.length) { setBaseFail(true); return; }
+      setBaseFail(false);
       brands.current = buildBrands(list);
       builtFor.current = offline?.version;
       results.current.forEach((_, code) => { if (code.startsWith('brand:') && !live.current.has(code)) results.current.delete(code); });
@@ -146,27 +151,38 @@ export function LiveScanner() {
   const reading = focused && !!perm?.granted && manual === null && !typed;
   useEffect(() => {
     if (!HalalOcr || !reading) return;
-    const sub = HalalOcr.addListener('onText', onText);
+    setReader('wait');
+    const sub = HalalOcr.addListener('onText', (f) => { clearTimeout(silent); onText(f); });
+    const bad = HalalOcr.addListener('onProblem', (p) => { clearTimeout(silent); setReader({ problem: `${p.stage}: ${p.message}` }); });
+    const silent = setTimeout(() => setReader({ problem: 'no camera frames' }), 12_000);
     HalalOcr.start();
-    return () => { sub.remove(); HalalOcr!.stop(); maybe.current.clear(); };
+    return () => { clearTimeout(silent); sub.remove(); bad.remove(); HalalOcr!.stop(); maybe.current.clear(); };
   }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onText = (f: OcrFrame) => {
     const index = brands.current;
-    const { w: vw, h: vh } = size.current;
-    if (!index || !vw) return;
+    // Өлшем оқиғасы келмей қалса да, терезе өлшемі бар: жазу ешқашан үнсіз лақтырылмайды.
+    const win = Dimensions.get('window');
+    const vw = size.current.w || win.width, vh = size.current.h || win.height;
     const now = Date.now();
     pace.current = f.ms;
+    setSpeed((f.ms / 1000).toFixed(1));
+    if (!index) { setReader('ok'); return; }
     // Камера кадры экранды толтырып тұрады (артығы шетінен қиылады).
     const k = Math.max(vw / f.width, vh / f.height), ox = (vw - f.width * k) / 2, oy = (vh - f.height * k) / 2;
     let fresh = false;
-    for (const hit of findBrands(f.lines, index)) {
+    const hits = findBrands(f.lines, index);
+    setReader(!hits.length && f.lines.some((l) => l.score > 0.8 && l.text.length > 3) ? 'text' : 'ok');
+    for (const hit of hits) {
       const code = `brand:${hit.key}`;
       const known = live.current.get(code);
       if (!known) {
         const first = maybe.current.get(code);
         maybe.current.set(code, now);
-        if (first === undefined || now - first > Math.max(CONFIRM_MS, pace.current * 2.5) || live.current.size >= MAX_TRACKS) continue;
+        // Дәл әрі анық оқылған атау бірден шығады; күмәнділеу екі кадрда расталуы керек.
+        const sure = hit.exact && hit.line.score >= 0.8;
+        if (live.current.size >= MAX_TRACKS) continue;
+        if (!sure && (first === undefined || now - first > Math.max(CONFIRM_MS, pace.current * 2.5))) continue;
       }
       const xs = [0, 2, 4, 6].map((i) => hit.line.corners[i] * k + ox), ys = [1, 3, 5, 7].map((i) => hit.line.corners[i] * k + oy);
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
@@ -208,9 +224,12 @@ export function LiveScanner() {
   );
   // Карточка: кадрда тұрған (немесе қолмен енгізілген) және базадан табылғандар.
   const codes = typed ? [typed] : tracks.map((x) => x.code);
+  const hint = !HalalOcr ? t('scan.hint') : preparing ? t('scan.base') : baseFail ? t('scan.baseFail')
+    : typeof reader === 'object' ? `${t('scan.readFail')} (${reader.problem})` : t(reader === 'wait' ? 'scan.warm' : reader === 'text' ? 'scan.noBrand' : 'scan.hintText') + (reader !== 'wait' && speed ? ` · ${speed} с` : '');
   const cards = codes.filter((code, i) => found[code]?.item && codes.findIndex((x) => found[x]?.item?.id === found[code].item!.id) === i);
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }}>
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }} />
       {camera ? (
         <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" enableTorch={torch}
           onBarcodeScanned={focused && manual === null && !typed ? onScan : undefined}
@@ -249,7 +268,7 @@ export function LiveScanner() {
               </ScrollView>
             ) : null}
             <View pointerEvents="box-none" style={{ alignItems: 'center', gap: 8 }}>
-              {!cards.length && !tracks.length && !typed ? <Text style={{ ...type.body, color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{t(preparing ? 'scan.base' : HalalOcr ? 'scan.hintText' : 'scan.hint')}</Text> : null}
+              {!cards.length && !tracks.length && !typed ? <Text style={{ ...type.body, textAlign: 'center', color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{hint}</Text> : null}
               <Pressable onPress={() => (typed ? setTyped(null) : setManual(''))} accessibilityRole="button" style={{ paddingHorizontal: 16, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center' }}>
                 <Text style={{ ...type.bodyStrong, color: '#ffffff' }}>{t(typed ? 'scan.again' : 'scan.manual')}</Text>
               </Pressable>

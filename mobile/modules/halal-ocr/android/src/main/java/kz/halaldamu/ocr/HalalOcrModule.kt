@@ -12,6 +12,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+// Кезектесетін өлшемдер: кішісі жылдам әрі ірі атауды жақсы оқиды, үлкені ұсақ жазуды көреді.
+private val SIDES = intArrayOf(512, 736)
+private const val MAX_LINES = 8
 private const val GAP_MS = 120L // кадрлар арасындағы тыныс: телефон қызып кетпеуі үшін
 
 class HalalOcrModule : Module() {
@@ -19,9 +22,16 @@ class HalalOcrModule : Module() {
   private val busy = AtomicBoolean(false)
   @Volatile private var nextAt = 0L
   @Volatile private var active = false
+  private var turn = 0
   private var ocr: Ocr? = null
 
   private fun engine(): Ocr = ocr ?: Ocr(requireNotNull(appContext.reactContext)).also { ocr = it }
+
+  // Қате үнсіз қалмайды: сканер экраны оны көрсетеді.
+  private fun problem(stage: String, e: Throwable) {
+    Log.e("HalalOcr", "$stage failed", e)
+    runCatching { if (active) sendEvent("onProblem", mapOf("stage" to stage, "message" to "${e.javaClass.simpleName}: ${e.message}".take(160))) }
+  }
 
   private fun upright(b: Bitmap, rotation: Int): Bitmap {
     if (rotation == 0) return b
@@ -37,12 +47,12 @@ class HalalOcrModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("HalalOcr")
-    Events("onText")
+    Events("onText", "onProblem")
 
     // Камера кадрларын оқуды бастайды/тоқтатады.
     Function("start") {
       active = true
-      worker.execute { runCatching { engine() }.onFailure { Log.e("HalalOcr", "model load failed", it) } }
+      worker.execute { runCatching { engine() }.onFailure { problem("model", it) } }
       FrameTap.wants = { active && !busy.get() && SystemClock.elapsedRealtime() >= nextAt }
       FrameTap.onFrame = { bitmap, rotation ->
         if (busy.compareAndSet(false, true)) {
@@ -50,11 +60,11 @@ class HalalOcrModule : Module() {
             try {
               val t = SystemClock.elapsedRealtime()
               val frame = upright(bitmap, rotation)
-              val lines = engine().read(frame)
+              val lines = engine().read(frame, SIDES[turn++ % SIDES.size], MAX_LINES)
               if (active) sendEvent("onText", result(frame, lines, SystemClock.elapsedRealtime() - t))
               frame.recycle()
             } catch (e: Throwable) {
-              Log.e("HalalOcr", "read failed", e)
+              problem("read", e)
             } finally {
               nextAt = SystemClock.elapsedRealtime() + GAP_MS
               busy.set(false)

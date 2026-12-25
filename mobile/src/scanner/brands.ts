@@ -37,6 +37,17 @@ export function buildBrands<T extends BrandRow>(list: T[]): BrandIndex<T> {
       }
     }
   }
+  // Ескірген жазбаның атауы басқа, қолданыстағы көп сөзді атаудың бір бөлігі болса (ABAYA ↔ Doner na Abaya),
+  // қиылған маңдайшадан қате «мерзімі өткен» шықпауы үшін ол алынбайды.
+  const inner = new Set<string>();
+  for (const row of list) {
+    if (row.status !== 'active') continue;
+    for (const m of row.title.matchAll(/[«"“]([^»"”]+)[»"”]/g)) {
+      const w = m[1].split(/[\s,/-]+/).filter(Boolean);
+      if (w.length > 1) w.forEach((x) => inner.add(brandKey(x)));
+    }
+  }
+  for (const [k, r] of rows) if (inner.has(k) && !r.some((x) => x.status === 'active')) rows.delete(k);
   const byLen = new Map<number, string[]>();
   for (const k of rows.keys()) byLen.set(k.length, [...(byLen.get(k.length) ?? []), k]);
   return { rows, byLen };
