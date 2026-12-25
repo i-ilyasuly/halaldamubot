@@ -16,6 +16,7 @@ android {
 
 dependencies {
   implementation project(':expo-camera') // FrameTap (patches/expo-camera)
+  implementation 'com.google.mlkit:object-detection:17.0.2' // кез келген тауарды табу
   implementation 'com.google.mlkit:text-recognition:16.0.1' // латын жазуы (жылдам оқырман)
   implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.0'
 }

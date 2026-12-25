@@ -31,6 +31,10 @@ class Tracker {
   private val lost = ArrayList<String>()
 
   @Synchronized fun reset() { last = null; gx = 0f; gy = 0f; shots.clear(); tracks.clear(); lost.clear() }
+  /** Соңғы екі кадр арасында камера дерлік қозғалмады ма (240 нүктелік кадрда). */
+  @Volatile private var still = false
+  fun calm() = still
+
   @Synchronized fun drop(id: String) { tracks.remove(id) }
 
   /** Жаңа кадр. Бақылаудағы ұяшықтардың жаңа орны. */
@@ -40,6 +44,7 @@ class Tracker {
     if (prev == null || prev.w != cur.w || prev.h != cur.h) { tracks.clear(); shots.clear(); return emptyList() }
     val (dx, dy) = shift(prev, cur)
     gx += dx; gy += dy
+    still = abs(dx) + abs(dy) <= 2
     val it = tracks.values.iterator()
     while (it.hasNext()) {
       val t = it.next()

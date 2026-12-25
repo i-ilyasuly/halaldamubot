@@ -28,7 +28,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Өнімнің штрих-кодын сканерлеу үшін камера қажет."
+          "cameraPermission": "Қаптама мен штрих-кодты тану үшін камера қажет."
         }
       ],
       "expo-sharing",
@@ -56,10 +56,10 @@
         "expo-build-properties",
         {
           "android": {
-            "enableMinifyInReleaseBuilds": false,
-            "enableShrinkResourcesInReleaseBuilds": false,
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
             "useLegacyPackaging": true,
-            "extraProguardRules": "# WorkManager дерекқорын атауы бойынша іздейді: R8 атауын өзгертсе, қосымша ашылғанда құлайды (Medeo 2026-12-01, Halal Damu 2026-12-22)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.WorkDatabase { *; }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }"
+            "extraProguardRules": "# WorkManager дерекқорын атауы бойынша іздейді: R8 атауын өзгертсе, қосымша ашылғанда құлайды (Medeo 2026-12-01, Halal Damu 2026-12-22)\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.WorkDatabase { *; }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }\n# ONNX Runtime-ның native коды Java кластарын аты бойынша іздейді\n-keep class ai.onnxruntime.** { *; }"
           }
         }
       ],

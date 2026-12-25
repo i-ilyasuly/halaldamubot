@@ -28,6 +28,26 @@ export const api = {
   delta: (since: number) => get<Record<string, unknown>>('/v1/sync/delta', { since }),
 };
 
+// ---- Сканер: бір тауардың қиылған суреті (POST /v1/identify) ----
+export type Identified = {
+  /** brand/maker/link — базада расталған; guess — модельдің өз білімі ғана; none — базада жоқ. */
+  match: 'brand' | 'maker' | 'link' | 'guess' | 'none';
+  item: (ApiItem & { image_url?: string }) | null;
+  seen: { is_product: boolean; brand: string; product: string; halal_mark: 'none' | 'qmdb' | 'other'; confidence: number };
+};
+export async function identifyProduct(jpegB64: string, installId: string): Promise<Identified> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 15_000);
+  try {
+    const res = await fetch(`${BASE}/v1/identify`, {
+      method: 'POST', signal: stop.signal, body: JSON.stringify({ image_b64: jpegB64, image_mime: 'image/jpeg' }),
+      headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
+    });
+    if (!res.ok) throw new Error(`api_${res.status}`);
+    return (await res.json()) as Identified;
+  } finally { clearTimeout(timer); }
+}
+
 // ---- ЖИ агенті (POST /v1/chat) ----
 export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number };
 export type AgentReply = {
