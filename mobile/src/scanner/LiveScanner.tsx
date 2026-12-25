@@ -211,7 +211,7 @@ export function LiveScanner() {
         const first = maybe.current.get(code);
         maybe.current.set(code, now);
         // Дәл әрі анық оқылған атау бірден шығады; күмәнділеу екі кадрда расталуы керек.
-        const sure = hit.exact && hit.line.score >= 0.8;
+        const sure = hit.exact && hit.line.score >= (f.reader === 'fast' ? 0.6 : 0.8); // ML Kit сенімділікті төменірек бағалайды
         if (live.current.size >= MAX_TRACKS) continue;
         if (!sure && (first === undefined || now - first > Math.max(CONFIRM_MS, pace.current * 2.5))) continue;
       }
