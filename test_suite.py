@@ -3293,6 +3293,18 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "sausage/Шұжық құрамы"), ("Шұжық құрамы", ""))
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), ("", ""))
 
+    def test_app_formatting_note_goes_only_from_the_app(self):
+        import inspect
+        import agent_core
+        import mobile_chat
+        seen = {}
+        mobile_chat.handle(self._db(), {"text": "q", "lang": "ru"}, "i", "ip", lambda **kw: seen.update(kw) or self._result())
+        self.assertIn(mobile_chat.FORMAT_NOTE, seen["format_note"])
+        self.assertIn("только русский", seen["format_note"])
+        self.assertEqual(inspect.signature(agent_core.run_halal_agent).parameters["format_note"].default, "")
+        with open("handlers_message.py", encoding="utf-8") as f:
+            self.assertNotIn("format_note", f.read())
+
     def test_branch_table_is_not_repeated_in_text(self):
         import mobile_chat
         res = self._result(rich_html="<p>2 филиал</p><table><tr><td>Абай 1</td></tr></table>")

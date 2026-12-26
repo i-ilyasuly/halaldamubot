@@ -11,6 +11,8 @@ export const colors = {
     select: '#bfe9cd', halalBg: '#d9f2e1', halalFg: '#0b6b2e', warnBg: '#ffefb0', warnFg: '#6b4a00',
     expiredBg: '#fbd9d5', expiredFg: '#9a1f16', haramBg: '#8e1b16', haramFg: '#ffffff',
     doubtBg: '#ffe2c4', doubtFg: '#8a4300', unknownBg: '#e6e6ea', unknownFg: '#4a4a52',
+    // Жауап мәтіні: кесте, дәйексөз, код, сілтеме.
+    answerLine: '#f0f0f1', answerHead: '#f0f0f1', answerHeadLine: '#e3e3e5', codeText: '#41516b', link: '#1f5583',
     feedbackNegative: '#d1453b',
     // Түймелер ақ-қара (Патша 2026-12-22): күндіз қара фон/ақ жазу, түнде керісінше.
     tonalBg: '#111111', tonalFg: '#ffffff',
@@ -28,6 +30,7 @@ export const colors = {
     select: '#1f5c36', halalBg: '#123a21', halalFg: '#86e6a8', warnBg: '#4a3a08', warnFg: '#f6d365',
     expiredBg: '#4f1a16', expiredFg: '#ffaaa2', haramBg: '#b3261e', haramFg: '#ffffff',
     doubtBg: '#4d2d0e', doubtFg: '#ffc58a', unknownBg: '#2a302d', unknownFg: '#c9cecb',
+    answerLine: '#262d2a', answerHead: '#222826', answerHeadLine: '#333b37', codeText: '#b4c3dc', link: '#8fbce6',
     feedbackNegative: '#ff7a70',
     tonalBg: '#f2f4f3', tonalFg: '#111111',
     tabActiveBg: '#2e2e32', tabIcon: '#7a7a82', tabIconActive: '#f5f5f7',

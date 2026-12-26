@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, Text, TextStyle, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, TextStyle, useWindowDimensions, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Icon } from '../components/Icon';
+import { t } from '../i18n';
+import { dimmed } from '../theme/motion';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
-import { type } from '../theme/type';
+import { CELL, columnWidths, gapBetween, HEAD, LINE, LIST, TABLE_LINE } from './answerStyle';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
-export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[] };
+export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
 const VOID = new Set(['br', 'hr', 'img']);
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
 const decode = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
@@ -19,7 +24,8 @@ export function parseHtml(html: string): Node {
   const stack: Node[] = [root];
   const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^<>]*?)?)\s*\/?>/g;
   let last = 0, m: RegExpExecArray | null;
-  const text = (s: string) => { if (s) stack[stack.length - 1].children.push(decode(s)); };
+  // Мәртебе белгісі өзінен кейінгі сөзден бөлініп, жеке жолда қалмайды.
+  const text = (s: string) => { if (s) stack[stack.length - 1].children.push(decode(s).replace(/([✅❌⚠❗]\uFE0F?) (?=\S)/gu, '$1\u00a0')); };
   while ((m = re.exec(html))) {
     text(html.slice(last, m.index));
     last = re.lastIndex;
@@ -41,15 +47,10 @@ export function parseHtml(html: string): Node {
 }
 
 const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'details', 'hr', 'div']);
-const HEAD: Record<string, TextStyle> = {
-  h1: { fontSize: 22, lineHeight: 28 }, h2: { fontSize: 20, lineHeight: 26 }, h3: { fontSize: 18, lineHeight: 24 },
-  h4: { fontSize: 16, lineHeight: 24 }, h5: { fontSize: 16, lineHeight: 24 }, h6: { fontSize: 14, lineHeight: 20 },
-};
-
 // memo: хабарлама жіберілген сәтте ескі жауаптар қайта салынбайды, қимыл бірқалыпты өтеді.
 export const RichText = React.memo(function RichText({ html }: { html: string }) {
   const tree = useMemo(() => parseHtml(html), [html]);
-  return <Blocks nodes={tree.children} />;
+  return <Blocks nodes={tree.children} root />;
 });
 
 // Ағынды жауап: сервер мәтінді бөлшектеп береді, ал экранда әріптеп бірқалыпты шығады.
@@ -66,7 +67,7 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
   }, []);
   const done = !live && shown >= total;
   useEffect(() => { if (done) onDone?.(); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <Blocks nodes={cut(tree, { left: shown }).children} />;
+  return <Blocks nodes={cut(tree, { left: shown }).children} root />;
 }
 
 const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
@@ -78,68 +79,69 @@ function cut(n: Node, budget: { left: number }): Node {
     if (budget.left <= 0) break;
     if (typeof k === 'string') { children.push(k.slice(0, budget.left)); budget.left -= k.length; }
     else if (k.tag === 'br' || k.tag === 'hr') { children.push(k); budget.left -= 1; }
+    else if (k.tag === 'table') children.push(cutTable(k, budget));
     else children.push(cut(k, budget));
   }
   return { ...n, children };
 }
 
-// Бір мәтінге біріктіруге болатын блоктар: белгілеу (select) абзацтар арасынан үзілмей өтеді.
-const FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol']);
-const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && (['table', 'blockquote', 'pre', 'details', 'hr'].includes(k.tag) || hasBox(k)));
+// Кесте әріптеп емес, жолдап шығады: бағандардың ені толық кестеден алынады, сондықтан жазылып жатқанда секірмейді.
+function cutTable(n: Node, budget: { left: number }): Node {
+  const rows: Node[] = [];
+  for (const tr of nodesOf(n, ['tr'])) {
+    if (budget.left <= 0) break;
+    rows.push(tr);
+    budget.left -= textLength(tr);
+  }
+  return { ...n, children: rows, full: n };
+}
+
+// Қатар тұрған абзацтар мен тақырыптар бір Text болады: белгілеу (select) арасынан үзілмей өтеді.
+const FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((BLOCK.has(k.tag) && k.tag !== 'p') || hasBox(k)));
 const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n));
 
-// Қатар тұрған абзацтар, тақырыптар мен тізімдер бір Text болады; кесте, дәйексөз, жиналмалы блок бөлек.
-function Blocks({ nodes, style }: { nodes: (Node | string)[]; style?: TextStyle }) {
+/** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте мәтіннен екі жағына 8 dp шығып тұрады). */
+function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
   const { c } = useTheme();
   const out: React.ReactNode[] = [];
   let parts: React.ReactNode[] = [];
   let run: (Node | string)[] = [];
-  // Абзац арасы — жарты жол; тақырыптан кейін бос жол қойылмайды.
-  let afterHead = false;
-  const add = (node: React.ReactNode, head = false) => {
-    if (parts.length) {
-      parts.push('\n');
-      if (!afterHead) parts.push(<Text key={`g${parts.length}`} style={{ fontSize: 6, lineHeight: head ? 16 : 10 }}>{'\n'}</Text>);
-    }
+  let before: Node | null = null;     // алдыңғы блок
+  let top = 0;                        // жиналып жатқан мәтіннің үстіндегі бос орын
+  const add = (node: React.ReactNode, n: Node) => {
+    const gap = before ? gapBetween(before, n) : 0;
+    if (parts.length) parts.push('\n', <Text key={`g${parts.length}`} style={{ fontSize: Math.min(6, gap), lineHeight: gap }}>{'\n'}</Text>);
+    else top = gap;
     parts.push(node);
-    afterHead = head;
+    before = n;
   };
   const flushRun = () => {
     const plain = run.map((n) => (typeof n === 'string' ? n : n.tag === 'br' ? '\n' : 'x')).join('').trim();
-    if (plain) add(<Text key={`r${parts.length}`}>{trim(run).map((n, i) => <Inline key={i} n={n} />)}</Text>);
+    if (plain) add(<Text key={`r${parts.length}`}>{trim(run).map((n, i) => <Inline key={i} n={n} />)}</Text>, P);
     run = [];
   };
   const flush = () => {
     flushRun();
-    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[{ ...type.chat, color: c.textPrimary }, style]}>{parts}</Text>);
+    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[LINE, { color: c.textPrimary, marginTop: top }, style]}>{parts}</Text>);
     parts = [];
   };
   for (const n of nodes) {
-    if (!flows(n)) { flush(); out.push(<Block key={out.length} n={n as Node} style={style} />); continue; }
+    if (!flows(n)) {
+      flush();
+      const block = n as Node;
+      out.push(<View key={out.length} style={{ marginTop: before ? gapBetween(before, block) : 0, marginHorizontal: root && block.tag === 'table' ? -8 : 0 }}><Block n={block} style={style} /></View>);
+      before = block;
+      continue;
+    }
     if (typeof n === 'string' || !BLOCK.has(n.tag)) { run.push(n); continue; }
     flushRun();
-    if (n.tag === 'ul' || n.tag === 'ol') add(<Text key={`l${parts.length}`}>{listText(n, 0)}</Text>);
-    else if (n.tag === 'p') add(<Text key={`p${parts.length}`}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>);
-    else add(<Text key={`h${parts.length}`} style={{ ...HEAD[n.tag], fontFamily: font.semibold }}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, true);
+    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? undefined : HEAD[n.tag]}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, n);
   }
   flush();
-  return <View style={{ gap: 10 }}>{out}</View>;
+  return <View>{out}</View>;
 }
-
-function listText(list: Node, depth: number): React.ReactNode[] {
-  const items = list.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
-  return items.map((li, i) => {
-    const inner = li.children.filter((k) => typeof k === 'string' || (k.tag !== 'ul' && k.tag !== 'ol'));
-    const nested = li.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'ul' || k.tag === 'ol'));
-    return (
-      <Text key={i}>
-        {i ? '\n' : ''}{'   '.repeat(depth)}{list.tag === 'ol' ? `${i + 1}.  ` : '•  '}
-        {trim(inner).map((k, j) => (typeof k !== 'string' && k.tag === 'p' ? <Text key={j}>{k.children.map((x, q) => <Inline key={q} n={x} />)}</Text> : <Inline key={j} n={k} />))}
-        {nested.map((k, j) => <Text key={`n${j}`}>{'\n'}{listText(k, depth + 1)}</Text>)}
-      </Text>
-    );
-  });
-}
+const P: Node = { tag: 'p', attrs: {}, children: [] };
 
 function trim(run: (Node | string)[]) {
   const r = [...run];
@@ -155,15 +157,15 @@ function Inline({ n }: { n: Node | string }) {
   if (n.tag === 'br') return <>{'\n'}</>;
   const kids = n.children.map((k, i) => <Inline key={i} n={k} />);
   switch (n.tag) {
-    case 'b': case 'strong': return <Text style={{ fontFamily: font.semibold }}>{kids}</Text>;
+    case 'b': case 'strong': return <Text style={{ fontFamily: font.medium }}>{kids}</Text>;
     case 'i': case 'em': case 'cite': return <Text style={{ fontStyle: 'italic' }}>{kids}</Text>;
     case 'u': return <Text style={{ textDecorationLine: 'underline' }}>{kids}</Text>;
     case 's': case 'del': return <Text style={{ textDecorationLine: 'line-through' }}>{kids}</Text>;
-    case 'code': return <Text style={{ fontFamily: 'monospace', backgroundColor: c.bgSurface2 }}>{kids}</Text>;
+    case 'code': return <Text style={{ fontFamily: 'monospace', fontSize: 14, color: c.codeText, backgroundColor: c.bgSurface }}><Text style={{ fontSize: 6 }}>{'\u00a0'}</Text>{kids}<Text style={{ fontSize: 6 }}>{'\u00a0'}</Text></Text>;
     case 'a': {
       const url = n.attrs.href ?? '';
       const ok = /^(https?:|tel:|tg:)/i.test(url);
-      return <Text onPress={ok ? () => { Linking.openURL(url).catch(() => {}); } : undefined} style={ok ? { textDecorationLine: 'underline' } : undefined}>{kids}</Text>;
+      return <Text onPress={ok ? () => { Linking.openURL(url).catch(() => {}); } : undefined} style={ok ? { color: c.link } : undefined}>{kids}{ok && /^https?:/i.test(url) ? '\u00a0↗' : ''}</Text>;
     }
     default: return <>{kids}</>;
   }
@@ -173,71 +175,131 @@ const nodesOf = (n: Node, tags: string[]): Node[] => n.children.flatMap((k) => (
 
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c } = useTheme();
-  if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.borderDefault, marginVertical: 2 }} />;
-  if (n.tag in HEAD) return <Blocks nodes={n.children} style={{ ...HEAD[n.tag], fontFamily: font.semibold }} />;
-  if (n.tag === 'ul' || n.tag === 'ol') {
-    const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
+  if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
+  if (n.tag in HEAD) return <Blocks nodes={n.children} style={HEAD[n.tag]} />;
+  if (n.tag === 'ul' || n.tag === 'ol') return <List n={n} style={style} />;
+  if (n.tag === 'blockquote') {
     return (
-      <View style={{ gap: 6 }}>
-        {items.map((li, i) => (
-          <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
-            <Text style={[{ ...type.chat, color: c.textSecondary, minWidth: 14 }, style]}>{n.tag === 'ol' ? `${i + 1}.` : '•'}</Text>
-            <View style={{ flex: 1 }}><Blocks nodes={li.children} style={style} /></View>
-          </View>
-        ))}
+      <View style={{ paddingLeft: 16 }}>
+        <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, borderRadius: 2, backgroundColor: c.answerLine }} />
+        <Blocks nodes={n.children} style={style} />
       </View>
     );
   }
-  if (n.tag === 'blockquote') return <View style={{ borderLeftWidth: 3, borderLeftColor: c.borderStrong, paddingLeft: 12, paddingVertical: 2 }}><Blocks nodes={n.children} style={style} /></View>;
-  if (n.tag === 'pre') return <View style={{ backgroundColor: c.bgSurface, borderRadius: 10, padding: 10 }}><Blocks nodes={n.children} style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 20 }} /></View>;
+  if (n.tag === 'pre') return <Code n={n} />;
   if (n.tag === 'table') return <Table n={n} />;
   if (n.tag === 'details') return <Details n={n} />;
   return <Blocks nodes={n.children} style={style} />;
 }
 
-// Телефон экранына кесте: 2 баған — толық енге; 3 және одан көп баған — әр жол бөлек карточка (көлденең айналдырусыз).
+// Белгі мәтіннің сол жағында бөлек тұрады, мәтіннің келесі жолдары өзінің басымен тураланады.
+function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: number }) {
+  const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
+  const start = parseInt(n.attrs.start ?? '1', 10) || 1;
+  const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
+  return (
+    <View>
+      {items.map((li, i) => {
+        const inner = li.children.filter((k) => !isList(k)), nested = li.children.filter(isList);
+        const after = i > 0 && items[i - 1].children.some(isList) ? LIST.nested : 0;
+        return (
+          <View key={i} style={{ paddingLeft: LIST.indent, marginTop: after }}>
+            {n.tag === 'ol'
+              ? <Text style={[LINE, style, { position: 'absolute', right: '100%', width: 44, marginRight: LIST.number - LIST.indent, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
+              : <View style={{ position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale, width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot, backgroundColor: c.textPrimary }} />}
+            <Blocks nodes={inner} style={style} />
+            {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - LIST.indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+const plainOf = (n: Node | string): string => (typeof n === 'string' ? n : n.tag === 'br' ? '\n' : n.children.map(plainOf).join(''));
+
+function Code({ n }: { n: Node }) {
+  const { c } = useTheme();
+  const [done, setDone] = useState(false);
+  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1200); return () => clearTimeout(timer); }, [done]);
+  const text = plainOf(n).replace(/^\n+|\s+$/g, '');
+  const inner = n.children.find((k): k is Node => typeof k !== 'string' && k.tag === 'code');
+  const lang = /language-([\w+-]+)/.exec(inner?.attrs.class ?? '')?.[1] ?? '';
+  return (
+    <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface, overflow: 'hidden' }}>
+      <View style={{ height: 32, paddingLeft: 12, paddingRight: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: c.borderDefault }}>
+        <Text style={{ fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: c.textSecondary }}>{lang}</Text>
+        <Pressable onPress={() => { Clipboard.setStringAsync(text); setDone(true); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={t('menu.copy')}
+          style={({ pressed }) => ({ width: 32, height: 30, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
+          <Icon name={done ? 'ok' : 'copy'} color={c.textSecondary} size={16} />
+        </Pressable>
+      </View>
+      <Text selectable selectionColor={c.select} style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 19, color: c.textPrimary, padding: 12 }}>{text}</Text>
+    </View>
+  );
+}
+
+const cellsOf = (tr: Node) => tr.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'td' || k.tag === 'th'));
+
+// Кесте торлы, бас жолы сұр. Экранға сыймаса, мәтін қысылмайды: кесте солға сырғиды, жалғасы бар шеті ақшылданып тұрады.
 function Table({ n }: { n: Node }) {
   const { c } = useTheme();
-  const rows = nodesOf(n, ['tr']).map((tr) => tr.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'td' || k.tag === 'th')));
+  const { width: screen, fontScale } = useWindowDimensions();
+  const [box, setBox] = useState(screen - 32);
+  const [at, setAt] = useState({ left: false, right: true });
+  const full = n.full ?? n;
+  const widths = useMemo(() => columnWidths(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => plainOf(x).trim())), box, fontScale), [full, box, fontScale]);
+  const rows = nodesOf(n, ['tr']).map(cellsOf).filter((r) => r.length);
   if (!rows.length) return null;
-  const cols = Math.max(1, ...rows.map((r) => r.length));
-  const head = rows.length > 1 && rows[0].every((x) => x.tag === 'th') ? rows[0] : null;
-  const body = head ? rows.slice(1) : rows;
-  const cellStyle: TextStyle = { fontSize: 14, lineHeight: 20 };
-  const cell = (x: Node | undefined, style?: TextStyle) => (x ? <Blocks nodes={x.children} style={{ ...cellStyle, ...style }} /> : null);
-  const box = { borderWidth: 1, borderColor: c.borderDefault, borderRadius: 14, overflow: 'hidden' as const };
-
-  if (cols >= 3) {
-    return (
-      <View style={{ gap: 8 }}>
-        {body.map((r, i) => (
-          <View key={i} style={[box, { backgroundColor: c.bgSurface, padding: 12, gap: 6 }]}>
-            {cell(r[0], { fontFamily: font.semibold, fontSize: 15 })}
-            {r.slice(1).map((x, j) => (
-              <View key={j} style={{ flexDirection: 'row', gap: 10 }}>
-                {head ? <View style={{ flex: 2 }}>{cell(head[j + 1], { color: c.textSecondary })}</View> : null}
-                <View style={{ flex: 3 }}>{cell(x)}</View>
-              </View>
-            ))}
-          </View>
-        ))}
-      </View>
-    );
-  }
-  return (
-    <View style={box}>
+  const total = widths.reduce((a, b) => a + b, 0);
+  const wide = total > box + 1;
+  const table = (
+    <View style={{ width: total, borderRadius: CELL.radius, borderWidth: 1, borderColor: c.answerLine, overflow: 'hidden' }}>
       {rows.map((r, i) => {
-        const isHead = !!head && i === 0;
+        const head = i === 0 && r.every((x) => x.tag === 'th');
         return (
-          <View key={i} style={{ flexDirection: 'row', borderTopWidth: i ? 1 : 0, borderTopColor: c.borderDefault, backgroundColor: isHead ? c.bgSurface2 : i % 2 ? c.bgSurface : 'transparent' }}>
-            {Array.from({ length: cols }, (_, j) => (
-              <View key={j} style={{ flex: cols === 2 && j === 1 ? 3 : 2, paddingHorizontal: 12, paddingVertical: 9 }}>
-                {cell(r[j], isHead ? { fontFamily: font.semibold } : j === 0 && cols === 2 ? { color: c.textSecondary } : undefined)}
+          <View key={i} style={{ flexDirection: 'row', backgroundColor: head ? c.answerHead : 'transparent', borderTopWidth: i ? 1 : 0, borderTopColor: c.answerLine }}>
+            {widths.map((w, j) => (
+              // Екі шеттегі бағаннан сыртқы жиектің қалыңдығы алынады.
+              <View key={j} style={{ width: w - (j === 0 ? 1 : 0) - (j === widths.length - 1 ? 1 : 0), justifyContent: 'center', paddingHorizontal: CELL.x, paddingVertical: CELL.y, borderLeftWidth: j ? 1 : 0, borderLeftColor: head ? c.answerHeadLine : c.answerLine }}>
+                {r[j] ? <Blocks nodes={r[j].children} style={head ? { ...TABLE_LINE, fontFamily: font.medium } : TABLE_LINE} /> : null}
               </View>
             ))}
           </View>
         );
       })}
+    </View>
+  );
+  return (
+    <View onLayout={(e) => { const w = e.nativeEvent.layout.width; if (Math.abs(w - box) > 1) setBox(w); }}>
+      {wide ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={32} nestedScrollEnabled
+          onScroll={(e) => {
+            const { contentOffset: o, contentSize: s, layoutMeasurement: m } = e.nativeEvent;
+            const left = o.x > 2, right = o.x + m.width < s.width - 2;
+            if (left !== at.left || right !== at.right) setAt({ left, right });
+          }}>{table}</ScrollView>
+      ) : table}
+      {wide && at.left ? <Fade side="left" color={c.bgBase} /> : null}
+      {wide && at.right ? <Fade side="right" color={c.bgBase} /> : null}
+    </View>
+  );
+}
+
+function Fade({ side, color }: { side: 'left' | 'right'; color: string }) {
+  const id = `fade${React.useId().replace(/\W/g, '')}`;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 24, ...(side === 'left' ? { left: 0 } : { right: 0 }) }}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1={side === 'left' ? '1' : '0'} y1="0" x2={side === 'left' ? '0' : '1'} y2="0">
+            <Stop offset="0" stopColor={color} stopOpacity="0" /><Stop offset="1" stopColor={color} stopOpacity="1" />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
     </View>
   );
 }
@@ -247,12 +309,13 @@ function Details({ n }: { n: Node }) {
   const [open, setOpen] = useState(false);
   const summary = n.children.find((k): k is Node => typeof k !== 'string' && k.tag === 'summary');
   return (
-    <View style={{ borderRadius: 12, backgroundColor: c.bgSurface, padding: 10, gap: 8 }}>
-      <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button" style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <Text style={{ ...type.chatStrong, color: c.textSecondary }}>{open ? '▾' : '▸'}</Text>
-        <View style={{ flex: 1 }}><Blocks nodes={summary?.children ?? []} style={{ fontFamily: font.semibold }} /></View>
+    <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.answerLine }}>
+      <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: open }}
+        style={({ pressed }) => ({ flexDirection: 'row', gap: 8, alignItems: 'center', paddingHorizontal: CELL.x, paddingVertical: 9, opacity: dimmed(pressed) })}>
+        <View style={{ flex: 1 }} pointerEvents="none"><Blocks nodes={summary?.children ?? []} style={{ ...TABLE_LINE, fontFamily: font.medium }} /></View>
+        <View style={{ transform: [{ rotate: open ? '-90deg' : '90deg' }] }}><Icon name="chevR" color={c.textSecondary} size={16} /></View>
       </Pressable>
-      {open ? <Blocks nodes={n.children.filter((k) => k !== summary)} /> : null}
+      {open ? <View style={{ paddingHorizontal: CELL.x, paddingBottom: 12 }}><Blocks nodes={n.children.filter((k) => k !== summary)} /></View> : null}
     </View>
   );
 }

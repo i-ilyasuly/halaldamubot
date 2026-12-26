@@ -15,10 +15,14 @@ import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
+import { LINE } from '../chat/answerStyle';
 import { CITIES } from '../places/cities';
 
+/** Жауап мәтіні экран шетінен 24 dp, карточкалар мен кесте 16 dp (Gemini скриншотындағыдай). */
+const INSET = 8;
+
 // Жіберу қимылындағы көпіршік пен чаттағысы дәл бірдей болуы керек: өлшемдері осы жерде ғана.
-export const BUBBLE = { edge: 14, radius: 20, padX: 14, padY: 8, photo: 120, gap: 6, max: (screen: number) => (screen - 28) * 0.82 } as const;
+export const BUBBLE = { edge: 16, radius: 20, padX: 14, padY: 8, photo: 120, gap: 6, max: (screen: number) => (screen - 32) * 0.82 } as const;
 
 export function BubbleText({ text }: { text: string }) {
   const { c } = useTheme();
@@ -55,7 +59,7 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
 
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
-  return <Text selectable selectionColor={c.select} style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
+  return <Text selectable selectionColor={c.select} style={{ ...LINE, color: c.textPrimary }}>{text}</Text>;
 }
 
 // Бірнеше нәтиже табылғанда: ықшам тізім, басқанда толық карточка ашылады.
@@ -89,7 +93,7 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
   return (
     <View style={{ gap: 4 }}>
       {links.map((l) => (
-        <Text key={l.url} onPress={() => Linking.openURL(l.url)} numberOfLines={1} style={{ ...type.labelStrong, color: c.brandPrimary }}>↗ {l.title}</Text>
+        <Text key={l.url} onPress={() => Linking.openURL(l.url)} numberOfLines={1} style={{ ...type.labelStrong, color: c.link }}>↗ {l.title}</Text>
       ))}
     </View>
   );
@@ -162,21 +166,21 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     if (m.streaming) typing.add(m.id);
     const live = typing.has(m.id) && !typed[m.id];
     return (
-      <View style={{ gap: 10 }}>
-        {m.html ? (live
+      <View style={{ gap: 14 }}>
+        {m.html || m.text ? <View style={{ paddingHorizontal: INSET }}>{m.html ? (live
           ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
           : <RichText html={m.html} />)
-          : m.text ? <AssistantText text={m.text} /> : null}
+          : <AssistantText text={m.text} />}</View> : null}
         {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} /> : null}
-        {m.links ? <Links links={m.links} /> : null}
+        {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
           </View>
         ) : null}
         {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
-        {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <Actions a={acts} /> : null}
+        {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <View style={{ paddingHorizontal: INSET }}><Actions a={acts} /></View> : null}
       </View>
     );
   };
@@ -187,7 +191,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         // Орны соңғы сұраққа ғана керек. key өзгермейді: жаңа сұрақ келгенде ескілері қайта салынбайды.
         const at = (f: (id: string, v: number) => void, k: 'y' | 'height') => (last ? (e: LayoutChangeEvent) => f(turn.id, e.nativeEvent.layout[k]) : undefined);
         return (
-          <View key={turn.id} onLayout={at(layout.onTurn, 'y')} style={{ gap: 12, minHeight: last ? room : undefined }}>
+          <View key={turn.id} onLayout={at(layout.onTurn, 'y')} style={{ gap: 16, minHeight: last ? room : undefined }}>
             {turn.items.map((m, k) => {
               const mine = m.role === 'user';
               const fresh = !seen.has(m.id) && flying !== m.id;
@@ -197,8 +201,8 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
                 </Animated.View>
               );
             })}
-            {last && busy ? <Animated.View key="busy" entering={FadeIn.delay(later).duration(QUICK)}><Busy label={busy} /></Animated.View> : null}
-            <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -12 }} />
+            {last && busy ? <Animated.View key="busy" entering={FadeIn.delay(later).duration(QUICK)} style={{ paddingHorizontal: INSET }}><Busy label={busy} /></Animated.View> : null}
+            <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -16 }} />
           </View>
         );
       })}

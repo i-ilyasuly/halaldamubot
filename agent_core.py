@@ -1042,6 +1042,7 @@ def run_halal_agent(
     image_bytes: bytes = None,
     image_mime: str = "image/jpeg",
     items_callback=None,
+    format_note: str = "",
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1101,6 +1102,8 @@ def run_halal_agent(
     system_instruction = _build_agent_system_instruction(
         lang=lang, suppress_promo=suppress_promo, is_group=is_group, user_city=user_city
     )
+    if format_note:  # тек мобильді қосымша береді; бот үшін бос
+        system_instruction += "\n\n" + format_note
     history_pairs = _load_recent_history_pairs(
         user_id, max_turns=6, preloaded_history=preloaded_history
     )
