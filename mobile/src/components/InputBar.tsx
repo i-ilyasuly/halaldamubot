@@ -2,7 +2,8 @@ import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
-import { dimmed, EASE, QUICK, show } from '../theme/motion';
+import { dimmed, EASE, QUICK } from '../theme/motion';
+import { Appear } from './FadeIn';
 import { SHADOW } from '../theme/shadow';
 import { Icon } from './Icon';
 import { VoiceBars } from './VoiceBars';
@@ -101,7 +102,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ opacity: dimmed(pressed) })}>
           <View style={{ ...circle, backgroundColor: c.halalBg }}>
             <Animated.View style={sendStyle}>
-              <Animated.View key={busy ? 'stop' : 'send'} entering={show}><Icon name={busy ? 'stop' : 'arrowup'} color={c.halalFg} /></Animated.View>
+              <Appear key={busy ? 'stop' : 'send'}><Icon name={busy ? 'stop' : 'arrowup'} color={c.halalFg} /></Appear>
             </Animated.View>
           </View>
         </Pressable>

@@ -1,8 +1,7 @@
 import React, { ComponentRef, useRef, useState } from 'react';
 import { Image, LayoutChangeEvent, Linking, Pressable, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { Appear } from './FadeIn';
 import { useTheme } from '../theme/useTheme';
-import { QUICK } from '../theme/motion';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel, Tone } from './AnswerCard';
@@ -222,12 +221,12 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
               const mine = m.role === 'user';
               const fresh = !seen.has(m.id) && flying !== m.id;
               return (
-                <Animated.View key={m.id} entering={fresh ? FadeIn.delay(mine ? 0 : later).duration(QUICK) : undefined} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
+                <Appear key={m.id} on={fresh} delay={mine ? 0 : later} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
                   {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} /> : answer(m)}
-                </Animated.View>
+                </Appear>
               );
             })}
-            {last && busy ? <Animated.View key="busy" entering={FadeIn.delay(later).duration(QUICK)} style={{ paddingHorizontal: INSET }}><Busy label={busy} /></Animated.View> : null}
+            {last && busy ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy label={busy} /></Appear> : null}
             <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -16 }} />
           </View>
         );

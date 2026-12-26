@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
 import { Icon, IconName } from './Icon';
 import { t } from '../i18n';
@@ -8,7 +7,7 @@ import type { Colors } from '../theme/tokens';
 import type { ShareData } from '../share/shareStore';
 import type { PlaceDetail } from '../places/store';
 import { type } from '../theme/type';
-import { show } from '../theme/motion';
+import { Appear } from './FadeIn';
 
 // Figma «Жауап карточкасы» (A нұсқасы — статус жолағы). 6 күй, пиксельге-пиксел.
 export type Tone = 'halal' | 'warn' | 'expired' | 'haram' | 'doubt' | 'unknown';
@@ -144,9 +143,9 @@ function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label
     <Pressable onPress={(e) => { press(); onAt?.(e.nativeEvent.pageY); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
       {/* Белгіше серпілмейді: түсі не өзі жұмсақ ауысады. */}
-      <Animated.View key={`${done}${active}`} entering={done || active ? show : undefined}>
+      <Appear key={`${done}${active}`} on={done || !!active}>
         <Icon name={done ? 'ok' : icon} color={active || done ? c.brandPrimary : c.textTertiary} size={17} />
-      </Animated.View>
+      </Appear>
     </Pressable>
   );
 }

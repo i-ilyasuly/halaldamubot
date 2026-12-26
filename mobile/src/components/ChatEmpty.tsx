@@ -2,9 +2,10 @@ import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState 
 import { useFocusEffect } from 'expo-router';
 import { nextTips } from '../chat/tips';
 import { AppState, PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { useDerivedValue } from 'react-native-reanimated';
+import { useDerivedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { dimmed, show } from '../theme/motion';
+import { dimmed } from '../theme/motion';
+import { Appear } from './FadeIn';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { t } from '../i18n';
@@ -63,7 +64,7 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
   }, []);
   const tone = TONE[scheme];
   return (
-    <Animated.View entering={show} style={{ flex: 1 }}>
+    <Appear style={{ flex: 1 }}>
       <View style={{ flex: 1 }} />
       <View accessible accessibilityRole="text" accessibilityLabel={label} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: GAP * line.em }}>
         <ShineText line={line} center={center} tone={tone} />
@@ -82,6 +83,6 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
           </>
         )}
       </View>
-    </Animated.View>
+    </Appear>
   );
 }
