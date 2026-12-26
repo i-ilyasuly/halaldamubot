@@ -77,7 +77,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
     // Атауды пайдаланушы өзі өзгертпеген болса ғана ауыстырамыз.
-    onTitle: (title: string) => { if (chatStore.get().chats.find((c) => c.id === chatId)?.title === autoTitle) chatStore.rename(chatId, title); },
+    onTitle: (title: string, icon?: string) => { if (chatStore.get().chats.find((c) => c.id === chatId)?.title === autoTitle) chatStore.name(chatId, title, icon); },
   };
   const before = chatStore.get().chats.find((c) => c.id === chatId);
   const autoTitle = before?.title;

@@ -6,6 +6,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import Animated, { SlideInLeft, SlideOutLeft, useReducedMotion } from 'react-native-reanimated';
+import { SHADOW } from '../../src/theme/shadow';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
@@ -260,14 +261,13 @@ export default function ChatScreen() {
         {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
       </View>
 
-      {/* collapsable={false}: жолақтың elevation-ы өз ішінде қалады, әйтпесе Android оны ұшқан көпіршік пен мәзір күңгіртінің үстіне шығарады. */}
       <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
         {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
           inputRef={input} shed={shed}
-          value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening}
+          value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening} level={voice.level}
           placeholder={voice.listening ? t('chat.listening') : t('chat.placeholder')}
           plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
         />
@@ -279,7 +279,7 @@ export default function ChatScreen() {
       {scroll.away && !empty ? (
         <Animated.View entering={show} exiting={hide} style={{ position: 'absolute', alignSelf: 'center', bottom: pad + inputH + 8 }}>
           <Pressable onPress={scroll.toEnd} accessibilityRole="button" accessibilityLabel="down"
-            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, elevation: 4 })}>
+            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, boxShadow: SHADOW.lift })}>
             <Icon name="arrowdown" color={c.textPrimary} size={18} />
           </Pressable>
         </Animated.View>

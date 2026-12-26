@@ -214,7 +214,8 @@ def build_response(res):
 
 def clean_title(raw):
     """Модель атауын мәзірге жарайтын қысқа жолға келтіреді; жарамаса — бос."""
-    title = re.sub(r"[\*_`~#|\[\]()<>\"«».,:;!?]", " ", (raw or "").strip().split("\n")[0])
+    title = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]", " ", (raw or "").strip().split("\n")[0])
+    title = re.sub(r"[\*_`~#|\[\]()<>\"«».,:;!?]", " ", title)
     title = re.sub(r"\s+", " ", title).strip()
     return title if 0 < len(title) <= 48 and len(title.split()) <= 5 else ""
 
@@ -238,20 +239,33 @@ def _title_model(prompt):
     return ""
 
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_icons.json"), encoding="utf-8") as _f:
+    CHAT_ICONS = json.load(_f)  # иконка аты: не туралы (mobile/tools/icons/build.mjs жазады)
+
+
 def make_title(question, answer, lang="kz", generate=None):
-    """Чат атауы (daraq ботының тақырып ережесінің бейімделген түрі): 2-3 сөз, басында бір эмодзи."""
+    """Чат атауы және оның иконкасы: ("2-3 сөз", "иконка аты"). Иконка тек қосымшадағы жинақтан; эмодзи жоқ."""
+    icons = "; ".join(f"{k} = {v}" for k, v in CHAT_ICONS.items())
     prompt = (
-        "Сен чат атауын жасайтын редакторсың. Сұрақ пен жауаптың негізгі тақырыбына атау бер.\n"
-        "Ережелер: 1) тек 2-3 сөз; 2) атау тұлғасында, сұраулы сөйлем мен етістік қолданба; "
-        "3) тырнақша мен тыныс белгісі жоқ; 4) басында тақырыпқа сай тек бір эмодзи; "
-        f"5) тіл: {'орыс' if lang == 'ru' else 'қазақ'}.\n"
-        "Мысалдар: 🍖 Шұжық құрамы, 🧪 E120 үкімі, 🍔 Bahandi сертификаты\n"
-        f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\nАтау:"
+        "Сен чат атауын жасайтын редакторсың. Сұрақ пен жауаптың негізгі тақырыбына атау бер және иконка таңда.\n"
+        "Ережелер: 1) атау тек 2-3 сөз; 2) атау тұлғасында, сұраулы сөйлем мен етістік қолданба; "
+        "3) тырнақша, тыныс белгісі және эмодзи жоқ; 4) иконка аты тек төмендегі тізімнен, дәл сол жазылуымен; "
+        f"5) атау тілі: {'орыс' if lang == 'ru' else 'қазақ'}.\n"
+        "Жауап пішімі, бір жол: иконка/атау\n"
+        "Мысалдар: ham/Шұжық құрамы, flask-conical/E120 үкімі, hamburger/Bahandi сертификаты\n"
+        f"Иконкалар: {icons}\n"
+        f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\nНәтиже:"
     )
     try:
-        return clean_title((generate or _title_model)(prompt))
+        line = ((generate or _title_model)(prompt) or "").strip().split("\n")[0]
     except Exception:
-        return ""
+        return "", ""
+    head, sep, tail = line.partition("/")
+    icon = re.sub(r"[^a-z0-9-]", "", head.lower())
+    if sep and icon in CHAT_ICONS:
+        return clean_title(tail), icon
+    # Иконкасы танылмаса, атау бәрібір пайдаланылады.
+    return clean_title(tail if sep and re.fullmatch(r"[\s`*a-z0-9-]+", head) else line), ""
 
 
 def _admit(db, data, install_id, ip, today):
@@ -338,8 +352,8 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         want = bool(data.get("want_title"))
         events.put({"type": "final", "more": want, **payload})
         if want:
-            title = (title_fn or make_title)(params["text"], payload["text"], params["lang"])
-            events.put({"type": "title", "title": title})
+            title, icon = (title_fn or make_title)(params["text"], payload["text"], params["lang"])
+            events.put({"type": "title", "title": title, "icon": icon})
 
     def lines():
         threading.Thread(target=work, daemon=True).start()

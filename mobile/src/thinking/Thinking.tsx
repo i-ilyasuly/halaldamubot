@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useId, useMemo } from 'react';
 import { PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { FrameInfo, SharedValue, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import Svg, { Defs, G, LinearGradient, Mask, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -6,7 +6,7 @@ import { font } from '../theme/fonts';
 import type { ColorScheme } from '../theme/tokens';
 import { useTheme } from '../theme/useTheme';
 import { ASCENT, DESCENT } from './metrics';
-import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, measure, SHEET, sheetFrame } from './model';
+import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, Line, measure, SHEET, sheetFrame } from './model';
 
 const ART = {
   dark: { ring: require('../../assets/thinking/ring-dark.png'), walk: require('../../assets/thinking/walk-dark.png') },
@@ -54,15 +54,36 @@ function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseli
   );
 }
 
-/** Күту белгісі: нүктелі белгі және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025). */
-export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: IconKind }) {
-  const { width: screen, fontScale } = useWindowDimensions();
-  const still = useReducedMotion();
+/** Жарық жүгіретін жазу. center — сәуленің ортасы, осы жазудың басынан em. */
+export function ShineText({ line, center }: { line: Line; center: SharedValue<number> }) {
   const { scheme, c } = useTheme();
   const tone = COLOR[scheme];
-  const L = useMemo(() => measure(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
-  const { em, icon: size, textEm } = L;
+  const { em } = line;
+  const sweep = useAnimatedStyle(() => ({ transform: [{ translateX: (center.get() - EM.bandHalf) * em }] }));
+  return (
+    <View style={{ width: line.textWidth, height: line.height }}>
+      <View style={{ position: 'absolute', left: 0, top: line.stripTop, width: line.textWidth, height: line.stripHeight, overflow: 'hidden', backgroundColor: tone.text }}>
+        <Animated.View style={[{ ...fill, width: line.bandWidth, height: line.stripHeight }, sweep]}>
+          <Svg width={line.bandWidth} height={line.stripHeight}>
+            <Defs>
+              <LinearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.light} /><Stop offset="1" stopColor={tone.text} />
+              </LinearGradient>
+            </Defs>
+            <Rect width={line.bandWidth} height={line.stripHeight} fill="url(#band)" />
+          </Svg>
+        </Animated.View>
+      </View>
+      {/* Маска жарық жолағынан жан-жағынан сәл кең: шетінен сұр сызық көрінбейді. */}
+      <Letters glyphs={line.glyphs} em={em} left={-line.bleed} top={line.stripTop - line.bleed} width={line.textWidth + 2 * line.bleed} height={line.stripHeight + 2 * line.bleed} baseline={line.baseline} page={c.bgBase} />
+      {line.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={line.baseline} center={center} color={tone.glow} />))}
+    </View>
+  );
+}
 
+/** Сәуленің сағаты, мс. Қозғалыс азайтылған телефонда тоқтап тұрады. */
+export function useShineClock() {
+  const still = useReducedMotion();
   const clock = useSharedValue(0);
   const began = useSharedValue(0);
   // Функция тұрақты болуы керек: әйтпесе жауап жазылып жатқанда әр қайта салу анимацияны басынан бастар еді.
@@ -72,10 +93,19 @@ export const Thinking = React.memo(function Thinking({ label, icon }: { label: s
     clock.set(f.timestamp - began.get());
   }, [began, clock]);
   useFrameCallback(tick, !still);
+  return { clock, still };
+}
+
+/** Күту белгісі: нүктелі белгі және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025). */
+export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: IconKind }) {
+  const { width: screen, fontScale } = useWindowDimensions();
+  const { scheme } = useTheme();
+  const L = useMemo(() => measure(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
+  const { icon: size, textEm } = L;
+  const { clock, still } = useShineClock();
   // Қозғалыс азайтылған телефонда: сақина орта жолда, жарық жазудың дәл ортасында тұрады.
   const iconClock = useDerivedValue(() => (still ? ((30 + SHEET.ring.frames - SHEET.ring.start) * 1000) / FPS : clock.get()));
   const center = useDerivedValue(() => (still ? textEm / 2 : bandCenter(clock.get(), textEm)));
-  const sweep = useAnimatedStyle(() => ({ transform: [{ translateX: (center.get() - EM.bandHalf) * em }] }));
 
   return (
     <View accessible accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}
@@ -84,23 +114,7 @@ export const Thinking = React.memo(function Thinking({ label, icon }: { label: s
         <DotIcon kind="ring" scheme={scheme} size={size} clock={iconClock} on={icon === 'ring'} />
         <DotIcon kind="walk" scheme={scheme} size={size} clock={iconClock} on={icon === 'walk'} />
       </View>
-      <View style={{ width: L.textWidth, height: L.height, marginLeft: L.gap }}>
-        <View style={{ position: 'absolute', left: 0, top: L.stripTop, width: L.textWidth, height: L.stripHeight, overflow: 'hidden', backgroundColor: tone.text }}>
-          <Animated.View style={[{ ...fill, width: L.bandWidth, height: L.stripHeight }, sweep]}>
-            <Svg width={L.bandWidth} height={L.stripHeight}>
-              <Defs>
-                <LinearGradient id="band" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.light} /><Stop offset="1" stopColor={tone.text} />
-                </LinearGradient>
-              </Defs>
-              <Rect width={L.bandWidth} height={L.stripHeight} fill="url(#band)" />
-            </Svg>
-          </Animated.View>
-        </View>
-        {/* Маска жарық жолағынан жан-жағынан сәл кең: шетінен сұр сызық көрінбейді. */}
-        <Letters glyphs={L.glyphs} em={em} left={-L.bleed} top={L.stripTop - L.bleed} width={L.textWidth + 2 * L.bleed} height={L.stripHeight + 2 * L.bleed} baseline={L.baseline} page={c.bgBase} />
-        {L.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={L.baseline} center={center} color={tone.glow} />))}
-      </View>
+      <View style={{ marginLeft: L.gap }}><ShineText line={L} center={center} /></View>
     </View>
   );
 });
@@ -108,17 +122,18 @@ export const Thinking = React.memo(function Thinking({ label, icon }: { label: s
 // Чат бетінің түсімен бірдей парақ, әріптердің орны тесік: астындағы жарық сол тесіктерден көрінеді.
 // Парақтың өзі көрінбейді, бір рет салынады, қозғалмайды.
 const Letters = React.memo(function Letters({ glyphs, em, left, top, width, height, baseline, page }: { glyphs: Glyph[]; em: number; left: number; top: number; width: number; height: number; baseline: number; page: string }) {
+  const id = `holes${useId().replace(/\W/g, '')}`; // бір бетте бірнеше жазу болса да, әрқайсысының өз маскасы
   return (
     <Svg width={width} height={height} style={{ position: 'absolute', left, top }}>
       <Defs>
-        <Mask id="holes" maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}>
+        <Mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}>
           <Rect width={width} height={height} fill="#ffffff" />
           <G fill="#000000" fontFamily={font.medium} fontSize={em}>
             {glyphs.map((g, i) => (g.ch === ' ' ? null : <SvgText key={i} x={g.x * em - left} y={baseline - top}>{g.ch}</SvgText>))}
           </G>
         </Mask>
       </Defs>
-      <Rect width={width} height={height} fill={page} mask="url(#holes)" />
+      <Rect width={width} height={height} fill={page} mask={`url(#${id})`} />
     </Svg>
   );
 });

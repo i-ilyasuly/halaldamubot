@@ -3,11 +3,12 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
+import { SHADOW } from '../theme/shadow';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { CATEGORIES, Category } from './filter';
 
-const lift = { elevation: 4, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } } as const;
+const lift = { boxShadow: SHADOW.lift } as const;
 
 /** Картаның үстіндегі дөңгелек батырма (тізім, менің орным). */
 export function RoundButton({ icon, label, onPress, busy }: { icon: IconName; label: string; onPress: () => void; busy?: boolean }) {
@@ -47,7 +48,7 @@ export function CategoryBar({ value, onChange }: { value: Category; onChange: (v
         const on = k === value;
         return (
           <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }}
-            style={({ pressed }) => ({ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center', backgroundColor: on ? c.tonalBg : c.bgBase, opacity: dimmed(pressed), ...lift, elevation: 2 })}>
+            style={({ pressed }) => ({ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center', backgroundColor: on ? c.tonalBg : c.bgBase, opacity: dimmed(pressed), ...lift })}>
             <Text style={{ ...type.bodyStrong, color: on ? c.tonalFg : c.textPrimary }}>{t(`cat.${k}` as const)}</Text>
           </Pressable>
         );

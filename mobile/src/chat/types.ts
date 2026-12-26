@@ -24,6 +24,7 @@ export type Message = {
 export type Chat = {
   id: string;
   title: string;
+  icon?: string;                       // тақырып иконкасының аты (topicPaths.ts)
   updatedAt: number;
   pinned?: boolean;
   messages: Message[];

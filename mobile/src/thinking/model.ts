@@ -74,10 +74,15 @@ export function measure(label: string, fontScale: number, screen: number, round:
   const height = Math.max(round(24 * Math.min(fontScale, 1.3)), icon);
   const top = round((height - icon) / 2);
   const baseline = top + EM.baseline * em;
-  // Жарық жолағы әріптердің биіктігін ғана алады.
-  const stripTop = round(baseline - em);
+  return { ...shineLine(text, em, height, baseline, round), icon, top, gap: round(EM.gap * em), width: total * em };
+}
+
+/** Жарық жүгіретін бір жолдың өлшемі, dp. */
+export function shineLine(text: { glyphs: Glyph[]; width: number }, em: number, height: number, baseline: number, round: (v: number) => number) {
   return {
-    glyphs: text.glyphs, textEm: text.width, em, icon, height, top, baseline, stripTop, gap: round(EM.gap * em), bleed: round(2),
-    width: total * em, textWidth: round(text.width * em), stripHeight: round(1.35 * em), bandWidth: 2 * EM.bandHalf * em,
+    glyphs: text.glyphs, textEm: text.width, em, height, baseline, bleed: round(2),
+    stripTop: round(baseline - em), // жарық жолағы әріптердің биіктігін ғана алады
+    textWidth: round(text.width * em), stripHeight: round(1.35 * em), bandWidth: 2 * EM.bandHalf * em,
   };
 }
+export type Line = ReturnType<typeof shineLine>;

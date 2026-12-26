@@ -3284,12 +3284,14 @@ class TestMobileChat(unittest.TestCase):
         import mobile_chat
 
         st, lines = mobile_chat.handle_stream(self._db(), {"text": "E120", "want_title": True}, "i", "ip",
-                                              lambda **kw: self._result(), title_fn=lambda *a: "🧪 E120 үкімі")
+                                              lambda **kw: self._result(), title_fn=lambda *a: ("E120 үкімі", "flask-conical"))
         events = [json.loads(x) for x in lines]
         self.assertEqual([e["type"] for e in events], ["final", "title"])
-        self.assertEqual(events[1]["title"], "🧪 E120 үкімі")
-        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "«Шұжық құрамы.»\nартық"), "Шұжық құрамы")
-        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), "")
+        self.assertEqual((events[1]["title"], events[1]["icon"]), ("E120 үкімі", "flask-conical"))
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "ham/«Шұжық құрамы.»\nартық"), ("Шұжық құрамы", "ham"))
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "🍖 Шұжық құрамы"), ("Шұжық құрамы", ""))
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "sausage/Шұжық құрамы"), ("Шұжық құрамы", ""))
+        self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), ("", ""))
 
     def test_branch_table_is_not_repeated_in_text(self):
         import mobile_chat

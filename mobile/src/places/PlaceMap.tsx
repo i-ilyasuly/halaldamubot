@@ -6,8 +6,9 @@ export type PlaceMapProps = {
   spec: MapSpec; // кілт/координат жоқта көрсетілетін стильдендірілген карта
   points: MapPoint[];
   me?: { lat: number; lon: number }; // орын табылмаса да картаны пайдаланушы тұрған жерден ашу
-  selected?: number;
-  onSelect?: (i: number) => void;
+  only?: ReadonlySet<string>; // берілсе, тек осылар көрінеді (санат, іздеу)
+  selected?: string;
+  onSelect?: (id: string) => void;
   width: number | string;
   height: number;
   radius?: number;

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { splitTitle } from './topics';
 import type { Chat, Message } from './types';
 
 // Чаттар тек осы телефонда сақталады.
@@ -37,6 +38,7 @@ function load() {
     .then((s) => {
       const old: Chat[] = s ? JSON.parse(s) : [];
       // Бұрын сақталған жауаптардағы «ҚМДБ-ға сұрау» мен «Қоспа туралы» жұбы да алынады (Патша, 2026-12-24).
+      for (const c of old) if (!c.icon) Object.assign(c, splitTitle(c.title)); // эмодзи → иконка (Патша, 2026-12-26)
       for (const c of old) for (const m of c.messages) if (m.card?.buttons && m.card.buttons.length > 1) delete m.card.buttons;
       set({ ready: true, chats: [...state.chats, ...old.filter((o) => !state.chats.some((n) => n.id === o.id))] });
     })
@@ -57,7 +59,7 @@ export const chatStore = {
   // Ағымдағы чат жоқ болса, алғашқы хабарлама атауымен ашылады.
   ensure: (title: string): string => {
     if (state.currentId && state.chats.some((c) => c.id === state.currentId)) return state.currentId;
-    const chat: Chat = { id: uid(), title: title.slice(0, 60), updatedAt: Date.now(), messages: [], memory: [] };
+    const chat: Chat = { id: uid(), ...splitTitle(title.slice(0, 60)), updatedAt: Date.now(), messages: [], memory: [] };
     set({ chats: [chat, ...state.chats].slice(0, MAX_CHATS), currentId: chat.id });
     persist();
     return chat.id;
@@ -85,6 +87,8 @@ export const chatStore = {
     set({ busy });
   },
   rename: (id: string, title: string) => edit(id, (c) => ({ ...c, title: title.trim().slice(0, 60) || c.title })),
+  /** Сервер берген атау мен иконка. */
+  name: (id: string, title: string, icon?: string) => edit(id, (c) => { const s = splitTitle(title.slice(0, 60)); return { ...c, title: s.title || c.title, icon: icon || s.icon || c.icon }; }),
   togglePin: (id: string) => edit(id, (c) => ({ ...c, pinned: !c.pinned })),
   clear: () => set({ chats: [], currentId: null, view: 'chat', busy: {} }),
   remove: (id: string) => {

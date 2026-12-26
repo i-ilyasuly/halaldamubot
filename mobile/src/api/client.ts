@@ -14,11 +14,11 @@ async function get<T>(path: string, params: Record<string, string | number> = {}
 }
 
 export type ApiItem =
-  | { kind: 'company'; id: string; title: string; status: 'active' | 'expired' | 'revoked' | 'unknown'; date_end: string; region: string; address: string; lat: number | null; lon: number | null }
+  | { kind: 'company'; id: string; title: string; status: 'active' | 'expired' | 'revoked' | 'unknown'; date_end: string; region: string; address: string; lat: number | null; lon: number | null; image_url?: string }
   | { kind: 'additive'; id: string; title: string; name: string; info: string; status: 'halal' | 'haram' | 'doubtful' };
 
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
-export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
+export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
   category?: PlaceCategory };
 
 export const api = {
@@ -79,7 +79,7 @@ export type StreamHandlers = {
   onDelta: (html: string) => void;
   onStatus?: (step: string) => void;
   onItems?: (items: AgentItem[]) => void;
-  onTitle?: (title: string) => void; // want_title берілсе, жауаптан кейін келеді
+  onTitle?: (title: string, icon?: string) => void; // want_title берілсе, жауаптан кейін келеді
 };
 
 // on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
@@ -109,12 +109,12 @@ export async function askAgent(body: AgentRequest, installId: string, signal?: A
         buf = done ? '' : lines.pop() ?? '';
         for (const line of lines) {
           if (!line.trim()) continue;
-          const ev = JSON.parse(line) as { type: string; html?: string; step?: string; title?: string; more?: boolean } & AgentReply;
+          const ev = JSON.parse(line) as { type: string; html?: string; step?: string; title?: string; icon?: string; more?: boolean } & AgentReply;
           if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
           else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
           else if (ev.type === 'items') on?.onItems?.(ev.items);
           else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }
-          else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title); return; }
+          else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title, ev.icon); return; }
           else if (ev.type === 'error') throw new AgentUnavailable();
         }
         if (done) { if (!final) throw new AgentUnavailable(); return; }

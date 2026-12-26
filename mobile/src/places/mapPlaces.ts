@@ -19,5 +19,5 @@ export function toPlaceItem(p: ApiPlace, now: Date = new Date()): PlaceItem {
 }
 export function toPlaceDetail(p: ApiPlace, now: Date = new Date()): PlaceDetail {
   const it = toPlaceItem(p, now);
-  return { id: p.id, title: p.title, subtitle: p.distance_m === null ? `${p.address || p.region} · ${t('map.noPoint')}` : `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge, lat: p.lat ?? undefined, lon: p.lon ?? undefined, address: p.address || p.region, category: p.category ?? 'other', dist: p.distance_m === null ? undefined : fmtDist(p.distance_m) };
+  return { id: p.id, title: p.title, subtitle: p.distance_m === null ? `${p.address || p.region} · ${t('map.noPoint')}` : `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge, lat: p.lat ?? undefined, lon: p.lon ?? undefined, address: p.address || p.region, image: p.image_url || undefined, until: p.date_end ? t('place.until', { d: p.date_end }) : undefined, category: p.category ?? 'other', dist: p.distance_m === null ? undefined : fmtDist(p.distance_m) };
 }

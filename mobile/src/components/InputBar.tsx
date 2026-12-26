@@ -1,9 +1,11 @@
 import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
-import Animated, { Easing, interpolateColor, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, interpolateColor, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
 import { dimmed, EASE, QUICK, show } from '../theme/motion';
+import { SHADOW } from '../theme/shadow';
 import { Icon } from './Icon';
+import { VoiceBars } from './VoiceBars';
 import { type } from '../theme/type';
 
 type Props = {
@@ -18,6 +20,7 @@ type Props = {
   onMic?: () => void;
   hasAttachment?: boolean;
   listening?: boolean;
+  level?: SharedValue<number>; // дауыстың қаттылығы, 0…1
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
   shed?: { key: number; h: number }; // жіберілгенде жолақ осынша биіктіктен жұмсақ түседі
 };
@@ -34,12 +37,12 @@ function Frame({ from, radius }: { from: number; radius: number }) {
   const st = useAnimatedStyle(() => ({ top: -rest.get() }));
   return (
     <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
-      shadowColor: '#000', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }, st]} />
+      boxShadow: SHADOW.bar }, st]} />
   );
 }
 
 // Жазу жолағы мәтінмен бірге өседі (6 жолға дейін); Enter — жаңа жол, жіберу тек батырмамен.
-export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening, inputRef, shed }: Props) {
+export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening, level, inputRef, shed }: Props) {
   const { c } = useTheme();
   const hasText = value.trim().length > 0 || !!hasAttachment;
   const active = busy || hasText;
@@ -61,8 +64,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
   return (
     <View>
       <Frame key={shed?.key ?? 0} from={shed?.h ?? 0} radius={stacked ? 24 : 28} />
-      {/* elevation: Android-та фонның көлеңкесі түймелердің үстінен түспеуі үшін. */}
-      <View style={{ margin: 1, elevation: 4 }}>
+      <View style={{ margin: 1 }}>
       <TextInput
         ref={inputRef}
         value={value}
@@ -82,8 +84,8 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
       <View style={{ position: 'absolute', right: 9, bottom: 9, flexDirection: 'row', gap: 8 }}>
         {!busy ? (
           <Pressable onPress={onMic} hitSlop={6} accessibilityRole="button" accessibilityLabel="mic"
-            style={{ ...circle, backgroundColor: listening ? c.feedbackNegative : c.bgSurface2 }}>
-            <Icon name="mic" color={listening ? '#ffffff' : c.iconPlus} size={20} />
+            style={({ pressed }) => ({ ...circle, backgroundColor: listening ? c.brandPrimary : c.bgSurface2, opacity: dimmed(pressed) })}>
+            <VoiceBars on={!!listening} level={level} color={listening ? c.textOnBrand : c.iconPlus} />
           </Pressable>
         ) : null}
         <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ opacity: dimmed(pressed) })}>

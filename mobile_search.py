@@ -193,7 +193,7 @@ def _place(it, d, status, lat, lon, dist):
     return {
         "id": str(it.get("k") or ""),
         "title": d.get("title_kz") or d.get("title") or "",
-        "address": d.get("address") or "",
+        "image_url": d.get("image_url") or "", "address": d.get("address") or "",
         "region": d.get("region_name") or d.get("region") or "",
         "status": status,
         "date_end": _iso_to_dmy(d.get("certificate_expires_iso")),

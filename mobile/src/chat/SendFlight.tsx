@@ -3,6 +3,7 @@ import { PixelRatio, StyleSheet, useWindowDimensions, View } from 'react-native'
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { EASE } from '../theme/motion';
+import { SHADOW } from '../theme/shadow';
 import { useTheme } from '../theme/useTheme';
 import { BUBBLE, BubbleText } from '../components/ChatThread';
 
@@ -63,7 +64,7 @@ export function SendFlight({ launch, onLand }: { launch: Launch; onLand: () => v
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, alignItems: 'flex-start' }}>
       <Animated.View onLayout={(e) => begin(e.nativeEvent.layout.width, e.nativeEvent.layout.height)} style={[{ maxWidth: BUBBLE.max(width) }, move]}>
         <Animated.View style={[StyleSheet.absoluteFill, shape]}>
-          <Animated.View style={[fill, { elevation: 5, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } }, shade]} />
+          <Animated.View style={[fill, { boxShadow: SHADOW.lift }, shade]} />
           <View style={fill} />
         </Animated.View>
         <BubbleText text={launch.text} />

@@ -4,6 +4,7 @@ import { useTheme } from '../theme/useTheme';
 import { Icon, IconName } from '../components/Icon';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { t, Key } from '../i18n';
+import { SHADOW } from '../theme/shadow';
 import { type } from '../theme/type';
 
 export function Dim({ onPress }: { onPress?: () => void }) {
@@ -101,7 +102,7 @@ export function OwnMenu({ canEdit, onCopy, onEdit, onClose }: { canEdit: boolean
   );
   return (
     <View style={{ minWidth: 176, padding: 6, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault,
-      shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8 }}>
+      boxShadow: SHADOW.menu }}>
       {row(done ? 'ok' : 'copy', t(done ? 'menu.copied' : 'menu.copy'), () => { if (!done) { onCopy(); setDone(true); } })}
       {canEdit ? row('pencil', t('own.edit'), () => { onClose(); onEdit(); }) : null}
     </View>
@@ -138,7 +139,7 @@ export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
   ];
   return (
     <View style={{ minWidth: 200, padding: 6, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault,
-      shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 8 }}>
+      boxShadow: SHADOW.menu }}>
       {rows.map((r) => (
         <Pressable key={r.a} onPress={() => onPick(r.a)} accessibilityRole="menuitem"
           style={({ pressed }) => ({ height: 46, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>

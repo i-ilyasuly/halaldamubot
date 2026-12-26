@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Platform, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
@@ -13,6 +13,8 @@ import { REF } from '../../src/theme/tokens';
 import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
+import { PlacePhoto } from '../../src/places/PlacePhoto';
+import { SHADOW } from '../../src/theme/shadow';
 import { toPoints } from '../../src/places/points';
 import { openRoute, sharePlace } from '../../src/places/actions';
 import { MAP_FULL, OutlineButton, PlaceRow, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
@@ -30,7 +32,7 @@ function isDemo(): boolean {
 // Басқа қаладан табылған мекеме (сервер іздеуі): қашықтығы белгісіз, сондықтан көрсетілмейді.
 function farPlace(it: ApiItem): PlaceDetail | null {
   if (it.kind !== 'company' || (it.status !== 'active' && it.status !== 'expired')) return null;
-  const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: null, category: (it as { category_type?: ApiPlace['category'] }).category_type };
+  const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: null, image_url: it.image_url, category: (it as { category_type?: ApiPlace['category'] }).category_type };
   return { ...toPlaceDetail(p), dist: undefined, subtitle: [it.region, it.address].filter(Boolean).join(' · ') };
 }
 
@@ -75,7 +77,8 @@ export default function Places() {
   }, [demo, list.length, locate]));
   const [sheetH, setSheetH] = useState(0);
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<Category>('all');
+  const [chip, setCategory] = useState<Category>('all');
+  const category = useDeferredValue(chip); // батырма бірден боялады, тізім мен карта соңынан
   const [asList, setAsList] = useState(false);
   // Чатта басылған орын картада таңдалып көрсетіледі.
   useEffect(() => placesStore.subscribe(() => { setCam(null); setQuery(''); setCategory('all'); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
@@ -112,7 +115,9 @@ export default function Places() {
   const idx = found >= 0 ? found : 0;
   const sel = demo ? DEMO : shown[idx];
   // Нүктесі белгісіз мекеме картада белгісіз қалады, бірақ тізімде мекенжайымен тұрады.
-  const pinned = useMemo(() => shown.filter((p) => typeof p.lat === 'number' && typeof p.lon === 'number'), [shown]);
+  // Белгілер бір-ақ рет қойылады; санат пен іздеу тек қайсысы көрінетінін айтады.
+  const points = useMemo(() => toPoints([...all, ...far].filter((p) => typeof p.lat === 'number' && typeof p.lon === 'number')), [all, far]);
+  const only = useMemo(() => (shown.length === all.length ? undefined : new Set(shown.map((p) => p.id))), [shown, all]);
   const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(shown.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
   // Іздеу не санат таңдалғанын көрсетпесе, карта сол тізімнің біріншісіне барады.
   const aim = found >= 0 ? pick : (query || far.length) && sel ? sel : null;
@@ -124,7 +129,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : toPoints(pinned)} me={me ?? undefined} selected={sel ? pinned.indexOf(sel) : -1} focus={center} onSelect={(i) => { setCam(null); setPick(pinned[i] ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>
@@ -138,7 +143,7 @@ export default function Places() {
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 6 }}>
         <SearchBar value={query} onChange={(v) => { setCam(null); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
-        <CategoryBar value={category} onChange={(v) => { setCam(null); setCategory(v); }} />
+        <CategoryBar value={chip} onChange={(v) => { setCam(null); setCategory(v); }} />
       </View>
       {!asList || !kb ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -147,13 +152,19 @@ export default function Places() {
         </View>
       ) : null}
       {asList ? null : sel ? (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 6)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
-          <View style={{ gap: 8, padding: 12 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text numberOfLines={1} style={{ flex: 1, ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
-              <StatusBadge tone={sel.tone} text={sel.badge} />
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 6)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, boxShadow: SHADOW.card }}>
+          <View style={{ gap: 12, padding: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <PlacePhoto key={sel.id} url={sel.image} size={84} />
+              <View style={{ flex: 1, gap: 4, justifyContent: 'center' }}>
+                <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
+                <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{sel.subtitle}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <StatusBadge tone={sel.tone} text={sel.badge} />
+                  <Text numberOfLines={1} style={{ flex: 1, ...type.micro, color: c.textSecondary }}>{sel.until ?? sel.cert}</Text>
+                </View>
+              </View>
             </View>
-            <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{[sel.subtitle, sel.cert].filter(Boolean).join(' · ')}</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <PrimaryButton small label={t('place.route')} flex={1} onPress={async () => { if (!(await openRoute(sel))) Alert.alert(t('place.routeFail')); }} />
               <OutlineButton small label={t('place.shareBtn')} flex={1} onPress={async () => {
