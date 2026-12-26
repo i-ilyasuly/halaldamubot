@@ -176,12 +176,40 @@ def public_item(item):
     return out
 
 
+_BLOCK = re.compile(r"(?is)\s*(?:<(p|ul|ol|h[1-6]|blockquote|table|pre|details)\b[^>]*>.*?(?:</\1>|\Z)|[^<]+|<[^>]*>)")
+# Модельдің өзіне жазған жоспары: «План ответа:», «Жауап жоспары:», ережелерді қайталаған тармақтар.
+_PLAN = re.compile(r"(?i)\A\W*(?:(?:план\s+ответа|жауап(?:тың)?\s+жоспары|answer\s+plan|анализ\s+запроса|сұрақты\s+талдау|thoughts?|thinking)\s*(?::|\.|\Z)"
+                   r"|(?:план|жоспар|черновик|нобай|plan|draft|анализ|талдау)\s*[:.]?\W*\Z)")
+_RULES = re.compile(r"(?i)`|эмодзи|язык ответа|жауап тілі|от первого лица|бірінші жақпен|system prompt|html-тег")
+
+
+def drop_plan(rich):
+    """Модель кейде жауаптың орнына не алдына ішкі жоспарын жазады (2026-12-27). Ол бөлік алынады; тек жоспар болса, "" қалады."""
+    at = cut = 0
+    planned = False
+    while at < len(rich):
+        m = _BLOCK.match(rich, at)
+        if not m or m.end() == at:
+            break
+        at, tag = m.end(), (m.group(1) or "").lower()
+        text = html.unescape(re.sub(r"<[^>]+>", " ", m.group(0))).strip()
+        if not text:
+            continue
+        if _PLAN.match(text) and tag not in ("ul", "ol", "table"):
+            planned = True
+        elif not (_RULES.search(text) or (planned and tag in ("ul", "ol"))):
+            break
+        cut = at
+    return rich[cut:].strip() if cut else rich
+
+
 def clean_rich(rich):
     """Қосымша суретті өзі көрсетпейді; агент HTML-і тазаланып қойылған (agent_core)."""
     rich = re.sub(r"(?is)<img[^>]*>", "", rich or "").strip()
     # Модель кейде жауаптың алдына сұрақты талдаған өз ойын жазып жібереді: ол абзац көрсетілмейді.
     # Жауап бірден мәнінен басталады: ең басындағы тақырып пен бөлгіш сызықтар алынады.
     rich = re.sub(r"(?i)\s*<hr\s*/?>\s*", "\n", rich).strip()
+    rich = drop_plan(rich)
     rich = re.sub(r"(?is)\A\s*<h[1-6]>.*?(?:</h[1-6]>\s*|\Z)", "", rich)
     return re.sub(r"(?is)\A\s*<p>\s*(?:пайдаланушы|қолданушы|пользователь)\b.*?(?:</p>\s*|\Z)", "", rich)
 
@@ -276,7 +304,7 @@ def align_status(rich, cards):
 
 
 def build_response(res, question="", location=None):
-    rich = res.rich_html or ""
+    rich = rich_raw = res.rich_html or ""
     items = near_first([public_item(i) for i in (res.items or [])[:MAX_ITEMS]], location)
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
     if items and "<hr/>" in rich:
@@ -299,7 +327,7 @@ def build_response(res, question="", location=None):
         "needs_city": bool(res.needs_city_clarification) or asks_city,
         "tools": list(res.tools_called or []),
         # Келесі сұрауда тарих ретінде қайтарылады («екіншісін көрсет» жұмыс істеуі үшін).
-        "memory": (res.plain_summary or text)[:MAX_HISTORY_TEXT],
+        "memory": (text if drop_plan(rich_raw) != rich_raw else res.plain_summary or text)[:MAX_HISTORY_TEXT],
     }
 
 
@@ -383,7 +411,7 @@ FORMAT_NOTE = """═════════════════════
 ҚОСЫМШАДАҒЫ ПІШІМДЕУ (жоғарыдағы 3-бөлім мен оның үлгілерінің ОРНЫНА осы қолданылады)
 ═══════════════════════════════════════════
 Жауап телефон экранында оқылады. Адалдық пен құрал қолдану ережелері (1-2 бөлім) толық күшінде қалады.
-- Бірінші сөйлемде бірден негізгі жауапты айт. «Жақсы сұрақ», «Әрине, көмектесемін» сияқты кіріспе жазба, сұрақты қайталама. Пайдаланушы не сұрағанын, сұрақтың қандай екенін, өз ойлау барысыңды жазба.
+- Бірінші сөйлемде бірден негізгі жауапты айт. «Жақсы сұрақ», «Әрине, көмектесемін» сияқты кіріспе жазба, сұрақты қайталама. Пайдаланушы не сұрағанын, сұрақтың қандай екенін, өз ойлау барысыңды, жауаптың жоспары мен нобайын жазба: тек дайын жауап.
 - Өзің туралы бірінші жақпен, «мен» деп сөйле: «атын маған жазыңыз, мен базадан қарап, мерзімін айтамын». Өзіңді «жүйе», «бот», «көмекші», «қосымша», «ЖИ» деп үшінші жақпен атама; «чатқа жазыңыз» емес, «маған жазыңыз» де.
 - Көлемін сұраққа шақта. Қысқа сұраққа 1-4 сөйлем: тақырыпсыз, кестесіз, `<hr/>` қоймай, тек `<p>`.
 - Күрделі сұраққа: алдымен 1-2 сөйлемдік түйін `<p>`, содан кейін 2-4 бөлім. Бөлім тақырыбы `<h3>`; жауаптың ең басына тақырып қойма. Астында бір-ақ сөйлем болатын тақырып жасама.
@@ -406,7 +434,7 @@ FORMAT_NOTE_RU = """════════════════════
 ═══════════════════════════════════════════
 ⚠️ ЯЗЫК ОТВЕТА: ТОЛЬКО РУССКИЙ. Пользователь пишет по-русски; весь текст, заголовки, таблицы и списки на русском, даже если инструкции выше и данные инструментов на казахском.
 Ответ читают на экране телефона. Правила честности и инструментов (разделы 1-2) действуют полностью.
-- Первое предложение сразу даёт главный ответ. Без вступлений вроде «Хороший вопрос», «Конечно, помогу», без повтора вопроса. Не описывай, что спросил пользователь, какой это вопрос и как ты рассуждаешь.
+- Первое предложение сразу даёт главный ответ. Без вступлений вроде «Хороший вопрос», «Конечно, помогу», без повтора вопроса. Не описывай, что спросил пользователь, какой это вопрос и как ты рассуждаешь; не пиши план или черновик ответа, только готовый ответ.
 - О себе говори от первого лица, «я»: «напишите мне название, я проверю по базе и назову срок». Не называй себя «система», «бот», «помощник», «приложение», «ИИ»; не «напишите в чат», а «напишите мне».
 - Объём по вопросу. На короткий вопрос 1-4 предложения: без заголовков, таблиц и `<hr/>`, только `<p>`.
 - На сложный вопрос: сначала вывод в 1-2 предложениях `<p>`, затем 2-4 раздела с заголовком `<h3>`; в самом начале ответа заголовок не ставь. Не делай заголовок ради одного предложения.
@@ -430,12 +458,18 @@ def _run(params, run_agent, **callbacks):
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent
     try:
-        res = run_agent(
-            user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
-            preloaded_history=params["history"], user_city=params["city"],
-            image_bytes=params["image"], image_mime=params["mime"],
-            format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, **callbacks,
-        )
+        for _ in range(2):
+            res = run_agent(
+                user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
+                preloaded_history=params["history"], user_city=params["city"],
+                image_bytes=params["image"], image_mime=params["mime"],
+                format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, **callbacks,
+            )
+            if res is None or res.stopped or not res.rich_html or clean_rich(res.rich_html):
+                break
+            print("[mobile_chat] жауап орнына жоспар келді, қайта сұралады")
+        else:
+            return None
     except Exception as e:
         print(f"[mobile_chat] agent error: {type(e).__name__}: {e}")
         return None

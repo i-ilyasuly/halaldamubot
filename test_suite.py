@@ -3379,6 +3379,23 @@ class TestMobileChat(unittest.TestCase):
         with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
             self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
 
+    def test_model_plan_is_never_shown(self):
+        import mobile_chat as m
+        plan = "<p>План ответа:</p>\n<ol><li>Кратко объяснить: напишите мне название.</li><li>Соблюдать все ограничения: без эмодзи, без `<code>`.</li></ol>"
+        good = "<p>Напишите мне название, я проверю его по базе.</p><ul><li>Срок</li></ul>"
+        self.assertEqual(m.clean_rich(plan), "")
+        self.assertEqual(m.clean_rich(plan + good), good)
+        self.assertEqual(m.clean_rich("<p>Жауап жоспары:</p><ul><li>бір</li></ul><p>Иә, халал.</p>"), "<p>Иә, халал.</p>")
+        self.assertEqual(m.clean_rich("<p>План"), "")  # ағын кезінде де көрінбейді
+        for fine in (good, "<ol><li>Атын жазыңыз</li></ol><p>Содан кейін</p>", "<p>Планктон халал ма? Иә.</p>", "Жай мәтін", "<p>Анализ состава: всё халяль.</p>", "<p>Анализ: всё халяль.</p>", "<b>Жарамды</b> сертификат"):
+            self.assertEqual(m.clean_rich(fine), fine)
+        # тек жоспар келсе, бір рет қайта сұралады
+        res = lambda r: mock.Mock(rich_html=r, fallback_html="", stopped=False)
+        params = {k: None for k in ("text", "location", "history", "city", "image", "mime")} | {"lang": "ru"}
+        run = mock.Mock(side_effect=[res(plan), res(good)])
+        self.assertEqual((m._run(params, run).rich_html, run.call_count), (good, 2))
+        self.assertIsNone(m._run(params, mock.Mock(side_effect=[res(plan), res(plan)])))
+
     def test_company_written_twice_is_shown_once(self):
         import twins
         mk = lambda i, title, addr, status="active", end="2027-01-30", **k: {"id": i, "title": title, "address": addr, "status": status, "certificate_expires_iso": end, **k}
