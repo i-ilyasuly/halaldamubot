@@ -39,7 +39,12 @@ def _get_company_coords(c: dict):
     lon = c.get("lon")
     try:
         if lat is not None and lon is not None and str(lat).strip() != "" and str(lon).strip() != "":
-            return float(lat), float(lon)
+            lat, lon = float(lat), float(lon)
+            # Базада бұрын орын ауысып сақталған жұп (Атырау, Орал, Ақтау): сілтемедегі нүкте дәл кері болса, соны аламыз.
+            p = extract_coords(c.get("map_link", ""))
+            if p and abs(p[0] - lon) < 0.001 and abs(p[1] - lat) < 0.001:
+                return p
+            return lat, lon
     except (TypeError, ValueError):
         pass
     return extract_coords(c.get("map_link", ""))
