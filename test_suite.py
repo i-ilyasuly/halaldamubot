@@ -3293,6 +3293,12 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "sausage/Шұжық құрамы"), ("Шұжық құрамы", ""))
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), ("", ""))
 
+    def test_comparison_table_of_additives_is_kept(self):
+        import mobile_chat
+        table = "<table><tr><td>E120</td><td>E162</td></tr></table>"
+        both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
+        self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
+
     def test_app_formatting_note_goes_only_from_the_app(self):
         import inspect
         import agent_core
