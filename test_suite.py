@@ -3299,8 +3299,9 @@ class TestMobileChat(unittest.TestCase):
         import mobile_chat
         seen = {}
         mobile_chat.handle(self._db(), {"text": "q", "lang": "ru"}, "i", "ip", lambda **kw: seen.update(kw) or self._result())
-        self.assertIn(mobile_chat.FORMAT_NOTE, seen["format_note"])
-        self.assertIn("только русский", seen["format_note"])
+        self.assertEqual(seen["format_note"], mobile_chat.FORMAT_NOTE_RU)
+        mobile_chat.handle(self._db(), {"text": "q"}, "i", "ip", lambda **kw: seen.update(kw) or self._result())
+        self.assertEqual(seen["format_note"], mobile_chat.FORMAT_NOTE)
         self.assertEqual(inspect.signature(agent_core.run_halal_agent).parameters["format_note"].default, "")
         with open("handlers_message.py", encoding="utf-8") as f:
             self.assertNotIn("format_note", f.read())
