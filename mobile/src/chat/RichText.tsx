@@ -207,7 +207,7 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
         return (
           <View key={i} style={{ paddingLeft: LIST.indent, marginTop: after }}>
             {n.tag === 'ol'
-              ? <Text style={[LINE, style, { position: 'absolute', right: '100%', width: 44, marginRight: LIST.number - LIST.indent, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
+              ? <Text style={[LINE, style, { position: 'absolute', left: LIST.indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
               : <View style={{ position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale, width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot, backgroundColor: c.textPrimary }} />}
             <Blocks nodes={inner} style={style} />
             {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - LIST.indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
