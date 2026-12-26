@@ -3293,6 +3293,12 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "sausage/Шұжық құрамы"), ("Шұжық құрамы", ""))
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), ("", ""))
 
+    def test_model_reasoning_is_not_shown(self):
+        import mobile_chat
+        self.assertEqual(mobile_chat.clean_rich("<p>Пайдаланушы тауық етін сұрады.</p>\n<p>Тауық жеңіл.</p>"), "<p>Тауық жеңіл.</p>")
+        self.assertEqual(mobile_chat.clean_rich("<p>Пользователь спрашивает о"), "")
+        self.assertEqual(mobile_chat.clean_rich("<p>Иә, пайдаланушы таңдайды.</p>"), "<p>Иә, пайдаланушы таңдайды.</p>")
+
     def test_comparison_table_of_additives_is_kept(self):
         import mobile_chat
         table = "<table><tr><td>E120</td><td>E162</td></tr></table>"
