@@ -64,7 +64,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 }}>
           <View style={{ borderRadius: 16, padding: 16, gap: 12, backgroundColor: c.bgSurface }}>
             <Text style={{ ...type.heading, color: c.textPrimary }}>{t('hist.rename')}</Text>
-            <TextInput autoFocus value={rename?.title ?? ''} onChangeText={(v) => setRename((r) => r && { ...r, title: v })} maxLength={60}
+            <TextInput autoFocus selectionColor={c.select} value={rename?.title ?? ''} onChangeText={(v) => setRename((r) => r && { ...r, title: v })} maxLength={60}
               style={{ ...type.body, color: c.textPrimary, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 }} />
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 20 }}>
               <Text onPress={() => setRename(null)} style={{ ...type.bodyStrong, color: c.textSecondary }}>{t('hist.cancel')}</Text>

@@ -1,13 +1,12 @@
 // Ш-018: тірі камера. Қаптамадағы бренд жазуына не штрих-кодқа бөлек «ұяшық» жабысады, статусы ұяшық үстінде тұрады,
 // базада бар болса астында карточка шыға келеді; өнім кадрдан кетсе, белгілері де өшеді.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Dimensions, Image, Linking, Pressable, ScrollView, Text, TextInput, useWindowDimensions, Vibration, View } from 'react-native';
+import { Dimensions, Image, Linking, Pressable, ScrollView, Text, useWindowDimensions, Vibration, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
-import { useKeyboardHeight } from '../theme/useKeyboardHeight';
 import { type } from '../theme/type';
 import { Key, t } from '../i18n';
 import { api, ApiItem } from '../api/client';
@@ -54,15 +53,12 @@ export function LiveScanner() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const space = useTabSpace();
-  const kb = useKeyboardHeight();
   const { width } = useWindowDimensions();
   const [perm, request] = useCameraPermissions();
   const [camera, setCamera] = useState(false); // камера қосулы ма
   const [focused, setFocused] = useState(false);
   const [torch, setTorch] = useState(false);
-  const [manual, setManual] = useState<string | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
-  const [typed, setTyped] = useState<string | null>(null); // қолмен енгізілген код
   const [found, setFound] = useState<Record<string, Found>>({});
   const offline = useOffline();
   const [preparing, setPreparing] = useState(false);
@@ -175,7 +171,7 @@ export function LiveScanner() {
     return () => { gone = true; setPreparing(false); };
   }, [focused, offline?.version]);
 
-  const reading = focused && !!perm?.granted && manual === null && !typed;
+  const reading = focused && !!perm?.granted;
   useEffect(() => {
     if (!HalalOcr || !reading) return;
     setReader('wait');
@@ -389,13 +385,13 @@ export function LiveScanner() {
     if (fresh) paint();
   };
 
-  const askChat = (q: string) => { setTyped(null); chatStore.newChat(); router.navigate('/chat'); ask(q); };
+  const askChat = (q: string) => { chatStore.newChat(); router.navigate('/chat'); ask(q); };
 
   if (!perm) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   if (!perm.granted) {
     return (
       <View style={{ flex: 1, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-        <CameraDenied onSettings={() => (perm.canAskAgain ? request() : Linking.openSettings())} onManual={() => router.navigate('/chat')} />
+        <CameraDenied onSettings={() => (perm.canAskAgain ? request() : Linking.openSettings())} />
       </View>
     );
   }
@@ -405,8 +401,8 @@ export function LiveScanner() {
       <Icon name={icon} color={lit ? '#000000' : '#ffffff'} size={18} />
     </Pressable>
   );
-  // Карточка: кадрда тұрған (немесе қолмен енгізілген) және базадан табылғандар.
-  const codes = typed ? [typed] : tracks.map((x) => x.code);
+  // Карточка: кадрда тұрған және базадан табылғандар.
+  const codes = tracks.map((x) => x.code);
   const hint = !HalalOcr ? t('scan.hint') : preparing ? t('scan.base') : baseFail ? t('scan.baseFail')
     : typeof reader === 'object' ? `${t('scan.readFail')} (${reader.problem})` : t(reader === 'wait' ? 'scan.warm' : 'scan.hintText') + (reader !== 'wait' && speed ? ` · ${speed} с` : '');
   const cards = codes.filter((code, i) => found[code]?.item && codes.findIndex((x) => found[x]?.item?.id === found[code].item!.id) === i);
@@ -415,7 +411,7 @@ export function LiveScanner() {
       <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }} />
       {camera ? (
         <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" enableTorch={torch}
-          onBarcodeScanned={focused && manual === null && !typed ? onScan : undefined}
+          onBarcodeScanned={focused ? onScan : undefined}
           barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'] }} />
       ) : null}
       {tracks.map((tr) => {
@@ -428,50 +424,27 @@ export function LiveScanner() {
         {round('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
       </View>
 
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 10, right: 10, bottom: kb ? kb + 8 : space + 8, gap: 8 }}>
-        {manual !== null ? (
-          <View style={{ borderRadius: 20, backgroundColor: c.bgBase, padding: 14, gap: 10 }}>
-            <TextInput autoFocus value={manual} onChangeText={(v) => setManual(v.replace(/\D/g, '').slice(0, 14))} keyboardType="number-pad" placeholder="4870000000000" placeholderTextColor={c.textTertiary}
-              style={{ ...type.title, color: c.textPrimary, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 }} />
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 10, right: 10, bottom: space + 8, gap: 8 }}>
+        {/* Ш-018: біреу — кең, екеу — қатар, үшеу және көп — сырғытып (келесісі шетінен көрініп тұрады). */}
+        {cards.length ? (
+          <ScrollView horizontal scrollEnabled={cards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {cards.map((code) => (
+              <Card key={code} item={found[code].item!} brand={!!found[code].brand} narrow={cards.length > 1}
+                width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25} onPress={() => askChat(found[code].item!.title)} />
+            ))}
+          </ScrollView>
+        ) : null}
+        {consent === 'unknown' && HalalOcr ? (
+          <View style={{ padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase }}>
+            <Text style={{ ...type.chatStrong, color: c.textPrimary }}>{t('scan.cloudTitle')}</Text>
+            <Text style={{ ...type.body, color: c.textSecondary }}>{t('scan.cloudText')}</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <OutlineButton label={t('hist.cancel')} onPress={() => setManual(null)} flex={1} />
-              <PrimaryButton label={t('scan.check')} flex={1} onPress={() => { const code = manual; if (code.length < 6) return; setManual(null); setTyped(code); lookup(code); }} />
+              <View style={{ flex: 1 }}><OutlineButton label={t('scan.cloudNo')} onPress={() => cloudConsent.answer(false)} /></View>
+              <View style={{ flex: 1 }}><PrimaryButton label={t('scan.cloudYes')} onPress={() => cloudConsent.answer(true)} /></View>
             </View>
           </View>
-        ) : (
-          <>
-            {typed && !found[typed]?.item ? (
-              <View style={{ borderRadius: 16, backgroundColor: c.bgBase, padding: 14, gap: 10 }}>
-                {found[typed]?.tone === 'searching' ? <ActivityIndicator color={c.brandPrimary} /> : <Text style={{ ...type.body, color: c.textPrimary }}>{t(found[typed]?.error ? 'scan.error' : 'scan.notInDb')}</Text>}
-              </View>
-            ) : null}
-            {/* Ш-018: біреу — кең, екеу — қатар, үшеу және көп — сырғытып (келесісі шетінен көрініп тұрады). */}
-            {cards.length ? (
-              <ScrollView horizontal scrollEnabled={cards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {cards.map((code) => (
-                  <Card key={code} item={found[code].item!} brand={!!found[code].brand} narrow={cards.length > 1}
-                    width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25} onPress={() => askChat(found[code].item!.title)} />
-                ))}
-              </ScrollView>
-            ) : null}
-            {consent === 'unknown' && HalalOcr && !typed ? (
-              <View style={{ padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase }}>
-                <Text style={{ ...type.chatStrong, color: c.textPrimary }}>{t('scan.cloudTitle')}</Text>
-                <Text style={{ ...type.body, color: c.textSecondary }}>{t('scan.cloudText')}</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <View style={{ flex: 1 }}><OutlineButton label={t('scan.cloudNo')} onPress={() => cloudConsent.answer(false)} /></View>
-                  <View style={{ flex: 1 }}><PrimaryButton label={t('scan.cloudYes')} onPress={() => cloudConsent.answer(true)} /></View>
-                </View>
-              </View>
-            ) : null}
-            <View pointerEvents="box-none" style={{ alignItems: 'center', gap: 8 }}>
-              {!cards.length && !tracks.length && !typed ? <Text style={{ ...type.body, textAlign: 'center', color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{hint}</Text> : null}
-              <Pressable onPress={() => (typed ? setTyped(null) : setManual(''))} accessibilityRole="button" style={{ paddingHorizontal: 16, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center' }}>
-                <Text style={{ ...type.bodyStrong, color: '#ffffff' }}>{t(typed ? 'scan.again' : 'scan.manual')}</Text>
-              </Pressable>
-            </View>
-          </>
-        )}
+        ) : null}
+        {!cards.length && !tracks.length ? <Text style={{ ...type.body, textAlign: 'center', color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{hint}</Text> : null}
       </View>
     </View>
   );

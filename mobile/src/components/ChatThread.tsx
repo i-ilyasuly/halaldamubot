@@ -55,7 +55,7 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
 
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
-  return <Text selectable selectionColor={c.borderStrong} style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
+  return <Text selectable selectionColor={c.select} style={{ ...type.chat, color: c.textPrimary }}>{text}</Text>;
 }
 
 // Бірнеше нәтиже табылғанда: ықшам тізім, басқанда толық карточка ашылады.

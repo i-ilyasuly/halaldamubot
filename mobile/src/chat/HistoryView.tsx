@@ -24,7 +24,7 @@ export function HistoryView({ top }: { top: number }) {
         </Pressable>
         <View style={{ flex: 1, height: 36, borderRadius: 18, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
           <Icon name="search18" color={c.textTertiary} size={15} />
-          <TextInput value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
+          <TextInput selectionColor={c.select} value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
             style={{ flex: 1, padding: 0, ...type.body, color: c.textPrimary }} />
         </View>
       </View>

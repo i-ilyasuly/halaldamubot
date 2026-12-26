@@ -1,5 +1,7 @@
-import React, { useMemo } from 'react';
-import { PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { nextTips } from '../chat/tips';
+import { AppState, PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useDerivedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { dimmed, show } from '../theme/motion';
@@ -12,7 +14,7 @@ import { WavingHand } from './WavingHand';
 
 // Сұрғылт жазу, ішімен жасыл түс жүреді; әріптен тыс жарық жоқ (Патша, 2026-12-26).
 const TONE: Record<'light' | 'dark', Tone> = { light: { text: '#85858c', light: '#12a150' }, dark: { text: '#7d8380', light: '#5fe39a' } };
-const HAND = 1.15, GAP = 0.32; // қол белгісі мен арасы, em
+const HAND = 1.35, GAP = 0.32; // қол белгісі мен арасы, em
 const ROW = 44, STEM = 9, TURN = 16, TIP = 36;
 
 // Сұрақтың астынан төмен түсіп, әр ұсынысқа жұмсақ бұрылатын стрелка.
@@ -42,14 +44,20 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
   }, [label, compact, fontScale, screen]);
   const { clock, still } = useShineClock();
   const center = useDerivedValue(() => (still ? line.textEm / 2 : bandCenter(clock.get(), line.textEm)));
-  const tips = [t('chat.try1'), t('chat.try2'), t('chat.try3')];
+  // Ұсыныстар бет көзден таса болғанда ауысады: басқа бетке өткенде не қосымшадан шыққанда.
+  const [tips, setTips] = useState(nextTips);
+  useFocusEffect(useCallback(() => () => setTips(nextTips()), []));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') setTips(nextTips()); });
+    return () => sub.remove();
+  }, []);
   const tone = TONE[scheme];
   return (
     <Animated.View entering={show} style={{ flex: 1 }}>
       <View style={{ flex: 1 }} />
       <View accessible accessibilityRole="text" accessibilityLabel={label} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: GAP * line.em }}>
         <ShineText line={line} center={center} tone={tone} />
-        <WavingHand size={HAND * line.em} color={tone.text} />
+        <WavingHand size={HAND * line.em} />
       </View>
       <View style={{ flexGrow: 1, flexShrink: 0, flexBasis: 0, paddingHorizontal: 8 }}>
         {compact ? null : (

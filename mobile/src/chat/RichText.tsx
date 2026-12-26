@@ -111,7 +111,7 @@ function Blocks({ nodes, style }: { nodes: (Node | string)[]; style?: TextStyle 
   };
   const flush = () => {
     flushRun();
-    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.borderStrong} style={[{ ...type.chat, color: c.textPrimary }, style]}>{parts}</Text>);
+    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[{ ...type.chat, color: c.textPrimary }, style]}>{parts}</Text>);
     parts = [];
   };
   for (const n of nodes) {

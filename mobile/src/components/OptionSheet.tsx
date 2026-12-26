@@ -48,7 +48,7 @@ export function InputSheet({ visible, title, initial, onSave, onClose }: { visib
   return (
     <Sheet visible={visible} title={title} onClose={onClose}>
       <View style={{ paddingHorizontal: 10, gap: 12 }}>
-        <TextInput autoFocus value={v} onChangeText={setV} maxLength={40}
+        <TextInput autoFocus selectionColor={c.select} value={v} onChangeText={setV} maxLength={40}
           style={{ ...type.menu, color: c.textPrimary, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 }} />
         <Pressable onPress={() => { onClose(); onSave(v.trim()); }} accessibilityRole="button"
           style={{ height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg }}>

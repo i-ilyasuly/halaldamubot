@@ -125,7 +125,7 @@ export function SavedSkeleton() {
 }
 
 // Figma «5 · Камера рұқсаты»: 333 карта, r28, bg/base.
-export function CameraDenied({ onSettings, onManual }: { onSettings?: () => void; onManual?: () => void }) {
+export function CameraDenied({ onSettings }: { onSettings?: () => void }) {
   const { c } = useTheme();
   return (
     <View style={{ width: '100%', maxWidth: 333, borderRadius: 24, backgroundColor: c.bgBase, paddingVertical: 24, paddingHorizontal: 20, gap: 12, alignItems: 'center' }}>
@@ -134,7 +134,6 @@ export function CameraDenied({ onSettings, onManual }: { onSettings?: () => void
       <Text style={{ ...type.label, color: c.textSecondary, textAlign: 'center' }}>{t('st.camText')}</Text>
       <View style={{ alignSelf: 'stretch', gap: 12, paddingTop: 0 }}>
         <PrimaryButton label={t('st.openSettings')} onPress={onSettings} />
-        <OutlineButton label={t('st.manual')} onPress={onManual} />
       </View>
     </View>
   );

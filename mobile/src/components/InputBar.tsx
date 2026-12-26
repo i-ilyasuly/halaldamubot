@@ -1,6 +1,6 @@
 import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, interpolateColor, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
 import { dimmed, EASE, QUICK, show } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
@@ -63,8 +63,8 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
 
   const lit = useSharedValue(active ? 1 : 0);
   useEffect(() => { lit.set(withTiming(active ? 1 : 0, { duration: QUICK })); }, [active, lit]);
-  const off = c.bgSurface2, on = c.brandPrimary;
-  const sendStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(lit.get(), [0, 1], [off, on]) }), [off, on]);
+  // Жеңіл жасыл фон, қою жасыл белгі (Патша, 2026-12-26); жіберетін ештеңе жоқта белгі бозарып тұрады.
+  const sendStyle = useAnimatedStyle(() => ({ opacity: 0.45 + 0.55 * lit.get() }));
 
   // Мәтін бір қатарға сыйып тұрғанда «таблетка», толғанда мәтін үстіде, түймелер астында.
   // TextInput екі күйде де сол орнында қалады (пернетақта жабылмасын) — тек шегіністері ауысады.
@@ -84,7 +84,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         multiline
         numberOfLines={Platform.OS === 'web' ? 1 : undefined}
         submitBehavior="newline"
-        selectionColor={c.textTertiary}
+        selectionColor={c.select}
         style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
           ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: SIDE.right, marginVertical: 9 }) }}
       />
@@ -99,9 +99,11 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
           </Pressable>
         ) : null}
         <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ opacity: dimmed(pressed) })}>
-          <Animated.View style={[circle, sendStyle]}>
-            <Animated.View key={busy ? 'stop' : 'send'} entering={show}><Icon name={busy ? 'stop' : 'arrowup'} color={active ? c.textOnBrand : c.iconSend} /></Animated.View>
-          </Animated.View>
+          <View style={{ ...circle, backgroundColor: c.halalBg }}>
+            <Animated.View style={sendStyle}>
+              <Animated.View key={busy ? 'stop' : 'send'} entering={show}><Icon name={busy ? 'stop' : 'arrowup'} color={c.halalFg} /></Animated.View>
+            </Animated.View>
+          </View>
         </Pressable>
       </View>
       </View>
