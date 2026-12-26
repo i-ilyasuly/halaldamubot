@@ -1591,6 +1591,26 @@ class TestCleanGoldDataAndPublicAPI(unittest.TestCase):
         self.assertEqual(stats["archived_stale"], 1)
 
 
+
+class TestSwappedCoordinates(unittest.TestCase):
+    """2GIS сілтемесі бойлықты бірінші жазады: батыс қалаларда ендікпен шатаспауы керек."""
+    ATYRAU = "https://2gis.kz/atyrau/firm/7?m=51.904434%2C47.104831%2F16"
+
+    def test_link_order_depends_on_site(self):
+        from search_logic import extract_coords
+        self.assertEqual(extract_coords(self.ATYRAU), (47.104831, 51.904434))
+        self.assertEqual(extract_coords("https://2gis.kz/almaty/firm/7/76.91,43.24"), (43.24, 76.91))
+        self.assertEqual(extract_coords("https://www.google.kz/maps/place/A/@47.10,51.90,17z/data=!3m1!4b1"), (47.10, 51.90))
+        self.assertIsNone(extract_coords("https://2gis.kz/search/abc"))
+        self.assertIsNone(extract_coords(None))
+
+    def test_saved_swapped_pair_is_read_correctly(self):
+        from search_logic import _get_company_coords
+        self.assertEqual(_get_company_coords({"lat": 51.904434, "lon": 47.104831, "map_link": self.ATYRAU}), (47.104831, 51.904434))
+        self.assertEqual(_get_company_coords({"lat": 43.24, "lon": 76.91, "map_link": ""}), (43.24, 76.91))
+        self.assertEqual(_get_company_coords({"lat": 43.24, "lon": 76.91, "map_link": self.ATYRAU}), (43.24, 76.91))
+
+
 if __name__ == '__main__':
     unittest.main()
 
