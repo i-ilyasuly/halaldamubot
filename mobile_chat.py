@@ -164,6 +164,8 @@ def public_item(item):
     centers = search._false_spots() if search and hasattr(search, "_false_spots") else frozenset()
     point, _ = geo_points.resolve(out["id"], address, item.get("map_link"), item.get("lat"), item.get("lon"), centers)
     out["lat"], out["lon"] = point or (None, None)
+    if (geo_points.checked_entry(out["id"], address) or {}).get("approx"):
+        out["approx"] = True
     for src, dst in (("map_link", "map_link"), ("image_url", "image_url")):
         url = str(item.get(src) or "")
         if url.startswith(("http://", "https://")):

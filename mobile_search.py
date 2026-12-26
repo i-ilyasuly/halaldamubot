@@ -282,7 +282,10 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         status = _place_status(d, today_iso)
         if status in ("revoked", "unknown"):
             continue
-        found.append(_place(it, d, status, la, lo, int(round(dist))))
+        place = _place(it, d, status, la, lo, int(round(dist)))
+        if (geo_points.checked_entry(key, d.get("address")) or {}).get("approx"):
+            place["approx"] = True
+        found.append(place)
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
     found = _once(found)

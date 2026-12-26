@@ -73,6 +73,9 @@ def slim_company(doc, centers=frozenset()):
         out["lat"], out["lon"] = round(point[0], 6), round(point[1], 6)
     if source in ("checked", "none"):
         out.pop("map_link", None)
+        link = (geo_points.checked_entry(key, out.get("address")) or {}).get("link")
+        if link:
+            out["map_link"] = link
     return out
 
 

@@ -18,7 +18,8 @@ CITY_CENTERS = {
 }
 _CITY = re.compile(r"(?i)([а-яәіңғүұқөһё-]+)\s+қ(?:аласы|\.)")
 # Қаладан басқа елді мекен жазылса (ауыл, шағын қала), қала орталығымен салыстыру мағынасыз.
-_VILLAGE = re.compile(r"(?i)\b(?:ауылы|ауыл|село|аул|поселок|посёлок|кенті|а/о)\b|\bс\.\s*[А-ЯӘІҢҒҮҰҚӨҺ]")
+_VILLAGE = re.compile(r"(?i)\b(?:ауылы|ауыл|село|аул|поселок|посёлок|кенті|а/о)\b")
+_VILLAGE_S = re.compile(r"\bс\.\s*[А-ЯӘІҢҒҮҰҚӨҺ]")  # «с. Опытное»; бас әріппен «С. Сейфуллин» — адам аты
 _RU = {
     "алматы": "алматы", "астана": "астана", "нур-султан": "астана", "нұр-сұлтан": "астана", "шымкент": "шымкент", "караганда": "қарағанды",
     "актобе": "ақтөбе", "тараз": "тараз", "павлодар": "павлодар", "усть-каменогорск": "өскемен", "семей": "семей", "атырау": "атырау",
@@ -67,7 +68,7 @@ def link_point(link):
 
 def address_city(address):
     """Мекенжайда аталған белгілі қала (кіші әріппен). Ауыл не басқа қала да жазылса, "": салыстыруға болмайды."""
-    if _VILLAGE.search(address or ""):
+    if _VILLAGE.search(address or "") or _VILLAGE_S.search(address or ""):
         return ""
     named = [m.group(1).lower() for m in _CITY.finditer(address or "")]
     if any(n not in CITY_CENTERS and n not in _RU for n in named):
@@ -101,7 +102,7 @@ _checked = None
 
 
 def checked_points():
-    """Мекенжайындағы көше мен үй нөмірі OpenStreetMap-та дәл табылған нүктелер: {id не "a:мекенжай": {address, lat, lon}}."""
+    """Мекенжайындағы көше мен үй нөмірі OpenStreetMap-та дәл табылған нүктелер: {id не "a:мекенжай": {address, lat, lon, approx?, link?}}."""
     global _checked
     if _checked is None:
         try:
@@ -110,6 +111,17 @@ def checked_points():
         except (OSError, ValueError):
             _checked = {}
     return _checked
+
+
+def checked_entry(item_id, address):
+    """Қолмен не ашық картадан табылған нүкте -> {address, lat, lon, approx?, link?} не None.
+
+    approx — дәл үйі емес, сол көшедегі көрші үй: қашықтық «шамамен» деп көрсетіледі.
+    """
+    known = checked_points()
+    # Чат карточкасында id «c_» белгісінсіз келеді; филиалдың тұрақты id-і жоқ, сондықтан ол мекенжайымен ізделеді.
+    c = known.get(str(item_id)) or known.get(f"c_{item_id}") or known.get("a:" + str(address or ""))
+    return c if c and c.get("address") == (address or "") else None  # мекенжай өзгерсе, ескі нүкте қолданылмайды
 
 
 def _spot(p):
@@ -166,7 +178,7 @@ def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset())
         for q in (saved, saved[::-1]):
             if in_kz(*q) and _spot(q) not in centers and fits(q, address) and (address_city(address) or q == saved):
                 return q, "saved"
-    c = checked_points().get(str(item_id)) or checked_points().get("a:" + str(address or ""))  # филиалдың тұрақты id-і жоқ
-    if c and c.get("address") == (address or ""):  # мекенжай өзгерсе, ескі нүкте қолданылмайды
+    c = checked_entry(item_id, address)
+    if c:
         return (c["lat"], c["lon"]), "checked"
     return None, "none"

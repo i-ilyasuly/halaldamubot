@@ -218,6 +218,25 @@ def _build_geocode_query(address: str, region_name: str = "") -> str:
     return q
 
 
+def _house_numbers(text) -> set:
+    """Мәтіндегі үй нөмірлері: «53/8», «2Б» (латынша B мен кирилше В бірдей саналады)."""
+    latin = str.maketrans("abcekmhopxy", "авсекмнорху")
+    return {n.lower().translate(latin) for n in re.findall(r"\d+[A-Za-zА-Яа-я]?(?:/\d+[A-Za-zА-Яа-я]?)?", str(text or ""))}
+
+
+def _is_exact_google_result(result: dict, query: str) -> bool:
+    """Google үйді таппаса, қатенің орнына қаланың не көшенің ортасын қайтарады. Ондай жауап — мекеменің орны емес.
+
+    2026-12-26: осы тексеріс болмағандықтан 370-тен астам мекеме мен филиал қала орталығына «қонып» қалған.
+    """
+    number = next((c.get("long_name") for c in result.get("address_components") or [] if "street_number" in (c.get("types") or [])), "")
+    if number:  # сұралған үй емес, көршісі табылса да қабылданбайды
+        return bool(_house_numbers(number) & _house_numbers(query))
+    known = set(result.get("types") or []) & {"establishment", "point_of_interest", "premise", "subpremise"}
+    exact = (result.get("geometry") or {}).get("location_type") == "ROOFTOP"
+    return not result.get("partial_match") and (bool(known) or exact)
+
+
 def geocode_company_address(address: str, region_name: str = "", api_key: str = None):
     """
     GPS координаты жоқ мекеме мекенжайын геокодтайды:
@@ -246,7 +265,7 @@ def geocode_company_address(address: str, region_name: str = "", api_key: str = 
             )
             data = r.json() if r.status_code == 200 else {}
             results = data.get("results") or []
-            if results:
+            if results and _is_exact_google_result(results[0], query):
                 loc = (results[0].get("geometry") or {}).get("location") or {}
                 lat, lon = loc.get("lat"), loc.get("lng")
                 if _is_valid_kz_coord(lat, lon):
@@ -258,12 +277,13 @@ def geocode_company_address(address: str, region_name: str = "", api_key: str = 
     try:
         r = requests.get(
             "https://nominatim.openstreetmap.org/search",
-            params={"q": query, "format": "json", "limit": 1, "countrycodes": "kz"},
+            params={"q": query, "format": "json", "limit": 1, "countrycodes": "kz", "addressdetails": 1},
             headers={"User-Agent": "HalalDamuBot/1.0 (halaldamu.kz)"},
             timeout=6,
         )
         rows = r.json() if r.status_code == 200 else []
-        if isinstance(rows, list) and rows:
+        # Үй нөмірі сұралғанмен бірдей болса ғана: әйтпесе бұл да қаланың не көшенің ортасы.
+        if isinstance(rows, list) and rows and _house_numbers((rows[0].get("address") or {}).get("house_number")) & _house_numbers(query):
             lat, lon = rows[0].get("lat"), rows[0].get("lon")
             if _is_valid_kz_coord(lat, lon):
                 return round(float(lat), 6), round(float(lon), 6), "nominatim"

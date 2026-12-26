@@ -53,6 +53,7 @@ export default function DataScreen() {
           </View>
           {server?.updated_at ? <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.last', { d: stamp(server.updated_at) })}</Text> : null}
           <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.source')}</Text>
+          <Text style={{ ...type.label, color: c.textTertiary }}>{t('data.maps')}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <StatCard flex value={String(server?.counts?.companies ?? off?.companies ?? '—')} label={t('data.companies')} />

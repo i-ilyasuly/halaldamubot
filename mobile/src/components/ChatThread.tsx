@@ -92,7 +92,7 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
       {shown.map((it, i) => {
         const m = toCardModel(it);
         const badge = m.tone === 'halal' ? t('scan.halal') : m.tone === 'warn' ? t('scan.soon') : m.tone === 'expired' ? t('scan.expired') : m.tone === 'haram' ? t('card.haramShort') : m.tone === 'doubt' ? t('card.doubtShort') : '';
-        const dist = it.distance_m === undefined ? '' : fmtDist(it.distance_m);
+        const dist = it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx);
         const at = it.kind === 'company' ? branchParts(it.address || it.region) : { street: '', name: '' };
         const row = it.kind !== 'company' ? { title: it.title, sub: it.name }
           : branches ? { title: at.street, sub: [dist, it.date_end ? t('place.until', { d: it.date_end }) : '', at.name].filter(Boolean).join(' · ') }

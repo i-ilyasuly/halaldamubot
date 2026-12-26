@@ -19,7 +19,8 @@ export type ApiItem =
 
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
 export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
-  category?: PlaceCategory };
+  category?: PlaceCategory;
+  approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
 export const api = {
   // brand — мекеме аталуы мүмкін сұрақ: танылса, тек соның орындары келеді (жауапта brand — танылған атау).
@@ -55,7 +56,7 @@ export async function identifyProduct(jpegB64: string, installId: string): Promi
 }
 
 // ---- ЖИ агенті (POST /v1/chat) ----
-export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number };
+export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number; approx?: boolean };
 export type AgentReply = {
   text: string;
   html?: string;

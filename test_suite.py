@@ -3339,6 +3339,42 @@ class TestMobileChat(unittest.TestCase):
         both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
         self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
 
+    def test_geocoder_does_not_take_the_city_for_the_house(self):
+        import data_enrichment as d
+        def google(**r):
+            base = {"geometry": {"location": {"lat": 49.8047, "lng": 73.1094}, "location_type": "APPROXIMATE"}, "types": ["locality", "political"], "partial_match": True}
+            return mock.Mock(status_code=200, json=lambda: {"results": [{**base, **r}]})
+        def osm(house):
+            return mock.Mock(status_code=200, json=lambda: [{"lat": "49.8069", "lon": "73.1044", "address": {"house_number": house} if house else {}}])
+        nr = lambda n: [{"long_name": n, "types": ["street_number"]}]
+        top = {"location": {"lat": 49.80, "lng": 73.10}, "location_type": "ROOFTOP"}
+        ask = lambda *answers: (mock.patch("requests.get", side_effect=list(answers)), "Қарағанды, Нүркен Әбдіров даңғылы 38")
+        for answers, want in (
+            ((google(), osm("")), ""),                                                     # екеуі де қаланың ортасын берді
+            ((google(), osm("38")), "nominatim"),
+            ((google(geometry=top, types=["street_address"], address_components=nr("38")), ), "google_geocoding"),
+            ((google(geometry=top, types=["street_address"], address_components=nr("36")), osm("36")), ""),  # көрші үй
+        ):
+            patch, address = ask(*answers)
+            with patch:
+                self.assertEqual(d.geocode_company_address(address, api_key="k")[2], want)
+
+    def test_neighbour_house_is_marked_approximate(self):
+        import geo_points, mobile_chat, mobile_search
+        addr = "Тараз қаласы, Рысқұлов көшесі, 31А"
+        known = {"a:" + addr: {"address": addr, "lat": 42.9, "lon": 71.37, "approx": True}}
+        items = [{"k": "c_1", "data": {"title": "«Chef»", "address": addr, "certificate_expires_iso": "2027-08-24", "category_type": "restaurant"}}]
+        with mock.patch.object(geo_points, "_checked", known):
+            r = mobile_search.nearby(items, 42.9, 71.37, 2, 3, "2026-12-26")[1]
+            self.assertEqual((r["count"], r["items"][0].get("approx")), (1, True))
+            self.assertTrue(mobile_chat.public_item({"id": "1", "title": "«Chef»", "address": addr}).get("approx"))
+            self.assertNotIn("approx", mobile_chat.public_item({"id": "2", "title": "«B»", "address": "Тараз қаласы, Абай, 1", "lat": 42.9, "lon": 71.37}))
+
+    def test_initial_is_not_a_village(self):
+        import geo_points as g
+        self.assertEqual(g.address_city("Астана, С. Сейфуллин, 1"), "астана")
+        self.assertEqual(g.address_city("Алматы қаласы, с. Опытное, 4"), "")
+
     def test_city_centre_is_not_a_place(self):
         import geo_points as g
         link = "https://2gis.kz/shymkent/geo/1?m=69.587630%2C42.320534%2F12"
