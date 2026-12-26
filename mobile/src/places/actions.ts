@@ -3,7 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import type { PlaceDetail } from './store';
 
 const query = (p: PlaceDetail) =>
-  typeof p.lat === 'number' && typeof p.lon === 'number' ? `${p.lat},${p.lon}` : [p.title, p.address].filter(Boolean).join(', ');
+  typeof p.lat === 'number' && typeof p.lon === 'number' ? `${p.lat},${p.lon}` : (p.address || p.title).replace(/^(ҚР|РК|КР),\s*/i, '').replace(/[.;:\s]+$/, '');
 
 const hasPoint = (p: PlaceDetail) => typeof p.lat === 'number' && typeof p.lon === 'number';
 
