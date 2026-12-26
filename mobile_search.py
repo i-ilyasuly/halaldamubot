@@ -173,6 +173,31 @@ def _haversine_m(lat1, lon1, lat2, lon2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
+# Мекенжайда аталған қала мен нүктені салыстыру үшін (қала орталықтары, жуық).
+_CITY_CENTERS = {
+    "алматы": (43.24, 76.92), "астана": (51.13, 71.43), "шымкент": (42.32, 69.60), "қарағанды": (49.80, 73.10),
+    "ақтөбе": (50.28, 57.20), "тараз": (42.90, 71.37), "павлодар": (52.29, 76.95), "өскемен": (49.95, 82.60),
+    "семей": (50.41, 80.25), "атырау": (47.10, 51.90), "қостанай": (53.20, 63.60), "қызылорда": (44.85, 65.50),
+    "орал": (51.23, 51.37), "петропавл": (54.87, 69.15), "ақтау": (43.65, 51.17), "түркістан": (43.30, 68.25),
+    "көкшетау": (53.28, 69.40), "талдықорған": (45.02, 78.37),
+}
+_CITY_IN_ADDRESS = re.compile(r"(?i)([а-яәіңғүұқөһё]+)\s+қ(?:аласы|\.)")
+
+
+def true_point(lat, lon, address, max_km=60):
+    """Мекенжайындағы қаладан алыс тұрған қате нүкте: ендік пен бойлық ауысса, түзетеді; түсініксіз болса, None.
+
+    Базаның өзі өзгермейді. Қала атауы танылмаса, нүкте сол күйі қалады.
+    """
+    m = _CITY_IN_ADDRESS.search(address or "")
+    center = _CITY_CENTERS.get(m.group(1).lower()) if m else None
+    if not center or _haversine_m(lat, lon, *center) <= max_km * 1000:
+        return lat, lon
+    if -90 <= lon <= 90 and _haversine_m(lon, lat, *center) <= max_km * 1000:
+        return lon, lat
+    return None
+
+
 def _iso_to_dmy(iso):
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", iso or "")
     return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else ""
@@ -203,9 +228,13 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
         if la is None or lo is None:
             continue
         try:
-            dist = _haversine_m(lat, lon, float(la), float(lo))
+            point = true_point(float(la), float(lo), d.get("address"))
         except (TypeError, ValueError):
             continue
+        if point is None:
+            continue
+        la, lo = point
+        dist = _haversine_m(lat, lon, la, lo)
         if dist > radius_km * 1000:
             continue
         status = _place_status(d, today_iso)
@@ -220,6 +249,8 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
             "date_end": _iso_to_dmy(d.get("certificate_expires_iso")),
             "lat": float(la), "lon": float(lo),
             "distance_m": int(round(dist)),
+            # Картадағы санат батырмалары: restaurant | store | manufacturer | other.
+            "category": d.get("category_type") if d.get("category_type") in ("restaurant", "store", "manufacturer") else "other",
         })
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))

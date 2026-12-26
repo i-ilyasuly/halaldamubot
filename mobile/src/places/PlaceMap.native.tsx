@@ -21,6 +21,13 @@ const DARK = [
   { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10201a' }] },
 ];
 
+// Google-дың өз дүкендері, кафелері мен аялдамалары көрсетілмейді: картада тек халал мекемелер тұрады (Патша 2026-12-26).
+const CLEAN = [
+  { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ visibility: 'on' }] },
+  { featureType: 'transit', stylers: [{ visibility: 'off' }] },
+];
+
 function regionOf(points: { lat: number; lon: number }[]) {
   const lats = points.map((p) => p.lat);
   const lons = points.map((p) => p.lon);
@@ -31,13 +38,13 @@ function regionOf(points: { lat: number; lon: number }[]) {
   };
 }
 
-export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, width, height, radius = 0, lite, focus: center, bottomPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, width, height, radius = 0, lite, focus: center, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
   const { c, scheme } = useTheme();
   const ref = useRef<MapView>(null);
   const points = found;
   const focus = points.length ? points : me ? [me] : [];
   const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
-  const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
+  const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta},${center?.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
   const region = () => around ?? regionOf(focus);
   useEffect(() => {
     if (!lite && (around || focus.length)) ref.current?.animateToRegion(region(), 350);
@@ -61,11 +68,13 @@ export function PlaceMap({ spec, points: found, me, selected = 0, onSelect, widt
         style={{ flex: 1 }}
         initialRegion={around || focus.length ? region() : { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 }}
         liteMode={lite}
-        customMapStyle={scheme === 'dark' ? DARK : []}
+        customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
+        showsPointsOfInterests={false}
+        showsIndoors={false}
         showsUserLocation
         showsMyLocationButton={false}
         toolbarEnabled={false}
-        mapPadding={{ top: 0, left: 0, right: 0, bottom: bottomPadding }}
+        mapPadding={{ top: topPadding, left: 0, right: 0, bottom: bottomPadding }}
       >
         {points.map((p, i) => {
           const sel = i === selected;

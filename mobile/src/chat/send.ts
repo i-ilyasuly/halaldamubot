@@ -161,10 +161,11 @@ export async function sendLocation(question: string) {
   await shareLocation(chatId, question || undefined);
 }
 
-export async function currentLocation(): Promise<{ lat: number; lon: number } | null> {
+/** fresh: «менің орным» батырмасы — ескі орын емес, дәл қазіргісі. */
+export async function currentLocation(fresh = false): Promise<{ lat: number; lon: number } | null> {
   const perm = await Location.requestForegroundPermissionsAsync();
   if (perm.status !== 'granted') return null;
-  const pos = (await Location.getLastKnownPositionAsync({ maxAge: 120000 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+  const pos = (fresh ? null : await Location.getLastKnownPositionAsync({ maxAge: 120000 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
   lastLoc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
   rememberCity(lastLoc);
   return lastLoc;

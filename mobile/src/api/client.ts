@@ -17,7 +17,8 @@ export type ApiItem =
   | { kind: 'company'; id: string; title: string; status: 'active' | 'expired' | 'revoked' | 'unknown'; date_end: string; region: string; address: string; lat: number | null; lon: number | null }
   | { kind: 'additive'; id: string; title: string; name: string; info: string; status: 'halal' | 'haram' | 'doubtful' };
 
-export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number; lon: number; distance_m: number };
+export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
+export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number; lon: number; distance_m: number; category?: PlaceCategory };
 
 export const api = {
   places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),

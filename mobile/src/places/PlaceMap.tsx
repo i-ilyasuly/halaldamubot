@@ -12,7 +12,9 @@ export type PlaceMapProps = {
   height: number;
   radius?: number;
   lite?: boolean; // чаттағы шағын карта: қозғалмайды
-  focus?: { lat: number; lon: number; delta: number }; // берілсе, карта барлық нүктені емес, осы жерді көрсетеді
+  focus?: { lat: number; lon: number; delta: number; n?: number }; // n өзгерсе, сол жерге қайта апарады
+  topPadding?: number;
+  // берілсе, карта барлық нүктені емес, осы жерді көрсетеді
   bottomPadding?: number; // төменгі парақ жауып тұрған биіктік (Google белгісі көрінуі керек)
 };
 

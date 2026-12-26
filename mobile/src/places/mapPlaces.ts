@@ -19,5 +19,5 @@ export function toPlaceItem(p: ApiPlace, now: Date = new Date()): PlaceItem {
 }
 export function toPlaceDetail(p: ApiPlace, now: Date = new Date()): PlaceDetail {
   const it = toPlaceItem(p, now);
-  return { id: p.id, title: p.title, subtitle: `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge, lat: p.lat, lon: p.lon, address: p.address || p.region };
+  return { id: p.id, title: p.title, subtitle: `${p.address || p.region} · ${fmtDist(p.distance_m)} · ${t('place.walk', { n: walkMin(p.distance_m) })}`, cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: it.badge, lat: p.lat, lon: p.lon, address: p.address || p.region, category: p.category ?? 'other', dist: fmtDist(p.distance_m) };
 }

@@ -1,19 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Platform, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import { useTabSpace } from '../../src/components/TabBar';
-import { api } from '../../src/api/client';
+import { api, ApiItem, ApiPlace } from '../../src/api/client';
 import { toPlaceDetail } from '../../src/places/mapPlaces';
 import { currentLocation } from '../../src/chat/send';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
+import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
 import { REF } from '../../src/theme/tokens';
-import { Icon } from '../../src/components/Icon';
+import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
+import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
 import { toPoints } from '../../src/places/points';
 import { openRoute, sharePlace } from '../../src/places/actions';
-import { MAP_FULL, OutlineButton, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
+import { MAP_FULL, OutlineButton, PlaceRow, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { type } from '../../src/theme/type';
@@ -25,7 +27,14 @@ function isDemo(): boolean {
   return new URLSearchParams(window.location.search).get('demo') === 'places-3';
 }
 
-// Figma «3 · Толық карта»: толық экран карта, «Артқа», төменгі парақта таңдалған орын.
+// Басқа қаладан табылған мекеме (сервер іздеуі): қашықтығы белгісіз, сондықтан көрсетілмейді.
+function farPlace(it: ApiItem): PlaceDetail | null {
+  if (it.kind !== 'company' || typeof it.lat !== 'number' || typeof it.lon !== 'number' || (it.status !== 'active' && it.status !== 'expired')) return null;
+  const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: 0, category: (it as { category_type?: ApiPlace['category'] }).category_type };
+  return { ...toPlaceDetail(p), dist: undefined, subtitle: [it.region, it.address].filter(Boolean).join(' · ') };
+}
+
+// Толық экран карта: жоғарыда іздеу мен санаттар, төменде таңдалған орын, екі шетінде тізім мен «менің орным».
 export default function Places() {
   const { c } = useTheme();
   const top = useTopInset();
@@ -36,16 +45,18 @@ export default function Places() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
   const loading = React.useRef(false);
-  const locate = React.useCallback(async () => {
+  const [cam, setCam] = useState<{ lat: number; lon: number; delta: number; n: number } | null>(null); // пайдаланушы өзі сұраған көрініс
+  const locate = React.useCallback(async (mine = false) => {
     if (loading.current) return;
     loading.current = true;
     setStatus('loading');
     try {
-      const loc = await currentLocation().catch(() => undefined);
+      const loc = await currentLocation(mine).catch(() => undefined);
       if (loc === undefined) setStatus('nofix');
       else if (!loc) setStatus('denied');
       else {
         setMe(loc);
+        if (mine) setCam((v) => ({ ...loc, delta: 0.012, n: (v?.n ?? 0) + 1 }));
         // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
         const r = await api.places(loc.lat, loc.lon, 30, 1500);
         setList(r.items.map((p) => toPlaceDetail(p)));
@@ -63,29 +74,78 @@ export default function Places() {
     if (!demo && !list.length) locate();
   }, [demo, list.length, locate]));
   const [sheetH, setSheetH] = useState(0);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<Category>('all');
+  const [asList, setAsList] = useState(false);
   // Чатта басылған орын картада таңдалып көрсетіледі.
-  useEffect(() => placesStore.subscribe(() => { setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
+  useEffect(() => placesStore.subscribe(() => { setCam(null); setQuery(''); setCategory('all'); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
   const all = useMemo(() => {
     const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
     return list.length ? [...list, ...extra] : placesStore.get();
   }, [list, pick]);
-  const found = pick ? all.findIndex((p) => p.id === pick.id) : -1;
+  const [far, setFar] = useState<PlaceDetail[]>([]); // осы маңнан табылмаса, бүкіл Қазақстаннан
+  const near = useMemo(() => filterPlaces(all, category, query), [all, category, query]);
+  useEffect(() => {
+    setFar([]);
+    const q = query.trim();
+    if (q.length < 3 || near.length) return;
+    let gone = false;
+    const timer = setTimeout(() => {
+      api.search(q).then((r) => { if (!gone) setFar(filterPlaces(r.items.map(farPlace).filter((p): p is PlaceDetail => !!p), category, '')); }).catch(() => {});
+    }, 450);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [query, category, near.length]);
+  const shown = near.length ? near : far;
+  const choose = (p: PlaceDetail) => { Keyboard.dismiss(); setCam(null); setPick(p); setAsList(false); };
+  const back = React.useCallback(() => {
+    Keyboard.dismiss();
+    if (asList) { setAsList(false); return true; }
+    if (query) { setQuery(''); return true; }
+    return false;
+  }, [asList, query]);
+  useFocusEffect(React.useCallback(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', back);
+    return () => sub.remove();
+  }, [back]));
+
+  const found = pick ? shown.findIndex((p) => p.id === pick.id) : -1;
   const idx = found >= 0 ? found : 0;
-  const sel = demo ? DEMO : all[idx];
-  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(all.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
-  const center = pick && typeof pick.lat === 'number' ? { lat: pick.lat, lon: pick.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : undefined;
+  const sel = demo ? DEMO : shown[idx];
+  const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(shown.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
+  // Іздеу не санат таңдалғанын көрсетпесе, карта сол тізімнің біріншісіне барады.
+  const aim = found >= 0 ? pick : (query || far.length) && sel ? sel : null;
+  const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : undefined);
   const [boxH, setBoxH] = useState<number>(REF.height);
+  const [headH, setHeadH] = useState(110);
+  const kb = useKeyboardHeight();
+  const head = top + 8;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : toPoints(all)} me={me ?? undefined} selected={idx} focus={center} onSelect={(i) => setPick(all[i] ?? null)} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : toPoints(shown)} me={me ?? undefined} selected={idx} focus={center} onSelect={(i) => { setCam(null); setPick(shown[i] ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
-      <Pressable onPress={() => router.navigate('/chat')} accessibilityLabel="Артқа"
-        style={{ position: 'absolute', left: 16, top: top + (56 - REF.insetTop), width: 44, height: 44, borderRadius: 999, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="chevL" color={c.textPrimary} size={22} />
-      </Pressable>
-      {sel ? (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
+      {asList ? (
+        <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>
+          <FlatList data={shown} keyExtractor={(p) => p.id} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} initialNumToRender={12}
+            contentContainerStyle={{ paddingTop: head + headH + 6, paddingHorizontal: 16, paddingBottom: Math.max(kb, space) + 72, gap: 8 }}
+            onScrollBeginDrag={() => Keyboard.dismiss()}
+            ListHeaderComponent={!near.length && far.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary, paddingVertical: 4 }}>{t('map.far')}</Text> : undefined}
+            ListEmptyComponent={<Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(status === 'loading' ? 'map.loading' : all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>}
+            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${item.address ?? ''}` : item.subtitle }} onPress={() => choose(item)} />} />
+        </View>
+      ) : null}
+      <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 6 }}>
+        <SearchBar value={query} onChange={(v) => { setCam(null); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
+        <CategoryBar value={category} onChange={(v) => { setCam(null); setCategory(v); }} />
+      </View>
+      {!asList || !kb ? (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', justifyContent: 'space-between' }}>
+          <RoundButton icon={asList ? 'map' : 'list'} label={t(asList ? 'map.map' : 'map.list')} onPress={() => { Keyboard.dismiss(); setAsList((v) => !v); }} />
+          {asList ? null : <RoundButton icon="locate" label={t('map.me')} busy={status === 'loading'} onPress={() => locate(true)} />}
+        </View>
+      ) : null}
+      {asList ? null : sel ? (
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 6)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, elevation: 8, shadowColor: '#000', shadowOpacity: 0.14, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } }}>
           <View style={{ gap: 8, padding: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text numberOfLines={1} style={{ flex: 1, ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
@@ -102,13 +162,13 @@ export default function Places() {
           </View>
         </View>
       ) : (
-        <View style={{ position: 'absolute', left: 16, right: 16, bottom: space + 8, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 8)} style={{ position: 'absolute', left: 16, right: 16, bottom: space + 8, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
           {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
           <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
-            {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : 'place.emptyMap')}
+            {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : all.length ? 'map.nothing' : 'place.emptyMap')}
           </Text>
-          {status === 'denied' || status === 'nofix' || status === 'error' || status === 'idle' ? (
-            <View style={{ alignSelf: 'stretch' }}><PrimaryButton label={t('map.locate')} onPress={locate} /></View>
+          {status === 'denied' || status === 'nofix' || status === 'error' || (status === 'idle' && !all.length) ? (
+            <View style={{ alignSelf: 'stretch' }}><PrimaryButton label={t('map.locate')} onPress={() => locate()} /></View>
           ) : null}
         </View>
       )}

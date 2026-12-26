@@ -3184,6 +3184,14 @@ class TestMobilePlaces(unittest.TestCase):
 
     def test_nearby_bad_params(self):
         import mobile_search
+        one = lambda cat: mobile_search.nearby([{"k": "1", "data": {"title": "A", "lat": 43, "lon": 76, "certificate_expires_iso": "2027-01-01", "category_type": cat}}], 43, 76, 1, 1, "2026-12-26")[1]["items"][0]["category"]
+        self.assertEqual([one("store"), one("restaurant"), one(None), one("x")], ["store", "restaurant", "other", "other"])
+        # Қате нүктелер: ауысқан ендік/бойлық түзеледі, басқа қалаға түскені картаға шықпайды.
+        tp = mobile_search.true_point
+        self.assertEqual(tp(51.904, 47.105, "Атырау қаласы, Сәтпаев 32"), (47.105, 51.904))
+        self.assertIsNone(tp(43.241, 76.912, "Шымкент қаласы, Ибрагим ата 65"))
+        self.assertEqual(tp(43.241, 76.912, "ҚР, Алматы қаласы, Абай 10"), (43.241, 76.912))
+        self.assertEqual(tp(43.241, 76.912, "Белгісіз ауылы"), (43.241, 76.912))
         self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)
         self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 999)[0], 400)
 
