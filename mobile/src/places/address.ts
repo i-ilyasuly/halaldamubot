@@ -7,14 +7,18 @@ export function shortAddress(full: string): string {
     .replace(/^(?:(?:город|г\.)\s*[^,:]+|[^,:]+?\s*(?:қаласы|қ-сы|қ\.))\s*[,:]\s*/i, '');
   const first = /^([^,:]+)[,:]\s*(.+)$/.exec(s);
   if (first && matchCity(first[1])) s = first[2];
-  s = s.replace(/^[·•\s]+/, '').replace(/[.;,\s]+$/, '');
-  return s || lines;
+  s = s.replace(/^[·•.,;\s]+/, '').replace(/[.;,\s]+$/, '');
+  return /\p{L}{3}/u.test(s) ? s : lines; // тек нөмір қалса, толық жазуы түсініктірек
 }
+
+/** Тар қатарға: үй нөмірі кесіліп қалмауы үшін «көшесі», «даңғылы» қысқарады. */
+export const rowAddress = (full: string) =>
+  branchParts(full).street.replace(/\s*көшесі/gi, ' көш.').replace(/\s*даңғылы/gi, ' даңғ.').replace(/\s*шағын\s*ауданы/gi, ' ш/а').replace(/(^|\s)улица\s+/gi, '$1ул. ').replace(/(^|\s)проспект\s+/gi, '$1пр. ').replace(/\.\./g, '.').trim();
 
 /** Филиал жазуы: «Шахтеров — ул. Шахтеров 82/3» → көшесі мен нүктенің атауы. */
 export function branchParts(full: string): { street: string; name: string } {
   const s = shortAddress(full);
-  const m = /^(.+?)\s+[—–-]\s+(.+)$/.exec(s);
+  const m = /^(.+?)\s+—\s+(.+)$/.exec(s);
   return m ? { street: m[2], name: m[1] } : { street: s, name: '' };
 }
 

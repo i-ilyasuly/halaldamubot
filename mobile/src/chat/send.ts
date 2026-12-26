@@ -10,7 +10,7 @@ import type { Message } from './types';
 import { prefsStore } from '../prefs';
 import { searchOffline } from '../offline';
 import { matchCity } from '../places/cities';
-import { branchParts, metres, sameBrand, shortAddress } from '../places/address';
+import { branchParts, metres, rowAddress, sameBrand } from '../places/address';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
@@ -182,12 +182,17 @@ async function nearby(chatId: string, lat: number, lon: number, km: number, want
   const brand = r.brand || undefined; // мекеме аталмаса, сервер сүзбей, жақын орындарды береді
   const radii = radiiOf(brand);
   let active = Math.max(0, radii.indexOf(km));
-  while (!r.items.length && wider && active < radii.length - 1) r = await api.places(lat, lon, radii[++active], 3, kind, about);
+  if (!r.items.length && wider) {
+    // Кеңірек радиустар қатар сұралады; ішінен орын табылған ең кішісі алынады.
+    const next = await Promise.all(radii.slice(active + 1).map((k) => api.places(lat, lon, k, 3, kind, about)));
+    const hit = next.findIndex((x) => x.items.length);
+    if (next.length) { active += hit < 0 ? next.length : hit + 1; r = hit < 0 ? next[next.length - 1] : next[hit]; }
+  }
+  const known = brand ? (r.unplaced ?? []).filter((p) => p.status === 'active').slice(0, 3).map((p) => rowAddress(p.address || p.region)) : [];
   if (!r.items.length) {
     if (!brand) { chatStore.add(chatId, bot({ text: t('place.none') })); return; }
     // Қалада бар, бірақ нақты нүктесі белгісіз филиал болса, мекенжайы айтылады.
-    const known = (r.unplaced ?? []).filter((p) => p.status === 'active').slice(0, 3).map((p) => shortAddress(p.address || p.region));
-    chatStore.add(chatId, bot({ text: [t('place.noBrand', { b: brand, r: radii[active] }), known.length ? t('place.noPoint', { a: known.join('; ') }) : t('place.others')].join(' ') }));
+    chatStore.add(chatId, bot({ text: known.length ? t('place.noPoint', { b: brand, a: known.join('; ') }) : `${t('place.noBrand', { b: brand, r: radii[active] })}${into ? '' : ` ${t('place.others')}`}` }));
     if (!known.length && !into) await nearby(chatId, lat, lon, START_KM, { kind }, true);
     return;
   }
@@ -201,6 +206,7 @@ async function nearby(chatId: string, lat: number, lon: number, km: number, want
     places: {
       title: brand ? t('place.withinBrand', { r: radii[active], n: total, b: brand }) : t(HEADS[kind], { r: radii[active], n: total }),
       radii: radii.map((k) => t('place.km', { n: k })), active, total, kind, about: brand && about, brand, km: radii[active], me: { lat, lon },
+      note: known.length ? t('place.alsoAt', { a: known.join('; ') }) : undefined,
       items: r.items.map((p) => toPlaceItem(p, new Date(), !!brand)), openLabel: t(total > r.items.length ? 'place.openAll' : 'place.open'),
     },
   });
@@ -246,7 +252,7 @@ export async function shareLocation(chatId: string, question?: string) {
     // «Жақын кафелер» сияқты сұрақ — карта; басқасы — агентке орналасумен қайта жіберіледі.
     if (!question || NEARBY.test(question)) {
       const about = aboutOf(chatId, question);
-      await nearby(chatId, loc.lat, loc.lon, START_KM, { kind: kindOf(question || about), about: about || undefined }, true);
+      await nearby(chatId, loc.lat, loc.lon, START_KM, { kind: kindOf(about), about: about || undefined }, true);
     }
     else { chatStore.setBusy(chatId, null); await ask(question, undefined, { ...loc, silent: true }); }
   } catch {

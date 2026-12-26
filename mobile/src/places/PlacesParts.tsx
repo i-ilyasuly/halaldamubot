@@ -132,7 +132,7 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
   );
 }
 
-export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; km?: number; me?: { lat: number; lon: number } };
+export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; note?: string; km?: number; me?: { lat: number; lon: number } };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
 export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
@@ -144,7 +144,7 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
         {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
       </View>
       <View>
-        <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} me={d.me} width="100%" height={136} radius={18} lite />
+        <PlaceMap spec={{ ...MAP_MINI, pins: MAP_MINI.pins.slice(0, d.items.length) }} points={toPoints(d.items)} me={d.me} width="100%" height={136} radius={18} lite />
         {/* Картаның үстін кез келген жерінен басса, толық карта ашылады (Google-дың өз қосымшасына кетпейді). */}
         <Pressable onPress={() => onOpen?.()} accessibilityRole="button" accessibilityLabel={d.openLabel}
           style={({ pressed }) => ({ position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: pressed ? 'rgba(127,127,127,0.18)' : 'transparent' })} />
@@ -153,6 +153,7 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
         {d.total && d.total > d.items.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('place.nearest')}</Text> : null}
         {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} compact onPress={() => onOpen?.(i)} />)}
       </View>
+      {d.note ? <Text style={{ ...type.label, color: c.textSecondary }}>{d.note}</Text> : null}
       <PrimaryButton label={d.openLabel} onPress={() => onOpen?.()} />
     </View>
   );

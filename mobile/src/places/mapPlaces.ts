@@ -1,7 +1,7 @@
 import { ApiPlace } from '../api/client';
 import { daysLeft } from '../components/cardModel';
 import { t } from '../i18n';
-import { branchParts, shortAddress } from './address';
+import { branchParts, rowAddress, shortAddress } from './address';
 import { PlaceItem } from './PlacesParts';
 import { PlaceDetail } from './store';
 
@@ -14,7 +14,7 @@ export function toPlaceItem(p: ApiPlace, now: Date = new Date(), branch = false)
   const soon = p.status === 'active' && left !== null && left <= 30;
   const at = branchParts(p.address || p.region);
   return {
-    id: p.id, title: branch ? at.street : p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m), branch ? at.name : shortAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
+    id: p.id, title: branch ? at.street : p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m), branch ? at.name : rowAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
     tone: p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
     badge: p.status === 'expired' ? t('scan.expired') : soon ? t('place.badgeSoon') : t('scan.halal'),
     lat: p.lat ?? undefined, lon: p.lon ?? undefined,

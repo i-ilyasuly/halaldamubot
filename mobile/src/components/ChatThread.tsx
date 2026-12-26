@@ -12,7 +12,7 @@ import { toCardModel } from './cardModel';
 import { fmtDist } from '../places/mapPlaces';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, OutlineButton, PlaceRow, PlacesResult } from '../places/PlacesParts';
-import { branchParts, sameBrand } from '../places/address';
+import { branchParts, rowAddress, sameBrand } from '../places/address';
 import { Icon } from './Icon';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
@@ -97,7 +97,7 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
         const at = it.kind === 'company' ? branchParts(it.address || it.region) : { street: '', name: '' };
         const row = it.kind !== 'company' ? { title: it.title, sub: it.name }
           : branches ? { title: at.street, sub: [dist, at.name, it.date_end ? t('place.until', { d: it.date_end }) : ''].filter(Boolean).join(' · ') }
-            : { title: it.title, sub: [dist, at.street].filter(Boolean).join(' · ') };
+            : { title: it.title, sub: [dist, rowAddress(it.address || it.region)].filter(Boolean).join(' · ') };
         return <PlaceRow key={`${it.id}-${i}`} n={i + 1} compact item={{ ...row, tone: m.tone as Tone, badge }} onPress={() => onPick(it)} />;
       })}
       {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
