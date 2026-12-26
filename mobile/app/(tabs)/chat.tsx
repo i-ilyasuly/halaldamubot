@@ -249,7 +249,7 @@ export default function ChatScreen() {
         keyboardShouldPersistTaps="handled"
       >
         {empty
-          ? (kb ? <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>{t('chat.greeting')}</Text> : <ChatEmpty onPick={(s) => send(s)} onScan={() => router.navigate('/scanner')} />)
+          ? <ChatEmpty compact={!!kb} />
           : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={own?.m.id} later={launch ? 380 : 0} />}
       </Animated.ScrollView>
 
