@@ -246,15 +246,18 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_icons.j
 def make_title(question, answer, lang="kz", generate=None):
     """Чат атауы және оның иконкасы: ("2-3 сөз", "иконка аты"). Иконка тек қосымшадағы жинақтан; эмодзи жоқ."""
     icons = "; ".join(f"{k} = {v}" for k, v in CHAT_ICONS.items())
+    samples = ("ham/Состав колбасы, flask-conical/Добавка E120, hamburger/Сертификат Bahandi, message-circle/Приветствие" if lang == "ru"
+               else "ham/Шұжық құрамы, flask-conical/E120 қоспасы, hamburger/Bahandi сертификаты, message-circle/Сәлемдесу")
     prompt = (
         "Сен чат атауын жасайтын редакторсың. Сұрақ пен жауаптың негізгі тақырыбына атау бер және иконка таңда.\n"
         "Ережелер: 1) атау тек 2-3 сөз; 2) атау тұлғасында, сұраулы сөйлем мен етістік қолданба; "
         "3) тырнақша, тыныс белгісі және эмодзи жоқ; 4) иконка аты тек төмендегі тізімнен, дәл сол жазылуымен; "
-        f"5) атау тілі: {'орыс' if lang == 'ru' else 'қазақ'}.\n"
+        "5) атауда үкім айтпа (халал, харам деп бекітпе), тек тақырыпты ата.\n"
         "Жауап пішімі, бір жол: иконка/атау\n"
-        "Мысалдар: ham/Шұжық құрамы, flask-conical/E120 үкімі, hamburger/Bahandi сертификаты\n"
+        f"Мысалдар: {samples}\n"
         f"Иконкалар: {icons}\n"
-        f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\nНәтиже:"
+        f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\n"
+        f"Атауды тек {'ОРЫС' if lang == 'ru' else 'ҚАЗАҚ'} тілінде жаз.\nНәтиже:"
     )
     try:
         line = ((generate or _title_model)(prompt) or "").strip().split("\n")[0]
