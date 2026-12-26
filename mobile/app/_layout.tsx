@@ -19,6 +19,7 @@ export default function RootLayout() {
   useEffect(() => {
     const timer = setTimeout(async () => {
       try {
+        await api.refresh().catch(() => {}); // сервердегі көшірме ескірсе ғана жұмыс істейді
         await prefsStore.ready();
         const raw = await AsyncStorage.getItem('offline.v1');
         if (!raw || !prefsStore.get().autoData) return;

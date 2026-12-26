@@ -13,8 +13,11 @@ Firestore:
   sync_meta/state        -> {version, schema_version, updated_at, counts}
   sync_records/{c|i}_{id} -> {kind, id, hash, version, deleted, data}
 """
+import datetime
 import hashlib
 import json
+
+import geo_points
 
 # Телефондағы SQLite схемасы өзгерсе, осыны өсіреміз. Ескі қосымша
 # `min_app_schema` үлкен болса, «қосымшаны жаңарт» деген хабар көреді.
@@ -60,7 +63,17 @@ def _clean(doc, fields):
 
 
 def slim_company(doc):
-    return _clean(doc, COMPANY_FIELDS)
+    """Телефонға баратын жазба. Нүкте жазулы мекенжаймен тексеріледі; қайшы болса, қате нүкте де, сілтеме де берілмейді."""
+    out = _clean(doc, COMPANY_FIELDS)
+    key = record_key("c", str(doc.get("id", "")).strip())
+    point, source = geo_points.resolve(key, out.get("address"), out.get("map_link"), out.get("lat"), out.get("lon"))
+    out.pop("lat", None)
+    out.pop("lon", None)
+    if point:
+        out["lat"], out["lon"] = round(point[0], 6), round(point[1], 6)
+    if source in ("checked", "none"):
+        out.pop("map_link", None)
+    return out
 
 
 def slim_ingredient(doc):
@@ -141,6 +154,37 @@ def plan_changes(existing, incoming, current_version):
     if not writes:
         return [], current_version, stats
     return writes, new_version, stats
+
+
+REFRESH_AFTER_H = 20
+LOCK_DOC = ("sync_meta", "refresh_lock")
+
+
+def _age_h(iso, now):
+    try:
+        return (now - datetime.datetime.fromisoformat(str(iso))).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return 1e9
+
+
+def refresh_if_stale(db, now=None, refresh=None):
+    """Көшірме 20 сағаттан ескірсе ғана жаңартады; қатар келген сұраулардың біреуі ғана жұмыс істейді.
+
+    Қосымша ашылғанда шақырылады, сондықтан көшірме боттың түнгі жұмысына тәуелді емес.
+    """
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    meta = fetch_meta(db)
+    age = min(_age_h(meta.get("checked_at"), now), _age_h(meta.get("updated_at"), now) if not meta.get("checked_at") else 1e9)
+    if age < REFRESH_AFTER_H:
+        return {"refreshed": False, "version": int(meta.get("version", 0)), "age_h": round(age, 1)}
+    ref = db.collection(LOCK_DOC[0]).document(LOCK_DOC[1])
+    lock = ref.get()
+    if lock.exists and _age_h((lock.to_dict() or {}).get("at"), now) < 0.25:
+        return {"refreshed": False, "version": int(meta.get("version", 0)), "busy": True}
+    ref.set({"at": now.isoformat()})
+    stats = (refresh or refresh_sync_state)(db, now.isoformat())
+    db.collection(META_DOC[0]).document(META_DOC[1]).set({"checked_at": now.isoformat()}, merge=True)
+    return {"refreshed": True, **stats}
 
 
 def read_companies(db):

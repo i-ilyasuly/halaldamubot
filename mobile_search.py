@@ -10,6 +10,8 @@
 """
 import re
 
+import geo_points
+
 MAX_QUERY_LEN = 120
 MAX_RESULTS = 20
 
@@ -173,31 +175,6 @@ def _haversine_m(lat1, lon1, lat2, lon2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
-# Мекенжайда аталған қала мен нүктені салыстыру үшін (қала орталықтары, жуық).
-_CITY_CENTERS = {
-    "алматы": (43.24, 76.92), "астана": (51.13, 71.43), "шымкент": (42.32, 69.60), "қарағанды": (49.80, 73.10),
-    "ақтөбе": (50.28, 57.20), "тараз": (42.90, 71.37), "павлодар": (52.29, 76.95), "өскемен": (49.95, 82.60),
-    "семей": (50.41, 80.25), "атырау": (47.10, 51.90), "қостанай": (53.20, 63.60), "қызылорда": (44.85, 65.50),
-    "орал": (51.23, 51.37), "петропавл": (54.87, 69.15), "ақтау": (43.65, 51.17), "түркістан": (43.30, 68.25),
-    "көкшетау": (53.28, 69.40), "талдықорған": (45.02, 78.37),
-}
-_CITY_IN_ADDRESS = re.compile(r"(?i)([а-яәіңғүұқөһё]+)\s+қ(?:аласы|\.)")
-
-
-def true_point(lat, lon, address, max_km=60):
-    """Мекенжайындағы қаладан алыс тұрған қате нүкте: ендік пен бойлық ауысса, түзетеді; түсініксіз болса, None.
-
-    Базаның өзі өзгермейді. Қала атауы танылмаса, нүкте сол күйі қалады.
-    """
-    m = _CITY_IN_ADDRESS.search(address or "")
-    center = _CITY_CENTERS.get(m.group(1).lower()) if m else None
-    if not center or _haversine_m(lat, lon, *center) <= max_km * 1000:
-        return lat, lon
-    if -90 <= lon <= 90 and _haversine_m(lon, lat, *center) <= max_km * 1000:
-        return lon, lat
-    return None
-
-
 def _iso_to_dmy(iso):
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", iso or "")
     return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else ""
@@ -212,6 +189,20 @@ def _place_status(data, today_iso):
     return "active" if data.get("is_active_live") else "unknown"
 
 
+def _place(it, d, status, lat, lon, dist):
+    return {
+        "id": str(it.get("k") or ""),
+        "title": d.get("title_kz") or d.get("title") or "",
+        "address": d.get("address") or "",
+        "region": d.get("region_name") or d.get("region") or "",
+        "status": status,
+        "date_end": _iso_to_dmy(d.get("certificate_expires_iso")),
+        "lat": lat, "lon": lon, "distance_m": dist,
+        # Картадағы санат батырмалары: restaurant | store | manufacturer | other.
+        "category": d.get("category_type") if d.get("category_type") in ("restaurant", "store", "manufacturer") else "other",
+    }
+
+
 def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
     """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа."""
     try:
@@ -221,17 +212,16 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not (0 < radius_km <= MAX_RADIUS_KM):
         return 400, {"error": "bad_params"}
     limit = max(1, min(int(limit or 3), MAX_PLACES))
-    found = []
+    found, unplaced = [], []
     for it in snapshot_items:
         d = it.get("data") or {}
-        la, lo = d.get("lat"), d.get("lon")
-        if la is None or lo is None:
-            continue
-        try:
-            point = true_point(float(la), float(lo), d.get("address"))
-        except (TypeError, ValueError):
-            continue
+        point, _ = geo_points.resolve(it.get("k"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"))
         if point is None:
+            # Картада нүктесі жоқ, бірақ осы қаланікі: тізім мен іздеуде мекенжайымен тұрады.
+            city = geo_points.address_city(d.get("address"))
+            status = _place_status(d, today_iso)
+            if city and status in ("active", "expired") and geo_points.km((lat, lon), geo_points.CITY_CENTERS[city]) <= radius_km:
+                unplaced.append(_place(it, d, status, None, None, None))
             continue
         la, lo = point
         dist = _haversine_m(lat, lon, la, lo)
@@ -240,18 +230,8 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
         status = _place_status(d, today_iso)
         if status in ("revoked", "unknown"):
             continue
-        found.append({
-            "id": str(it.get("k") or ""),
-            "title": d.get("title_kz") or d.get("title") or "",
-            "address": d.get("address") or "",
-            "region": d.get("region_name") or d.get("region") or "",
-            "status": status,
-            "date_end": _iso_to_dmy(d.get("certificate_expires_iso")),
-            "lat": float(la), "lon": float(lo),
-            "distance_m": int(round(dist)),
-            # Картадағы санат батырмалары: restaurant | store | manufacturer | other.
-            "category": d.get("category_type") if d.get("category_type") in ("restaurant", "store", "manufacturer") else "other",
-        })
+        found.append(_place(it, d, status, la, lo, int(round(dist))))
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
-    return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit]}
+    return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit],
+                 "unplaced": sorted(unplaced, key=lambda x: (x["status"] != "active", x["title"]))[:200]}

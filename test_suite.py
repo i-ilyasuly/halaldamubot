@@ -3186,12 +3186,12 @@ class TestMobilePlaces(unittest.TestCase):
         import mobile_search
         one = lambda cat: mobile_search.nearby([{"k": "1", "data": {"title": "A", "lat": 43, "lon": 76, "certificate_expires_iso": "2027-01-01", "category_type": cat}}], 43, 76, 1, 1, "2026-12-26")[1]["items"][0]["category"]
         self.assertEqual([one("store"), one("restaurant"), one(None), one("x")], ["store", "restaurant", "other", "other"])
-        # Қате нүктелер: ауысқан ендік/бойлық түзеледі, басқа қалаға түскені картаға шықпайды.
-        tp = mobile_search.true_point
-        self.assertEqual(tp(51.904, 47.105, "Атырау қаласы, Сәтпаев 32"), (47.105, 51.904))
-        self.assertIsNone(tp(43.241, 76.912, "Шымкент қаласы, Ибрагим ата 65"))
-        self.assertEqual(tp(43.241, 76.912, "ҚР, Алматы қаласы, Абай 10"), (43.241, 76.912))
-        self.assertEqual(tp(43.241, 76.912, "Белгісіз ауылы"), (43.241, 76.912))
+        # Сілтемесі басқа қалаға апаратын мекеме картаға шықпайды, бірақ өз қаласының тізімінде тұрады.
+        bad = [{"k": "9", "data": {"title": "S", "address": "Шымкент қаласы, Ибрагим ата 6", "map_link": "https://2gis.kz/almaty/firm/7?m=76.911661%2C43.241365%2F16",
+                                   "lat": 43.24, "lon": 76.91, "certificate_expires_iso": "2027-01-01"}}]
+        self.assertEqual(mobile_search.nearby(bad, 43.24, 76.92, 30, 5, "2026-12-26")[1]["unplaced"], [])
+        shy = mobile_search.nearby(bad, 42.32, 69.6, 30, 5, "2026-12-26")[1]
+        self.assertEqual((shy["count"], len(shy["unplaced"]), shy["unplaced"][0]["lat"]), (0, 1, None))
         self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)
         self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 999)[0], 400)
 
@@ -3305,6 +3305,41 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.handle(self._db(10 ** 6), {"text": "q"}, "i", "ip", run)[0], 429)
         run.assert_not_called()
         self.assertEqual(mobile_chat.handle(self._db(), {"text": "q"}, run_agent=lambda **k: None)[0], 503)
+
+
+class TestGeoPoints(unittest.TestCase):
+    def test_link_order_depends_on_site(self):
+        import geo_points as g
+        self.assertEqual(g.link_point("https://2gis.kz/atyrau/firm/7?m=51.904434%2C47.104831%2F16"), (47.104831, 51.904434))
+        self.assertEqual(g.link_point("https://2gis.kz/almaty/firm/7/76.91,43.24"), (43.24, 76.91))
+        self.assertEqual(g.link_point("https://www.google.kz/maps/place/A/@47.10,51.90,17z/data=!3m1!4b1"), (47.10, 51.90))
+        self.assertEqual(g.link_point("https://www.google.kz/maps/place/A/@43.10,76.10,12z/data=!8m2!3d43.25!4d76.95"), (43.25, 76.95))
+        self.assertIsNone(g.link_point("https://2gis.kz/search/abc"))
+
+    def test_written_address_wins(self):
+        import geo_points as g
+        alm = "https://2gis.kz/almaty/firm/7?m=76.911661%2C43.241365%2F16"
+        self.assertEqual(g.resolve("x", "Шымкент қаласы, Ибрагим ата 6", alm)[1], "none")
+        self.assertEqual(g.resolve("x", "г. Алматы, Абая 10", alm)[1], "link")
+        self.assertEqual(g.resolve("x", "Ақтөбе қаласы, Хромтау қаласы", alm)[1], "link")   # екінші елді мекен
+        self.assertEqual(g.resolve("x", "Атырау қаласы, Сәтпаев 32", "", 51.9, 47.1), ((47.1, 51.9), "saved"))
+        k, c = next(iter(g.checked_points().items()))
+        self.assertEqual(g.resolve(k, c["address"], alm if "Алматы" not in c["address"] else "")[1], "checked")
+        self.assertNotEqual(g.resolve(k, c["address"] + " өзгерді", "")[1], "checked")
+
+    def test_phone_copy_refresh_only_when_stale(self):
+        import datetime, sync_core
+        from unittest.mock import MagicMock
+        now = datetime.datetime(2026, 12, 26, 12, tzinfo=datetime.timezone.utc)
+        def run(meta, lock=None):
+            db = MagicMock(); docs = {"state": meta, "refresh_lock": lock}
+            def doc(name):
+                d = MagicMock(); d.get.return_value.exists = docs.get(name) is not None; d.get.return_value.to_dict.return_value = docs.get(name); return d
+            db.collection.return_value.document.side_effect = doc
+            return sync_core.refresh_if_stale(db, now, refresh=lambda *_: {"version": 3})
+        self.assertTrue(run({"version": 2, "updated_at": "2026-12-21T13:00:00+00:00"})["refreshed"])
+        self.assertFalse(run({"version": 2, "updated_at": "2026-12-21T13:00:00+00:00", "checked_at": "2026-12-26T01:00:00+00:00"})["refreshed"])
+        self.assertTrue(run({"version": 2}, {"at": "2026-12-26T11:55:00+00:00"}).get("busy"))
 
 
 class TestMobileIdentify(unittest.TestCase):

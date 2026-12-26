@@ -10,6 +10,7 @@
   /v1/sync/delta?since=N
   /v1/sync/snapshot?kind=companies|ingredients
   POST /v1/chat   (ЖИ агенті, mobile_chat.py)
+  POST /v1/sync/refresh   (телефон көшірмесі ескірсе, жаңартады)
   POST /v1/identify   (сканер: бір тауардың суреті, mobile_identify.py)
 Қосымша нұсқасын `?schema=N` не `X-App-Schema` тақырыбымен жібереді:
 ескі болса, 426 (жаңартыңыз) қайтарамыз.
@@ -90,7 +91,10 @@ def _parse_schema(request):
 @functions_framework.http
 def mobile_api(request):
     from db_core import db  # кеш жүктелмейді, тек клиент
-    if request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
+    if request.method == "POST" and (request.path or "").rstrip("/") == "/v1/sync/refresh":
+        # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
+        status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
+    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
         import mobile_chat
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
         ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()

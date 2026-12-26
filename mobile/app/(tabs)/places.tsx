@@ -29,8 +29,8 @@ function isDemo(): boolean {
 
 // Басқа қаладан табылған мекеме (сервер іздеуі): қашықтығы белгісіз, сондықтан көрсетілмейді.
 function farPlace(it: ApiItem): PlaceDetail | null {
-  if (it.kind !== 'company' || typeof it.lat !== 'number' || typeof it.lon !== 'number' || (it.status !== 'active' && it.status !== 'expired')) return null;
-  const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: 0, category: (it as { category_type?: ApiPlace['category'] }).category_type };
+  if (it.kind !== 'company' || (it.status !== 'active' && it.status !== 'expired')) return null;
+  const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: null, category: (it as { category_type?: ApiPlace['category'] }).category_type };
   return { ...toPlaceDetail(p), dist: undefined, subtitle: [it.region, it.address].filter(Boolean).join(' · ') };
 }
 
@@ -59,7 +59,7 @@ export default function Places() {
         if (mine) setCam((v) => ({ ...loc, delta: 0.012, n: (v?.n ?? 0) + 1 }));
         // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
         const r = await api.places(loc.lat, loc.lon, 30, 1500);
-        setList(r.items.map((p) => toPlaceDetail(p)));
+        setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(p)));
         setStatus(r.items.length ? 'idle' : 'empty');
       }
     } catch { setStatus('error'); }
@@ -111,6 +111,8 @@ export default function Places() {
   const found = pick ? shown.findIndex((p) => p.id === pick.id) : -1;
   const idx = found >= 0 ? found : 0;
   const sel = demo ? DEMO : shown[idx];
+  // Нүктесі белгісіз мекеме картада белгісіз қалады, бірақ тізімде мекенжайымен тұрады.
+  const pinned = useMemo(() => shown.filter((p) => typeof p.lat === 'number' && typeof p.lon === 'number'), [shown]);
   const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(shown.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
   // Іздеу не санат таңдалғанын көрсетпесе, карта сол тізімнің біріншісіне барады.
   const aim = found >= 0 ? pick : (query || far.length) && sel ? sel : null;
@@ -122,7 +124,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : toPoints(shown)} me={me ?? undefined} selected={idx} focus={center} onSelect={(i) => { setCam(null); setPick(shown[i] ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : toPoints(pinned)} me={me ?? undefined} selected={sel ? pinned.indexOf(sel) : -1} focus={center} onSelect={(i) => { setCam(null); setPick(pinned[i] ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>
@@ -131,7 +133,7 @@ export default function Places() {
             onScrollBeginDrag={() => Keyboard.dismiss()}
             ListHeaderComponent={!near.length && far.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary, paddingVertical: 4 }}>{t('map.far')}</Text> : undefined}
             ListEmptyComponent={<Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(status === 'loading' ? 'map.loading' : all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>}
-            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${item.address ?? ''}` : item.subtitle }} onPress={() => choose(item)} />} />
+            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${item.address ?? ''}` : item.address || item.subtitle }} onPress={() => choose(item)} />} />
         </View>
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 6 }}>

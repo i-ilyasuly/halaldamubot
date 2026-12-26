@@ -3,6 +3,7 @@ import math
 import html
 from thefuzz import fuzz
 from db_core import CACHE, load_cache
+from geo_points import link_point
 from formatters import format_item_dict
 
 def clean_text(text):
@@ -24,13 +25,8 @@ def get_variants(text):
     return [text, latin_variant]
 
 def extract_coords(link):
-    if not isinstance(link, str): return None
-    nums = re.findall(r'-?\d{2,}\.\d+', link)
-    if len(nums) >= 2:
-        n1, n2 = float(nums[0]), float(nums[1])
-        if 40 <= n1 <= 55 and 46 <= n2 <= 88: return n1, n2
-        if 40 <= n2 <= 55 and 46 <= n1 <= 88: return n2, n1
-    return None
+    """Карта сілтемесінен (ендік, бойлық): 2GIS бойлықты бірінші жазады (geo_points.link_point)."""
+    return link_point(link)
 
 def get_distance(lat1, lon1, lat2, lon2):
     R = 6371.0

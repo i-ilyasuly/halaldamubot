@@ -18,12 +18,15 @@ export type ApiItem =
   | { kind: 'additive'; id: string; title: string; name: string; info: string; status: 'halal' | 'haram' | 'doubtful' };
 
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
-export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number; lon: number; distance_m: number; category?: PlaceCategory };
+export type ApiPlace = { id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
+  category?: PlaceCategory };
 
 export const api = {
-  places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),
+  places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
   barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible'; candidates: ApiItem[]; disclaimer: string }>(`/v1/barcode/${code}`),
+  /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */
+  refresh: () => fetch(`${BASE}/v1/sync/refresh`, { method: 'POST' }),
   manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number } }>('/v1/sync/manifest'),
   snapshot: (kind: 'companies' | 'ingredients') => get<{ version: number; items: { k: string; data: Record<string, unknown> }[] }>('/v1/sync/snapshot', { kind }),
   delta: (since: number) => get<Record<string, unknown>>('/v1/sync/delta', { since }),
