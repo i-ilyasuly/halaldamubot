@@ -3370,6 +3370,15 @@ class TestMobileChat(unittest.TestCase):
             self.assertTrue(mobile_chat.public_item({"id": "1", "title": "«Chef»", "address": addr}).get("approx"))
             self.assertNotIn("approx", mobile_chat.public_item({"id": "2", "title": "«B»", "address": "Тараз қаласы, Абай, 1", "lat": 42.9, "lon": 71.37}))
 
+    def test_bot_uses_the_found_point_instead_of_the_city_centre(self):
+        import geo_points, search_logic
+        c = {"id": "9", "address": "Тараз қаласы, Рысқұлов көшесі, 31А", "lat": 42.9, "lon": 71.37}
+        with mock.patch.object(geo_points, "_checked", {}):
+            self.assertEqual(search_logic._true_coords(c, frozenset()), (42.9, 71.37))
+            self.assertIsNone(search_logic._true_coords(c, {(42.9, 71.37)}))
+        with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
+            self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
+
     def test_initial_is_not_a_village(self):
         import geo_points as g
         self.assertEqual(g.address_city("Астана, С. Сейфуллин, 1"), "астана")

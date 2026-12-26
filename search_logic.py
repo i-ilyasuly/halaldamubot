@@ -3,7 +3,7 @@ import math
 import html
 from thefuzz import fuzz
 from db_core import CACHE, load_cache
-from geo_points import link_point, shared_centers
+from geo_points import checked_entry, link_point, shared_centers
 from formatters import format_item_dict
 
 def clean_text(text):
@@ -49,9 +49,12 @@ def _false_spots():
 
 
 def _true_coords(c, false_spots):
-    """Мекеменің шын нүктесі; қаланың ортасы болса, None: жалған қашықтық көрсетілмейді."""
+    """Мекеменің шын нүктесі. Базадағысы қаланың ортасы болса, ашық картадан табылған нүкте; ол да жоқ болса, None."""
     p = _get_company_coords(c)
-    return None if p and (round(p[0], 4), round(p[1], 4)) in false_spots else p
+    if p and (round(p[0], 4), round(p[1], 4)) not in false_spots:
+        return p
+    known = checked_entry(c.get("id"), c.get("address"))
+    return (known["lat"], known["lon"]) if known else None
 
 
 def _get_company_coords(c: dict):
