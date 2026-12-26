@@ -84,7 +84,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         multiline
         numberOfLines={Platform.OS === 'web' ? 1 : undefined}
         submitBehavior="newline"
-        selectionColor={c.select}
+        selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg}
         style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
           ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: SIDE.right, marginVertical: 9 }) }}
       />

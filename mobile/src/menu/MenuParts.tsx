@@ -69,7 +69,7 @@ export function ReportSheet({ onCancel, onSubmit, initial = 0 }: { onCancel: () 
         })}
       </View>
       <View style={{ height: 64, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface }}>
-        <TextInput selectionColor={c.select} value={comment} onChangeText={setComment} multiline placeholder={t('rep.comment')} placeholderTextColor={c.textTertiary}
+        <TextInput selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={comment} onChangeText={setComment} multiline placeholder={t('rep.comment')} placeholderTextColor={c.textTertiary}
           style={{ padding: 0, ...type.body, color: c.textPrimary, outlineStyle: 'none' as never }} />
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>

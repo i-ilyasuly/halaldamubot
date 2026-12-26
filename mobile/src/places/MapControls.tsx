@@ -28,7 +28,7 @@ export function SearchBar({ value, onChange, onFocus, onBack }: { value: string;
       <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel={t('map.back')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="chevL" color={c.textPrimary} size={22} />
       </Pressable>
-      <TextInput selectionColor={c.select} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
+      <TextInput selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
         style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, fontFamily: type.chat.fontFamily, fontSize: 16, color: c.textPrimary, outlineStyle: 'none' } as object} />
       {value ? (

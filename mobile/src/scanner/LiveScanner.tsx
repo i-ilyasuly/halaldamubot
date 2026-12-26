@@ -49,6 +49,8 @@ const toneOfItem = (item?: ApiItem): ScanTone => {
   return m.tone === 'halal' ? 'halal' : m.tone === 'warn' || m.tone === 'doubt' ? 'soon' : 'expired';
 };
 
+const NO_FRAMES = 'no camera frames';
+
 export function LiveScanner() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -177,10 +179,10 @@ export function LiveScanner() {
     setReader('wait');
     const sub = HalalOcr.addListener('onText', (f) => { clearTimeout(silent); onText(f); });
     const move = HalalOcr.addListener('onMove', onMove);
-    const prod = HalalOcr.addListener('onProducts', (p) => { clearTimeout(silent); setReader((v) => (v === 'wait' ? 'ok' : v)); onProducts(p); });
+    const prod = HalalOcr.addListener('onProducts', (p) => { clearTimeout(silent); setReader((v) => (v === 'wait' || (typeof v === 'object' && v.problem === NO_FRAMES) ? 'ok' : v)); onProducts(p); });
     const crop = HalalOcr.addListener('onCrop', (x) => { askServer(x.id, x.jpeg); });
     const bad = HalalOcr.addListener('onProblem', (p) => { clearTimeout(silent); setReader({ problem: `${p.stage}: ${p.message}` }); });
-    const silent = setTimeout(() => setReader({ problem: 'no camera frames' }), 12_000);
+    const silent = setTimeout(() => setReader({ problem: NO_FRAMES }), 12_000);
     HalalOcr.start();
     return () => { clearTimeout(silent); sub.remove(); move.remove(); prod.remove(); crop.remove(); bad.remove(); pending.current = []; asks.current.clear(); HalalOcr!.stop(); maybe.current.clear(); };
   }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
