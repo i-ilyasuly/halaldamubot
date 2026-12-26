@@ -1,11 +1,12 @@
 import React, { ComponentRef, Ref, useEffect } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, interpolateColor, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
 import { dimmed, EASE, QUICK, show } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
 import { Icon } from './Icon';
 import { VoiceBars } from './VoiceBars';
+import { advance } from '../thinking/metrics';
 import { type } from '../theme/type';
 
 type Props = {
@@ -26,8 +27,16 @@ type Props = {
 };
 
 const LINE = 22, MAX_LINES = 6;
-/** Жазылған мәтіннің жолақтың сол жақ жоғарғы бұрышынан қашықтығы (екі қабатты күйде). */
-export const TEXT_AT = { x: 1 + 17, y: 1 + 8 + 7 } as const;
+const SIDE = { left: 56, right: 98 } as const; // бір қатарлы күйде мәтіннің екі жағындағы түймелер
+/** Мәтін түймелердің арасына сыймай қалғанда ғана жолақ екі қабатқа көшеді (Патша, 2026-12-26). */
+export function overflows(text: string, screen: number, fontScale: number): boolean {
+  if (text.includes('\n')) return true;
+  let em = 0;
+  for (const ch of text) em += ch.length > 1 ? 1.3 : advance(ch); // эмодзи әріптен кең
+  return em * type.chat.fontSize * fontScale > screen - 32 - 2 - SIDE.left - SIDE.right - 4;
+}
+/** Жазылған мәтіннің жолақтың сол жақ жоғарғы бұрышынан қашықтығы. */
+export const textAt = (stacked: boolean) => (stacked ? { x: 1 + 17, y: 1 + 8 + 7 } : { x: 1 + SIDE.left, y: 1 + 9 + 7 });
 
 // Жолақтың фоны. Мазмұны бірден жаңа биіктігіне көшеді, ал фонның үстіңгі шеті соңынан жұмсақ түседі.
 function Frame({ from, radius }: { from: number; radius: number }) {
@@ -57,9 +66,10 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
   const off = c.bgSurface2, on = c.brandPrimary;
   const sendStyle = useAnimatedStyle(() => ({ backgroundColor: interpolateColor(lit.get(), [0, 1], [off, on]) }), [off, on]);
 
-  // Claude-тағыдай: бос кезде бір қатарлы «таблетка», жаза бастағанда мәтін үстіде, түймелер астында.
+  // Мәтін бір қатарға сыйып тұрғанда «таблетка», толғанда мәтін үстіде, түймелер астында.
   // TextInput екі күйде де сол орнында қалады (пернетақта жабылмасын) — тек шегіністері ауысады.
-  const stacked = value.length > 0 || !!hasAttachment;
+  const { width: screen, fontScale } = useWindowDimensions();
+  const stacked = overflows(value, screen, fontScale);
   const circle = { width: 36, height: 36, borderRadius: 18, alignItems: 'center' as const, justifyContent: 'center' as const };
   return (
     <View>
@@ -76,7 +86,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         submitBehavior="newline"
         selectionColor={c.textTertiary}
         style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
-          ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: 56, marginRight: 98, marginVertical: 9 }) }}
+          ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: SIDE.right, marginVertical: 9 }) }}
       />
       <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={({ pressed }) => ({ ...circle, position: 'absolute', left: 9, bottom: 9, backgroundColor: pressed ? c.borderDefault : c.bgSurface2 })}>
         <Animated.View style={plusStyle}><Icon name="plus" color={c.iconPlus} size={21} /></Animated.View>

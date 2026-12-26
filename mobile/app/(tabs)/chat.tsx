@@ -15,7 +15,8 @@ import { type } from '../../src/theme/type';
 import { dimmed, fromAbove, fromBelow, hide, show } from '../../src/theme/motion';
 import { MenuButton } from '../../src/components/MenuButton';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
-import { InputBar, TEXT_AT } from '../../src/components/InputBar';
+import { PhotoViewer } from '../../src/components/PhotoViewer';
+import { InputBar, overflows, textAt } from '../../src/components/InputBar';
 import { Icon } from '../../src/components/Icon';
 import { BUBBLE, ChatThread, Spot, ThreadActions } from '../../src/components/ChatThread';
 import { ContextMenu, Dim, EditStrip, MenuAction, OWN_MENU_H, OwnMenu, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
@@ -93,7 +94,7 @@ export default function ChatScreen() {
   const kb = useKeyboardHeight();
   const space = useTabSpace();
   const still = useReducedMotion();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const { chats, currentId, view, busy, opened } = useChats();
   const chat = chats.find((x) => x.id === currentId) ?? null;
   const id = chat?.id ?? '';
@@ -108,6 +109,7 @@ export default function ChatScreen() {
   const [sheet, setSheet] = useState(false);
   const [cityFor, setCityFor] = useState<string | null>(null); // қала таңдау: қайта жіберілетін сұрақ
   const [inputH, setInputH] = useState(66);
+  const [zoom, setZoom] = useState<string | null>(null); // толық экранда ашылған сурет
   const [restH, setRestH] = useState(66);   // бос жазу жолағының биіктігі
   const [bar, setBar] = useState({ y: 4, h: 56 });
   const [areaH, setAreaH] = useState(0);
@@ -154,13 +156,15 @@ export default function ChatScreen() {
     if (value === undefined && q && !still) {
       const y = areaH - pad - inputH + bar.y;
       const above = photo ? BUBBLE.photo + BUBBLE.gap : 0;
-      setLaunch({ id: mid, text: q, x: 16 + TEXT_AT.x - BUBBLE.padX, y: y + TEXT_AT.y - BUBBLE.padY - 10, land: (h) => head + above - overlong(h + above, room) });
+      const from = textAt(overflows(text, width, fontScale));
+      setLaunch({ id: mid, text: q, x: 16 + from.x - BUBBLE.padX, y: y + from.y - BUBBLE.padY - 10, land: (h) => head + above - overlong(h + above, room) });
       setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
     }
     setText(''); setPhoto(null); setPlus(false); setEdit(null);
     ask(q, photo ?? undefined, { id: mid, replace: edit?.id });
   };
   const land = () => setLaunch(null);
+  const openPhoto = (uri: string) => { Keyboard.dismiss(); setPlus(false); setZoom(uri); };
 
   const startEdit = async (m: Message) => {
     if (loading) stop(id);
@@ -223,6 +227,7 @@ export default function ChatScreen() {
     onCopy: (m) => { Clipboard.setStringAsync(asText(m)); },
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
+    onPhoto: openPhoto,
     onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
     onCardButton: (card) => { ask(t('card.aboutAsk', { c: card.title })); },
   };
@@ -250,7 +255,7 @@ export default function ChatScreen() {
         keyboardShouldPersistTaps="handled"
       >
         {empty
-          ? <ChatEmpty compact={!!kb} />
+          ? <ChatEmpty compact={!!kb} onPick={(s) => { setText(s); input.current?.focus(); }} />
           : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={own?.m.id} later={launch ? 380 : 0} />}
       </Animated.ScrollView>
 
@@ -263,7 +268,7 @@ export default function ChatScreen() {
 
       <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
         {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
-        {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} /> : null}
+        {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} onOpen={openPhoto} /> : null}
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
           inputRef={input} shed={shed}
@@ -301,6 +306,7 @@ export default function ChatScreen() {
           </Animated.View>
         </>
       ) : null}
+      <PhotoViewer uri={zoom} onClose={() => setZoom(null)} />
       <OptionSheet visible={cityFor !== null} title={t('chat.city')} options={CITIES.map((x) => ({ value: x, label: x }))}
         onClose={() => setCityFor(null)}
         onPick={(city) => { prefsStore.set({ city }); ask(cityFor || city, undefined, { city, silent: !!cityFor }); }} />

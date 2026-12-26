@@ -152,13 +152,15 @@ export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
 }
 
 // Тіркелген фото эскизі (×  түймесімен).
-export function PhotoStrip({ uris, onRemove }: { uris: string[]; onRemove: (i: number) => void }) {
+export function PhotoStrip({ uris, onRemove, onOpen }: { uris: string[]; onRemove: (i: number) => void; onOpen: (uri: string) => void }) {
   const { c } = useTheme();
   return (
     <View style={{ flexDirection: 'row', gap: 8, paddingTop: 8 }}>
       {uris.map((u, i) => (
         <View key={u + i} style={{ width: 56, height: 56 }}>
-          <Image source={{ uri: u }} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: c.bgSurface2 }} />
+          <Pressable onPress={() => onOpen(u)} accessibilityRole="imagebutton" accessibilityLabel={t('photo.open')}>
+            <Image source={{ uri: u }} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: c.bgSurface2 }} />
+          </Pressable>
           <Pressable onPress={() => onRemove(i)} accessibilityLabel="remove" hitSlop={8}
             style={{ position: 'absolute', right: -6, top: -6, width: 20, height: 20, borderRadius: 10, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="close" color={c.textPrimary} size={11} />

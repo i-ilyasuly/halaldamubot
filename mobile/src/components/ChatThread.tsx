@@ -28,7 +28,7 @@ export function BubbleText({ text }: { text: string }) {
 /** Басып тұрған көпіршіктің экрандағы орны. */
 export type Spot = { top: number; bottom: number };
 
-export function UserBubble({ m, flying, held, onHold }: { m: Message; flying?: boolean; held?: boolean; onHold: (m: Message, at: Spot) => void }) {
+export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; flying?: boolean; held?: boolean; onHold: (m: Message, at: Spot) => void; onPhoto: (uri: string) => void }) {
   const { c } = useTheme();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const hold = () => ref.current?.measureInWindow((_x, y, _w, h) => onHold(m, { top: y, bottom: y + h }));
@@ -36,7 +36,11 @@ export function UserBubble({ m, flying, held, onHold }: { m: Message; flying?: b
     <View style={{ alignItems: 'flex-end', gap: BUBBLE.gap }}>
       {m.photos?.length ? (
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {m.photos.map((u, i) => <Image key={u + i} source={{ uri: u }} style={{ width: BUBBLE.photo, height: BUBBLE.photo, borderRadius: 14 }} />)}
+          {m.photos.map((u, i) => (
+            <Pressable key={u + i} onPress={() => onPhoto(u)} accessibilityRole="imagebutton" accessibilityLabel={t('photo.open')}>
+              <Image source={{ uri: u }} style={{ width: BUBBLE.photo, height: BUBBLE.photo, borderRadius: 14 }} />
+            </Pressable>
+          ))}
         </View>
       ) : null}
       {m.text ? (
@@ -112,6 +116,7 @@ export type ThreadActions = {
   onShare: (m: Message) => void;
   onMore: (m: Message, y: number) => void;
   onHold: (m: Message, at: Spot) => void;
+  onPhoto: (uri: string) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
@@ -188,7 +193,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
               const fresh = !seen.has(m.id) && flying !== m.id;
               return (
                 <Animated.View key={m.id} entering={fresh ? FadeIn.delay(mine ? 0 : later).duration(QUICK) : undefined} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
-                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} /> : answer(m)}
+                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} /> : answer(m)}
                 </Animated.View>
               );
             })}

@@ -1,34 +1,72 @@
 import React, { useMemo } from 'react';
-import { PixelRatio, useWindowDimensions, View } from 'react-native';
-import Animated, { SharedValue, useDerivedValue } from 'react-native-reanimated';
-import { show } from '../theme/motion';
+import { PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { useDerivedValue } from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
+import { dimmed, show } from '../theme/motion';
+import { type } from '../theme/type';
+import { useTheme } from '../theme/useTheme';
 import { t } from '../i18n';
-import { bandCenter, layoutText, Line, shineLine } from '../thinking/model';
-import { ShineText, useShineClock } from '../thinking/Thinking';
+import { bandCenter, layoutText, shineLine } from '../thinking/model';
+import { ShineText, Tone, useShineClock } from '../thinking/Thinking';
+import { WavingHand } from './WavingHand';
 
-function Row({ line, block, center }: { line: Line; block: number; center: SharedValue<number> }) {
-  // Жолдар ортаға тураланған: сәуле екеуінің үстімен бір тік сызық болып өтеді.
-  const own = useDerivedValue(() => center.get() - (block - line.textEm) / 2);
-  return <ShineText line={line} center={own} />;
+// Сұрғылт жазу, ішімен жасыл түс жүреді; әріптен тыс жарық жоқ (Патша, 2026-12-26).
+const TONE: Record<'light' | 'dark', Tone> = { light: { text: '#85858c', light: '#12a150' }, dark: { text: '#7d8380', light: '#5fe39a' } };
+const HAND = 1.15, GAP = 0.32; // қол белгісі мен арасы, em
+const ROW = 44, STEM = 9, TURN = 16, TIP = 36;
+
+// Сұрақтың астынан төмен түсіп, әр ұсынысқа жұмсақ бұрылатын стрелка.
+function Arrows({ n, color }: { n: number; color: string }) {
+  const y = (i: number) => ROW * i + ROW / 2;
+  const line = { stroke: color, strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
+  return (
+    <Svg width={TIP + 2} height={ROW * n}>
+      <Path {...line} d={`M${STEM} 2V${y(n - 1) - TURN}`} />
+      {Array.from({ length: n }, (_, i) => (
+        <Path key={i} {...line} d={`M${STEM} ${y(i) - TURN}Q${STEM} ${y(i)} ${STEM + TURN} ${y(i)}H${TIP}M${TIP - 5} ${y(i) - 4.5}L${TIP} ${y(i)}L${TIP - 5} ${y(i) + 4.5}`} />
+      ))}
+    </Svg>
+  );
 }
 
-// Бос чат: тек сәлемдесу сөзі, ойлану жазуындай жарық жүгіреді (Патша 2026-12-26). Пернетақта ашылса, сөз кішірейеді.
-export function ChatEmpty({ compact }: { compact: boolean }) {
+/** Бос чат: ортада сәлемдесу, астында сол жақта сұрақ пен жазу ұсыныстары. Пернетақта ашылса, тек сәлемдесу қалады. */
+export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text: string) => void }) {
+  const { c, scheme } = useTheme();
   const { width: screen, fontScale } = useWindowDimensions();
   const label = t('chat.greeting');
-  const { lines, block } = useMemo(() => {
-    const parts = (compact ? [label] : label.replace('! ', '!\n').split('\n')).map(layoutText);
-    const block = Math.max(...parts.map((p) => p.width));
-    const em = Math.min((compact ? 18 : 30) * Math.min(fontScale, 1.3), (screen - 48) / block);
+  const line = useMemo(() => {
+    const text = layoutText(label);
+    const em = Math.min((compact ? 20 : 30) * Math.min(fontScale, 1.3), (screen - 48) / (text.width + GAP + HAND));
     const round = PixelRatio.roundToNearestPixel;
-    return { block, lines: parts.map((p) => shineLine(p, em, round(em * 1.27), em * 0.98, round)) };
+    return shineLine(text, em, round(em * 1.27), em * 0.98, round);
   }, [label, compact, fontScale, screen]);
   const { clock, still } = useShineClock();
-  const center = useDerivedValue(() => (still ? block / 2 : bandCenter(clock.get(), block)));
+  const center = useDerivedValue(() => (still ? line.textEm / 2 : bandCenter(clock.get(), line.textEm)));
+  const tips = [t('chat.try1'), t('chat.try2'), t('chat.try3')];
+  const tone = TONE[scheme];
   return (
-    <Animated.View entering={show} style={{ alignItems: 'center' }}>
-      <View accessible accessibilityRole="text" accessibilityLabel={label} style={{ alignItems: 'center' }}>
-        {lines.map((l, i) => <Row key={i} line={l} block={block} center={center} />)}
+    <Animated.View entering={show} style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} />
+      <View accessible accessibilityRole="text" accessibilityLabel={label} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: GAP * line.em }}>
+        <ShineText line={line} center={center} tone={tone} />
+        <WavingHand size={HAND * line.em} color={tone.text} />
+      </View>
+      <View style={{ flexGrow: 1, flexShrink: 0, flexBasis: 0, paddingHorizontal: 8 }}>
+        {compact ? null : (
+          <>
+            <Text style={{ ...type.title, color: c.textPrimary, paddingTop: 24, paddingBottom: 6 }}>{t('chat.ask')}</Text>
+            <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 12 }}>
+              <Arrows n={tips.length} color={c.borderStrong} />
+              <View style={{ flex: 1 }}>
+                {tips.map((s) => (
+                  <Pressable key={s} onPress={() => onPick(s)} accessibilityRole="button" style={({ pressed }) => ({ height: ROW, justifyContent: 'center', opacity: dimmed(pressed) })}>
+                    <Text numberOfLines={1} style={{ ...type.chat, color: tone.text }}>{s}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          </>
+        )}
       </View>
     </Animated.View>
   );

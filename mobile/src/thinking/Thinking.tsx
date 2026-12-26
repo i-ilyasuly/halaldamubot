@@ -54,10 +54,13 @@ function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseli
   );
 }
 
+/** glow берілмесе, түс тек әріптердің ішімен жүреді. */
+export type Tone = { text: string; light: string; glow?: readonly [number, number, number, number] };
+
 /** Жарық жүгіретін жазу. center — сәуленің ортасы, осы жазудың басынан em. */
-export function ShineText({ line, center }: { line: Line; center: SharedValue<number> }) {
+export function ShineText({ line, center, tone: own }: { line: Line; center: SharedValue<number>; tone?: Tone }) {
   const { scheme, c } = useTheme();
-  const tone = COLOR[scheme];
+  const tone: Tone = own ?? COLOR[scheme];
   const { em } = line;
   const sweep = useAnimatedStyle(() => ({ transform: [{ translateX: (center.get() - EM.bandHalf) * em }] }));
   return (
@@ -76,7 +79,7 @@ export function ShineText({ line, center }: { line: Line; center: SharedValue<nu
       </View>
       {/* Маска жарық жолағынан жан-жағынан сәл кең: шетінен сұр сызық көрінбейді. */}
       <Letters glyphs={line.glyphs} em={em} left={-line.bleed} top={line.stripTop - line.bleed} width={line.textWidth + 2 * line.bleed} height={line.stripHeight + 2 * line.bleed} baseline={line.baseline} page={c.bgBase} />
-      {line.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={line.baseline} center={center} color={tone.glow} />))}
+      {tone.glow ? line.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={line.baseline} center={center} color={tone.glow!} />)) : null}
     </View>
   );
 }
