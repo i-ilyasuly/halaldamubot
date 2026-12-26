@@ -3379,6 +3379,27 @@ class TestMobileChat(unittest.TestCase):
         with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
             self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
 
+    def test_swapped_city_centre_is_false_too(self):
+        import geo_points as g
+        centre = frozenset({(51.2278, 51.3865)})
+        self.assertEqual(g.resolve("x", "Орал қаласы, Абай, 108", None, 51.227821, 51.386543, centre), (None, "none"))
+        self.assertEqual(g.resolve("x", "Орал қаласы, Абай, 108", None, 51.21, 51.37, centre)[1], "saved")
+
+    def test_companies_are_corrected_when_loaded(self):
+        import geo_points as g
+        far = "https://2gis.kz/shymkent/search/x?m=69.587630%2C42.320534%2F16"
+        mk = lambda i, addr, **k: {"id": str(i), "title": f"«Ф{i}»", "address": addr, "lat": 42.320534, "lon": 69.58763, "map_link": far, **k}
+        docs = [mk(1, "Шымкент қаласы, Абай көшесі, 2"), mk(2, "Шымкент қаласы, Абай көшесі, 302"), mk(3, "Шымкент қаласы, Абай көшесі, 49"),
+                {"id": "4", "title": "«Дұрыс»", "address": "Шымкент қаласы, Төле би, 5", "lat": 42.31, "lon": 69.6, "map_link": "https://2gis.kz/shymkent/firm/1"},
+                {"id": "5", "title": "«Желі»", "address": "тізім", "branches": [{"city": "Шымкент", "address": "Байтұрсынов, 7", "lat": 42.320534, "lon": 69.58763, "map_link": far}]}]
+        known = {"a:Шымкент қаласы, Абай көшесі, 49": {"address": "Шымкент қаласы, Абай көшесі, 49", "lat": 42.33, "lon": 69.61, "approx": True}}
+        with mock.patch.object(g, "_checked", known):
+            g.correct_companies(docs)
+        self.assertEqual((docs[0]["lat"], docs[0]["map_link"]), (None, "https://2gis.kz/shymkent/search/x"))
+        self.assertEqual((docs[2]["lat"], docs[2]["point_approx"], g.link_point(docs[2]["map_link"])), (42.33, True, (42.33, 69.61)))
+        self.assertEqual((docs[3]["lat"], docs[3]["map_link"]), (42.31, "https://2gis.kz/shymkent/firm/1"))
+        self.assertIsNone(docs[4]["branches"][0]["lat"])
+
     def test_initial_is_not_a_village(self):
         import geo_points as g
         self.assertEqual(g.address_city("Астана, С. Сейфуллин, 1"), "астана")

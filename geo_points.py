@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+from urllib.parse import quote
 
 # Қала орталықтары (жуық): мекенжайда аталған қала мен нүктені салыстыру үшін.
 CITY_CENTERS = {
@@ -167,8 +168,11 @@ def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset())
 
     Жазулы мекенжай сілтемеден сенімдірек: сілтеме басқа қалаға апарса, ол нүкте алынбайды.
     """
+    def false(q):  # Оралда ендік пен бойлық ұқсас: ортаның ауысқан жұбы да жалған (51.2278, 51.3865 / 51.3865, 51.2278)
+        return _spot(q) in centers or _spot(q[::-1]) in centers
+
     p = link_point(map_link)
-    if p and _spot(p) not in centers and fits(p, address):
+    if p and not false(p) and fits(p, address):
         return p, "link"
     try:
         saved = (float(lat), float(lon))
@@ -176,9 +180,48 @@ def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset())
         saved = None
     if saved:
         for q in (saved, saved[::-1]):
-            if in_kz(*q) and _spot(q) not in centers and fits(q, address) and (address_city(address) or q == saved):
+            if in_kz(*q) and not false(q) and fits(q, address) and (address_city(address) or q == saved):
                 return q, "saved"
     c = checked_entry(item_id, address)
     if c:
         return (c["lat"], c["lon"]), "checked"
     return None, "none"
+
+
+def _correct(d, key, address, spots):
+    point, source = resolve(key, address, d.get("map_link"), d.get("lat"), d.get("lon"), spots)
+    d["lat"], d["lon"] = point or (None, None)
+    entry = checked_entry(key, address) if source == "checked" else None
+    if entry:
+        d["geocode_source"] = "open_map"
+        if entry.get("approx"):
+            d["point_approx"] = True
+    link = d.get("map_link") or ""
+    shown = link_point(link)
+    if shown and (point is None or km(shown, point) > 0.3):
+        # Сілтеменің ішіндегі жалған нүкте алынады; мекенжаймен іздейтін бөлігі қалады.
+        link = link.split("?m=")[0]
+        if link_point(link):  # бүкіл қаланы көрсететін сілтеме: орнына мекенжайдың өзімен іздеу
+            text = re.split(r"[\r\n]", str(address or ""))[0].strip(" .,;")[:120]
+            link = "https://2gis.kz/search/" + quote(text, safe="") if text else ""
+        elif point and "/search/" in link:
+            link += f"?m={point[1]:.6f}%2C{point[0]:.6f}%2F16"
+    d["map_link"] = (entry or {}).get("link") or link
+
+
+def correct_companies(companies):
+    """Базадан оқылған мекемелер мен филиалдардың нүктесін сол жерде түзетеді (базаның өзі өзгермейді).
+
+    Қаланың ортасына «қонған» жалған нүктенің орнына ашық картадан табылғаны қойылады; ол жоқ болса, lat/lon = None.
+    """
+    def branches(c):
+        return [b for b in c.get("branches") or [] if isinstance(b, dict)]
+
+    spots = shared_centers(
+        (c.get("title"), p.get("address"), p.get("map_link"), p.get("lat"), p.get("lon")) for c in companies for p in [c, *branches(c)])
+    for c in companies:
+        _correct(c, f"c_{c.get('id')}", c.get("address"), spots)
+        for b in branches(c):
+            address = str(b.get("address") or "")
+            _correct(b, "", address if address_city(address) or not b.get("city") else f"{b['city']}, {address}", spots)
+    return companies

@@ -112,6 +112,11 @@ def load_cache():
                 d["categories"] = d["category_names"]
             enr_list.append(d)
         if enr_list:
+            try:
+                from geo_points import correct_companies
+                correct_companies(enr_list)
+            except Exception as geo_err:  # нүкте түзелмесе де, іздеу жұмыс істей береді
+                print(f"[db_core] нүктелерді түзету іркілісі: {geo_err}")
             CACHE["companies"] = enr_list
             loaded_enriched = True
     except Exception as enr_err:
