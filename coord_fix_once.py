@@ -11,7 +11,7 @@ from geo_points import link_point
 
 SOURCE = "enriched_companies"
 BACKUP = "coord_fix_backup_20261226"
-MAX_CHANGES = 130
+MAX_CHANGES = 94  # Патша рұқсат берген сан
 
 
 def swapped(lat, lon, link):
@@ -29,6 +29,8 @@ def plan(db):
     out = []
     for d in db.collection(SOURCE).select(["title", "address", "lat", "lon", "map_link", "branches", "is_archived"]).stream():
         r = d.to_dict() or {}
+        if r.get("is_archived"):  # мұрағаттағы жазбаларға рұқсат жоқ
+            continue
         new = swapped(r.get("lat"), r.get("lon"), r.get("map_link"))
         brs = r.get("branches") if isinstance(r.get("branches"), list) else []
         bad = [i for i, b in enumerate(brs) if isinstance(b, dict) and swapped(b.get("lat"), b.get("lon"), b.get("map_link") or r.get("map_link"))]
