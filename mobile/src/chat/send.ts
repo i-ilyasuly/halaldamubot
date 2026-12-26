@@ -89,7 +89,8 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     }, await installId(), stopper.signal, handlers);
     if (stopper.signal.aborted) return;
     const answer: Partial<Message> = {
-      text: r.text, html: r.html, streaming: false, ...results(r.items), links: r.html ? undefined : r.links.length ? r.links : undefined,
+      // Алдын ала шыққан тізім соңғы жауапқа қайшы болса, алынып тасталады.
+      text: r.text, html: r.html, streaming: false, card: undefined, choices: undefined, ...results(r.items), links: r.html ? undefined : r.links.length ? r.links : undefined,
       cities: r.needs_city || undefined, ask: r.needs_location && extra.lat === undefined && !prefsStore.get().city ? true : undefined,
       question: r.needs_city || r.needs_location ? q : undefined,
     };

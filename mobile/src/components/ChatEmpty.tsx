@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { nextTips } from '../chat/tips';
 import { AppState, PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
@@ -31,8 +31,18 @@ function Arrows({ n, color }: { n: number; color: string }) {
   );
 }
 
+// Басылған ұсыныс бірден жіберіледі: көпіршік дәл осы жазудың үстінен ұшып шығады.
+function Tip({ text, color, onPick }: { text: string; color: string; onPick: (text: string, at: { x: number; y: number }) => void }) {
+  const ref = useRef<ComponentRef<typeof Text>>(null);
+  return (
+    <Pressable onPress={() => ref.current?.measureInWindow((x, y) => onPick(text, { x, y }))} accessibilityRole="button" style={({ pressed }) => ({ height: ROW, justifyContent: 'center', opacity: dimmed(pressed) })}>
+      <Text ref={ref} numberOfLines={1} style={{ ...type.chat, color, alignSelf: 'flex-start' }}>{text}</Text>
+    </Pressable>
+  );
+}
+
 /** Бос чат: ортада сәлемдесу, астында сол жақта сұрақ пен жазу ұсыныстары. Пернетақта ашылса, тек сәлемдесу қалады. */
-export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text: string) => void }) {
+export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text: string, at: { x: number; y: number }) => void }) {
   const { c, scheme } = useTheme();
   const { width: screen, fontScale } = useWindowDimensions();
   const label = t('chat.greeting');
@@ -66,11 +76,7 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
             <View style={{ flexDirection: 'row', gap: 10, paddingBottom: 12 }}>
               <Arrows n={tips.length} color={c.borderStrong} />
               <View style={{ flex: 1 }}>
-                {tips.map((s) => (
-                  <Pressable key={s} onPress={() => onPick(s)} accessibilityRole="button" style={({ pressed }) => ({ height: ROW, justifyContent: 'center', opacity: dimmed(pressed) })}>
-                    <Text numberOfLines={1} style={{ ...type.chat, color: tone.text }}>{s}</Text>
-                  </Pressable>
-                ))}
+                {tips.map((s) => <Tip key={s} text={s} color={tone.text} onPick={onPick} />)}
               </View>
             </View>
           </>

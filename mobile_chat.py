@@ -198,7 +198,56 @@ def lists_companies(cards):
     return len(cards) > 1 and any(c.get("kind") == "company" for c in cards)
 
 
-def build_response(res):
+# Кирилл мен латынша жазылған бір атау («баханди», «Bahandi») бірдей кілт береді.
+_LATIN = str.maketrans({**dict(zip("абвгғдезийкқлмнңоөпрстуұүфхһцыіэ", "abvggdeziikklmnnooprstuuufhhciie")), "ё": "e", "ж": "j", "ч": "ch", "ш": "sh", "щ": "sh", "ю": "u", "я": "ya", "ә": "a", "ь": "", "ъ": ""})
+# Атаудың ішіндегі жалпы сөздер: сұрақта «бургер» болғаны «94:7 BURGER» сұралғанын білдірмейді.
+_COMMON = {"burger", "doner", "pizza", "coffee", "kofe", "cafe", "kafe", "halal", "food", "meat", "shop", "market", "restoran", "restaurant",
+           "milk", "house", "grill", "kebab", "plov", "sushi", "seasons", "city", "ujik", "shujik", "kalbasa", "kolbasa", "dukeni", "magazin"}
+_ASKS_CITY = re.compile(r"қай қала|қалаңызды|қала атын|қала атауын|каком (?:вы )?городе|какой город|ваш город|(?:укажите|напишите|уточните)[^.?!]{0,20}город", re.I)
+_ASKS_NAME = re.compile(r"(?:бренд|өнім|өндіруші|атау|штрих-код)[^.?!]{0,80}(?:жазыңыз|жазып|жазсаңыз|жіберіңіз|нақтыла)|(?:напишите|укажите|уточните|отправьте|пришлите)[^.?!]{0,80}(?:бренд|назван|продукт|штрих-код)", re.I)
+
+
+def _named(cards, text):
+    """Мәтінде осы мекемелердің бірінің өз атауы бар ма."""
+    words = set(re.findall(r"[a-z0-9]{4,}", (text or "").lower().translate(_LATIN)))
+    for c in cards:
+        for w in re.findall(r"[a-z0-9]{4,}", str(c.get("title") or "").lower().translate(_LATIN)):
+            if w not in _COMMON and any(x.startswith(w) for x in words):
+                return True
+    return False
+
+
+def early_items(cards, question):
+    """Тізім мәтіннен бұрын тек сұраққа анық жауап болса беріледі: атауы сұралған не жақын маңнан табылған."""
+    return len(cards) > 1 and (any("distance_m" in c for c in cards) or _named(cards, question))
+
+
+def fitting_items(cards, question, rich):
+    """Жауаппен қисынды байланысқан карточкалар ғана қалады -> (карточкалар, қала сұралып тұр ма)."""
+    text = re.sub(r"<[^>]+>", " ", rich or "")
+    if any(c.get("kind") == "company" for c in cards):
+        if _ASKS_CITY.search(text) and not any("distance_m" in c for c in cards):
+            return [], True   # әуелі қаласын айтсын: әр қаладан кездейсоқ мекеме көрсетілмейді
+        if len(cards) > 1 and _ASKS_NAME.search(text) and not early_items(cards, question) and not _named(cards, text):
+            return [], False  # бренд атауын сұрап тұрып, басқа мекемелерді тізбейді
+        return cards, False
+    # Салыстыру: мәртебелері кестеде тұр. Екі қоспаның біреуінің ғана карточкасы шықпауы керек.
+    asked = {m for m in re.findall(r"[eе]\s?-?(\d{3,4})", (question or "").lower())}
+    shown = {m for c in cards for m in re.findall(r"\d{3,4}", str(c.get("title") or ""))}
+    if "<table" in (rich or "").lower() or (len(asked) > 1 and not asked <= shown):
+        return [], False
+    return cards, False
+
+
+def align_status(rich, cards):
+    """Мәтіндегі белгі базадағы мәртебеге қайшы келмейді: күмәнді қоспаға ✅ қойылмайды."""
+    if len(cards) != 1 or cards[0].get("kind") != "additive":
+        return rich
+    sign = {"doubtful": "⚠️", "haram": "❌"}.get(cards[0].get("status"))
+    return rich.replace("✅", sign) if sign else rich
+
+
+def build_response(res, question=""):
     rich = res.rich_html or ""
     items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
@@ -208,6 +257,8 @@ def build_response(res):
     if lists_companies(items):
         rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich)
     rich = clean_rich(rich)
+    items, asks_city = fitting_items(items, question, rich)
+    rich = align_status(rich, items)
     text, links = html_to_text(rich or res.fallback_html)
     return {
         "html": rich or res.fallback_html,
@@ -215,7 +266,7 @@ def build_response(res):
         "items": items,
         "links": links,
         "needs_location": bool(res.needs_location_button),
-        "needs_city": bool(res.needs_city_clarification),
+        "needs_city": bool(res.needs_city_clarification) or asks_city,
         "tools": list(res.tools_called or []),
         # Келесі сұрауда тарих ретінде қайтарылады («екіншісін көрсет» жұмыс істеуі үшін).
         "memory": (res.plain_summary or text)[:MAX_HISTORY_TEXT],
@@ -309,6 +360,8 @@ FORMAT_NOTE = """═════════════════════
 - 3 және одан көп қатарлас ойды `<ul><li>` тізіммен, реті маңызды қадамды `<ol><li>` тізіммен бер. Тармақ саны 3-7, басы `<b>түйін сөз</b>`, жалғасы бір қысқа сөйлем. Ішкі тізім бір-ақ деңгей.
 - Екі не одан көп нәрсені салыстыруды сұраса («айырмашылығы», «қайсысы жақсы», «салыстыр»), МІНДЕТТІ түрде `<table>` сал: бірінші баған белгі аты, қалғаны салыстырылатын нәрселер, 2-3 баған, бірінші жолы `<thead><tr><th>`, ұяшықта ең көбі 5 сөз. Кестедегіні тізіммен не абзацпен қайталама. Басқа жағдайда кесте салма.
 - Базадан табылған мекеме мен қоспаның карточкасы (мәртебесі, мерзімі, заңды атауы, мекенжайы) жауаптың астында өзі шығады. Сол деректі кестемен де, тізіммен де қайталама: мәтінде мәртебесі мен мерзімін бір сөйлеммен айтсаң болды.
+- Қоспаның мәртебесін базадағыдай айт. Базада «Күдікті» болса, бірінші сөйлемде «күмәнді» деп, қай түрі рұқсат, қай түрі тыйым екенін түсіндір; оған ✅ қойма, «рұқсат етілген» деп бастама.
+- Қаласын не бренд атауын сұрап тұрсаң, мекемелерді тізбе және «төмендегі тізім» деп айтпа.
 - `<blockquote>` тек маңызды ескертуге не ресми үзіндіге, жауапта ең көбі біреу.
 - `<b>` тек атау, мәртебе, маңызды сан мен тізім басына. Бүкіл сөйлемді қалыңдатпа. `<i>` тек шет тілдік терминге.
 - `<code>` мен `<hr/>` қолданба.
@@ -327,6 +380,8 @@ FORMAT_NOTE_RU = """════════════════════
 - Три и более однородных пункта: `<ul><li>`; шаги, где важен порядок: `<ol><li>`. 3-7 пунктов, начало `<b>ключевое слово</b>`, дальше одно короткое предложение. Вложенность не глубже одного уровня.
 - Если просят сравнить («чем отличается», «что лучше», «сравни»), ОБЯЗАТЕЛЬНО `<table>`: первый столбец признак, остальные сравниваемые вещи, 2-3 столбца, первая строка `<thead><tr><th>`, в ячейке до 5 слов. Не повторяй таблицу списком или абзацем. В других случаях таблицу не делай.
 - Карточка найденного заведения или добавки (статус, срок, юр. лицо, адрес) сама появится под ответом. Не повторяй её таблицей или списком: достаточно одного предложения о статусе и сроке.
+- Статус добавки называй как в базе. Если в базе «Күдікті» (сомнительно), в первом предложении скажи «сомнительна» и объясни, какая форма разрешена, а какая нет; не ставь ✅ и не начинай с «разрешена».
+- Если просишь уточнить город или бренд, не перечисляй заведения и не пиши «список ниже».
 - `<blockquote>` только для важного предупреждения или официальной цитаты, не больше одного.
 - `<b>` только для названия, статуса, важного числа и начала пункта. `<i>` только для иностранных терминов.
 - `<code>` и `<hr/>` не используй.
@@ -361,7 +416,7 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None):
     res = _run(params, run_agent)
     if res is None:
         return 503, {"error": "agent_unavailable"}
-    return 200, build_response(res)
+    return 200, build_response(res, params["text"])
 
 
 def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None):
@@ -384,7 +439,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             many.set()
         else:
             many.clear()
-        if len(cards) > 1:
+        if early_items(cards, params["text"]):
             events.put({"type": "items", "items": cards})
 
     def on_delta(rich):
@@ -400,7 +455,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         if not res:
             events.put({"type": "error", "error": "agent_unavailable"})
             return
-        payload = build_response(res)
+        payload = build_response(res, params["text"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
         want = bool(data.get("want_title"))
         events.put({"type": "final", "more": want, **payload})

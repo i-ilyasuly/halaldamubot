@@ -5,6 +5,7 @@ import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { dimmed } from '../theme/motion';
+import { SHADOW } from '../theme/shadow';
 import { ChatList, chatText } from './ChatList';
 import { chatStore, sortChats, useChats } from './store';
 
@@ -34,7 +35,7 @@ export function HistoryView({ top }: { top: number }) {
           : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(needle ? 'hist.results' : 'hist.empty')}</Text>}
       </ScrollView>
       <Pressable onPress={() => chatStore.newChat()} accessibilityRole="button" accessibilityLabel={t('hist.new')}
-        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', elevation: 6, opacity: dimmed(pressed) })}>
+        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', boxShadow: SHADOW.lift, opacity: dimmed(pressed) })}>
         <Icon name="plus" color={c.tonalFg} />
       </Pressable>
     </View>

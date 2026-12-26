@@ -2,6 +2,7 @@ import { ApiItem } from '../api/client';
 import { CardModel } from './AnswerCard';
 import { t } from '../i18n';
 import type { ShareData } from '../share/shareStore';
+import { getLang } from '../i18n';
 
 // «dd.mm.yyyy» → Date (жергілікті түн ортасы). Қате болса null.
 export function parseDate(s: string | undefined): Date | null {
@@ -31,6 +32,13 @@ export function toCardModel(it: ApiItem, now: Date = new Date()): CardModel {
   return m;
 }
 
+// Базадағы шарты («құрғақ күйінде халал, сұйық күйінде күмәнді»). Басқа тілде жазылса, жалпы түсіндірме беріледі.
+function condition(info: string): string | null {
+  const s = info.replace(/^[\s\-–•]+/, '').replace(/\s+/g, ' ').trim();
+  if (s.length < 12 || s.length > 170 || /[әғқңөұүһі]/i.test(s) !== (getLang() !== 'ru')) return null;
+  return s;
+}
+
 function toCardModelBase(it: ApiItem, now: Date): CardModel {
   if (it.kind === 'additive') {
     const code = it.title;
@@ -40,7 +48,7 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
         rows: [{ code, label: it.info || it.name, tone: 'haram' }] };
     }
     if (it.status === 'doubtful') {
-      return { ...base, tone: 'doubt', icon: 'flask', bannerTitle: t('card.doubt'), bannerSub: t('card.doubtSub', { c: code }),
+      return { ...base, tone: 'doubt', icon: 'flask', bannerTitle: t('card.doubt'), bannerSub: condition(it.info) ?? t('card.doubtSub'),
         advice: t('card.doubtAdvice') };
     }
     return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };

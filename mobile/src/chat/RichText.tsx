@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
-import { CELL, columnWidths, gapBetween, HEAD, LINE, LIST, TABLE_LINE } from './answerStyle';
+import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
 export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
@@ -250,9 +250,10 @@ function Table({ n }: { n: Node }) {
   const [box, setBox] = useState(screen - 32);
   const [at, setAt] = useState({ left: false, right: true });
   const full = n.full ?? n;
-  const widths = useMemo(() => columnWidths(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => plainOf(x).trim())), box, fontScale), [full, box, fontScale]);
+  const { widths, tight } = useMemo(() => gridOf(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => plainOf(x).trim())), box, fontScale), [full, box, fontScale]);
   const rows = nodesOf(n, ['tr']).map(cellsOf).filter((r) => r.length);
   if (!rows.length) return null;
+  const line = tight ? TABLE_TIGHT : TABLE_LINE;
   const total = widths.reduce((a, b) => a + b, 0);
   const wide = total > box + 1;
   const table = (
@@ -263,8 +264,8 @@ function Table({ n }: { n: Node }) {
           <View key={i} style={{ flexDirection: 'row', backgroundColor: head ? c.answerHead : 'transparent', borderTopWidth: i ? 1 : 0, borderTopColor: c.answerLine }}>
             {widths.map((w, j) => (
               // Екі шеттегі бағаннан сыртқы жиектің қалыңдығы алынады.
-              <View key={j} style={{ width: w - (j === 0 ? 1 : 0) - (j === widths.length - 1 ? 1 : 0), justifyContent: 'center', paddingHorizontal: CELL.x, paddingVertical: CELL.y, borderLeftWidth: j ? 1 : 0, borderLeftColor: head ? c.answerHeadLine : c.answerLine }}>
-                {r[j] ? <Blocks nodes={r[j].children} style={head ? { ...TABLE_LINE, fontFamily: font.medium } : TABLE_LINE} /> : null}
+              <View key={j} style={{ width: w - (j === 0 ? 1 : 0) - (j === widths.length - 1 ? 1 : 0), justifyContent: 'center', paddingHorizontal: tight ? CELL.tightX : CELL.x, paddingVertical: CELL.y, borderLeftWidth: j ? 1 : 0, borderLeftColor: head ? c.answerHeadLine : c.answerLine }}>
+                {r[j] ? <Blocks nodes={r[j].children} style={head ? { ...line, fontFamily: font.medium } : line} /> : null}
               </View>
             ))}
           </View>

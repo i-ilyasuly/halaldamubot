@@ -146,22 +146,26 @@ export default function ChatScreen() {
     return () => sub.remove();
   }, []);
 
-  const send = (value?: string) => {
+  // at — экрандағы басылған ұсыныстың орны: көпіршік жазу жолағынан емес, сол жерден ұшады.
+  const send = (value?: string, at?: { x: number; y: number }) => {
     const q = (value ?? text).trim();
-    if ((!q && !photo) || loading) return;
+    const pic = at ? null : photo; // ұсыныс өзі ғана жіберіледі: жазылып тұрған мәтін мен сурет орнында қалады
+    if ((!q && !pic) || loading) return;
     voice.cancel();
     const mid = uid();
     sentAt.current = Date.now();
-    // Жазылған сұрақ жазу жолағынан орнына ұшады; дайын ұсыныс басылса не сұрақ өте ұзын болса, бірден орнында шығады.
-    if (value === undefined && q && !still) {
+    // Жазылған сұрақ жазу жолағынан, ұсыныс басылған жерінен орнына ұшады.
+    if ((value === undefined || at) && q && !still) {
       const y = areaH - pad - inputH + bar.y;
-      const above = photo ? BUBBLE.photo + BUBBLE.gap : 0;
+      const above = pic ? BUBBLE.photo + BUBBLE.gap : 0;
       const from = textAt(overflows(text, width, fontScale));
-      setLaunch({ id: mid, text: q, x: 16 + from.x - BUBBLE.padX, y: y + from.y - BUBBLE.padY - 10, land: (h) => head + above - overlong(h + above, room) });
-      setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
+      const start = at ? { x: at.x - BUBBLE.padX, y: at.y - BUBBLE.padY } : { x: 16 + from.x - BUBBLE.padX, y: y + from.y - BUBBLE.padY - 10 };
+      setLaunch({ id: mid, text: q, ...start, land: (h) => head + above - overlong(h + above, room) });
+      if (!at) setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
     }
-    setText(''); setPhoto(null); setPlus(false); setEdit(null);
-    ask(q, photo ?? undefined, { id: mid, replace: edit?.id });
+    if (!at) { setText(''); setPhoto(null); setEdit(null); }
+    setPlus(false);
+    ask(q, pic ?? undefined, { id: mid, replace: at ? undefined : edit?.id });
   };
   const land = () => setLaunch(null);
   const openPhoto = (uri: string) => { Keyboard.dismiss(); setPlus(false); setZoom(uri); };
@@ -255,7 +259,7 @@ export default function ChatScreen() {
         keyboardShouldPersistTaps="handled"
       >
         {empty
-          ? <ChatEmpty compact={!!kb} onPick={(s) => { setText(s); input.current?.focus(); }} />
+          ? <ChatEmpty compact={!!kb} onPick={send} />
           : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={own?.m.id} later={launch ? 380 : 0} />}
       </Animated.ScrollView>
 

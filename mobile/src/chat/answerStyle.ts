@@ -5,6 +5,7 @@ import { font } from '../theme/fonts';
 // Жауаптың көрінісі. Барлық сан Патша 2026-12-26 жіберген Gemini скриншоттарынан өлшенген (1080 px = 360 dp).
 export const LINE: TextStyle = { fontFamily: font.regular, fontSize: 16, lineHeight: 26 };
 export const TABLE_LINE: TextStyle = { fontSize: 16, lineHeight: 22 };
+export const TABLE_TIGHT: TextStyle = { fontSize: 14, lineHeight: 20 };
 export const HEAD: Record<string, TextStyle> = {
   h1: { fontFamily: font.semibold, fontSize: 24, lineHeight: 34, letterSpacing: -0.6 },
   h2: { fontFamily: font.semibold, fontSize: 20, lineHeight: 30, letterSpacing: -0.5 },
@@ -16,7 +17,7 @@ export const HEAD: Record<string, TextStyle> = {
 
 /** Тізім, dp: мәтіннің шегінісі, нөмірдің оң шеті мен мәтіннің арасы, нүкте, ішкі тізім. */
 export const LIST = { indent: 16, number: 6, dot: 5, dotX: 6, dotY: 13.6, nested: 8, deeper: 40 } as const;
-export const CELL = { x: 12, y: 8, radius: 12 } as const;
+export const CELL = { x: 12, y: 8, radius: 12, tightX: 8 } as const;
 
 // Блоктың үстіндегі және астындағы бос орын, dp: көрші екеуінің арасы — біріншісінің асты мен екіншісінің үсті.
 const AROUND: Record<string, readonly [number, number]> = {
@@ -34,35 +35,49 @@ export const gapBetween = (a: Block, b: Block): number =>
 const MAX_CELL = 200; // мәтін бұдан ұзын болса, келесі жолға көшеді
 const textWidth = (s: string, em: number) => { let w = 0; for (const ch of s) w += ch.length > 1 ? 1.3 : advance(ch); return w * em; };
 
+export type Grid = { widths: number[]; tight: boolean };
 /**
- * Баған ендері, dp. Сыйса, кесте толық енге жайылады; сәл сыймаса, ең енді бағандар қысылады (сөз ортасынан бөлінбейді);
- * мүлде сыймаса, табиғи енінде қалып, сырғытылады.
+ * Баған ендері, dp. Сыйса, кесте толық енге жайылады; сыймаса, ең енді бағандар қысылады (сөз ортасынан бөлінбейді);
+ * сонда да сыймаса, жазуы кішірек ықшам түрі алынады: салыстыруда екінші нәрсе экраннан тыс қалып қоймауы керек
+ * (Патша, 2026-12-26). Мүлде сыймаса ғана табиғи енінде қалып, сырғытылады.
  */
-export function columnWidths(rows: string[][], box: number, fontScale: number): number[] {
+export function gridOf(rows: string[][], box: number, fontScale: number): Grid {
   const cols = Math.max(1, ...rows.map((r) => r.length));
-  const em = 16 * fontScale, pad = 2 * CELL.x + 2;
-  const natural: number[] = [], least: number[] = [];
-  for (let j = 0; j < cols; j++) {
-    const cells = rows.map((r) => r[j] ?? '');
-    natural.push(Math.ceil(Math.min(MAX_CELL * fontScale, Math.max(...cells.map((x) => Math.max(...x.split('\n').map((l) => textWidth(l, em))))))) + pad);
-    least.push(Math.min(natural[j], Math.ceil(Math.max(...cells.flatMap((x) => x.split(/[ \n\t]+/)).map((w) => textWidth(w, em)))) + pad));
-  }
-  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const measure = (size: number, x: number) => {
+    const em = size * fontScale, pad = 2 * x + 2;
+    const natural: number[] = [], least: number[] = [];
+    for (let j = 0; j < cols; j++) {
+      const cells = rows.map((r) => r[j] ?? '');
+      natural.push(Math.ceil(Math.min(MAX_CELL * fontScale, Math.max(...cells.map((c) => Math.max(...c.split('\n').map((l) => textWidth(l, em))))))) + pad);
+      least.push(Math.min(natural[j], Math.ceil(Math.max(...cells.flatMap((c) => c.split(/[ \n\t]+/)).map((w) => textWidth(w, em)))) + pad));
+    }
+    return { natural, least };
+  };
+  const normal = measure(16, CELL.x);
+  const fit = squeeze(normal.natural, normal.least, box);
+  if (fit) return { widths: fit, tight: false };
+  const small = measure(14, CELL.tightX);
+  const tight = squeeze(small.natural, small.least, box);
+  if (tight) return { widths: tight, tight: true };
+  return { widths: cols > 2 ? normal.natural : [box * 0.4, box * 0.6], tight: false };
+}
+
+const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+/** Бағандарды экран еніне келтіреді; сөздер бөлінбей сыймаса, null. */
+function squeeze(natural: number[], least: number[], box: number): number[] | null {
   const total = sum(natural);
   if (total <= box) return natural.map((w) => w + ((box - total) * w) / total);
-  // Екі бағанды кесте әрқашан сыйдырылады; көп бағандыда қысылған баған тым тар болмауы керек.
-  const floor = least.map((w, j) => Math.min(natural[j], cols > 2 ? Math.max(w, 104) : w));
-  if (sum(floor) > box) return cols > 2 ? natural : [box * 0.4, box * 0.6];
+  if (sum(least) > box) return null;
   const w = [...natural];
   for (let over = total - box; over > 0.5;) {
-    const open = w.map((x, j) => j).filter((j) => w[j] > floor[j] + 0.1);
+    const open = w.map((_, j) => j).filter((j) => w[j] > least[j] + 0.1);
     if (!open.length) break;
     const top = Math.max(...open.map((j) => w[j]));
     const widest = open.filter((j) => w[j] > top - 0.1);
     const next = Math.max(0, ...open.filter((j) => w[j] <= top - 0.1).map((j) => w[j]));
-    const step = Math.min(over / widest.length, top - Math.max(next, ...widest.map((j) => floor[j])));
+    const step = Math.min(over / widest.length, top - Math.max(next, ...widest.map((j) => least[j])));
     const cut = step > 0 ? step : Math.min(over / widest.length, 1);
-    for (const j of widest) { const d = Math.min(cut, w[j] - floor[j]); w[j] -= d; over -= d; }
+    for (const j of widest) { const d = Math.min(cut, w[j] - least[j]); w[j] -= d; over -= d; }
   }
   return w;
 }

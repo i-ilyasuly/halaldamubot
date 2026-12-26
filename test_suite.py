@@ -3269,11 +3269,11 @@ class TestMobileChat(unittest.TestCase):
 
         def run(**kw):
             kw["status_callback"]("ҚМДБ базасынан ізделуде...")
-            kw["items_callback"]([{"id": "1", "title": "A"}, {"id": "2", "title": "B"}])
+            kw["items_callback"]([{"id": "1", "title": "«Bahandi»"}, {"id": "2", "title": "«Bahandi» 2"}])
             kw["stream_callback"]("<p>Міне</p><table><tr><td>A")
             return self._result()
 
-        st, lines = mobile_chat.handle_stream(self._db(), {"text": "q"}, "i", "ip", run)
+        st, lines = mobile_chat.handle_stream(self._db(), {"text": "баханди бар ма"}, "i", "ip", run)
         events = [json.loads(x) for x in lines]
         self.assertEqual([e["type"] for e in events], ["status", "items", "delta", "final"])
         self.assertEqual(events[0]["step"], "search")
@@ -3301,6 +3301,28 @@ class TestMobileChat(unittest.TestCase):
                          "<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p>\n<p>a</p>")
         self.assertEqual(mobile_chat.clean_rich("<h3>E12"), "")
         self.assertEqual(mobile_chat.clean_rich("<p>Иә, пайдаланушы таңдайды.</p>"), "<p>Иә, пайдаланушы таңдайды.</p>")
+
+    def test_cards_fit_the_answer(self):
+        import mobile_chat as m
+        co = lambda t, **k: {"kind": "company", "title": t, **k}
+        ad = lambda t, st="doubtful": {"kind": "additive", "title": t, "status": st}
+        random = [co("Friday"), co("«94:7 BURGER»"), co("«4 Seasons»")]
+        # қала сұралса, кездейсоқ мекемелер емес, қала таңдауы шығады
+        self.assertEqual(m.fitting_items(random, "Халал бургер қайда бар?", "Қай қалада іздеп жатқаныңызды жазып жіберіңізші."), ([], True))
+        # бренд сұралса, басқа мекемелер тізілмейді
+        self.assertEqual(m.fitting_items([co("Al Kausar"), co("«777»")], "Шұжықтың құрамын тексеру", "<p>Нақты бренд атауын жазып жіберіңізші.</p>"), ([], False))
+        # аты аталған мекеме мен жақын маңдағылар қалады
+        bah = [co("«Bahandi»"), co("«Bahandi Burger»")]
+        self.assertEqual(m.fitting_items(bah, "баханди халал ма", "<p>Филиал атауын жазып жіберіңіз.</p>")[0], bah)
+        self.assertTrue(m.early_items(bah, "Баханди бар ма?"))
+        self.assertFalse(m.early_items(random, "Халал бургер қайда бар?"))
+        self.assertTrue(m.early_items([co("A", distance_m=5), co("B", distance_m=9)], "жақын кафе"))
+        # екі қоспа салыстырылса, біреуінің ғана карточкасы шықпайды
+        self.assertEqual(m.fitting_items([ad("E162")], "E120 мен E162 айырмашылығы", "<table><tr></tr></table>")[0], [])
+        self.assertEqual(m.fitting_items([ad("E162")], "E120 мен Е162", "<p>x</p>")[0], [])
+        self.assertEqual(m.fitting_items([ad("E322")], "E322 рұқсат па?", "<p>x</p>")[0], [ad("E322")])
+        self.assertEqual(m.align_status("<p>✅ рұқсат</p>", [ad("E322")]), "<p>⚠️ рұқсат</p>")
+        self.assertEqual(m.align_status("<p>✅ рұқсат</p>", [ad("E300", "halal")]), "<p>✅ рұқсат</p>")
 
     def test_comparison_table_of_additives_is_kept(self):
         import mobile_chat

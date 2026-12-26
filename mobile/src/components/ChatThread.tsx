@@ -177,6 +177,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
+            <Chip label={t('place.otherCity')} onPress={() => a.onTypeCity(m.question)} />
           </View>
         ) : null}
         {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
