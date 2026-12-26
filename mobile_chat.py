@@ -159,7 +159,7 @@ def public_item(item):
         url = str(item.get(src) or "")
         if url.startswith(("http://", "https://")):
             out[dst] = url
-    dist = _num(item.get("distance_km"))
+    dist = _num(item.get("distance_km") if item.get("distance_km") is not None else item.get("dist"))  # екеуі де км
     if dist is not None:
         out["distance_m"] = int(round(dist * 1000))
     return out

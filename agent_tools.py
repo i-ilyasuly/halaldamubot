@@ -181,8 +181,9 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
         out["image_url"] = item["image_url"]
     if item.get("info"):
         out["info"] = str(item["info"])[:350]
-    if item.get("distance_km") is not None:
-        out["distance_km"] = round(float(item["distance_km"]), 2)
+    dist = item.get("distance_km") if item.get("distance_km") is not None else item.get("dist")
+    if dist is not None:
+        out["distance_km"] = round(float(dist), 2)
     return out
 
 

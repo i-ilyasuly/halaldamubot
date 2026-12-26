@@ -3339,6 +3339,11 @@ class TestMobileChat(unittest.TestCase):
         both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
         self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
 
+    def test_nearby_distance_reaches_the_app(self):
+        import mobile_chat
+        self.assertEqual(mobile_chat.public_item({"id": "1", "title": "A", "dist": 0.45})["distance_m"], 450)
+        self.assertNotIn("distance_m", mobile_chat.public_item({"id": "1", "title": "A"}))
+
     def test_minute_limit_rests_shortly(self):
         import time
         import agent_core as a

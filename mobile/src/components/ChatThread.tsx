@@ -9,6 +9,7 @@ import { Actions, AnswerCard, CardActions, CardModel, toneColors, Tone } from '.
 import { Chip } from './Chip';
 import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
+import { fmtDist } from '../places/mapPlaces';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
 import type { AgentItem } from '../api/client';
@@ -70,7 +71,7 @@ function Choices({ items, onPick }: { items: AgentItem[]; onPick: (i: AgentItem)
       {items.map((it, i) => {
         const m = toCardModel(it);
         const { bg, fg } = toneColors(c, m.tone as Tone);
-        const sub = it.kind === 'company' ? it.address || it.region : it.name;
+        const sub = it.kind === 'company' ? [it.distance_m === undefined ? '' : fmtDist(it.distance_m), it.address || it.region].filter(Boolean).join(' · ') : it.name;
         const badge = m.tone === 'halal' ? t('card.halal') : m.tone === 'warn' ? t('scan.soon') : m.tone === 'expired' ? t('scan.expired') : m.tone === 'haram' ? t('card.haramShort') : m.tone === 'doubt' ? t('card.doubtShort') : '';
         return (
           <Pressable key={`${it.id}-${i}`} onPress={() => onPick(it)} accessibilityRole="button"
