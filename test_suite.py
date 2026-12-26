@@ -1611,6 +1611,67 @@ class TestSwappedCoordinates(unittest.TestCase):
         self.assertEqual(_get_company_coords({"lat": 43.24, "lon": 76.91, "map_link": self.ATYRAU}), (43.24, 76.91))
 
 
+class TestTruePoints(unittest.TestCase):
+    """Қаланың ортасына «қонған» жалған нүктелер (2026-12-26)."""
+
+    def test_city_centre_is_not_a_place(self):
+        import geo_points as g
+        link = "https://2gis.kz/shymkent/geo/1?m=69.587630%2C42.320534%2F12"
+        rows = [(f"«Фирма {i}»", f"Шымкент қаласы, Абай көшесі, {n}", link, None, None) for i, n in enumerate((2, 302, 49, 14))]
+        spots = g.shared_centers(rows)
+        self.assertEqual(spots, {(42.3205, 69.5876)})
+        self.assertEqual(g.resolve("x", rows[0][1], link, centers=spots)[1], "none")
+        # бір ғимараттағы үш мекеме өз орнында қалады
+        mall = [(t, "Қарағанды қаласы, К.Дүйсембеков көшесі, 53/8", "https://2gis.kz/karaganda/geo/1?m=73.124716%2C49.779393", None, None) for t in "ABC"]
+        self.assertEqual(g.shared_centers(mall), frozenset())
+
+    def test_geocoder_does_not_take_the_city_for_the_house(self):
+        import data_enrichment as d
+        def google(**r):
+            base = {"geometry": {"location": {"lat": 49.8047, "lng": 73.1094}, "location_type": "APPROXIMATE"}, "types": ["locality", "political"], "partial_match": True}
+            return mock.Mock(status_code=200, json=lambda: {"results": [{**base, **r}]})
+        def osm(house):
+            return mock.Mock(status_code=200, json=lambda: [{"lat": "49.8069", "lon": "73.1044", "address": {"house_number": house} if house else {}}])
+        nr = lambda n: [{"long_name": n, "types": ["street_number"]}]
+        top = {"location": {"lat": 49.80, "lng": 73.10}, "location_type": "ROOFTOP"}
+        ask = lambda *answers: (mock.patch("requests.get", side_effect=list(answers)), "Қарағанды, Нүркен Әбдіров даңғылы 38")
+        for answers, want in (
+            ((google(), osm("")), ""),                                                     # екеуі де қаланың ортасын берді
+            ((google(), osm("38")), "nominatim"),
+            ((google(geometry=top, types=["street_address"], address_components=nr("38")), ), "google_geocoding"),
+            ((google(geometry=top, types=["street_address"], address_components=nr("36")), osm("36")), ""),  # көрші үй
+        ):
+            patch, address = ask(*answers)
+            with patch:
+                self.assertEqual(d.geocode_company_address(address, api_key="k")[2], want)
+
+    def test_initial_is_not_a_village(self):
+        import geo_points as g
+        self.assertEqual(g.address_city("Астана, С. Сейфуллин, 1"), "астана")
+        self.assertEqual(g.address_city("Алматы қаласы, с. Опытное, 4"), "")
+
+    def test_swapped_city_centre_is_false_too(self):
+        import geo_points as g
+        centre = frozenset({(51.2278, 51.3865)})
+        self.assertEqual(g.resolve("x", "Орал қаласы, Абай, 108", None, 51.227821, 51.386543, centre), (None, "none"))
+        self.assertEqual(g.resolve("x", "Орал қаласы, Абай, 108", None, 51.21, 51.37, centre)[1], "saved")
+
+    def test_companies_are_corrected_when_loaded(self):
+        import geo_points as g
+        far = "https://2gis.kz/shymkent/search/x?m=69.587630%2C42.320534%2F16"
+        mk = lambda i, addr, **k: {"id": str(i), "title": f"«Ф{i}»", "address": addr, "lat": 42.320534, "lon": 69.58763, "map_link": far, **k}
+        docs = [mk(1, "Шымкент қаласы, Абай көшесі, 2"), mk(2, "Шымкент қаласы, Абай көшесі, 302"), mk(3, "Шымкент қаласы, Абай көшесі, 49"),
+                {"id": "4", "title": "«Дұрыс»", "address": "Шымкент қаласы, Төле би, 5", "lat": 42.31, "lon": 69.6, "map_link": "https://2gis.kz/shymkent/firm/1"},
+                {"id": "5", "title": "«Желі»", "address": "тізім", "branches": [{"city": "Шымкент", "address": "Байтұрсынов, 7", "lat": 42.320534, "lon": 69.58763, "map_link": far}]}]
+        known = {"a:Шымкент қаласы, Абай көшесі, 49": {"address": "Шымкент қаласы, Абай көшесі, 49", "lat": 42.33, "lon": 69.61, "approx": True}}
+        with mock.patch.object(g, "_checked", known):
+            g.correct_companies(docs)
+        self.assertEqual((docs[0]["lat"], docs[0]["map_link"]), (None, "https://2gis.kz/shymkent/search/x"))
+        self.assertEqual((docs[2]["lat"], docs[2]["point_approx"], g.link_point(docs[2]["map_link"])), (42.33, True, (42.33, 69.61)))
+        self.assertEqual((docs[3]["lat"], docs[3]["map_link"]), (42.31, "https://2gis.kz/shymkent/firm/1"))
+        self.assertIsNone(docs[4]["branches"][0]["lat"])
+
+
 if __name__ == '__main__':
     unittest.main()
 
