@@ -186,7 +186,12 @@ def _record_model_failure(model_key: str, err) -> None:
     now = time.time()
     until_ts = None
     if _is_quota_err(err):
-        cooldown = 1800 if ("perday" in msg or "per day" in msg) else AGENT_COOLDOWN_SECONDS
+        if "perday" in msg or "per day" in msg:
+            cooldown = 1800
+        else:
+            # Минуттық шек: Google күту уақытын өзі айтады («retry in 23s», «retryDelay: 23s»); айтпаса, 60 секунд.
+            m = re.search(r"retry(?:delay|\s+in)\D{0,6}(\d+)", msg)
+            cooldown = min(AGENT_COOLDOWN_SECONDS, max(15, int(m.group(1)) + 2)) if m else 60
         until_ts = now + cooldown
     elif any(tok in msg for tok in ("404", "403", "not_found", "permission_denied", "api_key_invalid", "api key not valid")):
         until_ts = now + 1800

@@ -206,6 +206,8 @@ _COMMON = {"burger", "doner", "pizza", "coffee", "kofe", "cafe", "kafe", "halal"
 _ASKS_CITY = re.compile(r"қай қала|қалаңызды|қала атын|қала атауын|каком (?:вы )?городе|какой город|ваш город|(?:укажите|напишите|уточните)[^.?!]{0,20}город", re.I)
 _ASKS_NAME = re.compile(r"(?:бренд|өнім|өндіруші|атау|штрих-код)[^.?!]{0,80}(?:жазыңыз|жазып|жазсаңыз|жіберіңіз|нақтыла)|(?:напишите|укажите|уточните|отправьте|пришлите)[^.?!]{0,80}(?:бренд|назван|продукт|штрих-код)", re.I)
 
+_WANTS_LIST = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|какие|какая|какой|список|где", re.I)
+
 
 def _place_of(card, text):
     """Мекеме атауының мәтіндегі орны (кілт түрінде салыстырылады); аталмаса -1."""
@@ -248,13 +250,13 @@ def fitting_items(cards, question, rich):
     if any(c.get("kind") == "company" for c in cards):
         if _ASKS_CITY.search(text) and not any("distance_m" in c for c in cards):
             return [], True   # әуелі қаласын айтсын: әр қаладан кездейсоқ мекеме көрсетілмейді
-        if len(cards) > 1 and _ASKS_NAME.search(text) and not early_items(cards, question) and not _named(cards, text):
+        if len(cards) > 1 and _ASKS_NAME.search(text) and not _WANTS_LIST.search(question or "") and not early_items(cards, question) and not _named(cards, text):
             return [], False  # бренд атауын сұрап тұрып, басқа мекемелерді тізбейді
         # Мәтін нақты мекемелерді атаса, карточкалар да солар, сол ретімен.
         if len(cards) > 1 and not any("distance_m" in c for c in cards):
             at = [(_place_of(c, text), i) for i, c in enumerate(cards)]
             named = [cards[i] for pos, i in sorted(at) if pos >= 0]
-            if 2 <= len(named) < len(cards) and len({n for n, _ in at if n >= 0}) > 1:
+            if named and named != cards:
                 return named, False
         return cards, False
     # Салыстыру: мәртебелері кестеде тұр. Екі қоспаның біреуінің ғана карточкасы шықпауы керек.

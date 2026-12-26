@@ -3311,6 +3311,7 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(m.fitting_items(random, "Халал бургер қайда бар?", "Қай қалада іздеп жатқаныңызды жазып жіберіңізші."), ([], True))
         # бренд сұралса, басқа мекемелер тізілмейді
         self.assertEqual(m.fitting_items([co("Al Kausar"), co("«777»")], "Шұжықтың құрамын тексеру", "<p>Нақты бренд атауын жазып жіберіңізші.</p>"), ([], False))
+        self.assertEqual(len(m.fitting_items([co("Al Kausar"), co("«777»")], "Қандай шұжық халал?", "<p>Бренд атауын жазып жіберіңіз.</p>")[0]), 2)
         # аты аталған мекеме мен жақын маңдағылар қалады
         bah = [co("«Bahandi»"), co("«Bahandi Burger»")]
         self.assertEqual(m.fitting_items(bah, "баханди халал ма", "<p>Филиал атауын жазып жіберіңіз.</p>")[0], bah)
@@ -3337,6 +3338,16 @@ class TestMobileChat(unittest.TestCase):
         table = "<table><tr><td>E120</td><td>E162</td></tr></table>"
         both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
         self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
+
+    def test_minute_limit_rests_shortly(self):
+        import time
+        import agent_core as a
+        with patch.object(a, "_persist_cooldown_to_firestore"), patch.dict(a._AGENT_MODEL_COOLDOWN, {}, clear=True):
+            for err, low, high in (("429 RESOURCE_EXHAUSTED Please retry in 23.4s.", 20, 26), ("429 quota 'retryDelay': '40s'", 38, 43),
+                                   ("429 too many requests", 55, 61), ("429 GenerateRequestsPerDayPerProject retry in 5s", 1790, 1801)):
+                a._record_model_failure("t", RuntimeError(err))
+                left = a._AGENT_MODEL_COOLDOWN["t"] - time.time()
+                self.assertTrue(low <= left <= high, (err, left))
 
     def test_app_formatting_note_goes_only_from_the_app(self):
         import inspect
