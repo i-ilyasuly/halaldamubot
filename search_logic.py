@@ -3,7 +3,7 @@ import math
 import html
 from thefuzz import fuzz
 from db_core import CACHE, load_cache
-from geo_points import link_point
+from geo_points import link_point, shared_centers
 from formatters import format_item_dict
 
 def clean_text(text):
@@ -34,6 +34,25 @@ def get_distance(lat1, lon1, lat2, lon2):
     a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1))*math.cos(math.radians(lat2))*math.sin(dlon/2)**2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
 
+_CENTERS = {"of": None, "spots": frozenset()}
+
+
+def _false_spots():
+    """Қаланың ортасын көрсететін жалған нүктелер (geo_points.shared_centers); база жаңарғанда қайта есептеледі."""
+    stamp = CACHE.get("loaded_at")
+    if _CENTERS["of"] != stamp or stamp is None:
+        _CENTERS["spots"] = shared_centers(
+            (c.get("title"), c.get("address"), c.get("map_link"), c.get("lat"), c.get("lon")) for c in CACHE.get("companies") or [])
+        _CENTERS["of"] = stamp
+    return _CENTERS["spots"]
+
+
+def _true_coords(c, false_spots):
+    """Мекеменің шын нүктесі; қаланың ортасы болса, None: жалған қашықтық көрсетілмейді."""
+    p = _get_company_coords(c)
+    return None if p and (round(p[0], 4), round(p[1], 4)) in false_spots else p
+
+
 def _get_company_coords(c: dict):
     lat = c.get("lat")
     lon = c.get("lon")
@@ -53,13 +72,14 @@ def _get_company_coords(c: dict):
 def get_nearby_items_raw(user_lat, user_lon, max_dist_km=50, active_only=True, limit=5):
     """Инлайн локация режимі (Bot API 10.5) үшін ең жақын халал мекемелер тізімін қайтарады."""
     load_cache()
+    false_spots = _false_spots()
     nearby = []
     for c in CACHE["companies"]:
         if active_only:
             cert_status = str(c.get("certificate_status") or c.get("status") or "active").strip().lower()
             if cert_status != "active":
                 continue
-        coords = _get_company_coords(c)
+        coords = _true_coords(c, false_spots)
         if not coords:
             continue
         dist = get_distance(user_lat, user_lon, coords[0], coords[1])
@@ -134,6 +154,7 @@ def get_nearby_companies_rich(user_lat, user_lon, page=1, lang="kz"):
     """
     from formatters import clean_display_title, format_short_address, status_button_style
     load_cache()
+    false_spots = _false_spots()
     nearby_by_key = {}
     default_cat = "Заведение" if lang == "ru" else "Тамақтану орны"
     default_addr = "Адрес не указан" if lang == "ru" else "Мекенжай көрсетілмеген"
@@ -141,7 +162,7 @@ def get_nearby_companies_rich(user_lat, user_lon, page=1, lang="kz"):
 
     for c in CACHE["companies"]:
         link = c.get("map_link", "")
-        coords = _get_company_coords(c)
+        coords = _true_coords(c, false_spots)
         if coords:
             c_lat, c_lon = coords
             dist = get_distance(user_lat, user_lon, c_lat, c_lon)
@@ -639,6 +660,7 @@ def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_
     жақын маңдағы белсенді халал мекемелерді табады.
     """
     load_cache()
+    false_spots = _false_spots()
     keywords = _CATEGORY_KEYWORDS.get(category_key) if category_key else None
     nearby = []
     seen = set()
@@ -648,7 +670,7 @@ def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_
         st = str(c.get("certificate_status") or c.get("status") or "active").strip().lower()
         if st != "active":
             continue
-        coords = _get_company_coords(c)
+        coords = _true_coords(c, false_spots)
         if not coords:
             continue
         dist = get_distance(user_lat, user_lon, coords[0], coords[1])

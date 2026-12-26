@@ -5,13 +5,15 @@ import { useTheme } from '../theme/useTheme';
 import { QUICK } from '../theme/motion';
 import { type } from '../theme/type';
 import { t } from '../i18n';
-import { Actions, AnswerCard, CardActions, CardModel, toneColors, Tone } from './AnswerCard';
+import { Actions, AnswerCard, CardActions, CardModel, Tone } from './AnswerCard';
 import { Chip } from './Chip';
 import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
 import { fmtDist } from '../places/mapPlaces';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
-import { AskLocationCard, PlacesResult } from '../places/PlacesParts';
+import { AskLocationCard, OutlineButton, PlaceRow, PlacesResult } from '../places/PlacesParts';
+import { branchParts, sameBrand } from '../places/address';
+import { Icon } from './Icon';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
@@ -25,8 +27,19 @@ const INSET = 8;
 // Жіберу қимылындағы көпіршік пен чаттағысы дәл бірдей болуы керек: өлшемдері осы жерде ғана.
 export const BUBBLE = { edge: 16, radius: 20, padX: 14, padY: 8, photo: 120, gap: 6, max: (screen: number) => (screen - 32) * 0.82 } as const;
 
+const PIN = '📍';
+
 export function BubbleText({ text }: { text: string }) {
   const { c } = useTheme();
+  // «Менің орным» хабарламасы: белгісі смайлик емес, иконка.
+  if (text.startsWith(PIN)) {
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>
+        <Icon name="pin" color={c.halalFg} size={17} />
+        <Text style={{ ...type.chat, color: c.textPrimary, flexShrink: 1 }}>{text.slice(PIN.length).trim()}</Text>
+      </View>
+    );
+  }
   return <Text style={{ ...type.chat, color: c.textPrimary, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>{text}</Text>;
 }
 
@@ -63,28 +76,38 @@ export function AssistantText({ text }: { text: string }) {
   return <Text selectable selectionColor={c.select} style={{ ...LINE, color: c.textPrimary }}>{text}</Text>;
 }
 
-// Бірнеше нәтиже табылғанда: ықшам тізім, басқанда толық карточка ашылады.
-function Choices({ items, onPick }: { items: AgentItem[]; onPick: (i: AgentItem) => void }) {
+const FIRST = 6; // одан көбі «Тағы N» арқылы ашылады
+
+// Бірнеше нәтиже: ықшам тізім, басқанда толық карточка ашылады. Бір желінің филиалдарында атауы бірдей,
+// сондықтан бірінші орында көшесі тұрады (Патша, 2026-12-26).
+function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i: AgentItem) => void; onNearest: () => Promise<void> }) {
   const { c } = useTheme();
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const branches = sameBrand(items);
+  const shown = all ? items : items.slice(0, items.length <= FIRST + 1 ? items.length : FIRST);
+  const placed = items.filter((it) => it.kind === 'company' && typeof it.lat === 'number').length;
+  const sorted = items.some((it) => it.distance_m !== undefined);
   return (
     <View style={{ gap: 6 }}>
-      {items.map((it, i) => {
+      {shown.map((it, i) => {
         const m = toCardModel(it);
-        const { bg, fg } = toneColors(c, m.tone as Tone);
-        const sub = it.kind === 'company' ? [it.distance_m === undefined ? '' : fmtDist(it.distance_m), it.address || it.region].filter(Boolean).join(' · ') : it.name;
-        const badge = m.tone === 'halal' ? t('card.halal') : m.tone === 'warn' ? t('scan.soon') : m.tone === 'expired' ? t('scan.expired') : m.tone === 'haram' ? t('card.haramShort') : m.tone === 'doubt' ? t('card.doubtShort') : '';
-        return (
-          <Pressable key={`${it.id}-${i}`} onPress={() => onPick(it)} accessibilityRole="button"
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
-            <Text style={{ ...type.labelStrong, color: c.textTertiary, width: 16, textAlign: 'center' }}>{i + 1}</Text>
-            <View style={{ flex: 1, gap: 1 }}>
-              <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{it.title}</Text>
-              {sub ? <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{sub}</Text> : null}
-            </View>
-            {badge ? <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: bg }}><Text style={{ ...type.labelStrong, color: fg }}>{badge}</Text></View> : null}
-          </Pressable>
-        );
+        const badge = m.tone === 'halal' ? t('scan.halal') : m.tone === 'warn' ? t('scan.soon') : m.tone === 'expired' ? t('scan.expired') : m.tone === 'haram' ? t('card.haramShort') : m.tone === 'doubt' ? t('card.doubtShort') : '';
+        const dist = it.distance_m === undefined ? '' : fmtDist(it.distance_m);
+        const at = it.kind === 'company' ? branchParts(it.address || it.region) : { street: '', name: '' };
+        const row = it.kind !== 'company' ? { title: it.title, sub: it.name }
+          : branches ? { title: at.street, sub: [dist, at.name, it.date_end ? t('place.until', { d: it.date_end }) : ''].filter(Boolean).join(' · ') }
+            : { title: it.title, sub: [dist, at.street].filter(Boolean).join(' · ') };
+        return <PlaceRow key={`${it.id}-${i}`} n={i + 1} compact item={{ ...row, tone: m.tone as Tone, badge }} onPress={() => onPick(it)} />;
       })}
+      {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
+      {placed > 1 && !sorted ? (
+        <Pressable disabled={busy} onPress={() => { setBusy(true); onNearest().finally(() => setBusy(false)); }} accessibilityRole="button"
+          style={({ pressed }) => ({ height: 36, borderRadius: 999, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: c.halalBg, opacity: busy || pressed ? 0.6 : 1 })}>
+          <Icon name="locate" color={c.halalFg} size={16} />
+          <Text style={{ ...type.bodyStrong, color: c.halalFg }}>{t('place.toMe')}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -110,10 +133,11 @@ export type ThreadActions = {
   onShareLocation: (question?: string) => void;
   onCity: (city: string) => void;
   onTypeCity: (question?: string) => void;
-  onRadius: (i: number) => void;
+  onRadius: (m: Message, i: number) => void;
   onOpenMap: (m: Message, i?: number) => void;
   onRetry: () => void;
   onPick: (i: AgentItem) => void;
+  onNearest: (m: Message) => Promise<void>;
   onScan: () => void;
   onReport: () => void;
   onFeedback: (m: Message, v: 'up' | 'down') => void;
@@ -161,7 +185,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     if (m.state?.kind === 'failed') return <FailedBlock onRetry={a.onRetry} />;
     if (m.state?.kind === 'error') return <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
     if (m.state?.kind === 'nodb') return <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
-    if (m.places) return <PlacesResult d={m.places} onRadius={a.onRadius} onOpen={(i) => a.onOpenMap(m, i)} />;
+    if (m.places) return <PlacesResult d={m.places} onRadius={(i) => a.onRadius(m, i)} onOpen={(i) => a.onOpenMap(m, i)} />;
     const acts = cardActions(m);
     // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
     if (m.streaming) typing.add(m.id);
@@ -173,7 +197,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           : <RichText html={m.html} />)
           : <AssistantText text={m.text} />}</View> : null}
         {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
-        {m.choices ? <Choices items={m.choices} onPick={a.onPick} /> : null}
+        {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>

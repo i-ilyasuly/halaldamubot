@@ -50,7 +50,7 @@ def route(db, method, path, args, app_schema=None):
         today = datetime.date.today().isoformat()
         status, payload = mobile_search.nearby(
             snap.get("items", []), args.get("lat"), args.get("lon"),
-            args.get("radius_km", "2"), args.get("limit", "3"), today)
+            args.get("radius_km", "2"), args.get("limit", "3"), today, args.get("kind", ""))
         return status, payload, 0
 
     if not path.startswith("/v1/sync/"):

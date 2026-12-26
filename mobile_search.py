@@ -203,8 +203,28 @@ def _place(it, d, status, lat, lon, dist):
     }
 
 
-def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
-    """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа."""
+def _once(places):
+    """Базада бір мекеме екі рет (қазақша және орысша мекенжаймен) жазылған болуы мүмкін: мерзімі ұзағы ғана қалады."""
+    best = {}
+    for i, p in enumerate(places):
+        numbers = tuple(sorted(set(re.findall(r"\d+", p["address"]))))
+        spot = (round(p["lat"], 3), round(p["lon"], 3)) if p["lat"] is not None else p["region"]
+        key = (re.sub(r"\W+", "", p["title"].lower()), numbers, spot)
+        rank = (p["status"] == "active", p["date_end"][6:] + p["date_end"][3:5] + p["date_end"][:2], "қ" in p["address"].lower())
+        if key not in best or rank > best[key][0]:
+            best[key] = (rank, best[key][1] if key in best else i, p)
+    return [p for _, _, p in sorted(best.values(), key=lambda x: x[1])]
+
+
+# Чаттағы «жақын жер»: баруға болатын орындар ғана. eat — тамақтану, shop — дүкен, visit — өндірістен басқасы.
+KINDS = {"eat": ("restaurant",), "shop": ("store",), "visit": ("restaurant", "store", "other")}
+
+
+def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind=""):
+    """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа.
+
+    kind берілсе, тек жарамды әрі сол түрдегі орындар; count — радиустағы толық саны (limit-ке тәуелсіз).
+    """
     try:
         lat, lon, radius_km = float(lat), float(lon), float(radius_km)
     except (TypeError, ValueError):
@@ -213,9 +233,11 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
         return 400, {"error": "bad_params"}
     limit = max(1, min(int(limit or 3), MAX_PLACES))
     found, unplaced = [], []
+    centers = geo_points.shared_centers(
+        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for d in ((it.get("data") or {}) for it in snapshot_items))
     for it in snapshot_items:
         d = it.get("data") or {}
-        point, _ = geo_points.resolve(it.get("k"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"))
+        point, _ = geo_points.resolve(it.get("k"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"), centers)
         if point is None:
             # Картада нүктесі жоқ, бірақ осы қаланікі: тізім мен іздеуде мекенжайымен тұрады.
             city = geo_points.address_city(d.get("address"))
@@ -233,5 +255,8 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso=""):
         found.append(_place(it, d, status, la, lo, int(round(dist))))
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
+    found = _once(found)
+    if kind in KINDS:
+        found = [p for p in found if p["status"] == "active" and p["category"] in KINDS[kind]]
     return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit],
-                 "unplaced": sorted(unplaced, key=lambda x: (x["status"] != "active", x["title"]))[:200]}
+                 "unplaced": _once(sorted(unplaced, key=lambda x: (x["status"] != "active", x["title"])))[:200]}

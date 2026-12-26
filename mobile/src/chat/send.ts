@@ -10,6 +10,7 @@ import type { Message } from './types';
 import { prefsStore } from '../prefs';
 import { searchOffline } from '../offline';
 import { matchCity } from '../places/cities';
+import { branchParts, metres } from '../places/address';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
@@ -23,7 +24,7 @@ const bot = (m: Partial<Message>): Message => ({ id: uid(), role: 'assistant', t
 // Нәтижелер: біреу болса — толық карточка, көп болса — таңдау тізімі.
 function results(items: AgentItem[]): Partial<Message> {
   if (items.length === 1) return { card: toCardModel(items[0]) };
-  return items.length ? { choices: items.slice(0, 10) } : {};
+  return items.length ? { choices: items } : {};
 }
 
 async function classic(chatId: string, q: string, photo?: Photo) {
@@ -130,20 +131,52 @@ export function retry(chatId: string) {
 }
 
 export function choose(chatId: string, item: AgentItem) {
-  chatStore.add(chatId, { id: uid(), role: 'user', text: item.title }, bot({ card: toCardModel(item) }));
-  chatStore.remember(chatId, item.title, `${item.title} [${item.id}]`);
+  // Филиал таңдалса, қайсысы екені хабарламадан көрінуі керек.
+  const said = item.kind === 'company' && item.address ? `${item.title}, ${branchParts(item.address).street}` : item.title;
+  chatStore.add(chatId, { id: uid(), role: 'user', text: said }, bot({ card: toCardModel(item) }));
+  chatStore.remember(chatId, said, `${item.title} [${item.id}]`);
 }
 
-async function nearby(chatId: string, lat: number, lon: number, active: number) {
-  const r = await api.places(lat, lon, RADII[active], 3);
-  if (!r.items.length) { chatStore.add(chatId, bot({ text: t('place.none') })); return; }
-  const placeDetails = r.items.map((p) => toPlaceDetail(p));
-  placesStore.set(placeDetails);
-  chatStore.add(chatId, bot({
-    placeDetails,
-    places: { title: t('place.found', { n: r.items.length }), radii: RADII.map((k) => t('place.km', { n: k })), active, items: r.items.map((p) => toPlaceItem(p)), openLabel: t('place.open') },
-  }));
+/** «Маған ең жақыны»: тізімді қашықтыққа қарай реттейді. false — орналасу анықталмады. */
+export async function nearestFirst(chatId: string, m: Message): Promise<boolean> {
+  const loc = await currentLocation().catch(() => null);
+  if (!loc || !m.choices) return false;
+  const far = (it: AgentItem) => it.distance_m ?? Number.MAX_SAFE_INTEGER;
+  const choices = m.choices.map((it) => (it.kind === 'company' && typeof it.lat === 'number' && typeof it.lon === 'number' ? { ...it, distance_m: metres(loc, { lat: it.lat, lon: it.lon }) } : it));
+  chatStore.patch(chatId, m.id, { choices: choices.sort((a, b) => far(a) - far(b)) });
+  return true;
 }
+
+// Сұрақта не ізделгені: кафе сұраса, дүкен мен өндіріс шықпайды.
+type Kind = 'eat' | 'shop' | 'visit';
+const kindOf = (q?: string): Kind =>
+  /кафе|мейрамхана|асхана|тамақ|ресторан|столов|поесть|покушать|донер|бургер|пицц|cafe|restaurant/i.test(q ?? '') ? 'eat' : /дүкен|маркет|магазин|shop|store/i.test(q ?? '') ? 'shop' : 'visit';
+const HEADS = { eat: 'place.withinEat', shop: 'place.withinShop', visit: 'place.within' } as const;
+
+/** wider — бұл радиуста ештеңе жоқ болса, келесі радиус өзі қаралады (пайдаланушы радиусты өзі таңдамаған кезде). */
+async function nearby(chatId: string, lat: number, lon: number, start: number, kind: Kind, wider: boolean, into?: string) {
+  let active = start;
+  let r = await api.places(lat, lon, RADII[active], 3, kind);
+  while (!r.items.length && wider && active < RADII.length - 1) r = await api.places(lat, lon, RADII[++active], 3, kind);
+  lastKind = kind;
+  if (!r.items.length) { chatStore.add(chatId, bot({ text: t('place.none') })); return; }
+  // Радиус ауысса, сол хабарламаның өзі жаңарады: чатқа бірдей карталар тізіле бермейді.
+  const put = (p: Partial<Message>) => (into ? chatStore.patch(chatId, into, p) : chatStore.add(chatId, bot(p)));
+  const placeDetails = r.items.map((p) => toPlaceDetail(p));
+  const total = Math.max(r.count, r.items.length);
+  placesStore.set(placeDetails);
+  put({
+    placeDetails,
+    places: {
+      title: t(HEADS[kind], { r: RADII[active], n: total }), radii: RADII.map((k) => t('place.km', { n: k })), active, total, kind, me: { lat, lon },
+      items: r.items.map((p) => toPlaceItem(p)), openLabel: t(total > r.items.length ? 'place.openAll' : 'place.open'),
+    },
+  });
+  if (into) return;
+  // «Екіншісі туралы айт» сияқты жалғас сұрақ түсінікті болуы үшін.
+  chatStore.remember(chatId, t('plus.locSent'), r.items.map((p, i) => `${i + 1}. ${p.title} (${p.address})`).join('; '));
+}
+let lastKind: Kind = 'visit';
 
 let lastLoc: { lat: number; lon: number } | null = null;
 
@@ -180,7 +213,7 @@ export async function shareLocation(chatId: string, question?: string) {
     if (loc === undefined) { chatStore.add(chatId, bot({ text: t('map.nofix'), ask: true, question })); return; }
     if (!loc) { chatStore.add(chatId, bot({ text: t('place.noLoc') })); return; }
     // «Жақын кафелер» сияқты сұрақ — карта; басқасы — агентке орналасумен қайта жіберіледі.
-    if (!question || NEARBY.test(question)) await nearby(chatId, loc.lat, loc.lon, 1);
+    if (!question || NEARBY.test(question)) await nearby(chatId, loc.lat, loc.lon, 1, kindOf(question), true);
     else { chatStore.setBusy(chatId, null); await ask(question, undefined, { ...loc, silent: true }); }
   } catch {
     chatStore.add(chatId, bot({ state: { kind: 'error' } }));
@@ -189,9 +222,10 @@ export async function shareLocation(chatId: string, question?: string) {
   }
 }
 
-export async function radius(chatId: string, i: number) {
-  if (!lastLoc) return;
+export async function radius(chatId: string, m: Message, i: number) {
   chatStore.setBusy(chatId, t('step.placesRun'));
-  try { await nearby(chatId, lastLoc.lat, lastLoc.lon, i); } catch { /* радиус ауыстыру сәтсіз — ескі нәтиже қалады */ }
+  const loc = lastLoc ?? m.places?.me ?? (await currentLocation().catch(() => null));
+  if (!loc) { chatStore.setBusy(chatId, null); return; }
+  try { await nearby(chatId, loc.lat, loc.lon, i, m.places?.kind ?? lastKind, false, m.id); } catch { /* радиус ауыстыру сәтсіз — ескі нәтиже қалады */ }
   chatStore.setBusy(chatId, null);
 }

@@ -31,7 +31,8 @@ import { HistoryView } from '../../src/chat/HistoryView';
 import { FLIGHT, Launch, SendFlight } from '../../src/chat/SendFlight';
 import { toTurns } from '../../src/chat/turns';
 import { overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
-import { ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
+import { nearestFirst, ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
+import { openRoute } from '../../src/places/actions';
 import type { Message } from '../../src/chat/types';
 import { prefsStore } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
@@ -221,7 +222,7 @@ export default function ChatScreen() {
     onShareLocation: (q) => shareLocation(id, q),
     onCity: (city) => { prefsStore.set({ city }); ask(city); },
     onTypeCity: (q) => setCityFor(q ?? ''),
-    onRadius: (i) => radius(id, i),
+    onRadius: (m, i) => { radius(id, m, i); },
     onOpenMap: (m, i) => { if (m.placeDetails) placesStore.set(m.placeDetails, i ?? 0); router.navigate('/places'); },
     onRetry: () => retry(id),
     onPick: (i) => choose(id, i),
@@ -233,7 +234,11 @@ export default function ChatScreen() {
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onPhoto: openPhoto,
     onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
-    onCardButton: (card) => { ask(t('card.aboutAsk', { c: card.title })); },
+    onCardButton: (card) => {
+      if (card.place) openRoute(card.place).then((ok) => { if (!ok) Alert.alert(t('place.routeFail')); });
+      else ask(t('card.aboutAsk', { c: card.title }));
+    },
+    onNearest: async (m) => { if (!(await nearestFirst(id, m))) Alert.alert(t('place.noLoc')); },
   };
   const onMenuPick = (a: MenuAction) => {
     const m = menu?.m;

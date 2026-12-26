@@ -22,7 +22,8 @@ export type ApiPlace = { image_url?: string; id: string; title: string; address:
   category?: PlaceCategory };
 
 export const api = {
-  places: (lat: number, lon: number, radius_km: number, limit = 3) => get<{ count: number; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit }),
+  // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
+  places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit') => get<{ count: number; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}) }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
   barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible'; candidates: ApiItem[]; disclaimer: string }>(`/v1/barcode/${code}`),
   /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */

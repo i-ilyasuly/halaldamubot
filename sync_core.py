@@ -62,11 +62,11 @@ def _clean(doc, fields):
     return out
 
 
-def slim_company(doc):
+def slim_company(doc, centers=frozenset()):
     """Телефонға баратын жазба. Нүкте жазулы мекенжаймен тексеріледі; қайшы болса, қате нүкте де, сілтеме де берілмейді."""
     out = _clean(doc, COMPANY_FIELDS)
     key = record_key("c", str(doc.get("id", "")).strip())
-    point, source = geo_points.resolve(key, out.get("address"), out.get("map_link"), out.get("lat"), out.get("lon"))
+    point, source = geo_points.resolve(key, out.get("address"), out.get("map_link"), out.get("lat"), out.get("lon"), centers)
     out.pop("lat", None)
     out.pop("lon", None)
     if point:
@@ -95,13 +95,16 @@ def build_incoming(companies, ingredients):
 
     Архивталған мекеме data=None (tombstone) болып кетеді.
     """
+    companies = list(companies)
+    centers = geo_points.shared_centers(
+        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for d in companies if not d.get("is_archived"))
     incoming = {}
     for doc in companies:
         item_id = str(doc.get("id", "")).strip()
         if not item_id:
             continue
         key = record_key("c", item_id)
-        incoming[key] = ("c", item_id, None if doc.get("is_archived") else slim_company(doc))
+        incoming[key] = ("c", item_id, None if doc.get("is_archived") else slim_company(doc, centers))
     for doc in ingredients:
         item_id = str(doc.get("id", "")).strip()
         if not item_id:

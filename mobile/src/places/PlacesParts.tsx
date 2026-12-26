@@ -2,24 +2,23 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Icon } from '../components/Icon';
-import type { Colors } from '../theme/tokens';
 import { PlaceMap } from './PlaceMap';
 import { toPoints } from './points';
 import { type } from '../theme/type';
+import { Tone, toneColors } from '../components/AnswerCard';
+import { t } from '../i18n';
 
 export type PlaceTone = 'halal' | 'warn' | 'expired';
 export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; badge: string; lat?: number; lon?: number };
+/** Тізім қатары: жақын орындар да, чаттағы таңдау да осы көріністе. */
+export type RowItem = { title: string; sub: string; tone: Tone; badge: string };
 
-export function toneOf(c: Colors, tone: PlaceTone) {
-  return tone === 'halal' ? { bg: c.halalBg, fg: c.halalFg } : tone === 'warn' ? { bg: c.warnBg, fg: c.warnFg } : { bg: c.expiredBg, fg: c.expiredFg };
-}
-
-export function StatusBadge({ tone, text }: { tone: PlaceTone; text: string }) {
+export function StatusBadge({ tone, text }: { tone: Tone; text: string }) {
   const { c } = useTheme();
-  const { bg, fg } = toneOf(c, tone);
+  const { bg, fg } = toneColors(c, tone);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 4, paddingBottom: 4, paddingLeft: 8, paddingRight: 10, borderRadius: 999, backgroundColor: bg, height: 24 }}>
-      <Icon name={tone === 'halal' ? 'check12' : 'clock12'} color={fg} size={12} />
+      {tone === 'halal' ? <Icon name="check12" color={fg} size={12} /> : tone === 'warn' || tone === 'expired' ? <Icon name="clock12" color={fg} size={12} /> : null}
       <Text style={{ ...type.labelStrong, color: fg }}>{text}</Text>
     </View>
   );
@@ -107,19 +106,19 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
   );
 }
 
-export function PlaceRow({ n, item, onPress }: { n: number; item: PlaceItem; onPress?: () => void }) {
+export function PlaceRow({ n, item, onPress, compact }: { n: number; item: RowItem; onPress?: () => void; compact?: boolean }) {
   const { c } = useTheme();
   return (
     <Pressable onPress={onPress} accessibilityRole="button"
-      style={({ pressed }) => ({ height: 66, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
+      style={({ pressed }) => ({ minHeight: compact ? 58 : 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: compact ? 8 : 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
       <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{n}</Text>
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{item.title}</Text>
-        <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text>
+        {item.sub ? <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text> : null}
       </View>
-      <StatusBadge tone={item.tone} text={item.badge} />
+      {item.badge ? <StatusBadge tone={item.tone} text={item.badge} /> : null}
     </Pressable>
   );
 }
@@ -127,13 +126,13 @@ export function PlaceRow({ n, item, onPress }: { n: number; item: PlaceItem; onP
 function RadiusChip({ label, active, onPress }: { label: string; active: boolean; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ paddingVertical: 8, paddingHorizontal: active ? 14 : 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? c.tonalBg : c.bgBase, ...(active ? {} : { borderWidth: 1, borderColor: c.borderStrong }), minWidth: 0 }}>
+    <Pressable onPress={onPress} style={{ height: 34, paddingHorizontal: 14, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? c.tonalBg : c.bgBase, borderWidth: 1, borderColor: active ? c.tonalBg : c.borderStrong }}>
       <Text style={{ ...type.labelStrong, color: active ? c.tonalFg : c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }
 
-export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string };
+export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; me?: { lat: number; lon: number } };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
 export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
@@ -145,13 +144,14 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
         {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
       </View>
       <View>
-        <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} selected={d.items[0]?.id} width="100%" height={150} radius={18} lite />
+        <PlaceMap spec={MAP_MINI} points={toPoints(d.items)} me={d.me} width="100%" height={136} radius={18} lite />
         {/* Картаның үстін кез келген жерінен басса, толық карта ашылады (Google-дың өз қосымшасына кетпейді). */}
         <Pressable onPress={() => onOpen?.()} accessibilityRole="button" accessibilityLabel={d.openLabel}
           style={({ pressed }) => ({ position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: pressed ? 'rgba(127,127,127,0.18)' : 'transparent' })} />
       </View>
-      <View style={{ gap: 8 }}>
-        {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} onPress={() => onOpen?.(i)} />)}
+      <View style={{ gap: 6 }}>
+        {d.total && d.total > d.items.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('place.nearest')}</Text> : null}
+        {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} compact onPress={() => onOpen?.(i)} />)}
       </View>
       <PrimaryButton label={d.openLabel} onPress={() => onOpen?.()} />
     </View>

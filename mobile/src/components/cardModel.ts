@@ -28,7 +28,13 @@ function shareOf(it: Extract<ApiItem, { kind: 'company' }>, tone: 'halal' | 'war
 
 export function toCardModel(it: ApiItem, now: Date = new Date()): CardModel {
   const m = toCardModelBase(it, now);
-  if (it.kind === 'company' && (m.tone === 'halal' || m.tone === 'warn' || m.tone === 'expired')) m.share = shareOf(it, m.tone, m.subtitle, now);
+  if (it.kind === 'company' && (m.tone === 'halal' || m.tone === 'warn' || m.tone === 'expired')) {
+    m.share = shareOf(it, m.tone, m.subtitle, now);
+    if (it.address) {
+      m.place = { id: it.id, title: it.title, subtitle: '', cert: '', tone: m.tone, badge: '', address: it.address, lat: it.lat ?? undefined, lon: it.lon ?? undefined };
+      m.buttons = [{ label: t('place.route'), primary: false }];
+    }
+  }
   return m;
 }
 
@@ -53,7 +59,8 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
     }
     return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };
   }
-  const base = { title: it.title, subtitle: `${t('card.company')}${it.region ? ` · ${it.region}` : ''}` };
+  const place = it.address || it.region;
+  const base = { title: it.title, subtitle: place ? place.replace(/\s*[\r\n]+\s*/g, ' ').replace(/^(ҚР|РК|КР)\s*,\s*/i, '').slice(0, 140) : t('card.company') };
   if (it.status === 'active') {
     const n = daysLeft(it.date_end, now);
     if (n !== null && n <= 30) {

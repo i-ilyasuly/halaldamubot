@@ -13,6 +13,7 @@ import { REF } from '../../src/theme/tokens';
 import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
+import { shortAddress } from '../../src/places/address';
 import { PlacePhoto } from '../../src/places/PlacePhoto';
 import { SHADOW } from '../../src/theme/shadow';
 import { toPoints } from '../../src/places/points';
@@ -138,7 +139,7 @@ export default function Places() {
             onScrollBeginDrag={() => Keyboard.dismiss()}
             ListHeaderComponent={!near.length && far.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary, paddingVertical: 4 }}>{t('map.far')}</Text> : undefined}
             ListEmptyComponent={<Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(status === 'loading' ? 'map.loading' : all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>}
-            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${item.address ?? ''}` : item.address || item.subtitle }} onPress={() => choose(item)} />} />
+            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${shortAddress(item.address ?? '')}` : item.address || item.subtitle }} onPress={() => choose(item)} />} />
         </View>
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 6 }}>

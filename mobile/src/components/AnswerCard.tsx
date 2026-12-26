@@ -6,6 +6,7 @@ import { Icon, IconName } from './Icon';
 import { t } from '../i18n';
 import type { Colors } from '../theme/tokens';
 import type { ShareData } from '../share/shareStore';
+import type { PlaceDetail } from '../places/store';
 import { type } from '../theme/type';
 import { show } from '../theme/motion';
 
@@ -24,6 +25,7 @@ export type CardModel = {
   rows?: ERow[];
   buttons?: { label: string; primary: boolean }[];
   share?: ShareData;
+  place?: PlaceDetail; // «2GIS» батырмасы осы жерге апарады
 };
 
 export type CardActions = { onCopy?: () => void; onUp?: () => void; onDown?: () => void; onShare?: () => void; onReport?: () => void; onMore?: (pageY: number) => void; onButton?: (label: string) => void; picked?: 'up' | 'down' };

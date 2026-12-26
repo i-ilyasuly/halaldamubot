@@ -3339,6 +3339,35 @@ class TestMobileChat(unittest.TestCase):
         both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
         self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
 
+    def test_city_centre_is_not_a_place(self):
+        import geo_points as g
+        link = "https://2gis.kz/shymkent/geo/1?m=69.587630%2C42.320534%2F12"
+        rows = [(f"«Фирма {i}»", f"Шымкент қаласы, Абай көшесі, {n}", link, None, None) for i, n in enumerate((2, 302, 49, 14))]
+        spots = g.shared_centers(rows)
+        self.assertEqual(spots, {(42.3205, 69.5876)})
+        self.assertEqual(g.resolve("x", rows[0][1], link, centers=spots)[1], "none")
+        # бір ғимараттағы үш мекеме өз орнында қалады
+        mall = [(t, "Қарағанды қаласы, К.Дүйсембеков көшесі, 53/8", "https://2gis.kz/karaganda/geo/1?m=73.124716%2C49.779393", None, None) for t in "ABC"]
+        self.assertEqual(g.shared_centers(mall), frozenset())
+
+    def test_nearby_counts_all_and_lists_each_place_once(self):
+        import mobile_search
+        def it(k, title, lat, addr="Қарағанды қаласы, Абай, 5", end="2027-01-30", cat="restaurant"):
+            return {"k": k, "data": {"title": title, "address": addr, "lat": lat, "lon": 73.1, "certificate_expires_iso": end, "category_type": cat}}
+        items = [it("c_1", "«Dam You»", 49.801), it("c_2", "«Dam You»", 49.801, "город Караганда, Абая, 5", "2027-03-01"), it("c_3", "B", 49.802, "Қарағанды қаласы, 7"),
+                 it("c_4", "Зауыт", 49.8005, "Қарағанды қаласы, 9", cat="manufacturer"), it("c_5", "Ескі", 49.8006, "Қарағанды қаласы, 11", "2025-01-01"),
+                 it("c_6", "Дүкен", 49.803, "Қарағанды қаласы, 13", cat="store")]
+        st, r = mobile_search.nearby(items, 49.8, 73.1, 2, 2, "2026-12-26", "visit")
+        self.assertEqual((r["count"], [p["id"] for p in r["items"]]), (3, ["c_2", "c_3"]))
+        self.assertEqual(mobile_search.nearby(items, 49.8, 73.1, 2, 9, "2026-12-26", "shop")[1]["count"], 1)
+        self.assertEqual(mobile_search.nearby(items, 49.8, 73.1, 2, 9, "2026-12-26")[1]["count"], 5)
+
+    def test_branch_point_in_another_city_is_not_sent(self):
+        import mobile_chat
+        card = lambda lat: mobile_chat.public_item({"id": "1", "title": "«Bahandi»", "address": "Қарағанды, Юбилейный — пр. Нуркен Абдиров 38", "lat": lat, "lon": 73.1})
+        self.assertIsNone(card(48.108)["lat"])
+        self.assertEqual(card(49.8)["lat"], 49.8)
+
     def test_nearby_distance_reaches_the_app(self):
         import mobile_chat
         self.assertEqual(mobile_chat.public_item({"id": "1", "title": "A", "dist": 0.45})["distance_m"], 450)

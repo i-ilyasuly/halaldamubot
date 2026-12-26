@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
@@ -53,11 +53,23 @@ function Pin({ p, label, on, onPress }: { p: MapPoint; label: string; on?: boole
   const s = on ? 34 : 28;
   return (
     <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={MID} onPress={() => onPress(p.id)} tracksViewChanges={live} zIndex={on ? 10 : 2}>
-      <View style={{ width: s, height: s, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: on ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ minWidth: s, height: s, paddingHorizontal: label.length > 2 ? 9 : 0, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: on ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...type.labelStrong, color: on ? c.textOnBrand : c.brandPrimary }}>{label}</Text>
       </View>
     </Marker>
   );
+}
+
+/** Экранда бірінің үстіне бірі түсетін нүктелер бір белгіге бірігеді: «1–3». Әйтпесе астындағылары көрінбей қалады. */
+function stacks(points: MapPoint[], region: { latitudeDelta: number; longitudeDelta: number }, box: { w: number; h: number }) {
+  const squeeze = Math.cos((points[0]?.lat ?? 0) * Math.PI / 180);
+  const perDeg = Math.min(box.h / region.latitudeDelta, box.w / (region.longitudeDelta * squeeze)); // dp бір градус ендікке
+  const groups: { p: MapPoint; at: number[] }[] = [];
+  points.forEach((p, i) => {
+    const near = groups.find((g) => Math.hypot((g.p.lat - p.lat) * perDeg, (g.p.lon - p.lon) * squeeze * perDeg) < 30);
+    if (near) near.at.push(i + 1); else groups.push({ p, at: [i + 1] });
+  });
+  return groups.map(({ p, at }) => ({ p, label: at.length > 2 && at[at.length - 1] - at[0] === at.length - 1 ? `${at[0]}–${at[at.length - 1]}` : at.join(', ') }));
 }
 
 export function PlaceMap({ spec, points: found, only, me, selected, onSelect, width, height, radius = 0, lite, focus: center, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
@@ -65,7 +77,9 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, wi
   const ref = useRef<MapView>(null);
   const points = found;
   const chosen = points.find((p) => p.id === selected);
-  const focus = points.length ? points : me ? [me] : [];
+  const { width: screen } = useWindowDimensions();
+  // Шағын картада пайдаланушының өз орны да кадрға кіреді: қай жақта екені көрінуі керек.
+  const focus = points.length ? (lite && me ? [...points, me] : points) : me ? [me] : [];
   const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
   const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta},${center?.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
   const region = () => around ?? regionOf(focus);
@@ -97,10 +111,12 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, wi
         toolbarEnabled={false}
         mapPadding={{ top: topPadding, left: 0, right: 0, bottom: bottomPadding }}
       >
-        {many
+        {lite
+          ? stacks(points, region(), { w: screen - 32, h: height }).map(({ p, label }) => <Pin key={`${p.id}-${label}-${scheme}`} p={p} label={label} on onPress={press} />)
+          : many
           ? points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} dark={scheme === 'dark'} on={p.id !== selected && (!only || only.has(p.id))} onPress={press} />)
           : points.map((p, i) => (!only || only.has(p.id)) && p.id !== selected ? <Pin key={`${p.id}-${i}-${scheme}`} p={p} label={String(i + 1)} onPress={press} /> : null)}
-        {chosen ? <Pin key={`${chosen.id}-on-${scheme}`} p={chosen} label={many ? '✓' : String(points.indexOf(chosen) + 1)} on onPress={press} /> : null}
+        {chosen && !lite ? <Pin key={`${chosen.id}-on-${scheme}`} p={chosen} label={many ? '✓' : String(points.indexOf(chosen) + 1)} on onPress={press} /> : null}
       </MapView>
     </View>
   );

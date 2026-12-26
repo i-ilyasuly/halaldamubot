@@ -26,6 +26,7 @@ _RU = {
     "туркестан": "түркістан", "кокшетау": "көкшетау", "талдыкорган": "талдықорған",
 }
 _CITY_RU = re.compile(r"(?i)\b(?:город|г\.)\s*([а-яёәіңғүұқөһ-]+)")
+_CITY_FIRST = re.compile(r"(?i)\s*(?:(?:ҚР|РК|КР)\s*,\s*)?([а-яёәіңғүұқөһ-]+)\s*[,:]")
 _NUM = r"(-?\d{2,}\.\d+)"
 MAX_KM = 60
 
@@ -79,7 +80,9 @@ def address_city(address):
     for m in _CITY_RU.finditer(address or ""):
         if m.group(1).lower() in _RU:
             return _RU[m.group(1).lower()]
-    return ""
+    m = _CITY_FIRST.match(address or "")  # «Қарағанды, Юбилейный — ...»: филиалдардың мекенжайы осылай басталады
+    first = m.group(1).lower() if m else ""
+    return first if first in CITY_CENTERS else _RU.get(first, "")
 
 
 def fits(point, address):
@@ -103,13 +106,50 @@ def checked_points():
     return _checked
 
 
-def resolve(item_id, address, map_link, lat=None, lon=None):
+def _spot(p):
+    return round(p[0], 4), round(p[1], 4)
+
+
+def _numbers(address):
+    """Мекенжайдағы үй нөмірлері: «К.Дүйсембеков, 53/8» пен «ул. Дуйсембекова 53/8» бірдей."""
+    return frozenset(re.findall(r"\d+", address or ""))
+
+
+def shared_centers(rows):
+    """rows: [(атауы, мекенжайы, сілтеме, lat, lon)] -> қаланың не ауылдың ортасы болып шыққан жалған нүктелер.
+
+    2GIS үйді таппаса, сілтеме қаланың ортасын көрсетеді: Шымкентте 27 бөлек мекеме бір нүктеде тұрған (2026-12-26).
+    Белгісі: үш және одан көп әртүрлі мекеме бір нүктеде, ал үй нөмірлері ортақ емес. Бір ғимараттағылар (ортақ нөмір) қалады.
+    """
+    at = {}
+    for title, address, link, lat, lon in rows:
+        spots = {_spot(p) for p in [link_point(link)] if p}
+        try:
+            spots.add(_spot((float(lat), float(lon))))
+        except (TypeError, ValueError):
+            pass
+        for s in spots:
+            at.setdefault(s, {}).setdefault(re.sub(r"\W+", "", str(title or "").lower()), _numbers(address))
+    out = set()
+    for spot, firms in at.items():
+        if len(firms) < 3:
+            continue
+        sets = list(firms.values())
+        common = max((sum(n in s for s in sets) for n in set().union(*sets)), default=0)
+        if common * 2 < len(sets) or (len(sets) == 3 and common < 2):
+            out.add(spot)
+    return frozenset(out)
+
+
+def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset()):
     """-> (нүкте немесе None, қайдан: link | saved | checked | none).
+
+    centers — shared_centers тапқан жалған нүктелер: олар алынбайды.
 
     Жазулы мекенжай сілтемеден сенімдірек: сілтеме басқа қалаға апарса, ол нүкте алынбайды.
     """
     p = link_point(map_link)
-    if p and fits(p, address):
+    if p and _spot(p) not in centers and fits(p, address):
         return p, "link"
     try:
         saved = (float(lat), float(lon))
@@ -117,7 +157,7 @@ def resolve(item_id, address, map_link, lat=None, lon=None):
         saved = None
     if saved:
         for q in (saved, saved[::-1]):
-            if in_kz(*q) and fits(q, address) and (address_city(address) or q == saved):
+            if in_kz(*q) and _spot(q) not in centers and fits(q, address) and (address_city(address) or q == saved):
                 return q, "saved"
     c = checked_points().get(str(item_id))
     if c and c.get("address") == (address or ""):  # мекенжай өзгерсе, ескі нүкте қолданылмайды
