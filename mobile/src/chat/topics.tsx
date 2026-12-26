@@ -1,17 +1,27 @@
 import React from 'react';
-import Svg, { Path } from 'react-native-svg';
+import { Tile } from '../components/Tile';
+import type { Tint } from '../theme/tiles';
 import { TOPIC_PATHS, TopicIconName } from './topicPaths';
 
 const has = (n: string | undefined): n is TopicIconName => !!n && Object.prototype.hasOwnProperty.call(TOPIC_PATHS, n);
 
-/** Чаттың тақырып иконкасы. Сервер жинақтан тыс ат берсе, жалпы белгі шығады. */
-export function TopicIcon({ name, color, size = 20 }: { name?: string; color: string; size?: number }) {
-  const paths = TOPIC_PATHS[has(name) ? name : 'message-circle'];
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {paths.map((d) => <Path key={d} d={d} stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />)}
-    </Svg>
-  );
+const OF: [Tint, string][] = [
+  ['red', 'beef drumstick ham map-pin circle-x'],
+  ['orange', 'hamburger sandwich pizza croissant cookie carrot cooking-pot barcode package'],
+  ['amber', 'cheese egg wheat nut popcorn coffee triangle-alert banknote sparkles'],
+  ['green', 'leaf salad store shopping-cart badge-check apple soup utensils shield-check phone'],
+  ['teal', 'fish droplet glass-water microscope camera globe syringe plane'],
+  ['blue', 'pill milk calendar-clock baby users truck scroll-text shirt'],
+  ['violet', 'flask-conical test-tube moon-star book-open hand-heart building-2 hotel scale'],
+  ['pink', 'candy cake-slice ice-cream-cone cup-soda paw-print wine-off'],
+  ['slate', 'factory message-circle bone search'],
+];
+const TINT_OF = Object.fromEntries(OF.flatMap(([tint, list]) => list.split(' ').map((n) => [n, tint]))) as Record<string, Tint>;
+
+/** Чаттың боялған тақырып белгісі. Сервер жинақтан тыс ат берсе, жалпы белгі шығады. */
+export function TopicIcon({ name, size }: { name?: string; size?: number }) {
+  const n = has(name) ? name : 'message-circle';
+  return <Tile paths={TOPIC_PATHS[n]} tint={TINT_OF[n] ?? 'slate'} size={size} />;
 }
 
 // Бұрынғы чаттардың атауы эмодзимен басталатын: ол иконкаға ауысады.

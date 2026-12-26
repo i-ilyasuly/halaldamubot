@@ -81,8 +81,14 @@ export default function Places() {
   const [chip, setCategory] = useState<Category>('all');
   const category = useDeferredValue(chip); // батырма бірден боялады, тізім мен карта соңынан
   const [asList, setAsList] = useState(false);
-  // Чатта басылған орын картада таңдалып көрсетіледі.
-  useEffect(() => placesStore.subscribe(() => { setCam(null); setQuery(''); setCategory('all'); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
+  // Чатта басылған орын картада таңдалып көрсетіледі; «Бәрін» басылса, сол радиус пен сол мекеме түгел көрінеді.
+  const showView = () => {
+    const v = placesStore.view();
+    setCam((was) => (v?.at ? { ...v.at, n: (was?.n ?? 0) + 1 } : null));
+    setQuery(v?.query ?? ''); setCategory(v?.category ?? 'all');
+  };
+  useEffect(() => { if (placesStore.view()) showView(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => placesStore.subscribe(() => { showView(); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
   const all = useMemo(() => {
     const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
     return list.length ? [...list, ...extra] : placesStore.get();

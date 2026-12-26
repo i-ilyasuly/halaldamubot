@@ -11,6 +11,7 @@
 import re
 
 import geo_points
+from brand_names import brand_asked
 
 MAX_QUERY_LEN = 120
 MAX_RESULTS = 20
@@ -161,6 +162,7 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
 # Жақын орындар (Мекемелер): синхрондалған Gold снапшотынан, GPS бойынша.
 # Телефон нөмірі ешқашан қайтарылмайды.
 # ---------------------------------------------------------------------------
+import collections
 import math
 
 MAX_RADIUS_KM = 50
@@ -220,10 +222,28 @@ def _once(places):
 KINDS = {"eat": ("restaurant",), "shop": ("store",), "visit": ("restaurant", "store", "other")}
 
 
-def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind=""):
+def _spots(snapshot_items):
+    """Әр мекеме, ал желі болса, оның әр филиалы бөлек орын -> [(id, дерек)]."""
+    out = []
+    for it in snapshot_items:
+        d, k = it.get("data") or {}, str(it.get("k") or "")
+        branches = [b for b in d.get("branches") or [] if isinstance(b, dict) and b.get("address")]
+        for i, b in enumerate(branches):
+            address = str(b["address"])
+            if not geo_points.address_city(address) and b.get("city"):
+                address = f"{b['city']}, {address}"
+            out.append((f"{k}#{i}", {**d, "address": address, "lat": b.get("lat"), "lon": b.get("lon"), "map_link": b.get("map_link")}))
+        if not branches:
+            out.append((k, d))
+    return out
+
+
+def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", brand=""):
     """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа.
 
     kind берілсе, тек жарамды әрі сол түрдегі орындар; count — радиустағы толық саны (limit-ке тәуелсіз).
+    brand — мекеме аталған сұрақ («Баханди сертификаты бар ма?»): тек соның орындары. Бірнеше жол болса, алдымен
+    бірінші жол қаралады. Ешбір мекеме аталмаса, сүзгі қолданылмайды; жауаптағы brand — танылған атау не "".
     """
     try:
         lat, lon, radius_km = float(lat), float(lon), float(radius_km)
@@ -233,11 +253,21 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind=""):
         return 400, {"error": "bad_params"}
     limit = max(1, min(int(limit or 3), MAX_PLACES))
     found, unplaced = [], []
+    spots = _spots(snapshot_items)
     centers = geo_points.shared_centers(
-        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for d in ((it.get("data") or {}) for it in snapshot_items))
-    for it in snapshot_items:
-        d = it.get("data") or {}
-        point, _ = geo_points.resolve(it.get("k"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"), centers)
+        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for _, d in spots)
+    named, name = None, ""
+    for line in brand.splitlines():
+        hits = {key: m for key, d in spots for m in [brand_asked(d, line)] if m}
+        if hits:
+            named = set(hits)
+            name = collections.Counter(hits.values()).most_common(1)[0][0]
+            break
+    for key, d in spots:
+        if named is not None and key not in named:
+            continue
+        it = {"k": key}
+        point, _ = geo_points.resolve(key, d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"), centers)
         if point is None:
             # Картада нүктесі жоқ, бірақ осы қаланікі: тізім мен іздеуде мекенжайымен тұрады.
             city = geo_points.address_city(d.get("address"))
@@ -256,7 +286,9 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind=""):
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.
     found.sort(key=lambda x: (x["status"] != "active", x["distance_m"]))
     found = _once(found)
-    if kind in KINDS:
+    if named is not None:
+        found = [p for p in found if p["status"] == "active"]
+    elif kind in KINDS:
         found = [p for p in found if p["status"] == "active" and p["category"] in KINDS[kind]]
-    return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "items": found[:limit],
+    return 200, {"lat": lat, "lon": lon, "radius_km": radius_km, "count": len(found), "brand": name, "items": found[:limit],
                  "unplaced": _once(sorted(unplaced, key=lambda x: (x["status"] != "active", x["title"])))[:200]}

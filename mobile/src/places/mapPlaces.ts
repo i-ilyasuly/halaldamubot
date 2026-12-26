@@ -1,18 +1,20 @@
 import { ApiPlace } from '../api/client';
 import { daysLeft } from '../components/cardModel';
 import { t } from '../i18n';
-import { shortAddress } from './address';
+import { branchParts, shortAddress } from './address';
 import { PlaceItem } from './PlacesParts';
 import { PlaceDetail } from './store';
 
 export const fmtDist = (m: number) => (m < 1000 ? t('place.m', { n: m }) : t('place.km', { n: (m / 1000).toFixed(1).replace('.', ',') }));
 const walkMin = (m: number) => Math.max(1, Math.round(m / 80));
 
-export function toPlaceItem(p: ApiPlace, now: Date = new Date()): PlaceItem {
+/** branch — бір желінің филиалдары ғана тұрған тізім: атаудың орнына көшесі жазылады. */
+export function toPlaceItem(p: ApiPlace, now: Date = new Date(), branch = false): PlaceItem {
   const left = daysLeft(p.date_end, now);
   const soon = p.status === 'active' && left !== null && left <= 30;
+  const at = branchParts(p.address || p.region);
   return {
-    id: p.id, title: p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m), shortAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
+    id: p.id, title: branch ? at.street : p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m), branch ? at.name : shortAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
     tone: p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
     badge: p.status === 'expired' ? t('scan.expired') : soon ? t('place.badgeSoon') : t('scan.halal'),
     lat: p.lat ?? undefined, lon: p.lon ?? undefined,

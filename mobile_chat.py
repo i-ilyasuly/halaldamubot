@@ -15,7 +15,10 @@ import json
 import os
 import queue
 import re
+import sys
 import threading
+
+from brand_names import brand_place
 
 MAX_TEXT = 1000
 MAX_HISTORY = 12
@@ -156,7 +159,9 @@ def public_item(item):
         "address": re.sub(r"\s*\*\s*", " · ", address)[:300],
     }
     # Нүкте жазулы қалаға қайшы болса, берілмейді: әйтпесе «ең жақыны» қате филиалды көрсетеді.
-    point, _ = geo_points.resolve(out["id"], address, item.get("map_link"), item.get("lat"), item.get("lon"))
+    search = sys.modules.get("search_logic")  # агент жүктеп қойған база; өзіміз жүктемейміз
+    centers = search._false_spots() if search and hasattr(search, "_false_spots") else frozenset()
+    point, _ = geo_points.resolve(out["id"], address, item.get("map_link"), item.get("lat"), item.get("lon"), centers)
     out["lat"], out["lon"] = point or (None, None)
     for src, dst in (("map_link", "map_link"), ("image_url", "image_url")):
         url = str(item.get(src) or "")
@@ -201,36 +206,15 @@ def lists_companies(cards):
     return len(cards) > 1 and any(c.get("kind") == "company" for c in cards)
 
 
-# Кирилл мен латынша жазылған бір атау («баханди», «Bahandi») бірдей кілт береді.
-_LATIN = str.maketrans({**dict(zip("абвгғдезийкқлмнңоөпрстуұүфхһцыіэ", "abvggdeziikklmnnooprstuuufhhciie")), "ё": "e", "ж": "j", "ч": "ch", "ш": "sh", "щ": "sh", "ю": "u", "я": "ya", "ә": "a", "ь": "", "ъ": ""})
-# Атаудың ішіндегі жалпы сөздер: сұрақта «бургер» болғаны «94:7 BURGER» сұралғанын білдірмейді.
-_COMMON = {"burger", "doner", "pizza", "coffee", "kofe", "cafe", "kafe", "halal", "food", "meat", "shop", "market", "restoran", "restaurant",
-           "milk", "house", "grill", "kebab", "plov", "sushi", "seasons", "city", "ujik", "shujik", "kalbasa", "kolbasa", "dukeni", "magazin"}
 _ASKS_CITY = re.compile(r"қай қала|қалаңызды|қала атын|қала атауын|каком (?:вы )?городе|какой город|ваш город|(?:укажите|напишите|уточните)[^.?!]{0,20}город", re.I)
 _ASKS_NAME = re.compile(r"(?:бренд|өнім|өндіруші|атау|штрих-код)[^.?!]{0,80}(?:жазыңыз|жазып|жазсаңыз|жіберіңіз|нақтыла)|(?:напишите|укажите|уточните|отправьте|пришлите)[^.?!]{0,80}(?:бренд|назван|продукт|штрих-код)", re.I)
 
 _WANTS_LIST = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|какие|какая|какой|список|где", re.I)
 
 
-def _place_of(card, text):
-    """Мекеме атауының мәтіндегі орны (кілт түрінде салыстырылады); аталмаса -1."""
-    key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
-    found = []
-    for brand in re.split(r"[»,;]", str(card.get("title") or "")):
-        words = [w for w in re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN)) if len(w) > 1]
-        own = [w for w in words if w not in _COMMON and len(w) >= 3]
-        if not own:
-            continue
-        m = re.search(r"\b" + r"\W+".join(map(re.escape, words)), key) or next(
-            (m for w in own if len(w) >= 4 for m in [re.search(r"\b" + re.escape(w), key)] if m), None)
-        if m:
-            found.append(m.start())
-    return min(found) if found else -1
-
-
 def _named(cards, text):
     """Мәтінде осы мекемелердің бірінің өз атауы бар ма."""
-    return any(_place_of(c, text) >= 0 for c in cards)
+    return any(brand_place(c, text) >= 0 for c in cards)
 
 
 def drop_listed(rich, cards):
@@ -240,6 +224,17 @@ def drop_listed(rich, cards):
         hits = sum(_named(cards, r) for r in rows)
         return "" if rows and hits * 2 >= len(rows) else m.group(0)
     return re.sub(r"(?is)<([uo]l)\b[^>]*>.*?(?:</\1>|\Z)", _cut, rich or "").strip()
+
+
+def near_first(cards, location):
+    """Пайдаланушы орнын берген болса, мекемелер қашықтығымен, жақыннан алысқа."""
+    if not location or not any(c.get("kind") == "company" for c in cards):
+        return cards
+    import geo_points
+    for c in cards:
+        if "distance_m" not in c and c.get("lat") is not None:
+            c["distance_m"] = int(round(geo_points.km(location, (c["lat"], c["lon"])) * 1000))
+    return sorted(cards, key=lambda c: c.get("distance_m", 10 ** 9))
 
 
 def early_items(cards, question):
@@ -257,7 +252,7 @@ def fitting_items(cards, question, rich):
             return [], False  # бренд атауын сұрап тұрып, басқа мекемелерді тізбейді
         # Мәтін нақты мекемелерді атаса, карточкалар да солар, сол ретімен.
         if len(cards) > 1 and not any("distance_m" in c for c in cards):
-            at = [(_place_of(c, text), i) for i, c in enumerate(cards)]
+            at = [(brand_place(c, text), i) for i, c in enumerate(cards)]
             named = [cards[i] for pos, i in sorted(at) if pos >= 0]
             if named and named != cards:
                 return named, False
@@ -278,9 +273,9 @@ def align_status(rich, cards):
     return rich.replace("✅", sign) if sign else rich
 
 
-def build_response(res, question=""):
+def build_response(res, question="", location=None):
     rich = res.rich_html or ""
-    items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
+    items = near_first([public_item(i) for i in (res.items or [])[:MAX_ITEMS]], location)
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
     if items and "<hr/>" in rich:
         rich = rich.rsplit("<hr/>", 1)[0]
@@ -453,7 +448,7 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None):
     res = _run(params, run_agent)
     if res is None:
         return 503, {"error": "agent_unavailable"}
-    return 200, build_response(res, params["text"])
+    return 200, build_response(res, params["text"], params["location"])
 
 
 def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None):
@@ -472,7 +467,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
 
     def on_items(found):
         # Мәтін жазылмай тұрып тізім беріледі: соңында бет «секіріп» өзгермейді.
-        cards = [public_item(i) for i in found[:MAX_ITEMS]]
+        cards = near_first([public_item(i) for i in found[:MAX_ITEMS]], params["location"])
         if lists_companies(cards):
             many.set()
         else:
@@ -496,7 +491,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         if not res:
             events.put({"type": "error", "error": "agent_unavailable"})
             return
-        payload = build_response(res, params["text"])
+        payload = build_response(res, params["text"], params["location"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
         want = bool(data.get("want_title"))
         events.put({"type": "final", "more": want, **payload})

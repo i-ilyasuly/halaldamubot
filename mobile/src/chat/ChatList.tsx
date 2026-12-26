@@ -38,7 +38,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
       {chats.map((ch) => (
         <Pressable key={ch.id} onPress={() => onOpen(ch.id)} onLongPress={() => setMenu(ch)} delayLongPress={350} accessibilityRole="button"
           style={({ pressed }) => ({ minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed || active === ch.id ? c.bgSurface2 : 'transparent' })}>
-          <TopicIcon name={ch.icon} color={c.textSecondary} size={20} />
+          <TopicIcon name={ch.icon} />
           <Text numberOfLines={1} style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{ch.title}</Text>
           {ch.pinned ? <Icon name="pinned" color={c.textTertiary} size={13} /> : null}
           {showDate ? <Text style={{ ...type.micro, color: c.textTertiary }}>{dayLabel(ch.updatedAt)}</Text> : null}

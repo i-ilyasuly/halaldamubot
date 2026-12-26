@@ -3,7 +3,9 @@ import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
-import { Icon, IconName } from '../components/Icon';
+import { Icon } from '../components/Icon';
+import { RowTile } from '../components/Tile';
+import type { RowIcon, Tint } from '../theme/tiles';
 import { t } from '../i18n';
 import { type } from '../theme/type';
 
@@ -70,19 +72,18 @@ export function Toggle({ on }: { on: boolean }) {
   );
 }
 
-export function Row({ icon, label, value, chevron, danger, toggle, onPress }: {
-  icon: IconName; label: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
+export function Row({ icon, tint, label, value, chevron, danger, toggle, onPress }: {
+  icon: RowIcon; tint: Tint; label: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
 }) {
   const { c } = useTheme();
-  const ic = danger ? c.feedbackNegative : c.textSecondary;
   const hasToggle = toggle !== undefined;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      style={{ minHeight: hasToggle ? 52 : 48, paddingVertical: 13, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+      style={{ minHeight: 50, paddingVertical: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}
     >
-      <Icon name={icon} color={ic} />
+      <RowTile icon={icon} tint={tint} />
       <Text style={{ flex: 1, ...type.body, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>
       {value ? <Text style={{ ...type.label, color: c.textSecondary }}>{value}</Text> : null}
       {hasToggle ? <Toggle on={toggle!} /> : null}

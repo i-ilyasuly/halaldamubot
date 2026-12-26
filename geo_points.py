@@ -95,7 +95,7 @@ _checked = None
 
 
 def checked_points():
-    """Мекенжайындағы көше мен үй нөмірі OpenStreetMap-та дәл табылған нүктелер: {id: {address, lat, lon}}."""
+    """Мекенжайындағы көше мен үй нөмірі OpenStreetMap-та дәл табылған нүктелер: {id не "a:мекенжай": {address, lat, lon}}."""
     global _checked
     if _checked is None:
         try:
@@ -119,7 +119,7 @@ def shared_centers(rows):
     """rows: [(атауы, мекенжайы, сілтеме, lat, lon)] -> қаланың не ауылдың ортасы болып шыққан жалған нүктелер.
 
     2GIS үйді таппаса, сілтеме қаланың ортасын көрсетеді: Шымкентте 27 бөлек мекеме бір нүктеде тұрған (2026-12-26).
-    Белгісі: үш және одан көп әртүрлі мекеме бір нүктеде, ал үй нөмірлері ортақ емес. Бір ғимараттағылар (ортақ нөмір) қалады.
+    Белгісі: үш және одан көп әртүрлі мекеме не филиал бір нүктеде, ал үй нөмірлері ортақ емес. Бір ғимараттағылар (ортақ нөмір) қалады.
     """
     at = {}
     for title, address, link, lat, lon in rows:
@@ -129,7 +129,8 @@ def shared_centers(rows):
         except (TypeError, ValueError):
             pass
         for s in spots:
-            at.setdefault(s, {}).setdefault(re.sub(r"\W+", "", str(title or "").lower()), _numbers(address))
+            n = _numbers(address)
+            at.setdefault(s, {})[(re.sub(r"\W+", "", str(title or "").lower()), n)] = n
     out = set()
     for spot, firms in at.items():
         if len(firms) < 3:
@@ -159,7 +160,7 @@ def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset())
         for q in (saved, saved[::-1]):
             if in_kz(*q) and _spot(q) not in centers and fits(q, address) and (address_city(address) or q == saved):
                 return q, "saved"
-    c = checked_points().get(str(item_id))
+    c = checked_points().get(str(item_id)) or checked_points().get("a:" + str(address or ""))  # филиалдың тұрақты id-і жоқ
     if c and c.get("address") == (address or ""):  # мекенжай өзгерсе, ескі нүкте қолданылмайды
         return (c["lat"], c["lon"]), "checked"
     return None, "none"

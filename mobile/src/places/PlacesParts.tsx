@@ -132,7 +132,7 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
   );
 }
 
-export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; me?: { lat: number; lon: number } };
+export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; km?: number; me?: { lat: number; lon: number } };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
 export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {

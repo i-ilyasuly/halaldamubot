@@ -97,7 +97,8 @@ def build_incoming(companies, ingredients):
     """
     companies = list(companies)
     centers = geo_points.shared_centers(
-        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for d in companies if not d.get("is_archived"))
+        (d.get("title"), p.get("address"), p.get("map_link"), p.get("lat"), p.get("lon"))
+        for d in companies if not d.get("is_archived") for p in [d, *(b for b in d.get("branches") or [] if isinstance(b, dict))])
     incoming = {}
     for doc in companies:
         item_id = str(doc.get("id", "")).strip()

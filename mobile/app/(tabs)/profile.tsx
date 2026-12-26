@@ -68,23 +68,23 @@ export default function Profile() {
           ))}
         </View>
         <Group title={t('prof.gApp')}>
-          <Row icon="globe" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
-          <Row icon="sun" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => setSheet('theme')} />
-          <Row icon="pin" label={t('prof.city')} value={prefs.city || t('prof.none')} chevron onPress={() => setSheet('city')} />
-          <Row icon="bell" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
+          <Row icon="languages" tint="blue" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
+          <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => setSheet('theme')} />
+          <Row icon="map-pin" tint="red" label={t('prof.city')} value={prefs.city || t('prof.none')} chevron onPress={() => setSheet('city')} />
+          <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>
         <Group title={t('prof.gData')}>
-          <Row icon="db" label={t('prof.data')} chevron onPress={() => router.push('/data')} />
-          <Row icon="download" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.push('/data')} />
+          <Row icon="database" tint="violet" label={t('prof.data')} chevron onPress={() => router.push('/data')} />
+          <Row icon="cloud-download" tint="teal" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.push('/data')} />
         </Group>
         <Group title={t('prof.gAccount')}>
-          <Row icon="user" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
-          <Row icon="shield" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
+          <Row icon="user" tint="blue" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
+          <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
         </Group>
         <Group title={t('prof.gHelp')}>
-          <Row icon="help" label={t('prof.faq')} chevron onPress={() => router.push('/info?page=faq')} />
-          <Row icon="msg" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
-          <Row icon="shield" label={t('prof.privacy')} chevron onPress={() => router.push('/info?page=privacy')} />
+          <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.push('/info?page=faq')} />
+          <Row icon="send" tint="blue" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
+          <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.push('/info?page=privacy')} />
         </Group>
         <View style={{ gap: 6 }}>
           <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('prof.gDanger')}</Text>

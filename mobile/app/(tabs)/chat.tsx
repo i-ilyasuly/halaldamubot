@@ -223,7 +223,13 @@ export default function ChatScreen() {
     onCity: (city) => { prefsStore.set({ city }); ask(city); },
     onTypeCity: (q) => setCityFor(q ?? ''),
     onRadius: (m, i) => { radius(id, m, i); },
-    onOpenMap: (m, i) => { if (m.placeDetails) placesStore.set(m.placeDetails, i ?? 0); router.navigate('/places'); },
+    onOpenMap: (m, i) => {
+      const p = m.places;
+      const query = p?.brand ?? '';
+      const category = p?.brand ? 'all' : p?.kind === 'eat' ? 'restaurant' : p?.kind === 'shop' ? 'store' : 'all';
+      if (m.placeDetails) placesStore.set(m.placeDetails, i ?? 0, { query, category, at: i === undefined && p?.me && p.km ? { ...p.me, delta: (p.km * 2.4) / 111 } : undefined });
+      router.navigate('/places');
+    },
     onRetry: () => retry(id),
     onPick: (i) => choose(id, i),
     onScan: () => router.navigate('/scanner'),

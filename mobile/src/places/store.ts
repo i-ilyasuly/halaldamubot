@@ -5,10 +5,14 @@ import { PlaceTone } from './PlacesParts';
 export type PlaceDetail = { id: string; title: string; subtitle: string; cert: string; tone: PlaceTone; badge: string; lat?: number; lon?: number; address?: string; category?: PlaceCategory; dist?: string; image?: string; until?: string };
 let current: PlaceDetail[] = [];
 let picked = 0; // чатта басылған орын
+/** Чаттан «Бәрін картадан көру» басылғанда: іздеу сөзі, санат және көрінетін аймақ. */
+export type MapView = { query: string; category: 'all' | PlaceCategory; at?: { lat: number; lon: number; delta: number } };
+let view: MapView | null = null;
 const subs = new Set<() => void>();
 export const placesStore = {
   get: () => current,
   selected: () => picked,
-  set: (v: PlaceDetail[], sel = 0) => { current = v; picked = sel; subs.forEach((f) => f()); },
+  view: () => view,
+  set: (v: PlaceDetail[], sel = 0, all: MapView | null = null) => { current = v; picked = sel; view = all; subs.forEach((f) => f()); },
   subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
 };

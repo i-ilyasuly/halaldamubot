@@ -7,7 +7,9 @@ import { type } from '../theme/type';
 import { font } from '../theme/fonts';
 import { dimmed } from '../theme/motion';
 import { t } from '../i18n';
-import { Icon, IconName } from '../components/Icon';
+import { Icon } from '../components/Icon';
+import { RowTile } from '../components/Tile';
+import type { RowIcon, Tint } from '../theme/tiles';
 import { overlayStore } from '../menu/overlayStore';
 import { ChatList } from './ChatList';
 import { chatStore, sortChats, useChats } from './store';
@@ -29,10 +31,10 @@ export function Drawer() {
     return () => sub.remove();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const nav = (icon: IconName, label: string, on: () => void) => (
+  const nav = (icon: RowIcon, tint: Tint, label: string, on: () => void) => (
     <Pressable onPress={() => close(on)} accessibilityRole="button"
-      style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-      <View style={{ width: 24, alignItems: 'center' }}><Icon name={icon} color={c.textPrimary} size={22} /></View>
+      style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+      <RowTile icon={icon} tint={tint} />
       <Text style={{ ...type.menu, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );
@@ -50,8 +52,8 @@ export function Drawer() {
             <Icon name="search18" color={c.textPrimary} size={22} />
           </Pressable>
         </View>
-        {nav('bookmark', t('hist.saved'), () => router.push('/saved'))}
-        {nav('tabScan', t('hist.scans'), () => router.push('/scans'))}
+        {nav('bookmark', 'amber', t('hist.saved'), () => router.push('/saved'))}
+        {nav('scan-line', 'teal', t('hist.scans'), () => router.push('/scans'))}
         <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
         <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
           {chats.length

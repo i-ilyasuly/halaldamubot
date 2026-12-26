@@ -59,9 +59,9 @@ export default function DataScreen() {
           <StatCard flex value={String(server?.counts?.ingredients ?? off?.ingredients ?? '—')} label={t('data.additives')} />
         </View>
         <Group title={t('data.gOffline')}>
-          <Row icon="download" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />
-          <Row icon="refresh" label={t('data.auto')} toggle={prefs.autoData} onPress={() => prefsStore.set({ autoData: !prefs.autoData })} />
-          {off ? <Row icon="trash" label={`${t('data.remove')} · ${size}`} danger onPress={() => { offlineStore.remove(); }} /> : <Row icon="clock" label={t('data.time')} value={t('data.timeVal')} />}
+          <Row icon="cloud-download" tint="teal" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />
+          <Row icon="refresh-cw" tint="blue" label={t('data.auto')} toggle={prefs.autoData} onPress={() => prefsStore.set({ autoData: !prefs.autoData })} />
+          {off ? <Row icon="trash-2" tint="red" label={`${t('data.remove')} · ${size}`} danger onPress={() => { offlineStore.remove(); }} /> : <Row icon="clock" tint="slate" label={t('data.time')} value={t('data.timeVal')} />}
         </Group>
         <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
         <Pressable onPress={update} accessibilityRole="button"

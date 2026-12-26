@@ -3325,7 +3325,7 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(m.drop_listed(html, shops), "<p>Негізгі орындар:</p>")
         self.assertEqual(m.drop_listed("<p>a</p><ul><li><b>Tok Bur", shops), "<p>a</p><ul><li><b>Tok Bur")
         self.assertEqual(m.drop_listed("<ul><li><b>Құрамы</b> сиыр еті</li></ul>", shops), "<ul><li><b>Құрамы</b> сиыр еті</li></ul>")
-        self.assertEqual(m._place_of(co("«777»"), "Al Kausar, «777» және"), 10)
+        self.assertEqual(m.brand_place(co("«777»"), "Al Kausar, «777» және"), 10)
         # екі қоспа салыстырылса, біреуінің ғана карточкасы шықпайды
         self.assertEqual(m.fitting_items([ad("E162")], "E120 мен E162 айырмашылығы", "<table><tr></tr></table>")[0], [])
         self.assertEqual(m.fitting_items([ad("E162")], "E120 мен Е162", "<p>x</p>")[0], [])
@@ -3361,6 +3361,29 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual((r["count"], [p["id"] for p in r["items"]]), (3, ["c_2", "c_3"]))
         self.assertEqual(mobile_search.nearby(items, 49.8, 73.1, 2, 9, "2026-12-26", "shop")[1]["count"], 1)
         self.assertEqual(mobile_search.nearby(items, 49.8, 73.1, 2, 9, "2026-12-26")[1]["count"], 5)
+
+    def test_every_branch_is_a_place_and_the_asked_brand_is_kept(self):
+        import mobile_search
+        br = [{"city": "Қарағанды", "address": "Шахтеров — ул. Шахтеров 82/3", "lat": 49.787, "lon": 73.145},
+              {"city": "Қарағанды", "address": "Строителей — пр. Строителей 35", "lat": 49.7798, "lon": 73.1297},
+              {"city": "Ақтау", "address": "Петропавловск, вокзал", "lat": 54.87, "lon": 69.15}]
+        items = [{"k": "c_1", "data": {"title": "«Bahandi»", "address": "тізім", "branches": br, "lat": 43.2, "lon": 76.9, "certificate_expires_iso": "2027-08-24", "category_type": "restaurant"}},
+                 {"k": "c_2", "data": {"title": "«Maki Maki» Karagandy", "address": "Қарағанды қаласы, Абай, 1", "lat": 49.78, "lon": 73.124, "certificate_expires_iso": "2027-08-24", "category_type": "restaurant"}}]
+        near = lambda **k: mobile_search.nearby(items, 49.7796, 73.1243, 30, 9, "2026-12-26", **k)[1]
+        self.assertEqual([p["id"] for p in near()["items"]], ["c_2", "c_1#1", "c_1#0"])
+        r = near(brand="Баханди сертификаты бар ма?")
+        self.assertEqual((r["brand"], r["count"], r["items"][0]["address"]), ("Bahandi", 2, "Қарағанды, Строителей — пр. Строителей 35"))
+        self.assertEqual(near(brand="Мерзімі қашан бітеді?\nBahandi")["brand"], "Bahandi")
+        # мекеме аталмаса, сүзгі жоқ
+        r = near(brand="Қарағандыда халал кафе бар ма?", kind="eat")
+        self.assertEqual((r["brand"], r["count"]), ("", 3))
+
+    def test_cards_are_sorted_by_the_shared_location(self):
+        import mobile_chat as m
+        far, close = {"kind": "company", "title": "a", "lat": 49.9, "lon": 73.1}, {"kind": "company", "title": "b", "lat": 49.8, "lon": 73.1}
+        none = {"kind": "company", "title": "c", "lat": None, "lon": None}
+        self.assertEqual([c["title"] for c in m.near_first([none, far, close], (49.8, 73.1))], ["b", "a", "c"])
+        self.assertNotIn("distance_m", m.near_first([{"kind": "company", "title": "b", "lat": 49.8, "lon": 73.1}], None)[0])
 
     def test_branch_point_in_another_city_is_not_sent(self):
         import mobile_chat

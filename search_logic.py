@@ -42,7 +42,8 @@ def _false_spots():
     stamp = CACHE.get("loaded_at")
     if _CENTERS["of"] != stamp or stamp is None:
         _CENTERS["spots"] = shared_centers(
-            (c.get("title"), c.get("address"), c.get("map_link"), c.get("lat"), c.get("lon")) for c in CACHE.get("companies") or [])
+            (c.get("title"), p.get("address"), p.get("map_link"), p.get("lat"), p.get("lon"))
+            for c in CACHE.get("companies") or [] for p in [c, *(b for b in c.get("branches") or [] if isinstance(b, dict))])
         _CENTERS["of"] = stamp
     return _CENTERS["spots"]
 
