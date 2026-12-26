@@ -18,5 +18,5 @@ export const ASCENT = 0.9660, DESCENT = 0.2860;
 const ADVANCE = new Map<string, number>();
 for (const w of Object.keys(WIDTHS)) for (const ch of WIDTHS[Number(w)]) ADVANCE.set(ch, Number(w) / 1000);
 
-/** Әріп ені, em. Кестеде жоқ таңбаға орташа ен беріледі. */
-export const advance = (ch: string) => ADVANCE.get(ch) ?? 0.6;
+/** Әріп ені, em. Кестеде жоқ таңбаға орташа ен, ал «№», «✅» сияқты кең белгілерге 1,3 em беріледі. */
+export const advance = (ch: string) => ADVANCE.get(ch) ?? (ch >= '\u2100' ? 1.3 : 0.6);

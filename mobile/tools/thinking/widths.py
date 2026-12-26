@@ -30,8 +30,8 @@ export const ASCENT = %.4f, DESCENT = %.4f;
 const ADVANCE = new Map<string, number>();
 for (const w of Object.keys(WIDTHS)) for (const ch of WIDTHS[Number(w)]) ADVANCE.set(ch, Number(w) / 1000);
 
-/** Әріп ені, em. Кестеде жоқ таңбаға орташа ен беріледі. */
-export const advance = (ch: string) => ADVANCE.get(ch) ?? 0.6;
+/** Әріп ені, em. Кестеде жоқ таңбаға орташа ен, ал «№», «✅» сияқты кең белгілерге 1,3 em беріледі. */
+export const advance = (ch: string) => ADVANCE.get(ch) ?? (ch >= '\\u2100' ? 1.3 : 0.6);
 """ % (name, '\n'.join('  ' + r.rstrip() for r in rows), h.ascent / em, -h.descent / em)
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'thinking', 'metrics.ts'), 'w').write(out)
 print(name, len(CHARS), 'таңба, бәрі бар')
