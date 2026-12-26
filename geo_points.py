@@ -85,6 +85,12 @@ def address_city(address):
     return first if first in CITY_CENTERS else _RU.get(first, "")
 
 
+def city_at(point, max_km=40):
+    """Нүкте тұрған белгілі қала («Қарағанды») не ""."""
+    name, center = min(CITY_CENTERS.items(), key=lambda c: km(point, c[1]))
+    return name.capitalize() if km(point, center) <= max_km else ""
+
+
 def fits(point, address):
     """Нүкте мекенжайдағы қаланың маңында ма. Қала танылмаса, қайшылық жоқ деп саналады."""
     city = address_city(address)

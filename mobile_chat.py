@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 
+import geo_points
 from brand_names import brand_place
 
 MAX_TEXT = 1000
@@ -99,7 +100,8 @@ def parse_request(data):
         "lang": "ru" if data.get("lang") == "ru" else "kz",
         "history": history,
         "location": location,
-        "city": str(data.get("city") or "").strip()[:60],
+        # Орны белгілі болса, «қай қаладасыз?» деп сұралмайды; сақталған ескі қаладан да дәлірек.
+        "city": (location and geo_points.city_at(location)) or str(data.get("city") or "").strip()[:60],
         "image": image,
         "mime": mime,
     }, None
@@ -136,7 +138,6 @@ def _num(v):
 
 def public_item(item):
     """Агент тапқан элемент -> қосымша карточкасы. Телефон мен ішкі өрістер берілмейді."""
-    import geo_points
     import mobile_search
 
     status_text = str(item.get("status") or "")
@@ -230,7 +231,6 @@ def near_first(cards, location):
     """Пайдаланушы орнын берген болса, мекемелер қашықтығымен, жақыннан алысқа."""
     if not location or not any(c.get("kind") == "company" for c in cards):
         return cards
-    import geo_points
     for c in cards:
         if "distance_m" not in c and c.get("lat") is not None:
             c["distance_m"] = int(round(geo_points.km(location, (c["lat"], c["lon"])) * 1000))

@@ -3378,6 +3378,14 @@ class TestMobileChat(unittest.TestCase):
         r = near(brand="Қарағандыда халал кафе бар ма?", kind="eat")
         self.assertEqual((r["brand"], r["count"]), ("", 3))
 
+    def test_shared_location_gives_the_city(self):
+        import mobile_chat as m
+        ask = lambda **k: m.parse_request({"text": "Bahandi", **k})[0]["city"]
+        self.assertEqual(ask(lat=49.78, lon=73.12), "Қарағанды")
+        self.assertEqual(ask(lat=49.78, lon=73.12, city="Алматы"), "Қарағанды")
+        self.assertEqual(ask(lat=47.8, lon=67.7, city="Жезқазған"), "Жезқазған")
+        self.assertEqual(ask(city="Алматы"), "Алматы")
+
     def test_cards_are_sorted_by_the_shared_location(self):
         import mobile_chat as m
         far, close = {"kind": "company", "title": "a", "lat": 49.9, "lon": 73.1}, {"kind": "company", "title": "b", "lat": 49.8, "lon": 73.1}
