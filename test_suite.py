@@ -1671,6 +1671,22 @@ class TestTruePoints(unittest.TestCase):
         self.assertEqual((docs[3]["lat"], docs[3]["map_link"]), (42.31, "https://2gis.kz/shymkent/firm/1"))
         self.assertIsNone(docs[4]["branches"][0]["lat"])
 
+    def test_company_written_twice_is_shown_once(self):
+        import twins
+        mk = lambda i, title, addr, status="active", end="2027-01-30", **k: {"id": i, "title": title, "address": addr, "status": status, "certificate_expires_iso": end, **k}
+        docs = [
+            mk("1", "«Dam You»", "город Караганда, улица К.Дуйсембекова, 53/8", lat=49.7794, lon=73.1247, title_ru="Dam You ru"),
+            mk("2", "«Dam You»", "Қарағанды қаласы, К.Дүйсембеков көшесі, 53/8", end="2027-03-01", lat=49.7794, lon=73.1247),
+            mk("3", "«NUMMI»", "Астана қаласы, Түркістан көшесі, 34Б", lat=51.1, lon=71.4), mk("4", "«NUMMI»", "Астана қаласы, Бөкейхан көшесі, 25", lat=51.1, lon=71.4),
+            mk("5", "«Мизам»", "Шымкент қаласы, Елшібек батыр, 114", "expired", "2026-06-30"), mk("6", "«Мизам»", "Шымкент қаласы, Елшібек батыр көшесі, 114"),
+            mk("7", "«X»", "Астана қаласы, Абай көшесі, 5"), mk("8", "«X»", "Астана қаласы, Сәтпаев көшесі, 5"),
+            mk("9", "«Y»", "Тараз қаласы, Төреқұлов көшесі, 86", "suspended"), mk("10", "«Y»", "город Тараз, улица Турекулова, 86"),
+            mk("11", "«Z»", "Тараз қаласы, Төреқұлов көшесі, 86"), mk("12", "«Z»", "город Тараз, улица Турекулова, 86"),
+        ]
+        out = twins.drop_twins(docs)
+        self.assertEqual([c["id"] for c in out], ["2", "3", "4", "6", "7", "8", "9", "10", "11"])
+        self.assertEqual((out[0]["source_ids"], out[0]["title_ru"]), (["2", "1"], "Dam You ru"))
+
 
 if __name__ == '__main__':
     unittest.main()
