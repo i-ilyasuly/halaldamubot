@@ -94,9 +94,6 @@ def mobile_api(request):
     if request.method == "POST" and (request.path or "").rstrip("/") == "/v1/sync/refresh":
         # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
-    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/coord-fix-once":  # УАҚЫТША
-        import coord_fix_once
-        (status, payload), cache_s = coord_fix_once.run(db, request.get_json(silent=True)), 0
     elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
         import mobile_chat
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
