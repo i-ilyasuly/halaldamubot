@@ -3317,6 +3317,14 @@ class TestMobileChat(unittest.TestCase):
         self.assertTrue(m.early_items(bah, "Баханди бар ма?"))
         self.assertFalse(m.early_items(random, "Халал бургер қайда бар?"))
         self.assertTrue(m.early_items([co("A", distance_m=5), co("B", distance_m=9)], "жақын кафе"))
+        # мәтін атаған мекемелер ғана, сол ретімен; тізім қайталанбайды
+        shops = [co("«Мурагер»"), co("«Burger na Abaya» Almaty", status="expired"), co("«Tok Burger»"), co("«Burger Land»")]
+        html = "<p>Негізгі орындар:</p><ul><li><b>Tok Burger</b> (Самал)</li><li><b>Burger Land</b></li><li><b>Мурагер</b></li></ul>"
+        self.assertEqual([c["title"] for c in m.fitting_items(shops, "Халал бургер", html)[0]], ["«Tok Burger»", "«Burger Land»", "«Мурагер»"])
+        self.assertEqual(m.drop_listed(html, shops), "<p>Негізгі орындар:</p>")
+        self.assertEqual(m.drop_listed("<p>a</p><ul><li><b>Tok Bur", shops), "<p>a</p><ul><li><b>Tok Bur")
+        self.assertEqual(m.drop_listed("<ul><li><b>Құрамы</b> сиыр еті</li></ul>", shops), "<ul><li><b>Құрамы</b> сиыр еті</li></ul>")
+        self.assertEqual(m._place_of(co("«777»"), "Al Kausar, «777» және"), 10)
         # екі қоспа салыстырылса, біреуінің ғана карточкасы шықпайды
         self.assertEqual(m.fitting_items([ad("E162")], "E120 мен E162 айырмашылығы", "<table><tr></tr></table>")[0], [])
         self.assertEqual(m.fitting_items([ad("E162")], "E120 мен Е162", "<p>x</p>")[0], [])

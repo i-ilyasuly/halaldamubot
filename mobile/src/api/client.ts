@@ -84,11 +84,17 @@ export type StreamHandlers = {
 
 // on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
 export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, on?: StreamHandlers): Promise<AgentReply> {
-  const res = await streamFetch(`${BASE}/v1/chat`, {
+  const send = () => streamFetch(`${BASE}/v1/chat`, {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
     body: JSON.stringify(on ? { ...body, stream: true } : body),
   });
+  let res = await send();
+  // Сервердің жаңа данасы қосылып жатқанда 500 келуі мүмкін: бір рет қайталаймыз, әйтпесе жай іздеуге түсіп кетеді.
+  if (res.status >= 500 && !signal?.aborted) {
+    await new Promise((done) => setTimeout(done, 1500));
+    if (!signal?.aborted) res = await send();
+  }
   if (res.status === 429) throw new DailyLimit();
   // 404/405 — серверде бұл жол әлі жоқ; 5xx — агент уақытша қолжетімсіз. Екеуінде де қарапайым іздеуге өтеміз.
   if (res.status === 404 || res.status === 405 || res.status >= 500) throw new AgentUnavailable();

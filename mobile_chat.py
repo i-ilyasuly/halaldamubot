@@ -207,14 +207,34 @@ _ASKS_CITY = re.compile(r"қай қала|қалаңызды|қала атын|�
 _ASKS_NAME = re.compile(r"(?:бренд|өнім|өндіруші|атау|штрих-код)[^.?!]{0,80}(?:жазыңыз|жазып|жазсаңыз|жіберіңіз|нақтыла)|(?:напишите|укажите|уточните|отправьте|пришлите)[^.?!]{0,80}(?:бренд|назван|продукт|штрих-код)", re.I)
 
 
+def _place_of(card, text):
+    """Мекеме атауының мәтіндегі орны (кілт түрінде салыстырылады); аталмаса -1."""
+    key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
+    found = []
+    for brand in re.split(r"[»,;]", str(card.get("title") or "")):
+        words = [w for w in re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN)) if len(w) > 1]
+        own = [w for w in words if w not in _COMMON and len(w) >= 3]
+        if not own:
+            continue
+        m = re.search(r"\b" + r"\W+".join(map(re.escape, words)), key) or next(
+            (m for w in own if len(w) >= 4 for m in [re.search(r"\b" + re.escape(w), key)] if m), None)
+        if m:
+            found.append(m.start())
+    return min(found) if found else -1
+
+
 def _named(cards, text):
     """Мәтінде осы мекемелердің бірінің өз атауы бар ма."""
-    words = set(re.findall(r"[a-z0-9]{4,}", (text or "").lower().translate(_LATIN)))
-    for c in cards:
-        for w in re.findall(r"[a-z0-9]{4,}", str(c.get("title") or "").lower().translate(_LATIN)):
-            if w not in _COMMON and any(x.startswith(w) for x in words):
-                return True
-    return False
+    return any(_place_of(c, text) >= 0 for c in cards)
+
+
+def drop_listed(rich, cards):
+    """Карточкамен көрсетілетін мекемелерді мәтін тізіммен қайталамайды (жазылып бітпеген тізім де)."""
+    def _cut(m):
+        rows = re.findall(r"(?is)<li\b[^>]*>(.*?)(?=<li\b|</[uo]l>|\Z)", m.group(0))
+        hits = sum(_named(cards, r) for r in rows)
+        return "" if rows and hits * 2 >= len(rows) else m.group(0)
+    return re.sub(r"(?is)<([uo]l)\b[^>]*>.*?(?:</\1>|\Z)", _cut, rich or "").strip()
 
 
 def early_items(cards, question):
@@ -230,6 +250,12 @@ def fitting_items(cards, question, rich):
             return [], True   # әуелі қаласын айтсын: әр қаладан кездейсоқ мекеме көрсетілмейді
         if len(cards) > 1 and _ASKS_NAME.search(text) and not early_items(cards, question) and not _named(cards, text):
             return [], False  # бренд атауын сұрап тұрып, басқа мекемелерді тізбейді
+        # Мәтін нақты мекемелерді атаса, карточкалар да солар, сол ретімен.
+        if len(cards) > 1 and not any("distance_m" in c for c in cards):
+            at = [(_place_of(c, text), i) for i, c in enumerate(cards)]
+            named = [cards[i] for pos, i in sorted(at) if pos >= 0]
+            if 2 <= len(named) < len(cards) and len({n for n, _ in at if n >= 0}) > 1:
+                return named, False
         return cards, False
     # Салыстыру: мәртебелері кестеде тұр. Екі қоспаның біреуінің ғана карточкасы шықпауы керек.
     asked = {m for m in re.findall(r"[eе]\s?-?(\d{3,4})", (question or "").lower())}
@@ -258,6 +284,8 @@ def build_response(res, question=""):
         rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich)
     rich = clean_rich(rich)
     items, asks_city = fitting_items(items, question, rich)
+    if len(items) > 1:
+        rich = drop_listed(rich, items)
     rich = align_status(rich, items)
     text, links = html_to_text(rich or res.fallback_html)
     return {
@@ -431,6 +459,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
     events = queue.Queue()
 
     many = threading.Event()
+    shown = []
 
     def on_items(found):
         # Мәтін жазылмай тұрып тізім беріледі: соңында бет «секіріп» өзгермейді.
@@ -439,13 +468,16 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             many.set()
         else:
             many.clear()
-        if early_items(cards, params["text"]):
+        shown[:] = cards if early_items(cards, params["text"]) else []
+        if shown:
             events.put({"type": "items", "items": cards})
 
     def on_delta(rich):
         rich = clean_rich(rich)
         if many.is_set():
             rich = strip_tables(rich)
+        if shown:
+            rich = drop_listed(rich, shown)
         if rich:
             events.put({"type": "delta", "html": rich})
 
