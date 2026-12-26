@@ -1,9 +1,9 @@
-import { SourceSerif4_400Regular } from '@expo-google-fonts/source-serif-4/400Regular';
-import { SourceSerif4_500Medium } from '@expo-google-fonts/source-serif-4/500Medium';
-import { SourceSerif4_600SemiBold } from '@expo-google-fonts/source-serif-4/600SemiBold';
-import { SourceSerif4_700Bold } from '@expo-google-fonts/source-serif-4/700Bold';
-
-// Source Serif 4: классикалық кітап қаріпі, қазақ әріптерінің бәрі бар (Патша 2026-12-24: Inter-ді классикалық қаріпке ауыстыру).
-// Қаріп ауысса, ойлану жазуының әріп ендері де қайта алынады: tools/thinking/README.md.
-export const fontAssets = { SourceSerif4_400Regular, SourceSerif4_500Medium, SourceSerif4_600SemiBold, SourceSerif4_700Bold };
-export const font = { regular: 'SourceSerif4_400Regular', medium: 'SourceSerif4_500Medium', semibold: 'SourceSerif4_600SemiBold', bold: 'SourceSerif4_700Bold' } as const;
+// Google Sans (Патша 2026-12-26: Source Serif 4 орнына, Gemini чатының қаріпі). SIL OFL 1.1, қазақ әріптерінің бәрі бар.
+// Файлдар кішірейтілген (tools/fonts/subset.py). Қаріп ауысса, ойлану жазуының әріп ендері де қайта алынады: tools/thinking/README.md.
+export const fontAssets = {
+  GoogleSans_400Regular: require('../../assets/fonts/GoogleSans_400Regular.ttf'),
+  GoogleSans_500Medium: require('../../assets/fonts/GoogleSans_500Medium.ttf'),
+  GoogleSans_600SemiBold: require('../../assets/fonts/GoogleSans_600SemiBold.ttf'),
+  GoogleSans_700Bold: require('../../assets/fonts/GoogleSans_700Bold.ttf'),
+};
+export const font = { regular: 'GoogleSans_400Regular', medium: 'GoogleSans_500Medium', semibold: 'GoogleSans_600SemiBold', bold: 'GoogleSans_700Bold' } as const;

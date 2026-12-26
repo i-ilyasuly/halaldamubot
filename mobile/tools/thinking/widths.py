@@ -1,5 +1,5 @@
 """Ойлану жазуының әріп ендерін қаріп файлынан алып, src/thinking/metrics.ts жазады. Қаріп ауысса, қайта жүргізіледі.
-Керегі: python3, fonttools.   python3 tools/thinking/widths.py node_modules/@expo-google-fonts/source-serif-4/500Medium/SourceSerif4_500Medium.ttf"""
+Керегі: python3, fonttools.   python3 tools/thinking/widths.py assets/fonts/GoogleSans_500Medium.ttf"""
 import os, sys
 from fontTools.ttLib import TTFont
 
