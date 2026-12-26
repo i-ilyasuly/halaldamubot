@@ -114,9 +114,11 @@ def load_cache():
         if enr_list:
             try:
                 from geo_points import correct_companies
+                from twins import drop_twins
                 correct_companies(enr_list)
-            except Exception as geo_err:  # нүкте түзелмесе де, іздеу жұмыс істей береді
-                print(f"[db_core] нүктелерді түзету іркілісі: {geo_err}")
+                enr_list = drop_twins(enr_list)  # қазақша және орысша екі рет жазылған мекеме бір рет көрсетіледі
+            except Exception as geo_err:  # түзетілмесе де, іздеу жұмыс істей береді
+                print(f"[db_core] нүкте мен қайталануды түзету іркілісі: {geo_err}")
             CACHE["companies"] = enr_list
             loaded_enriched = True
     except Exception as enr_err:
