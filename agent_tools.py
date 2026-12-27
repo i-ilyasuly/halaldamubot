@@ -43,6 +43,11 @@ QMDB_OFFICIAL_DOMAINS = (
     "naqyl.kz",
 )
 
+# Дереккөз табылмағанда модель пәтуаны жадынан ойдан айтқан («ҚМДБ пәтуасы бойынша креветка рұқсат», 2026-12-27).
+NO_FATWA_SOURCE = (
+    "Ресми дереккөз табылмады. Діни үкімді ЖАДЫҢНАН АЙТПА, «рұқсат», «харам», «ҚМДБ пәтуасы бойынша» деп жазба, іздеуді де қайталама. "
+    "Ресми пәтуаны қазір таба алмағаныңды ашық айт та, fatua.kz сайты мен ҚМДБ-ның 1511 нөмірін ұсын."
+)
 QMDB_CORE_SEARCH_DOMAINS = (
     "fatua.kz",
     "muftyat.kz",
@@ -727,6 +732,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             print(f"[agent_tools] search_qmdb_official_sites қате: {e}")
             return {
                 "found": False,
+                "instruction": NO_FATWA_SOURCE,
                 "fallback_links": [
                     {"name": "fatua.kz", "url": "https://fatua.kz"},
                     {"name": "muftyat.kz", "url": "https://muftyat.kz"},
