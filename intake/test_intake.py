@@ -8,6 +8,7 @@ import unittest
 
 from PIL import Image
 
+import audit
 import main
 import pasport
 
@@ -52,6 +53,9 @@ class Memory:
     def put_file(self, name, data, ctype, cache=None):
         self.private[name] = (data, ctype, cache)
 
+    def read_file(self, name):
+        return self.private[name][0]
+
     def publish_file(self, name):
         self.public[name] = self.private["review/" + name]
 
@@ -92,7 +96,7 @@ def passport(**kw):
             "photos": [ph("ayran.png"), ph("sub/kefir.jpg", product="Кефир", barcode="4870003750273"), ph("ai.png", use=False, flag="ЖИ салған")]} | kw
 
 
-class Intake(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.st = main._STORE = Memory()
         self.env = {"INTAKE_KEY": "k1", "INTAKE_ADMIN_KEY": "a1"}
@@ -105,7 +109,7 @@ class Intake(unittest.TestCase):
 
     def call(self, *a, **k):
         body, code, _ = main.intake(Req(*a, **k))
-        return code, json.loads(body)
+        return code, body if isinstance(body, bytes) else json.loads(body)
 
     def upload(self, d, skip=()):
         code, r = self.call("POST", "/passport", d, key="k1")
@@ -116,9 +120,11 @@ class Intake(unittest.TestCase):
                 self.assertEqual(self.call("POST", "/photo", pic((40 * i, 90, 160), "JPEG" if name.endswith("jpg") else "PNG"), key="k1", org=d["key"], file=name)[0], 200)
         return self.call("POST", "/finish", b"", key="k1", org=d["key"])
 
+
+class Intake(Base):
     def test_keys(self):
         self.assertEqual(self.call("GET", "/health")[0], 200)
-        for method, path in (("POST", "/passport"), ("POST", "/photo"), ("POST", "/finish"), ("GET", "/status"), ("POST", "/approve"), ("POST", "/return")):
+        for method, path in (("POST", "/passport"), ("POST", "/photo"), ("POST", "/finish"), ("GET", "/status"), ("GET", "/draft"), ("GET", "/photo"), ("POST", "/approve"), ("POST", "/return")):
             self.assertEqual(self.call(method, path, {}, org="synaq")[0], 401, path)
             self.assertEqual(self.call(method, path, {}, key="қате", admin="қате", org="synaq")[0], 401, path)
         self.assertEqual(self.call("POST", "/approve", {}, key="k1", org="synaq")[0], 401)  # зерттеуші өзі бекіте алмайды
@@ -132,6 +138,9 @@ class Intake(unittest.TestCase):
         self.assertEqual(self.call("POST", "/approve", b"", admin="a1", org="synaq", by="Claude")[0], 409)
         code, r = self.upload(d)
         self.assertEqual((code, r["status"], r["photos"]), (200, "review", 3))
+        self.assertEqual(self.call("GET", "/draft", key="k1", org="synaq")[1]["products"][1]["name"], "Кефир")
+        self.assertEqual(max(Image.open(io.BytesIO(self.call("GET", "/photo", key="k1", org="synaq", file="ai.png")[1])).size), 320)
+        self.assertEqual(self.call("GET", "/photo", key="k1", org="synaq", file="joq.png")[0], 404)
         self.assertFalse(self.st.public or [p for p in self.st.docs if p.startswith(("orgs/", "org_products/"))])  # бекітілгенше ештеңе ашық емес
 
         code, r = self.call("POST", "/approve", b"", admin="a1", org="synaq", by="Claude Code")
@@ -225,6 +234,31 @@ class Intake(unittest.TestCase):
         self.assertEqual((r["w"], r["h"]), (400, 600))  # телефон бұрып түсіргені түзеледі
         small = [v[0] for n, v in self.st.private.items() if n.startswith("review/")]
         self.assertFalse(any(Image.open(io.BytesIO(x)).getexif() for x in small))
+
+
+class Audit(Base):
+    """Техникалық тексергіш жоғалған суретті, ашық қалған бакетті, ескірген мәртебені көре ме."""
+
+    def run_audit(self, expires=None, fetch=None):
+        st = self.st
+        files = {"hd-photos": st.public, "hd-originals": st.private}
+
+        class View:
+            public, private, list = "hd-photos", "hd-originals", staticmethod(st.list)
+            names = staticmethod(lambda b, pre: [n for n in files[b] if n.startswith(pre)])
+        ok = lambda url: (200, "image/webp", "immutable") if "hd-photos" in url else (403, None, None)
+        return audit.audit(View, st.list("orgs"), expires or {101: "2027-01-01", 102: "2026-01-01"}, "2026-12-28", fetch=fetch or ok)
+
+    def test_audit(self):
+        self.upload(passport())
+        self.call("POST", "/approve", b"", admin="a1", org="synaq", by="Claude")
+        self.assertEqual(self.run_audit(), [])
+        self.assertIn("өткен", self.run_audit({101: "2026-12-27", 102: "2026-01-01"})[0])
+        self.assertIn("енді", self.run_audit({101: "2027-01-01", 102: "2027-05-01"})[0])
+        self.assertIn("базада жоқ", self.run_audit({101: "2027-01-01"})[0])
+        self.assertIn("АШЫҚ", self.run_audit(fetch=lambda url: (200, "image/webp", "immutable"))[0])
+        self.st.public.pop(next(iter(self.st.public)))
+        self.assertIn("жоқ сурет", self.run_audit()[0])
 
 
 if __name__ == "__main__":

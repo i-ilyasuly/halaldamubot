@@ -9,6 +9,8 @@
   POST /photo?org=&file=       бір суреттің өзі, JSON-да аты бар болуы керек                 X-Intake-Key
   POST /finish?org=            бәрі түсті ме: түссе, күйі «review» болады                    X-Intake-Key
   GET  /status[?org=]          күйі, жетпей тұрған суреттер, қайтарылу себебі                X-Intake-Key
+  GET  /draft?org=             келген паспорттың толық мәтіні: мазмұнын тексеруге             X-Intake-Key
+  GET  /photo?org=&file=[&size=1080]   келген суреттің кіші нұсқасы: көзбен қарауға          X-Intake-Key
   POST /approve?org=&by=       жарияланады: orgs, org_products, ашық суреттер                X-Intake-Admin-Key
   POST /return?org=&by=        қайтарылады, себебімен: {"reason": "..."}                     X-Intake-Admin-Key
 
@@ -75,6 +77,9 @@ class Store:
         blob = self.gcs.bucket(self.private).blob(name)
         blob.cache_control = cache
         blob.upload_from_string(data, content_type=ctype)
+
+    def read_file(self, name):
+        return self.gcs.bucket(self.private).blob(name).download_as_bytes()
 
     def publish_file(self, name):
         """Жабық бакеттен ашығына көшіреді -> сол жерде бұрыннан бар ма, жоқ па, бәрібір."""
@@ -181,6 +186,14 @@ def status(st, key=None):
                            "photos": len(d["photos"]), "received_at": d["received_at"]} for k, d in st.list("org_drafts")]}
 
 
+def show_photo(st, key, file, size):
+    draft = st.get(f"org_drafts/{key}")
+    pid = _photos(st, key, draft)[0].get(file, (None,))[0] if draft else None
+    if not pid or size not in SIZES:
+        return 404, {"error": "no_photo"}
+    return 200, st.read_file(f"review/{key}/{pid}_{size}.webp")
+
+
 def approve(st, key, by):
     draft = st.get(f"org_drafts/{key}")
     if not draft:
@@ -262,9 +275,9 @@ def handle(request):
     if path == "/health" and method == "GET":
         return 200, {"ok": True, "ready": all(os.environ.get(k) for k in ("ORIGINALS_BUCKET", "PUBLIC_BUCKET", "INTAKE_KEY", "INTAKE_ADMIN_KEY"))}
     admin = path in ("/approve", "/return")
-    if not admin and path not in ("/passport", "/photo", "/finish", "/status"):
+    if not admin and path not in ("/passport", "/photo", "/finish", "/status", "/draft"):
         return 404, {"error": "not_found"}
-    if method != ("GET" if path == "/status" else "POST"):
+    if method not in {"/status": ("GET",), "/draft": ("GET",), "/photo": ("GET", "POST")}.get(path, ("POST",)):
         return 405, {"error": "method_not_allowed"}
     if not (_allowed(request, "X-Intake-Admin-Key", "INTAKE_ADMIN_KEY") if admin else _allowed(request, "X-Intake-Key", "INTAKE_KEY")):
         return 401, {"error": "key"}
@@ -276,6 +289,12 @@ def handle(request):
     key, by = request.args.get("org", ""), request.args.get("by", "")[:60]
     if (key or path != "/status") and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", key):
         return 400, {"error": "org"}
+    if path == "/draft":
+        draft = store().get(f"org_drafts/{key}")
+        return (200, draft) if draft else (404, {"error": "no_passport"})
+    if path == "/photo" and method == "GET":
+        size = request.args.get("size", "320")
+        return show_photo(store(), key, request.args.get("file", ""), int(size) if size.isdigit() else 0)
     if path == "/photo":
         raw = request.get_data()
         return take_photo(store(), key, request.args.get("file", ""), raw) if len(raw) <= MAX_PHOTO else (413, {"error": "too_big"})
@@ -297,4 +316,6 @@ def intake(request):
     except Exception as e:  # себебі логта қалады, сыртқа тек түрі шығады
         print(f"[intake] {request.method} {request.path}: {type(e).__name__}: {str(e)[:300]}")
         code, payload = 500, {"error": "server", "type": type(e).__name__}
+    if isinstance(payload, bytes):
+        return payload, code, {"Content-Type": "image/webp", "Cache-Control": "no-store"}
     return json.dumps(payload, ensure_ascii=False), code, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
