@@ -41,6 +41,10 @@ def _modules():
     return base_pack
 
 
+if os.environ.get("K_SERVICE"):  # сервер қосылып жатқанда жүктеледі (~4,5 с), бірінші сұрақ мұны күтпейді; ағын БАСТАЛМАЙДЫ
+    _modules()
+
+
 def _warm(places=False):
     _modules().warm(places)
 
