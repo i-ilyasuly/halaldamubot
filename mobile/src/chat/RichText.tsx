@@ -61,8 +61,8 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
   const target = useRef(total);
   target.current = total;
   useEffect(() => {
-    // Артта қалған сайын жылдамырақ, бірақ секірмейді (секундына 30 қадам).
-    const timer = setInterval(() => setShown((n) => (n >= target.current ? n : Math.min(target.current, n + Math.max(2, Math.ceil((target.current - n) / 18))))), 33);
+    // Артта қалған сайын жылдамырақ, бірақ секірмейді (секундына 30 қадам). Дайын мәтін ~0,4 секундта толық шығады.
+    const timer = setInterval(() => setShown((n) => (n >= target.current ? n : Math.min(target.current, n + Math.max(4, Math.ceil((target.current - n) / 6))))), 33);
     return () => clearInterval(timer);
   }, []);
   const done = !live && shown >= total;

@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { prefsStore } from '../src/prefs';
 import { offlineStore } from '../src/offline';
-import { api } from '../src/api/client';
+import { api, warmUp } from '../src/api/client';
 import { Slot } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
@@ -21,6 +22,11 @@ export default function RootLayout() {
   const loaded = fontsLoaded || !!fontsFailed; // қаріп жүктелмесе де, қосымша ашыла береді
   useEffect(() => { if (loaded) SplashScreen.hideAsync().catch(() => {}); }, [loaded]);
   const { scheme } = useTheme();
+  useEffect(() => {
+    warmUp();
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') warmUp(); });
+    return () => sub.remove();
+  }, []);
   // Офлайн база жүктелген болса, жаңа нұсқа шыққанда өзі жаңарады.
   useEffect(() => {
     const timer = setTimeout(async () => {

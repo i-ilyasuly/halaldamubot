@@ -2,6 +2,7 @@ import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
+import { warmUp } from '../api/client';
 import { dimmed, EASE, QUICK } from '../theme/motion';
 import { Appear } from './FadeIn';
 import { SHADOW } from '../theme/shadow';
@@ -80,6 +81,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         ref={inputRef}
         value={value}
         onChangeText={onChangeText}
+        onFocus={warmUp}
         placeholder={placeholder}
         placeholderTextColor={c.textTertiary}
         multiline

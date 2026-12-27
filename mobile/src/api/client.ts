@@ -86,6 +86,15 @@ export type StreamHandlers = {
 };
 
 // on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
+let warmedAt = 0;
+/** Серверге алдын ала қосылады: байланыс орнап, сервер дайындалып тұрады, бірінші сұрақ күтпейді. 4 минутта бір реттен жиі емес. */
+export function warmUp() {
+  if (Date.now() - warmedAt < 240000) return;
+  warmedAt = Date.now();
+  // Чатпен бір байланыс қолданылуы үшін дәл сол streamFetch.
+  streamFetch(`${BASE}/v1/warm`).then((r) => r.text()).catch(() => { warmedAt = 0; });
+}
+
 export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, on?: StreamHandlers): Promise<AgentReply> {
   const send = () => streamFetch(`${BASE}/v1/chat`, {
     method: 'POST', signal,
