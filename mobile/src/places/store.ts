@@ -8,11 +8,14 @@ let picked = 0; // чатта басылған орын
 /** Чаттан «Бәрін картадан көру» басылғанда: іздеу сөзі, санат және көрінетін аймақ. */
 export type MapView = { query: string; category: 'all' | PlaceCategory; at?: { lat: number; lon: number; delta: number } };
 let view: MapView | null = null;
+let asked = false; // карта чаттан ашылды: сол көрініс бір рет көрсетіледі, келесі ашылғанда пайдаланушының өз орны
 const subs = new Set<() => void>();
 export const placesStore = {
   get: () => current,
   selected: () => picked,
   view: () => view,
-  set: (v: PlaceDetail[], sel = 0, all: MapView | null = null) => { current = v; picked = sel; view = all; subs.forEach((f) => f()); },
+  set: (v: PlaceDetail[], sel = 0, all: MapView | null = null) => { current = v; picked = sel; view = all; asked = !!all; subs.forEach((f) => f()); },
+  /** Бет ашылғанда: чаттан келді ме (бір-ақ рет иә). */
+  takeAsked: () => { const was = asked; asked = false; return was; },
   subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
 };

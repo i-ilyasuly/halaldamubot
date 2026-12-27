@@ -7,7 +7,7 @@ import { PlaceDetail } from './store';
 
 /** approx — нүкте шамамен (көрші үй): «≈ 1,2 км». */
 export const fmtDist = (m: number, approx = false) => (approx ? '≈ ' : '') + (m < 1000 ? t('place.m', { n: m }) : t('place.km', { n: (m / 1000).toFixed(1).replace('.', ',') }));
-const walkMin = (m: number) => Math.max(1, Math.round(m / 80));
+export const walkMin = (m: number) => Math.max(1, Math.round(m / 80));
 
 /** branch — бір желінің филиалдары ғана тұрған тізім: атаудың орнына көшесі жазылады. */
 export function toPlaceItem(p: ApiPlace, now: Date = new Date(), branch = false): PlaceItem {

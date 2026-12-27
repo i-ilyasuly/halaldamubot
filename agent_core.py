@@ -1066,6 +1066,11 @@ def _wrong_language(question: str, answer: str, lang: str) -> bool:
     return lang == "ru" and not kazakh(question) and letters > 40 and kazakh(re.sub(r"<[^>]+>|«[^»]*»", "", answer)) / letters > 0.04
 
 
+def _short_question(text: str) -> bool:
+    """Ұзын хабарлама жай іздеу емес: ішіндегі кездейсоқ сөз («даңа» → «Dana», «бахандидің нүктесі») мекеме сұрағы болып ұғылмасын (Патша, 2026-12-27)."""
+    return len(text) <= 140 and len(text.split()) <= 16 and "\n" not in text.strip()
+
+
 def _brand_index():
     """Базадағы мекеме атаулары; база жаңарғанда қайта құрылады."""
     from brand_names import BrandIndex
@@ -1084,6 +1089,8 @@ def _look_first(ctx, tools_map: dict, text: str) -> list:
     2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
     """
     from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
+    if not _short_question(text):
+        return []
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
@@ -1304,7 +1311,7 @@ def run_halal_agent(
                 if not fcalls:
                     # Діни үкім тек ресми дереккөзбен айтылады: әуелі модельге ескертіледі, көнбесе, жауабы көрсетілмейді.
                     unsourced = bool(ctx.sources) and not fatwas.settled(turn_text, ctx.sources)
-                    untried = look_first and not ctx.tools_called and bool(_RULING_NEEDED.search(clean_text))
+                    untried = look_first and not ctx.tools_called and _short_question(clean_text) and bool(_RULING_NEEDED.search(clean_text))
                     foreign = look_first and _wrong_language(clean_text, turn_text, lang)
                     if (unsourced or untried or foreign) and not nudged and round_idx < MAX_TOOL_ROUNDS:
                         nudged = True

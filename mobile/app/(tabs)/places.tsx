@@ -5,7 +5,7 @@ import * as Location from 'expo-location';
 import { useTabSpace } from '../../src/components/TabBar';
 import { api, ApiItem, ApiPlace } from '../../src/api/client';
 import { toPlaceDetail } from '../../src/places/mapPlaces';
-import { currentLocation } from '../../src/chat/send';
+import { currentLocation, knownLocation } from '../../src/chat/send';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
@@ -13,7 +13,7 @@ import { REF } from '../../src/theme/tokens';
 import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
-import { rowAddress } from '../../src/places/address';
+import { metres, rowAddress } from '../../src/places/address';
 import { PlacePhoto } from '../../src/places/PlacePhoto';
 import { SHADOW } from '../../src/theme/shadow';
 import { toPoints } from '../../src/places/points';
@@ -81,6 +81,25 @@ export default function Places() {
   const [chip, setCategory] = useState<Category>('all');
   const category = useDeferredValue(chip); // батырма бірден боялады, тізім мен карта соңынан
   const [asList, setAsList] = useState(false);
+  // Карта қай кезде ашылса да, пайдаланушының өз орны көрінеді (Патша, 2026-12-27). Чаттан ашылса, сол көрініс бір рет көрсетіледі.
+  // Камера бет ашылған сәтте ғана жылжиды: фонда тұрған карта жылжу бұйрығын елемейтін, содан бөтен жерде қалып қоятын.
+  const touched = React.useRef(false);
+  const goHome = React.useCallback((loc: { lat: number; lon: number }) => { setMe(loc); setCam((v) => ({ ...loc, delta: 0.03, n: (v?.n ?? 0) + 1 })); }, []);
+  useFocusEffect(React.useCallback(() => {
+    if (demo || placesStore.takeAsked()) return;
+    let gone = false;
+    touched.current = false;
+    setQuery(''); setCategory('all'); setPick(null); setAsList(false);
+    (async () => {
+      const known = await knownLocation();
+      if (known && !gone) goHome(known);
+      if ((await Location.getForegroundPermissionsAsync().catch(() => null))?.status !== 'granted') return;
+      const now = await currentLocation().catch(() => null);
+      // Пайдаланушы картаны өзі жылжытып үлгерсе, камера оның қолынан тартып алынбайды.
+      if (now && !gone && !touched.current && (!known || metres(known, now) > 60)) goHome(now);
+    })();
+    return () => { gone = true; };
+  }, [demo, goHome]));
   // Чатта басылған орын картада таңдалып көрсетіледі; «Бәрін» басылса, сол радиус пен сол мекеме түгел көрінеді.
   const showView = () => {
     const v = placesStore.view();
@@ -88,7 +107,7 @@ export default function Places() {
     setQuery(v?.query ?? ''); setCategory(v?.category ?? 'all');
   };
   useEffect(() => { if (placesStore.view()) showView(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => placesStore.subscribe(() => { showView(); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
+  useEffect(() => placesStore.subscribe(() => { if (!placesStore.view()) return; showView(); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
   const all = useMemo(() => {
     const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
     return list.length ? [...list, ...extra] : placesStore.get();
@@ -136,7 +155,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
+        <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>

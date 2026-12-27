@@ -3527,6 +3527,9 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(self._look("Темекі шегуге бола ма?")[0], [])  # тек «Оразада темекі тарту» бар: қатысын модель шешеді
         self.assertEqual(self._look("Maki Maki Қарағандыда бар ма?", ["Maki Maki"])[0], [("search_qmdb_companies", {"query": "Maki Maki", "city": "Қарағанды"})])
         self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])  # қай құрал керегін модель шешеді
+        long = "Картадан қарауды басқан кезде тек сол бахандидің нүктелерін көруі керек. Яғни осындай логика болуы керек, әйтпесе қолданушы шатасады, басқа орындар керек емес."
+        self.assertEqual(self._look(long, ["Bahandi"])[0], [])  # пікір, іздеу емес
+        self.assertEqual(self._look("1. Карта қате\n2. Bahandi шықпады", ["Bahandi"])[0], [])
         self.assertEqual(self._look("Астанада қандай халал кафелер бар?")[0], [("search_by_category", {"category": "catering", "city": "Астана"})])
         self.assertEqual(self._look("Где купить халяль колбасу?", city="Алматы")[0], [("search_by_category", {"category": "sausage", "city": "Алматы"})])
         for q, kw in (("Шұжықтың құрамын тексеру", {"city": "Алматы"}), ("Жақын маңдағы халал кафелер қайда?", {"city": "Алматы"}), ("Қандай халал кафелер бар?", {}),
@@ -3767,7 +3770,7 @@ class TestMobileChat(unittest.TestCase):
         import mobile_chat
         run = MagicMock(return_value=self._result())
         self.assertEqual(mobile_chat.handle(self._db(), {"text": ""}, run_agent=run)[0], 400)
-        self.assertEqual(mobile_chat.handle(self._db(), {"text": "a" * 1001}, run_agent=run)[0], 400)
+        self.assertEqual(mobile_chat.handle(self._db(), {"text": "a" * 4001}, run_agent=run)[0], 400)
         self.assertEqual(mobile_chat.handle(self._db(), {"image_b64": "@@@"}, run_agent=run)[0], 400)
         self.assertEqual(mobile_chat.handle(self._db(10 ** 6), {"text": "q"}, "i", "ip", run)[0], 429)
         run.assert_not_called()

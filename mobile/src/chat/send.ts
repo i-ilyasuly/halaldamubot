@@ -1,7 +1,8 @@
 import * as Location from 'expo-location';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, askAgent, AgentItem, AgentUnavailable, DailyLimit } from '../api/client';
 import { toCardModel } from '../components/cardModel';
-import { toPlaceDetail, toPlaceItem } from '../places/mapPlaces';
+import { fmtDist, toPlaceDetail, toPlaceItem, walkMin } from '../places/mapPlaces';
 import { placesStore } from '../places/store';
 import { getLang, t } from '../i18n';
 import { chatStore, uid } from './store';
@@ -17,6 +18,8 @@ export type Photo = { uri: string; base64?: string; mime?: string };
 type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string };
 
 const NEARBY = /жақын|маңай|рядом|ближайш|near/i;
+/** «Маңайда халал кафе бар ма?» — карта. Ал ұзын хабарламаның ішіндегі «ең жақыны» деген сөз әлі сұрақ емес: оған ЖИ жауап береді (Патша, 2026-12-27). */
+const asksNearby = (q: string) => NEARBY.test(q) && q.length <= 100 && q.trim().split(/\s+/).length <= 12 && !q.trim().includes('\n');
 const RADII = [1, 2, 5];
 const BRAND_RADII = [2, 5, 30]; // белгілі бір мекеме сұралса, қала түгел қаралады
 const START_KM = 2; // екі тізімде де бар
@@ -54,7 +57,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     const mine: Message = { id: extra.id ?? uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined };
     if (extra.replace) chatStore.replaceFrom(chatId, extra.replace, mine); else chatStore.add(chatId, mine);
   }
-  if (q && !photo && NEARBY.test(q) && extra.lat === undefined) {
+  if (q && !photo && asksNearby(q) && extra.lat === undefined) {
     // Рұқсат бұрын берілген болса — қайта сұрамай, бірден көрсетеміз.
     const granted = await Location.getForegroundPermissionsAsync().then((p) => p.status === 'granted').catch(() => false);
     if (granted) { await shareLocation(chatId, q); return; }
@@ -146,6 +149,25 @@ export async function nearestFirst(chatId: string, m: Message): Promise<boolean>
   const far = (it: AgentItem) => it.distance_m ?? Number.MAX_SAFE_INTEGER;
   const choices = m.choices.map((it) => (it.kind === 'company' && typeof it.lat === 'number' && typeof it.lon === 'number' ? { ...it, distance_m: metres(loc, { lat: it.lat, lon: it.lon }) } : it));
   chatStore.patch(chatId, m.id, { choices: choices.sort((a, b) => far(a) - far(b)) });
+  // Тізімнің ішінде орын ауысқаны байқалмауы мүмкін: ең жақыны сөзбен айтылып, картасымен бірге жаңа жауап болып келеді (Патша, 2026-12-27).
+  const placed = choices.flatMap((it) => (it.kind === 'company' && it.distance_m !== undefined && (it.status === 'active' || it.status === 'expired')
+    ? [{ id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat ?? null, lon: it.lon ?? null, distance_m: it.distance_m, approx: it.approx, image_url: it.image_url }] : []))
+    .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || a.distance_m - b.distance_m);
+  const best = placed[0];
+  if (!best) return true;
+  const branch = sameBrand(m.choices);
+  const title = best.title.replace(/[«»"]/g, '').trim();
+  const say = [t('place.nearestSay', { b: title, a: branchParts(best.address || best.region).street, d: fmtDist(best.distance_m, best.approx) }),
+    best.distance_m <= 5000 ? t('place.nearestWalk', { n: walkMin(best.distance_m) }) : '',
+    best.status === 'expired' ? t('place.nearestExpired') : best.date_end ? t('place.nearestCert', { d: best.date_end }) : ''].filter(Boolean).join(' ');
+  chatStore.add(chatId, { id: uid(), role: 'user', text: t('place.toMe') }, bot({
+    placeDetails: placed.map((p) => toPlaceDetail(p)),
+    places: {
+      title: '', say, radii: [], active: 0, total: placed.length, kind: 'visit', brand: branch ? title : undefined, me: loc, km: Math.max(1, (best.distance_m / 1000) * 1.3),
+      items: placed.slice(0, 3).map((p) => toPlaceItem(p, new Date(), branch)), openLabel: t('place.showMap'),
+    },
+  }));
+  chatStore.remember(chatId, t('place.toMe'), say);
   return true;
 }
 
@@ -215,7 +237,14 @@ async function nearby(chatId: string, lat: number, lon: number, km: number, want
   chatStore.remember(chatId, t('plus.locSent'), r.items.map((p, i) => `${i + 1}. ${p.title} (${p.address})`).join('; '));
 }
 
-let lastLoc: { lat: number; lon: number } | null = null;
+type Loc = { lat: number; lon: number };
+let lastLoc: Loc | null = null;
+const LOC_KEY = 'loc.v1'; // тек осы телефонда: карта келесі ашылғанда бірден сол маңнан басталады
+/** Соңғы белгілі орын, күтпей: алдымен осы сеанстағысы, сосын телефонда сақталғаны. */
+export async function knownLocation(): Promise<Loc | null> {
+  if (lastLoc) return lastLoc;
+  try { const s = await AsyncStorage.getItem(LOC_KEY); return s ? (JSON.parse(s) as Loc) : null; } catch { return null; }
+}
 
 // Қала орналасу бойынша бір рет анықталып, сақталады.
 function rememberCity(loc: { lat: number; lon: number }) {
@@ -238,6 +267,7 @@ export async function currentLocation(fresh = false): Promise<{ lat: number; lon
   if (perm.status !== 'granted') return null;
   const pos = (fresh ? null : await Location.getLastKnownPositionAsync({ maxAge: 120000 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
   lastLoc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+  AsyncStorage.setItem(LOC_KEY, JSON.stringify(lastLoc)).catch(() => {});
   rememberCity(lastLoc);
   return lastLoc;
 }
@@ -250,7 +280,7 @@ export async function shareLocation(chatId: string, question?: string) {
     if (loc === undefined) { chatStore.add(chatId, bot({ text: t('map.nofix'), ask: true, question })); return; }
     if (!loc) { chatStore.add(chatId, bot({ text: t('place.noLoc') })); return; }
     // «Жақын кафелер» сияқты сұрақ — карта; басқасы — агентке орналасумен қайта жіберіледі.
-    if (!question || NEARBY.test(question)) {
+    if (!question || asksNearby(question)) {
       const about = aboutOf(chatId, question);
       await nearby(chatId, loc.lat, loc.lon, START_KM, { kind: kindOf(about), about: about || undefined }, true);
     }

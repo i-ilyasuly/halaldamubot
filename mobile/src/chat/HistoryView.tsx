@@ -11,7 +11,9 @@ import { chatStore, sortChats, useChats } from './store';
 
 // Чат табын қайта басқанда ашылатын тарих беті: артқа, іздеу, соңғы чаттар, «+».
 export function HistoryView({ top }: { top: number }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  // Түнде c.bgSurface фоннан ажырамайды: жолақ пен батырма ашығырақ реңкте әрі жиекпен тұрады (Патша, 2026-12-27).
+  const field = { backgroundColor: scheme === 'dark' ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault };
   const { chats, currentId } = useChats();
   const [q, setQ] = useState('');
   const needle = q.trim().toLowerCase();
@@ -20,13 +22,13 @@ export function HistoryView({ top }: { top: number }) {
     <View style={{ flex: 1 }}>
       <View style={{ paddingTop: top + 8, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Pressable onPress={() => chatStore.setView('chat')} accessibilityRole="button" accessibilityLabel={t('prof.back')}
-          style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
+          style={{ width: 44, height: 44, borderRadius: 22, ...field, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="chevL20" color={c.textPrimary} size={18} />
         </Pressable>
-        <View style={{ flex: 1, height: 36, borderRadius: 18, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
-          <Icon name="search18" color={c.textTertiary} size={15} />
+        <View style={{ flex: 1, height: 44, borderRadius: 22, ...field, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
+          <Icon name="search18" color={c.textSecondary} size={18} />
           <TextInput selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
-            style={{ flex: 1, padding: 0, ...type.body, color: c.textPrimary }} />
+            accessibilityLabel={t('hist.search')} style={{ flex: 1, minWidth: 0, padding: 0, ...type.chat, lineHeight: undefined, color: c.textPrimary, outlineStyle: 'none' as never }} />
         </View>
       </View>
       <Text style={{ ...type.title, color: c.textPrimary, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 8 }}>{t('hist.title')}</Text>

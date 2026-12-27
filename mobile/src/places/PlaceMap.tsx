@@ -9,6 +9,7 @@ export type PlaceMapProps = {
   only?: ReadonlySet<string>; // берілсе, тек осылар көрінеді (санат, іздеу)
   selected?: string;
   onSelect?: (id: string) => void;
+  onTouch?: () => void; // пайдаланушы картаны қолымен жылжытты
   width: number | string;
   height: number;
   radius?: number;
@@ -20,6 +21,7 @@ export type PlaceMapProps = {
 };
 
 // Веб (тек Figma салыстыру): әрқашан стильдендірілген карта. Нағыз карта — PlaceMap.native.tsx.
-export function PlaceMap({ spec, width, height, radius }: PlaceMapProps) {
+export function PlaceMap({ spec, width, height, radius, focus, lite }: PlaceMapProps) {
+  if (!lite && typeof window !== 'undefined') (window as unknown as { mapFocus?: unknown }).mapFocus = focus; // камера қайда қарап тұрғанын тексеруге
   return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
 }

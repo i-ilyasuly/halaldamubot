@@ -72,7 +72,7 @@ function stacks(points: MapPoint[], region: { latitudeDelta: number; longitudeDe
   return groups.map(({ p, at }) => ({ p, label: at.length > 2 && at[at.length - 1] - at[0] === at.length - 1 ? `${at[0]}–${at[at.length - 1]}` : at.join(', ') }));
 }
 
-export function PlaceMap({ spec, points: found, only, me, selected, onSelect, width, height, radius = 0, lite, focus: center, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points: found, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
   const { c, scheme } = useTheme();
   const ref = useRef<MapView>(null);
   const points = found;
@@ -83,9 +83,10 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, wi
   const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
   const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta},${center?.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
   const region = () => around ?? regionOf(focus);
+  const [up, setUp] = useState(false); // карта салынып бітпей берілген бұйрық орындалмайды: дайын болған соң қайталанады
   useEffect(() => {
-    if (!lite && (around || focus.length)) ref.current?.animateToRegion(region(), 350);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!lite && up && (around || focus.length)) ref.current?.animateToRegion(region(), 350);
+  }, [key, up]); // eslint-disable-line react-hooks/exhaustive-deps
   // Көп мекемеде белгі — дайын сурет (бәріне бір бума), ал санат пен іздеу оларды тек көрсетеді не жасырады.
   // Бұрын әр белгі бөлек салынып, санат ауысқанда жүздегені қайта салынатын: карта содан қататын (Патша, 2026-12-26).
   const many = points.length > 20;
@@ -106,6 +107,8 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, wi
         customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
         showsPointsOfInterests={false}
         showsIndoors={false}
+        onMapReady={() => setUp(true)}
+        onPanDrag={onTouch}
         showsUserLocation
         showsMyLocationButton={false}
         toolbarEnabled={false}

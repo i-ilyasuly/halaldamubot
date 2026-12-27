@@ -7,11 +7,15 @@ import { Icon, IconName } from '../components/Icon';
 import { FadeIn } from '../components/FadeIn';
 import { chatStore } from './store';
 import { TopicIcon } from './topics';
+import { guessTopic } from './topicGuess';
 import type { Chat } from './types';
 
 export function chatText(c: Chat) {
   return c.messages.map((m) => (m.card ? `${m.card.title} — ${m.card.bannerTitle}` : m.text)).filter(Boolean).join('\n\n');
 }
+
+// Сервер нақты белгі берсе, сол; бермесе не жалпы белгі берсе, сұрақтың өзінен табылады.
+const topicOf = (ch: Chat) => (ch.icon && ch.icon !== 'message-circle' ? ch.icon : guessTopic(`${ch.title} ${ch.messages.find((m) => m.role === 'user')?.text ?? ''}`) ?? ch.icon);
 
 export function dayLabel(ts: number, now = new Date()): string {
   const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -38,7 +42,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
       {chats.map((ch) => (
         <Pressable key={ch.id} onPress={() => onOpen(ch.id)} onLongPress={() => setMenu(ch)} delayLongPress={350} accessibilityRole="button"
           style={({ pressed }) => ({ minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed || active === ch.id ? c.bgSurface2 : 'transparent' })}>
-          <TopicIcon name={ch.icon} />
+          <TopicIcon name={topicOf(ch)} />
           <Text numberOfLines={1} style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{ch.title}</Text>
           {ch.pinned ? <Icon name="pinned" color={c.textTertiary} size={13} /> : null}
           {showDate ? <Text style={{ ...type.micro, color: c.textTertiary }}>{dayLabel(ch.updatedAt)}</Text> : null}

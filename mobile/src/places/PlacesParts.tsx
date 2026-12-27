@@ -132,17 +132,19 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
   );
 }
 
-export type PlacesData = { title: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; note?: string; km?: number; me?: { lat: number; lon: number } };
+export type PlacesData = { title: string; say?: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; note?: string; km?: number; me?: { lat: number; lon: number } };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
 export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
   const { c } = useTheme();
   return (
     <View style={{ gap: 12 }}>
-      <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>
-      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-        {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
-      </View>
+      {d.say ? <Text selectable selectionColor={c.select} style={{ ...type.chat, color: c.textPrimary }}>{d.say}</Text> : <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>}
+      {d.radii.length ? (
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+          {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}
+        </View>
+      ) : null}
       <View>
         <PlaceMap spec={{ ...MAP_MINI, pins: MAP_MINI.pins.slice(0, d.items.length) }} points={toPoints(d.items)} me={d.me} width="100%" height={136} radius={18} lite />
         {/* Картаның үстін кез келген жерінен басса, толық карта ашылады (Google-дың өз қосымшасына кетпейді). */}
