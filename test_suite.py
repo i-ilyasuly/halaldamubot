@@ -3548,6 +3548,10 @@ class TestMobileChat(unittest.TestCase):
         self.assertIn('<p>Харам.</p>', got)
         self.assertIn('Дереккөз: <a href="https://fatua.kz/kk/a">Желатиннің үкімі</a> (fatua.kz)', got)
         self.assertEqual(fatwas.cite("<p>Жоқ [Д3]</p>", src), "<p>Жоқ</p>")
+        self.assertTrue(fatwas.settled("<p>Харам [Д1]</p>", src) and fatwas.settled("<p>Ресми пәтуаны таба алмадым.</p>", src))
+        self.assertFalse(fatwas.settled("<p>Темекі шегу харам.</p>", src) or fatwas.settled("<p>Харам [Д2]</p>", src))
+        self.assertIn("fatua.kz/kk/a", fatwas.not_found(src, "ru"))
+        self.assertIn("спирт", fatwas.find("арақ қосылған кәмпит")[0][1].lower())
         for part in ("<p>Харам. [", "<p>Харам. [Д", "<p>Харам. [Д1", "<p>Харам. [Д1]"):
             self.assertEqual(fatwas.hide_marks(part), "<p>Харам.")
 

@@ -681,7 +681,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 "instruction": (
                     "Бұл fatua.kz сайтындағы ҚМДБ-ның ресми мәтіндері. Үкімді тек сұраққа ДӘЛ қатысты құжаттан ал, өз ойыңды қоспа. "
                     "Пайдаланған құжатыңның нөмірін жауаптың ең соңына [Д1] түрінде жаз (сілтемесі өзі шығады). "
-                    "Ешқайсысы сұраққа дәл сәйкес келмесе: " + NO_FATWA_SOURCE),
+                    "Ешқайсысы сұраққа дәл сәйкес келмесе: " + NO_FATWA_SOURCE
+                    + (" ОТВЕТ ПИШИ ТОЛЬКО НА РУССКОМ: документы на казахском, переведи их смысл точно." if ctx.lang == "ru" else "")),
             }
         if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
             return {"found": False, "instruction": NO_FATWA_SOURCE}

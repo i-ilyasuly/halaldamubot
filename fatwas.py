@@ -22,8 +22,15 @@ _STOP = set("""үкімі үкімін үкім қандай қалай бола
 істеу істеуге айту ету алу алуға беру беруге тұтыну тұтынуға жеуге жеу ішуге ішу шарттары шарты түрлері ма ме ба бе па пе""".split())
 
 
+# Күнделікті сөз -> пәтуа атауында тұрған сөз.
+_ALSO = {"арақ": "спирт", "алкогол": "спирт", "коньяк": "спирт", "ликер": "спирт", "ликёр": "спирт", "конфет": "тәттілер", "кәмпит": "тәттілер",
+         "торт": "тәттілер", "десерт": "тәттілер", "шошқа": "доңыз", "сигарет": "темекі", "кальян": "темекі", "вейп": "темекі",
+         "кредит": "несие", "ипотека": "несие", "крипто": "криптовалюта", "вакцина": "екпе", "тату": "нақыш"}
+
+
 def _words(text):
-    return [w for w in re.findall(r"[а-яёәғқңөұүһі]{3,}", (text or "").lower()) if w not in _STOP]
+    words = [w for w in re.findall(r"[а-яёәғқңөұүһі]{3,}", (text or "").lower()) if w not in _STOP]
+    return words + [also for w in words for key, also in _ALSO.items() if w.startswith(key)]
 
 
 def _same(a, b):
@@ -79,13 +86,22 @@ def page_text(page):
     return t if len(t) <= MAX_TEXT else t[:MAX_TEXT // 3] + "\n[…]\n" + t[-(MAX_TEXT * 2 // 3):]
 
 
+STORE = None  # қосымша сервері: оқылған бетті есте сақтайтын (get, put); бетті күн сайын қайта жүктемеу үшін (base_pack)
+
+
 @functools.lru_cache(maxsize=200)
 def _read(url):
+    if STORE:
+        kept = STORE[0](url)
+        if kept:
+            return kept
     req = urllib.request.Request(url, headers={"User-Agent": "HalalDamuApp/1.0"})
     with urllib.request.urlopen(req, timeout=6) as r:
         text = page_text(r.read().decode("utf-8", "ignore"))
     if not text:
         raise ValueError("бос бет")  # бос нәтиже есте сақталмайды
+    if STORE:
+        STORE[1](url, text)
     return text
 
 
@@ -111,6 +127,22 @@ def cite(rich, sources, lang="kz"):
     rich = _MARK.sub("", rich or "")
     links = "; ".join(f'<a href="{html.escape(s["url"], quote=True)}">{html.escape(s["title"], quote=False)}</a>' for s in used)
     return f"{rich}\n<p>{'Источник' if lang == 'ru' else 'Дереккөз'}: {links} (fatua.kz)</p>" if links else rich
+
+
+def settled(rich, sources):
+    """Үкімнің дереккөзі бар ма: құжат нөмірі қойылған не «таба алмадым» деп ашық айтылған."""
+    marks = [int(n) for n in _MARK.findall(rich or "")]
+    return any(0 < n <= len(sources) for n in marks) or bool(re.search(r"(?i)таба алма|табылма|не удалось|не наш[её]л|не найден|1511", rich or ""))
+
+
+def not_found(sources, lang="kz"):
+    """Модель дереккөзсіз үкім айтса, оның орнына осы жауап беріледі."""
+    near = "; ".join(f'<a href="{html.escape(s["url"], quote=True)}">{html.escape(s["title"], quote=False)}</a>' for s in sources)
+    if lang == "ru":
+        return ("<p>Официальную фетву именно по этому вопросу я не нашёл.</p>" + (f"<p>Близкие темы: {near}.</p>" if near else "")
+                + "<p>Точный ответ можно получить на fatua.kz или по номеру ДУМК 1511.</p>")
+    return ("<p>Дәл осы сұраққа ресми пәтуа таба алмадым.</p>" + (f"<p>Жақын тақырыптар: {near}.</p>" if near else "")
+            + "<p>Нақты жауапты fatua.kz сайтынан не ҚМДБ-ның 1511 нөмірінен ала аласыз.</p>")
 
 
 def search(query, enough=0.2):

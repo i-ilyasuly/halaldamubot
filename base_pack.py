@@ -5,10 +5,12 @@
 Мәртебе (мерзімі өтті ме) әр сұрауда бүгінгі күнмен есептеледі, сондықтан көшірме оны ескіртпейді.
 """
 import datetime
+import hashlib
 import threading
 import time
 
 import db_core
+import fatwas
 import packs
 
 REFRESH_H = db_core.CACHE_TTL_SECONDS / 3600
@@ -64,6 +66,19 @@ def load():
 
 
 db_core.LOADER = load
+
+
+def _page_key(url):
+    return "fatwa_" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+
+
+def _kept_page(url):
+    """fatua.kz беті 14 күн есте тұрады: сайтқа салмақ аз, жауап ~2 секунд тез."""
+    hit = packs.get(db_core.db, _page_key(url))
+    return hit[1] if hit and _age_h(datetime.datetime.fromisoformat(hit[0])) < 14 * 24 else None
+
+
+fatwas.STORE = (_kept_page, lambda url, text: packs.put_later(db_core.db, _page_key(url), db_core._now().isoformat(), text))
 
 
 def warm(places=False):

@@ -1051,6 +1051,10 @@ _FOUND_NOTE = "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дер�
 _LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
 _NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
 _RULING_ASKED = re.compile(r"үкім|пәтуа|бола\s?ма|болады\s?ма|рұқсат|парыз|уәжіп|дұрыс па|халал ма|харам ба|дегеніміз не", re.I)
+_RULING_NEEDED = re.compile(r"пәтуа|үкімі|бола\s?ма\b|болады\s?ма\b|харам ба|халал ма\b|фетв|можно ли|халяль(?:на|но|ный|ная)? ли|дозволен", re.I)
+_NEED_SOURCE = ("Жауабыңда құжат нөмірі жоқ. Үкім құжаттардың бірінде ДӘЛ жазылған болса, жауапты сол құжат бойынша қайта жазып, соңына нөмірін [Д1] түрінде қой. "
+                "Ешқайсысында жоқ болса, үкім айтпа: ресми пәтуаны таба алмағаныңды айтып, fatua.kz пен 1511-ді ұсын. Бұл ескерту туралы жазба, тілін өзгертпе.")
+_NEED_TOOL = "Бұл сұраққа жадыңнан жауап берме: алдымен керек құралды шақыр (мекеме, қоспа не ресми пәтуа іздеу), содан кейін соның нәтижесімен жауап бер."
 _BRANDS = {"of": None, "index": None}
 
 
@@ -1246,6 +1250,7 @@ def run_halal_agent(
             trace("prompt", model=model_key, sys_chars=len(system_instruction), history=len(history_pairs))
         try:
             final_text = ""
+            nudged = False
             for round_idx in range(MAX_TOOL_ROUNDS + 1):
                 if stop_check and stop_check():
                     print(f"[agent_core] User stopped generation (chat_id={user_id})")
@@ -1283,7 +1288,15 @@ def run_halal_agent(
                     )
 
                 if not fcalls:
-                    final_text = turn_text
+                    # Діни үкім тек ресми дереккөзбен айтылады: әуелі модельге ескертіледі, көнбесе, жауабы көрсетілмейді.
+                    unsourced = bool(ctx.sources) and not fatwas.settled(turn_text, ctx.sources)
+                    untried = look_first and not ctx.tools_called and bool(_RULING_NEEDED.search(clean_text))
+                    if (unsourced or untried) and not nudged and round_idx < MAX_TOOL_ROUNDS:
+                        nudged = True
+                        contents.append(model_content or gtypes.Content(role="model", parts=[gtypes.Part.from_text(text=turn_text or "…")]))
+                        contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=_NEED_SOURCE if unsourced else _NEED_TOOL)]))
+                        continue
+                    final_text = fatwas.not_found(ctx.sources, lang) if unsourced else turn_text
                     break
 
                 if model_content is not None:
