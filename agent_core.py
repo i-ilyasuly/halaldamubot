@@ -1041,7 +1041,7 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
-def _prefetch(tools_map: dict, text: str) -> list:
+def _prefetch(tools_map: dict, text: str, category: bool = False) -> list:
     """Сұрақта аталған Е-код, қоспа не мекеме болса, құралды модельсіз-ақ бірден шақырады -> [{tool, args, result}]."""
     from brand_names import brand_asked
     from db_core import CACHE, load_cache
@@ -1059,6 +1059,11 @@ def _prefetch(tools_map: dict, text: str) -> list:
         import fast_paths
         brands = fast_paths.brands_in(text) if fast_paths.FAST.get() else dict.fromkeys(b for c in CACHE.get("companies") or [] for b in [brand_asked(c, text)] if b)
         calls = [("search_qmdb_companies", {"query": b}) for b in list(brands)[:2]]
+    if not calls and category:  # «Астанада қандай халал кафелер бар?»: санаты мен қаласы сұрақтың өзінде тұр
+        from search_logic import detect_category_key_for_item, extract_city_from_text
+        kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0]
+        if kind and city:
+            calls = [("search_by_category", {"category": kind, "city": city})]
     return [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
 
 
@@ -1167,7 +1172,7 @@ def run_halal_agent(
         )
 
     if exp.get("prefetch"):  # сынақ: деректі модельден бұрын өзіміз табамыз
-        found = _prefetch(tools_map, clean_text)
+        found = _prefetch(tools_map, clean_text, category=exp["prefetch"] == 2)
         trace("prefetch", found=[f["tool"] for f in found])
         if found:
             import json
@@ -1269,6 +1274,9 @@ def run_halal_agent(
                 ]
                 contents.append(gtypes.Content(role="user", parts=tool_response_parts))
 
+                if exp.get("max_tools") and round_idx + 1 >= exp["max_tools"]:  # сынақ: құралды шексіз қайталамай, бар дерекпен жауап береді
+                    config = gtypes.GenerateContentConfig(**cfg_kwargs, tool_config=gtypes.ToolConfig(
+                        function_calling_config=gtypes.FunctionCallingConfig(mode="NONE")))
                 if round_idx == MAX_TOOL_ROUNDS - 1:
                     ctx.notify("Жауап дайындалуда...", "Готовлю ответ...")
 
