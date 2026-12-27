@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import Animated, { SlideInLeft, SlideOutLeft, useReducedMotion } from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SHADOW } from '../../src/theme/shadow';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
@@ -27,6 +27,7 @@ import { savedStore } from '../../src/saved/savedStore';
 import { placesStore } from '../../src/places/store';
 import { chatStore, uid, useChats } from '../../src/chat/store';
 import { Drawer } from '../../src/chat/Drawer';
+import { SlideOver } from '../../src/components/FadeIn';
 import { HistoryView } from '../../src/chat/HistoryView';
 import { FLIGHT, Launch, SendFlight } from '../../src/chat/SendFlight';
 import { toTurns } from '../../src/chat/turns';
@@ -104,6 +105,7 @@ export default function ChatScreen() {
   const [text, setText] = useState('');
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [plus, setPlus] = useState(false);
+  const [covered, setCovered] = useState(false); // тарих беті чатты толық жауып тұр
   const [menu, setMenu] = useState<{ y: number; m: Message } | null>(null);
   const [own, setOwn] = useState<{ m: Message; at: Spot } | null>(null);          // өз хабарламасын басып тұрғандағы мәзір
   const [edit, setEdit] = useState<{ chat: string; id: string; more: boolean; back: string } | null>(null);
@@ -276,12 +278,12 @@ export default function ChatScreen() {
 
       {/* Жоғарғы түймелер мәтіннің үстінде қалқып тұрады: чат бүкіл биіктікті алады. */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: c.bgBase }} />
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: top + 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: top + 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', opacity: covered ? 0 : 1 }}>
         <MenuButton onPress={() => { Keyboard.dismiss(); overlayStore.set(<Drawer />); }} />
         {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
       </View>
 
-      <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6 }}>
+      <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6, opacity: covered ? 0 : 1 }}>
         {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} onOpen={openPhoto} /> : null}
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
@@ -334,12 +336,9 @@ export default function ChatScreen() {
         </>
       ) : null}
 
-      {view === 'history' ? (
-        <Animated.View entering={SlideInLeft.duration(220)} exiting={SlideOutLeft.duration(200)}
-          style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase, paddingBottom: kb ? kb : space }}>
-          <HistoryView top={top} />
-        </Animated.View>
-      ) : null}
+      <SlideOver open={view === 'history'} onCovered={setCovered} style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase, paddingBottom: kb ? kb : space }}>
+        <HistoryView top={top} />
+      </SlideOver>
     </View>
   );
 }
