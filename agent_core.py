@@ -888,6 +888,7 @@ def _stream_model_turn(
     deadline: float,
     stream_callback=None,
     stop_check=None,
+    trace=None,
 ):
     """
     Live Streaming Draft (#1):
@@ -915,6 +916,7 @@ def _stream_model_turn(
         fcalls = []
         content_parts = []
         last_push = 0.0
+        first = tokens = None
         for chunk in client_obj.models.generate_content_stream(
             model=model_name,
             contents=contents,
@@ -926,6 +928,11 @@ def _stream_model_turn(
                 raise TimeoutError("Agent hard wall-clock deadline reached during stream")
 
             c_fcalls = getattr(chunk, "function_calls", None) or []
+            if trace:
+                import perf
+                tokens = perf.usage(chunk) or tokens
+                if first is None:
+                    first = trace("chunk1") or True
             if c_fcalls:
                 fcalls.extend(c_fcalls)
             cands = getattr(chunk, "candidates", None) or []
@@ -949,6 +956,8 @@ def _stream_model_turn(
                         except Exception:
                             pass
 
+        if trace:
+            trace("model_end", calls=[getattr(f, "name", "") for f in fcalls], chars=len("".join(text_parts)), **(tokens or {}))
         model_content = None
         if content_parts:
             try:
@@ -1032,6 +1041,26 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
+def _prefetch(tools_map: dict, text: str) -> list:
+    """Сұрақта аталған Е-код, қоспа не мекеме болса, құралды модельсіз-ақ бірден шақырады -> [{tool, args, result}]."""
+    from brand_names import brand_asked
+    from db_core import CACHE, load_cache
+
+    load_cache()
+    calls = [("search_qmdb_ingredients", {"query": code}) for code in dict.fromkeys(re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text))][:3]
+    if not calls:
+        low = text.lower()
+        for i in CACHE.get("ingredients") or []:
+            name = str(i.get("title") or "").lower().strip()
+            if len(name) >= 5 and name[: max(5, len(name) - 2)] in low:
+                calls = [("search_qmdb_ingredients", {"query": name})]
+                break
+    if not calls:
+        brands = dict.fromkeys(b for c in CACHE.get("companies") or [] for b in [brand_asked(c, text)] if b)
+        calls = [("search_qmdb_companies", {"query": b}) for b in list(brands)[:2]]
+    return [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
+
+
 def run_halal_agent(
     user_id: int,
     text: str,
@@ -1048,6 +1077,7 @@ def run_halal_agent(
     image_mime: str = "image/jpeg",
     items_callback=None,
     format_note: str = "",
+    trace=None,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1065,9 +1095,16 @@ def run_halal_agent(
         print(f"[agent_core] google.genai.types import failed: {e}")
         return None
 
+    if trace:
+        trace("genai_import")
     vertex_client = None if ai_studio_only() else _get_vertex_agent_client()
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
+    exp = trace.exp if trace else {}
+    if exp.get("model") and ai_studio_client is not None:
+        candidates = [(exp["model"], exp["model"], ai_studio_client, True)]
+    if trace:
+        trace("clients", models=[c[0] for c in candidates])
     if not candidates:
         return None
 
@@ -1107,6 +1144,8 @@ def run_halal_agent(
     system_instruction = _build_agent_system_instruction(
         lang=lang, suppress_promo=suppress_promo, is_group=is_group, user_city=user_city
     )
+    if exp.get("prompt") == "slim":  # сынақ: format_note 3-бөлім мен үлгілердің орнын басады, сондықтан олар жіберілмейді
+        system_instruction = re.split(r"═+\n3\. TELEGRAM", system_instruction)[0]
     if format_note:  # тек мобильді қосымша береді; бот үшін бос
         system_instruction += "\n\n" + format_note
     history_pairs = _load_recent_history_pairs(
@@ -1120,6 +1159,13 @@ def run_halal_agent(
             f"[ЖҮЙЕЛІК ҚАРА ТІЗІМ ЕСКЕРТУІ — МІНДЕТТІ КӨРСЕТ]: {auto_blacklist_warning}"
         )
 
+    if exp.get("prefetch"):  # сынақ: деректі модельден бұрын өзіміз табамыз
+        found = _prefetch(tools_map, clean_text)
+        trace("prefetch", found=[f["tool"] for f in found])
+        if found:
+            import json
+            user_prompt += "\n\n[БАЗАДАН АЛДЫН АЛА АЛЫНҒАН РЕСМИ НӘТИЖЕ, сол құралды қайта шақырма, бірден жауап бер]\n" + json.dumps(found, ensure_ascii=False)
+
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])
         for role, msg_txt in history_pairs
@@ -1132,6 +1178,8 @@ def run_halal_agent(
     user_parts.append(gtypes.Part.from_text(text=user_prompt))
     base_contents.append(gtypes.Content(role="user", parts=user_parts))
 
+    if trace:
+        trace("built")
     deadline = time.monotonic() + MAX_AGENT_SECONDS
     fail_reasons = []
 
@@ -1151,12 +1199,14 @@ def run_halal_agent(
             "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
         }
         if use_thinking_level:
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
+            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level=exp.get("thinking") or "low")
         else:
             # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
             cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_budget=0)
         config = gtypes.GenerateContentConfig(**cfg_kwargs)
 
+        if trace:
+            trace("prompt", model=model_key, sys_chars=len(system_instruction), history=len(history_pairs))
         try:
             final_text = ""
             for round_idx in range(MAX_TOOL_ROUNDS + 1):
@@ -1183,6 +1233,7 @@ def run_halal_agent(
                     deadline=deadline,
                     stream_callback=turn_stream_cb,
                     stop_check=stop_check,
+                    **({"trace": trace} if trace else {}),
                 )
                 if was_stopped or (stop_check and stop_check()):
                     print(f"[agent_core] User stopped generation after model turn (chat_id={user_id})")
@@ -1203,6 +1254,8 @@ def run_halal_agent(
 
                 # Параллель құрал орындау (#4)
                 executed = _execute_tools_parallel(tools_map, fcalls)
+                if trace:
+                    trace("tools", args=[dict(getattr(f, "args", None) or {}) for f in fcalls])
                 tool_response_parts = [
                     gtypes.Part.from_function_response(name=fname, response=result_dict)
                     for fname, result_dict in executed
@@ -1257,6 +1310,8 @@ def run_halal_agent(
             fail_reasons.append(f"{model_key}:{type(err).__name__}")
             err_preview = re.sub(r"(?i)(api[_-]?key|token|bearer)\s*[=:]\s*\S+", r"\1=***", str(err))[:200]
             print(f"[agent_core] {model_key} іркілді ({type(err).__name__}: {err_preview}), келесі моделге ауысуда...")
+            if trace:
+                trace("model_failed", model=model_key, error=err_preview[:120])
             continue
 
     if fail_reasons:

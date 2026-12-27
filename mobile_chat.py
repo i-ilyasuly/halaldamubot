@@ -390,14 +390,31 @@ def make_title(question, answer, lang="kz", generate=None):
     return clean_title(tail if sep and re.fullmatch(r"[\s`*a-z0-9-]+", head) else line), ""
 
 
-def _admit(db, data, install_id, ip, today):
+def check_quota_once(db, install_id, ip, today):
+    """check_quota-ның бір сапарлық түрі (сынақ): үш санағыш бір commit-пен өседі, жаңа мәні жауаптың өзінде келеді."""
+    from google.cloud import firestore
+
+    keys = [("g", "all")] + ([("d", install_id)] if install_id else []) + ([("i", ip)] if ip else [])
+    batch = db.batch()
+    for kind, value in keys:
+        digest = hashlib.sha256(f"{today}|{value}".encode("utf-8")).hexdigest()[:24]
+        batch.set(db.collection("app_chat_quota").document(f"{today}_{kind}_{digest}"), {"n": firestore.Increment(1), "day": today}, merge=True)
+    counts = [int(r.transform_results[0].integer_value) if r.transform_results else 0 for r in batch.commit()]
+    return all(n <= _limit(kind) for (kind, _), n in zip(keys, counts))
+
+
+def _admit(db, data, install_id, ip, today, trace=None):
     """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
     if err:
         return None, (400, {"error": err})
     today = today or datetime.date.today().isoformat()
     try:
-        allowed = check_quota(db, install_id[:64], ip, today)
+        if trace:
+            trace("parsed")
+        allowed = (check_quota_once if trace and trace.exp.get("quota") else check_quota)(db, install_id[:64], ip, today)
+        if trace:
+            trace("quota")
     except Exception as e:  # санағыш істемесе, агентті бақылаусыз ашпаймыз
         print(f"[mobile_chat] quota error: {type(e).__name__}: {e}")
         return None, (503, {"error": "agent_unavailable"})
@@ -489,16 +506,17 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None):
     return 200, build_response(res, params["text"], params["location"])
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
     {"type":"status","step":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
     """
-    params, refused = _admit(db, data, install_id, ip, today)
+    params, refused = _admit(db, data, install_id, ip, today, trace)
     if refused:
         return refused
     events = queue.Queue()
+    timed = {"trace": trace} if trace else {}
 
     many = threading.Event()
     shown = []
@@ -511,6 +529,8 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         else:
             many.clear()
         shown[:] = cards if early_items(cards, params["text"]) else []
+        if trace:
+            trace("items", n=len(cards), sent=bool(shown))
         if shown:
             events.put({"type": "items", "items": cards})
 
@@ -521,17 +541,22 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         if shown:
             rich = drop_listed(rich, shown)
         if rich:
+            if trace:
+                trace("delta", chars=len(rich))
             events.put({"type": "delta", "html": rich})
 
     def work():
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
-                   status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}))
+                   status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}), **timed)
         if not res:
             events.put({"type": "error", "error": "agent_unavailable"})
             return
         payload = build_response(res, params["text"], params["location"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
         want = bool(data.get("want_title"))
+        if trace:
+            trace("final", chars=len(payload["text"]))
+            payload["trace"] = trace.dump()
         events.put({"type": "final", "more": want, **payload})
         if want:
             title, icon = (title_fn or make_title)(params["text"], payload["text"], params["lang"])

@@ -90,18 +90,28 @@ def _parse_schema(request):
 
 @functions_framework.http
 def mobile_api(request):
+    import time
+    import perf
+    came = time.perf_counter()
     from db_core import db  # кеш жүктелмейді, тек клиент
+    db_ms = (time.perf_counter() - came) * 1000
+    perf.SERVED[0] += 1
     if request.method == "POST" and (request.path or "").rstrip("/") == "/v1/sync/refresh":
         # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
     elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
+        before = time.perf_counter()
         import mobile_chat
+        chat_ms = (time.perf_counter() - before) * 1000
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
         ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
         data = request.get_json(silent=True)
         install_id = request.headers.get("X-App-Install", "")
         if isinstance(data, dict) and data.get("stream"):
-            status, payload = mobile_chat.handle_stream(db, data, install_id, ip)
+            trace = perf.open_trace(data)
+            if trace:
+                trace.info.update(import_db_ms=round(db_ms, 1), import_chat_ms=round(chat_ms, 1))
+            status, payload = mobile_chat.handle_stream(db, data, install_id, ip, trace=trace)
             if status == 200:
                 return payload, 200, {"Content-Type": "application/x-ndjson; charset=utf-8",
                                       "Cache-Control": "no-store", "X-Accel-Buffering": "no"}

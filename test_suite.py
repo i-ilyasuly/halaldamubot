@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import hashlib
 import unittest
 import json
 from unittest.mock import MagicMock, patch
@@ -3378,6 +3379,16 @@ class TestMobileChat(unittest.TestCase):
             self.assertIsNone(search_logic._true_coords(c, {(42.9, 71.37)}))
         with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
             self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
+
+    def test_trace_needs_the_key(self):
+        import perf
+        self.assertIsNone(perf.open_trace({"text": "x"}))
+        self.assertIsNone(perf.open_trace({"trace": {"key": "болжам"}}))
+        self.assertIsNone(perf.open_trace({"trace": True}))
+        with mock.patch.object(perf, "KEY_HASH", hashlib.sha256(b"k").hexdigest()):
+            tr = perf.open_trace({"trace": {"key": "k", "exp": {"thinking": "minimal"}}})
+        tr("a", n=1)
+        self.assertEqual((tr.exp["thinking"], tr.dump()["marks"][0][1:]), ("minimal", ["a", {"n": 1}]))
 
     def test_model_plan_is_never_shown(self):
         import mobile_chat as m
