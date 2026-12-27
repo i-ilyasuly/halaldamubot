@@ -530,7 +530,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
                    status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}), **timed)
         if not res:
-            events.put({"type": "error", "error": "agent_unavailable"})
+            events.put({"type": "error", "error": "agent_unavailable", **({"trace": trace.dump()} if trace else {})})
             return
         payload = build_response(res, params["text"], params["location"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.

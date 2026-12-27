@@ -152,6 +152,8 @@ def mobile_api(request):
         install_id = request.headers.get("X-App-Install", "")
         if isinstance(data, dict) and data.get("stream"):
             trace = perf.open_trace(data)
+            if trace and isinstance(data["trace"].get("probe"), dict):
+                return json.dumps(perf.probe(data["trace"]["probe"]), ensure_ascii=False), 200, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
             status, payload = mobile_chat.handle_stream(db, data, install_id, ip, trace=trace)
             if status == 200:
                 return payload, 200, {"Content-Type": "application/x-ndjson; charset=utf-8",

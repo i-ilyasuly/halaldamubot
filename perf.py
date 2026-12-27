@@ -37,6 +37,34 @@ def open_trace(data):
     return Trace(str(req.get("model") or ""), str(req.get("level") or "low"))
 
 
+def probe(req):
+    """Тегін модельдердің жылдамдығы мен лимиті (тек өлшеу кілтімен): [{model, n: [мс не қате]}]. Кілттің өзі ешқайда шықпайды."""
+    import os
+    import re
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=(os.environ.get("GEMINI_API_KEY") or "").strip(), http_options={"timeout": 20000})
+    if req.get("list"):
+        return [m.name for m in client.models.list()]
+    out = []
+    for model, level in (req.get("models") or [])[:12]:
+        got = []
+        for _ in range(min(int(req.get("n") or 1), 30)):
+            t = time.perf_counter()
+            try:
+                cfg = types.GenerateContentConfig(max_output_tokens=60, thinking_config=types.ThinkingConfig(thinking_level=level) if level else None)
+                client.models.generate_content(model=model, contents="Сәлем! Бір сөзбен жауап бер.", config=cfg)
+                got.append(round((time.perf_counter() - t) * 1000))
+            except Exception as e:
+                s = re.sub(r"AIza[\w-]+", "***", str(e))
+                got.append({"ms": round((time.perf_counter() - t) * 1000), "code": getattr(e, "code", type(e).__name__),
+                            "quota": re.findall(r"'quotaId': '([^']+)'.*?'quotaValue': '(\d+)'", s) or re.findall(r"limit: \d+[^\n]{0,60}", s)[:3], "text": s[:260]})
+                if req.get("stop"):
+                    break
+        out.append({"model": model, "got": got})
+    return out
+
+
 def usage(chunk):
     """Модель есептеген токендер: кіріс, кэштен, ойлану, шығыс."""
     u = getattr(chunk, "usage_metadata", None)
