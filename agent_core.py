@@ -1226,7 +1226,7 @@ def run_halal_agent(
             "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
         }
         if use_thinking_level:
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="minimal" if trace and trace.pick else "low")
+            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
         else:
             # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
             cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_budget=0)
