@@ -1042,13 +1042,7 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
-_FOUND_NOTES = (
-    "[БАЗАДАН ДАЙЫН РЕСМИ НӘТИЖЕ. Сұраққа осы жетсе, құрал шақырмай, бірден осымен жауап бер. "
-    "Сұралған нәрсенің бірі мұнда болмаса не сұрақ басқа нәрсе туралы болса, керек құралды шақыр. "
-    "Пайдаланушыға «нәтиже дайын» деп айтпа.]",
-    "[БАЗАДАН АЛДЫН АЛА АЛЫНҒАН РЕСМИ НӘТИЖЕ, сол құралды қайта шақырма, бірден жауап бер]",
-    "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер; мұнда жоқ басқа мекеме не қоспа да сұралса ғана құрал шақыр]",
-)
+_FOUND_NOTE = "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер; мұнда жоқ басқа мекеме не қоспа да сұралса ғана құрал шақыр]"
 _LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
 _NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
 _BRANDS = {"of": None, "index": None}
@@ -1071,15 +1065,16 @@ def _look_first(ctx, tools_map: dict, text: str) -> list:
     Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
     2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
     """
+    from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
         brands = _brand_index().names(text)
         if len(brands) > 1:
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
-        calls = [("search_qmdb_companies", {"query": b}) for b in brands]
+        city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
+        calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
     if not calls and not ctx.user_location and _LIST_ASKED.search(text) and not _NOT_LIST.search(text):
-        from search_logic import detect_category_key_for_item, extract_city_from_text
         kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
@@ -1088,7 +1083,6 @@ def _look_first(ctx, tools_map: dict, text: str) -> list:
         # Пайдаланушының қаласында жоқ, басқа қалада бар: қайсысы екені көрінбесе, модель болжап қояды.
         if f["result"].get("total_found_other_cities"):
             from agent_tools import _compact_item
-            from search_logic import search_data
             f["result"]["other_city_items"] = [_compact_item(i) for i in search_data(f["args"]["query"]) if i.get("type") == "Мекеме"][:3]
             f["result"]["note"] = "Бұл қалада жоқ. other_city_items атауы сұралған атаудан өзгеше болса, екеуі басқа мекеме екенін айт; мәртебесін (мерзімі өткен-өтпегенін) дәл көрсет."
     return found
@@ -1197,7 +1191,7 @@ def run_halal_agent(
         if trace:
             trace("look_first", found=[f["args"] for f in found])
         if found:
-            user_prompt += "\n\n" + _FOUND_NOTES[trace.pick if trace else 0] + "\n" + json.dumps(found, ensure_ascii=False, default=str)
+            user_prompt += "\n\n" + _FOUND_NOTE + "\n" + json.dumps(found, ensure_ascii=False, default=str)
 
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])

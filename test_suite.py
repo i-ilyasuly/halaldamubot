@@ -3516,6 +3516,7 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(self._look("E120 мен е-322 айырмашылығы қандай?")[0],
                          [("search_qmdb_ingredients", {"query": "E120"}), ("search_qmdb_ingredients", {"query": "E322"})])
         self.assertEqual(self._look("Bahandi халал ма?", ["Bahandi"])[0], [("search_qmdb_companies", {"query": "Bahandi"})])
+        self.assertEqual(self._look("Maki Maki Қарағандыда бар ма?", ["Maki Maki"])[0], [("search_qmdb_companies", {"query": "Maki Maki", "city": "Қарағанды"})])
         self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])  # қай құрал керегін модель шешеді
         self.assertEqual(self._look("Астанада қандай халал кафелер бар?")[0], [("search_by_category", {"category": "catering", "city": "Астана"})])
         self.assertEqual(self._look("Где купить халяль колбасу?", city="Алматы")[0], [("search_by_category", {"category": "sausage", "city": "Алматы"})])

@@ -13,9 +13,8 @@ SERVED = [0]           # осы дана неше сұрауға жауап бе
 
 
 class Trace:
-    def __init__(self, pick=0):
+    def __init__(self):
         self.t0 = time.perf_counter()
-        self.pick = pick  # салыстырылып жатқан нұсқаулардың қайсысы (agent_core._FOUND_NOTES)
         self.marks = []
         self.info = {"uptime_s": round(time.time() - BOOT, 1), "served": SERVED[0]}
 
@@ -34,7 +33,7 @@ def open_trace(data):
     key = req.get("key") if isinstance(req, dict) else None
     if not isinstance(key, str) or not hmac.compare_digest(hashlib.sha256(key.encode("utf-8")).hexdigest(), KEY_HASH):
         return None
-    return Trace(req.get("pick") if req.get("pick") in (1, 2) else 0)
+    return Trace()
 
 
 def usage(chunk):
