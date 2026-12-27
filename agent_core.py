@@ -14,6 +14,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+import fatwas
 from agent_tools import AgentToolContext, build_agent_tools
 
 AGENT_VERTEX_MODEL = "gemini-3.5-flash-lite"
@@ -952,7 +953,7 @@ def _stream_model_turn(
                     if (now - last_push) >= 0.35 and len(joined) >= 24:
                         last_push = now
                         try:
-                            partial_rich, _, _ = sanitize_agent_html(joined, is_group=False)
+                            partial_rich, _, _ = sanitize_agent_html(fatwas.hide_marks(joined), is_group=False)
                             if partial_rich:
                                 stream_callback(partial_rich)
                         except Exception:
@@ -1049,6 +1050,7 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
 _FOUND_NOTE = "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер; мұнда жоқ басқа мекеме не қоспа да сұралса ғана құрал шақыр]"
 _LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
 _NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
+_RULING_ASKED = re.compile(r"үкім|пәтуа|бола\s?ма|болады\s?ма|рұқсат|парыз|уәжіп|дұрыс па|халал ма|харам ба|дегеніміз не", re.I)
 _BRANDS = {"of": None, "index": None}
 
 
@@ -1078,6 +1080,8 @@ def _look_first(ctx, tools_map: dict, text: str) -> list:
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
         city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
         calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
+    if not calls and _RULING_ASKED.search(text) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
+        calls = [("search_qmdb_official_sites", {"query": text})]  # «Желатин халал ма?»: дәл осы сұрақтың ресми пәтуасы бар
     if not calls and not ctx.user_location and _LIST_ASKED.search(text) and not _NOT_LIST.search(text):
         kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
@@ -1300,6 +1304,7 @@ def run_halal_agent(
 
             if not final_text:
                 raise RuntimeError(f"Empty final response from {model_key}")
+            final_text = fatwas.cite(final_text, ctx.sources, lang)
 
             _AGENT_CONSECUTIVE_FAILS[model_key] = 0
             # Мекеме немесе бір брендтің филиалдары табылғанда бренд фотосын міндетті түрде тіркейміз (#3, #4)

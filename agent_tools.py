@@ -213,6 +213,7 @@ class AgentToolContext:
         self.reaction_hint = None    # "🎉" / "👎" / "👨‍💻"
         self.effect_hint = None      # "halal" / "expired"
         self.tools_called = []
+        self.sources = []            # fatua.kz құжаттары: [{title, url}], жауаптағы [Д1] белгісі осыған сілтейді
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -662,12 +663,28 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         """Қазақстан Мұсылмандары Діни Басқармасының (ҚМДБ) ресми сайттарынан (fatua.kz, muftyat.kz, halaldamu.kz, azan.kz, muslim.kz, kitap.muftyat.kz және облыстық өкілдік сайттары) пәтуа, діни үкім, мақала немесе жаңалық іздейді.
 
         Args:
-            query: Ізделетін діни, шариғи немесе халал тақырыбындағы сұрақ (мысалы: 'желатин үкімі ҚМДБ', 'құрбандық шарттары', 'халал сертификат талаптары').
+            query: ҚАЗАҚША 2-6 түйін сөз, синонимімен қоса; сұрақ орысша болса, аударып жаз (мысалы: 'желатин', 'креветка асшаян теңіз өнімдері', 'құрбандық шалу', 'темекі шегу').
         """
         ctx.tools_called.append("search_qmdb_official_sites")
         ctx.notify("ҚМДБ ресми сайттарынан ізделуде...", "Ищу на официальных сайтах ДУМК...")
         clean_q = _safe_str(query, 200)
         api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+        # Алдымен fatua.kz-тің өзінен: ресми мәтіннің өзі, тегін. Gemini-дің Google іздеуі тек ақылы, қосымшада ол жоқ.
+        import fatwas
+        docs = fatwas.search(clean_q)
+        if docs:
+            ctx.sources = [{"title": d["title"], "url": d["url"]} for d in docs]
+            return {
+                "found": True,
+                "documents": [{"n": n, "title": d["title"], "text": _sanitize_web_summary(d["text"], max_len=fatwas.MAX_TEXT + 100)} for n, d in enumerate(docs, 1)],
+                "instruction": (
+                    "Бұл fatua.kz сайтындағы ҚМДБ-ның ресми мәтіндері. Үкімді тек сұраққа ДӘЛ қатысты құжаттан ал, өз ойыңды қоспа. "
+                    "Пайдаланған құжатыңның нөмірін жауаптың ең соңына [Д1] түрінде жаз (сілтемесі өзі шығады). "
+                    "Ешқайсысы сұраққа дәл сәйкес келмесе: " + NO_FATWA_SOURCE),
+            }
+        if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return {"found": False, "instruction": NO_FATWA_SOURCE}
 
         site_filter = " OR ".join(f"site:{d}" for d in QMDB_CORE_SEARCH_DOMAINS)
         scoped_prompt = (

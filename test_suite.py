@@ -3514,7 +3514,7 @@ class TestMobileChat(unittest.TestCase):
         calls = []
         def tool(name):
             return lambda **kw: calls.append((name, kw)) or dict(answer or {"items": []})
-        tools = {n: tool(n) for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_by_category")}
+        tools = {n: tool(n) for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_by_category", "search_qmdb_official_sites")}
         with mock.patch.object(agent_core, "_brand_index", return_value=N(names=lambda t: list(brands))):
             found = agent_core._look_first(N(user_city=city, user_location=location), tools, text)
         return calls, found
@@ -3523,6 +3523,8 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(self._look("E120 мен е-322 айырмашылығы қандай?")[0],
                          [("search_qmdb_ingredients", {"query": "E120"}), ("search_qmdb_ingredients", {"query": "E322"})])
         self.assertEqual(self._look("Bahandi халал ма?", ["Bahandi"])[0], [("search_qmdb_companies", {"query": "Bahandi"})])
+        self.assertEqual(self._look("Желатин халал ма?")[0], [("search_qmdb_official_sites", {"query": "Желатин халал ма?"})])
+        self.assertEqual(self._look("Темекі шегуге бола ма?")[0], [])  # тек «Оразада темекі тарту» бар: қатысын модель шешеді
         self.assertEqual(self._look("Maki Maki Қарағандыда бар ма?", ["Maki Maki"])[0], [("search_qmdb_companies", {"query": "Maki Maki", "city": "Қарағанды"})])
         self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])  # қай құрал керегін модель шешеді
         self.assertEqual(self._look("Астанада қандай халал кафелер бар?")[0], [("search_by_category", {"category": "catering", "city": "Астана"})])
@@ -3530,6 +3532,35 @@ class TestMobileChat(unittest.TestCase):
         for q, kw in (("Шұжықтың құрамын тексеру", {"city": "Алматы"}), ("Жақын маңдағы халал кафелер қайда?", {"city": "Алматы"}), ("Қандай халал кафелер бар?", {}),
                       ("Қандай халал кафелер бар?", {"city": "Алматы", "location": (43.2, 76.9)}), ("Сәлем", {"city": "Алматы"}), ("2027 жылға дейін бе?", {})):
             self.assertEqual(self._look(q, **kw)[0], [], q)
+
+    def test_official_rulings_are_found_and_cited(self):
+        import fatwas
+        top = lambda q: fatwas.find(q)[0][1].lower() if fatwas.find(q) else ""
+        for q, part in (("Желатин халал ма?", "желатин"), ("Биткоин халал ма?", "биткоин"), ("Импорт ет халал ма?", "импорт"), ("Тауық етін жеуге бола ма?", "тауық"), ("Маникюр жасауға бола ма?", "маникюр")):
+            self.assertIn(part, top(q), q)
+        self.assertTrue(any("креветка" in t.lower() for _, t, _ in fatwas.find("креветка асшаян теңіз өнімдері")))
+        for q in ("Рахат шоколады халал ма?", "Кофе ішуге бола ма?", "Лецитин халал ма?", "Астанада қандай кафелер бар?", ""):
+            self.assertEqual(fatwas.find(q), [], q)
+        page = '<div class="article-page__content typography"><p>بسم الله Аса қамқор Алланың атымен</p><p>Normal 0 false false false RU X-NONE AR-SA</p><p>Желатин харам.</p><!-- x --></div><div class="article-page__heading">'
+        self.assertTrue(fatwas.page_text(page).endswith("Желатин харам"))
+        src = [{"title": "Желатиннің үкімі", "url": "https://fatua.kz/kk/a"}]
+        got = fatwas.cite("<p>Харам. [Д1]</p>", src)
+        self.assertIn('<p>Харам.</p>', got)
+        self.assertIn('Дереккөз: <a href="https://fatua.kz/kk/a">Желатиннің үкімі</a> (fatua.kz)', got)
+        self.assertEqual(fatwas.cite("<p>Жоқ [Д3]</p>", src), "<p>Жоқ</p>")
+        for part in ("<p>Харам. [", "<p>Харам. [Д", "<p>Харам. [Д1", "<p>Харам. [Д1]"):
+            self.assertEqual(fatwas.hide_marks(part), "<p>Харам.")
+
+    def test_free_app_never_answers_a_ruling_without_a_source(self):
+        import fatwas
+        from agent_tools import NO_FATWA_SOURCE, AgentToolContext, build_agent_tools
+        ctx = AgentToolContext(0, "kz")
+        tool = build_agent_tools(ctx)["search_qmdb_official_sites"]
+        with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}), mock.patch.object(fatwas, "_safe_read", return_value=""):
+            self.assertEqual(tool("желатин"), {"found": False, "instruction": NO_FATWA_SOURCE})
+        with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}), mock.patch.object(fatwas, "_safe_read", return_value="Ресми мәтін"):
+            res = tool("желатин")
+        self.assertEqual((res["found"], res["documents"][0]["text"], ctx.sources[0]["url"][:16]), (True, "Ресми мәтін", "https://fatua.kz"))
 
     def test_look_first_names_the_company_of_another_city(self):
         with mock.patch.object(search_logic, "search_data", return_value=[{"type": "Мекеме", "title": "Рахат — Лукум", "status": "Мерзімі өткен"}]):
