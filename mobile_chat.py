@@ -9,7 +9,6 @@
 import base64
 import binascii
 import datetime
-import hashlib
 import html
 import json
 import os
@@ -19,6 +18,7 @@ import sys
 import threading
 
 import geo_points
+import quota
 from brand_names import brand_place
 
 MAX_TEXT = 1000
@@ -41,21 +41,13 @@ def _limit(kind):
 
 
 def check_quota(db, install_id, ip, today):
-    """True — рұқсат. Санағыштар app_chat_quota жинағында; жеке дерек емес, тек хэш."""
-    from google.cloud import firestore
-
+    """True — рұқсат. Санағыштар quota.py-да; жеке дерек емес, тек хэш."""
     keys = [("g", "all")]
     if install_id:
         keys.append(("d", install_id))
     if ip:
         keys.append(("i", ip))
-    for kind, value in keys:
-        digest = hashlib.sha256(f"{today}|{value}".encode("utf-8")).hexdigest()[:24]
-        ref = db.collection("app_chat_quota").document(f"{today}_{kind}_{digest}")
-        ref.set({"n": firestore.Increment(1), "day": today}, merge=True)
-        if (ref.get().to_dict() or {}).get("n", 0) > _limit(kind):
-            return False
-    return True
+    return all(n <= _limit(kind) for (kind, _), n in zip(keys, quota.bump(db, today, keys)))
 
 
 def parse_request(data):
@@ -390,19 +382,6 @@ def make_title(question, answer, lang="kz", generate=None):
     return clean_title(tail if sep and re.fullmatch(r"[\s`*a-z0-9-]+", head) else line), ""
 
 
-def check_quota_once(db, install_id, ip, today):
-    """check_quota-ның бір сапарлық түрі (сынақ): үш санағыш бір commit-пен өседі, жаңа мәні жауаптың өзінде келеді."""
-    from google.cloud import firestore
-
-    keys = [("g", "all")] + ([("d", install_id)] if install_id else []) + ([("i", ip)] if ip else [])
-    batch = db.batch()
-    for kind, value in keys:
-        digest = hashlib.sha256(f"{today}|{value}".encode("utf-8")).hexdigest()[:24]
-        batch.set(db.collection("app_chat_quota").document(f"{today}_{kind}_{digest}"), {"n": firestore.Increment(1), "day": today}, merge=True)
-    counts = [int(r.transform_results[0].integer_value) if r.transform_results else 0 for r in batch.commit()]
-    return all(n <= _limit(kind) for (kind, _), n in zip(keys, counts))
-
-
 def _admit(db, data, install_id, ip, today, trace=None):
     """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
@@ -412,7 +391,7 @@ def _admit(db, data, install_id, ip, today, trace=None):
     try:
         if trace:
             trace("parsed")
-        allowed = (check_quota_once if trace and trace.exp.get("quota") else check_quota)(db, install_id[:64], ip, today)
+        allowed = check_quota(db, install_id[:64], ip, today)
         if trace:
             trace("quota")
     except Exception as e:  # санағыш істемесе, агентті бақылаусыз ашпаймыз
@@ -480,7 +459,7 @@ def _run(params, run_agent, **callbacks):
                 user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
                 preloaded_history=params["history"], user_city=params["city"],
                 image_bytes=params["image"], image_mime=params["mime"],
-                format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, **callbacks,
+                format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, look_first=True, **callbacks,
             )
             if res is None or res.stopped or not res.rich_html or clean_rich(res.rich_html):
                 break

@@ -1,7 +1,8 @@
+import functools
 import re
 import math
 import html
-from thefuzz import fuzz
+from rapidfuzz import fuzz  # thefuzz-тің өз қозғалтқышы, аралық қабатсыз
 from db_core import CACHE, load_cache
 from geo_points import checked_entry, link_point, shared_centers
 from formatters import format_item_dict
@@ -359,78 +360,59 @@ def _is_substring_match(query_clean, title_clean):
     return 'fuzzy'
 
 
+_STOP_WORDS = {'халал', 'харам', 'рұқсат', 'ма', 'ме', 'ба', 'бе', 'па', 'пе',
+               'деген', 'қандай', 'осы', 'точно', 'күдікті', 'емес',
+               'өнім', 'оним', 'onim', 'тамақ', 'азық', 'дүкен', 'дукен',
+               'мекеме', 'өндіруші', 'сұрайын', 'айтшы', 'білгім', 'келеді',
+               'жолы', 'бұлай', 'жазады', 'жазды', 'сенен', 'маған'}
+
+
+@functools.lru_cache(maxsize=20000)
+def _title_parts(title):
+    """Атау бір рет қана «тазаланады»: бұрын әр сұрауда 1880 мекеме қайта тазаланып, іздеу 8 есе баяу болатын."""
+    text = str(title)
+    return clean_text(text), text.lower(), frozenset(clean_text(w) for w in re.split(r'[\s\-/«»"\'\(\)]+', text) if w)
+
+
+@functools.lru_cache(maxsize=512)
+def _query_parts(query):
+    """-> (сұраудың жазылу нұсқалары, оның сөздерінің нұсқалары); әрқайсысы (қалпы, тазасы)."""
+    pairs = lambda s: tuple((v, clean_text(v)) for v in get_variants(s))
+    words = [w for w in query.lower().replace('-', ' ').split() if len(w) > 3 and w not in _STOP_WORDS]
+    return pairs(query), tuple(p for w in words for p in pairs(w))
+
+
 def _is_match(query_text, title):
     """
     Confidence деңгейін анықтайды: 'exact' | 'fuzzy' | 'none'
     """
     if not title or not query_text:
         return 'none'
-
-    variants = get_variants(query_text)
-    t_clean = clean_text(title)
-    if not t_clean:
+    clean, low, title_words = _title_parts(title)
+    if not clean:
         return 'none'
+    variants, words = _query_parts(query_text)
 
-    title_words = [clean_text(w) for w in re.split(r'[\s\-/«»"\'\(\)]+', str(title)) if w]
-
-    # ── 1. ТІКЕЛЕЙ SUBSTRING / ҚЫСҚА БРЕНД ТЕКСЕРУ ───────────────────────
-    for var in variants:
-        v_clean = clean_text(var)
-        if not v_clean:
-            continue
-
-        # 2-3 әріптік брендтер (мысалы: KFC, Айс) — тек нақты атау немесе толық сөз сәйкестігі
-        if 2 <= len(v_clean) <= 3:
-            if v_clean == t_clean or v_clean in title_words:
-                return 'exact'
-            continue
-
-        if len(v_clean) > 3:
-            result = _is_substring_match(v_clean, t_clean)
+    # 1. Бүтін сұрау, сосын сөз бойынша; ұқсастық тек 4+ таңбада (қысқасы жалған сәйкестік береді).
+    for n, (var, v) in enumerate(variants + words):
+        # 2-3 әріптік брендтер (KFC, Айс) — тек нақты атау немесе толық сөз сәйкестігі.
+        if n < len(variants) and 2 <= len(v) <= 3 and (v == clean or v in title_words):
+            return 'exact'
+        if len(v) > 3:
+            result = _is_substring_match(v, clean)
             if result != 'none':
                 return result
-
-            # Partial ratio — тек 4+ символдық сұрауларда (1-3 әріпте жалған сәйкестік бермеу үшін)
-            if fuzz.partial_ratio(var, title.lower()) > 80:
+            if round(fuzz.partial_ratio(var, low)) > 80:
                 return 'exact'
-
-    # ── 2. СӨЗ БОЙЫНША ТЕКСЕРУ ───────────────────────────────────────────
-    stop_words = {'халал', 'харам', 'рұқсат', 'ма', 'ме', 'ба', 'бе', 'па', 'пе',
-                  'деген', 'қандай', 'осы', 'точно', 'күдікті', 'емес',
-                  'өнім', 'оним', 'onim', 'тамақ', 'азық', 'дүкен', 'дукен',
-                  'мекеме', 'өндіруші', 'сұрайын', 'айтшы', 'білгім', 'келеді',
-                  'жолы', 'бұлай', 'жазады', 'жазды', 'сенен', 'маған'}
-    raw_words = query_text.lower().replace('-', ' ').split()
-    words = [w for w in raw_words if len(w) > 3 and w not in stop_words]
-
-    for word in words:
-        w_variants = get_variants(word)
-        for w_var in w_variants:
-            w_clean = clean_text(w_var)
-            if len(w_clean) > 3:
-                result = _is_substring_match(w_clean, t_clean)
-                if result != 'none':
-                    return result
-                if fuzz.partial_ratio(w_var, title.lower()) > 80:
+    # 2. Жалпы ұқсастық
+    for group, exact, near in ((variants, 85, 72), (words, 83, 70)):
+        for _, v in group:
+            if len(v) >= 4:
+                r = round(fuzz.ratio(v, clean))
+                if r >= exact:
                     return 'exact'
-
-    # ── 3. ЖАЛПЫ ҰҚСАСТЫҚ (ratio) ────────────────────────────────────────
-    for var in variants:
-        v_clean = clean_text(var)
-        if len(v_clean) >= 4:
-            r = fuzz.ratio(v_clean, t_clean)
-            if r >= 85: return 'exact'
-            if r >= 72: return 'fuzzy'
-
-    for word in words:
-        w_variants = get_variants(word)
-        for w_var in w_variants:
-            w_clean = clean_text(w_var)
-            if len(w_clean) >= 4:
-                r = fuzz.ratio(w_clean, t_clean)
-                if r >= 83: return 'exact'
-                if r >= 70: return 'fuzzy'
-
+                if r >= near:
+                    return 'fuzzy'
     return 'none'
 
 
@@ -445,8 +427,6 @@ def _best_confidence(c1, c2):
 def search_data(query_text):
     load_cache()
     results = []
-    import fast_paths
-    match = fast_paths.is_match if fast_paths.FAST.get() else _is_match  # сынақ режимі, нәтижесі бірдей
 
     # ── E-КОД ІЗДЕУ ───────────────────────────────────────────────────────
     e_base, e_variant = parse_e_code(query_text)
@@ -474,8 +454,8 @@ def search_data(query_text):
         legal = c.get("legal_name", "") or ""
         if not title and not legal:
             continue
-        conf_title = match(query_text, title) if title else 'none'
-        conf_legal = match(query_text, legal) if (legal and legal != title) else 'none'
+        conf_title = _is_match(query_text, title) if title else 'none'
+        conf_legal = _is_match(query_text, legal) if (legal and legal != title) else 'none'
         confidence = _best_confidence(conf_title, conf_legal)
         if confidence != 'none':
             item = format_item_dict(c, "Мекеме")
@@ -503,8 +483,8 @@ def search_data(query_text):
     for i in CACHE["ingredients"]:
         title = i.get("title", "") or ""
         name = i.get("name", "") or ""
-        conf_title = match(query_text, title) if title else 'none'
-        conf_name = match(query_text, name) if name else 'none'
+        conf_title = _is_match(query_text, title) if title else 'none'
+        conf_name = _is_match(query_text, name) if name else 'none'
         confidence = _best_confidence(conf_title, conf_name)
         if confidence == 'none':
             continue

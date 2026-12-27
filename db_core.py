@@ -68,16 +68,42 @@ def log_to_bigquery(user_id, action, query_text, status,
     except Exception as e:
         print(f"BigQuery жүйелік қатесі: {e}")
 
-def load_cache():
-    """Кэш жүктеу — CACHE_TTL_SECONDS-тан ескі болса автоматты жаңартады"""
+LOADER = None  # қосымша сервері дайын көшірмені осыған қосады (base_pack.load); ботта бос
+
+
+def _index_by_id(companies):
+    """O(1) ID + source_ids индексі (KZ/RU ескі ID-лер де лезде табылады!)"""
+    by_id = {}
+    for c in companies:
+        cid = str(c.get("id") or "")
+        if cid:
+            by_id[cid] = c
+        for sid in c.get("source_ids") or []:
+            s_str = str(sid or "")
+            if s_str and s_str not in by_id:
+                by_id[s_str] = c
+    return by_id
+
+
+def fill_cache(companies, ingredients, source, at):
+    """Дайын тізімдерді кэшке салады; at — олардың базадан оқылған уақыты."""
+    CACHE.update(companies=companies, ingredients=ingredients, companies_by_id=_index_by_id(companies),
+                 source=source, loaded_at=at, loaded=True)
+
+
+def load_cache(fresh=False):
+    """Кэш жүктеу — CACHE_TTL_SECONDS-тан ескі болса автоматты жаңартады; fresh — көшірмесіз, базаның өзінен"""
     now = _now()
     cache_expired = (
         not CACHE["loaded"] or
         CACHE["loaded_at"] is None or
         (now - CACHE["loaded_at"]).total_seconds() > CACHE_TTL_SECONDS
     )
-    if not cache_expired:
+    if not cache_expired and not fresh:
         return  # Кэш жаңа ✅
+    if LOADER and not fresh:
+        LOADER()
+        return
 
     def _with_doc_id(doc):
         # Firestore document_id-сы to_dict()-ке кірмейді — қолмен қосамыз.
@@ -89,8 +115,6 @@ def load_cache():
 
     # 1. Алдымен таза Gold базасынан (`enriched_companies` / `enriched_ingredients`) оқимыз
     loaded_enriched = False
-    import time
-    took = [time.perf_counter()]  # базаны жүктеудің бөліктері (perf.py есебі үшін)
     try:
         enr_comps = db.collection("enriched_companies").select([
             "id", "source_ids", "title", "title_kz", "title_ru", "legal_name",
@@ -113,7 +137,6 @@ def load_cache():
             if not d.get("categories") and d.get("category_names"):
                 d["categories"] = d["category_names"]
             enr_list.append(d)
-        took.append(time.perf_counter())
         if enr_list:
             try:
                 from geo_points import correct_companies
@@ -124,7 +147,6 @@ def load_cache():
                 print(f"[db_core] нүкте мен қайталануды түзету іркілісі: {geo_err}")
             CACHE["companies"] = enr_list
             loaded_enriched = True
-        took.append(time.perf_counter())
     except Exception as enr_err:
         print(f"[db_core] enriched_companies оқу іркілісі, шикі базаға ауысу: {enr_err}")
 
@@ -138,17 +160,7 @@ def load_cache():
         ]).stream()
         CACHE["companies"] = [d for d in (_with_doc_id(c) for c in comps) if not d.get("is_archived")]
 
-    # O(1) ID + source_ids индексі (KZ/RU ескі ID-лер де лезде табылады!)
-    by_id = {}
-    for c in CACHE["companies"]:
-        cid = str(c.get("id") or "")
-        if cid:
-            by_id[cid] = c
-        for sid in c.get("source_ids") or []:
-            s_str = str(sid or "")
-            if s_str and s_str not in by_id:
-                by_id[s_str] = c
-    CACHE["companies_by_id"] = by_id
+    CACHE["companies_by_id"] = _index_by_id(CACHE["companies"])
     CACHE["source"] = "enriched" if loaded_enriched else "raw"
 
     loaded_enr_ings = False
@@ -171,8 +183,6 @@ def load_cache():
 
     CACHE["loaded"] = True
     CACHE["loaded_at"] = now
-    took.append(time.perf_counter())
-    CACHE["load_ms"] = [round((b - a) * 1000) for a, b in zip(took, took[1:])]  # [мекемелер, түзету, қалғаны мен қоспалар]
 
 def clear_cache():
     global CACHE

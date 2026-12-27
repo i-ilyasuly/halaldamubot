@@ -8,6 +8,7 @@ agent_core.py — Халал ЖИ Агенті (Vertex AI gemini-2.5-flash → A
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import html as _html
 from html.parser import HTMLParser
+import json
 import os
 import re
 import time
@@ -1041,27 +1042,38 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
-def _prefetch(tools_map: dict, text: str, category: bool = False) -> list:
-    """Сұрақта аталған Е-код, қоспа не мекеме болса, құралды модельсіз-ақ бірден шақырады -> [{tool, args, result}]."""
-    from brand_names import brand_asked
+_LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
+_NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
+_BRANDS = {"of": None, "index": None}
+
+
+def _brand_index():
+    """Базадағы мекеме атаулары; база жаңарғанда қайта құрылады."""
+    from brand_names import BrandIndex
     from db_core import CACHE, load_cache
 
     load_cache()
-    calls = [("search_qmdb_ingredients", {"query": code}) for code in dict.fromkeys(re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text))][:3]
+    if _BRANDS["index"] is None or _BRANDS["of"] != CACHE.get("loaded_at"):
+        _BRANDS.update(index=BrandIndex(CACHE.get("companies") or []), of=CACHE.get("loaded_at"))
+    return _BRANDS["index"]
+
+
+def _look_first(ctx, tools_map: dict, text: str) -> list:
+    """Сұрақта не ізделетіні анық болса, базадан модельсіз-ақ бірден табады -> [{tool, args, result}]; анық болмаса [].
+
+    Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
+    2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
+    """
+    codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
+    calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
-        low = text.lower()
-        for i in CACHE.get("ingredients") or []:
-            name = str(i.get("title") or "").lower().strip()
-            if len(name) >= 5 and name[: max(5, len(name) - 2)] in low:
-                calls = [("search_qmdb_ingredients", {"query": name})]
-                break
-    if not calls:
-        import fast_paths
-        brands = fast_paths.brands_in(text) if fast_paths.FAST.get() else dict.fromkeys(b for c in CACHE.get("companies") or [] for b in [brand_asked(c, text)] if b)
-        calls = [("search_qmdb_companies", {"query": b}) for b in list(brands)[:2]]
-    if not calls and category:  # «Астанада қандай халал кафелер бар?»: санаты мен қаласы сұрақтың өзінде тұр
+        brands = _brand_index().names(text)
+        if len(brands) > 1:
+            return []  # салыстыру не тізім: қай құрал керегін модель шешеді
+        calls = [("search_qmdb_companies", {"query": b}) for b in brands]
+    if not calls and not ctx.user_location and _LIST_ASKED.search(text) and not _NOT_LIST.search(text):
         from search_logic import detect_category_key_for_item, extract_city_from_text
-        kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0]
+        kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
     found = [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
@@ -1092,6 +1104,7 @@ def run_halal_agent(
     items_callback=None,
     format_note: str = "",
     trace=None,
+    look_first: bool = False,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1114,15 +1127,6 @@ def run_halal_agent(
     vertex_client = None if ai_studio_only() else _get_vertex_agent_client()
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
-    exp = trace.exp if trace else {}
-    if trace:
-        import fast_paths
-        fast_paths.FAST.set(bool(exp.get("fast")))
-    if exp.get("pack"):
-        import perf
-        perf.pack_test(trace)
-    if exp.get("model") and ai_studio_client is not None:
-        candidates = [(exp["model"], exp["model"], ai_studio_client, True)]
     if trace:
         trace("clients", models=[c[0] for c in candidates])
     if not candidates:
@@ -1164,8 +1168,6 @@ def run_halal_agent(
     system_instruction = _build_agent_system_instruction(
         lang=lang, suppress_promo=suppress_promo, is_group=is_group, user_city=user_city
     )
-    if exp.get("prompt") == "slim":  # сынақ: format_note 3-бөлім мен үлгілердің орнын басады, сондықтан олар жіберілмейді
-        system_instruction = re.split(r"═+\n3\. TELEGRAM", system_instruction)[0]
     if format_note:  # тек мобильді қосымша береді; бот үшін бос
         system_instruction += "\n\n" + format_note
     history_pairs = _load_recent_history_pairs(
@@ -1179,12 +1181,21 @@ def run_halal_agent(
             f"[ЖҮЙЕЛІК ҚАРА ТІЗІМ ЕСКЕРТУІ — МІНДЕТТІ КӨРСЕТ]: {auto_blacklist_warning}"
         )
 
-    if exp.get("prefetch"):  # сынақ: деректі модельден бұрын өзіміз табамыз
-        found = _prefetch(tools_map, clean_text, category=exp["prefetch"] == 2)
-        trace("prefetch", found=[f["tool"] for f in found])
+    if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
+        try:
+            found = _look_first(ctx, tools_map, clean_text)
+        except Exception as e:  # табылмаса, модель бұрынғыша өзі іздейді
+            print(f"[agent_core] look_first error: {type(e).__name__}: {e}")
+            found = []
+        if trace:
+            trace("look_first", found=[f["args"] for f in found])
         if found:
-            import json
-            user_prompt += "\n\n[БАЗАДАН АЛДЫН АЛА АЛЫНҒАН РЕСМИ НӘТИЖЕ, сол құралды қайта шақырма, бірден жауап бер]\n" + json.dumps(found, ensure_ascii=False)
+            user_prompt += (
+                "\n\n[БАЗАДАН ДАЙЫН РЕСМИ НӘТИЖЕ. Сұраққа осы жетсе, құрал шақырмай, бірден осымен жауап бер. "
+                "Сұралған нәрсенің бірі мұнда болмаса не сұрақ басқа нәрсе туралы болса, керек құралды шақыр. "
+                "Пайдаланушыға «нәтиже дайын» деп айтпа.]\n"
+                + json.dumps(found, ensure_ascii=False, default=str)
+            )
 
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])
@@ -1219,7 +1230,7 @@ def run_halal_agent(
             "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
         }
         if use_thinking_level:
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level=exp.get("thinking") or "low")
+            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
         else:
             # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
             cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_budget=0)
@@ -1282,9 +1293,6 @@ def run_halal_agent(
                 ]
                 contents.append(gtypes.Content(role="user", parts=tool_response_parts))
 
-                if exp.get("max_tools") and round_idx + 1 >= exp["max_tools"]:  # сынақ: құралды шексіз қайталамай, бар дерекпен жауап береді
-                    config = gtypes.GenerateContentConfig(**cfg_kwargs, tool_config=gtypes.ToolConfig(
-                        function_calling_config=gtypes.FunctionCallingConfig(mode="NONE")))
                 if round_idx == MAX_TOOL_ROUNDS - 1:
                     ctx.notify("Жауап дайындалуда...", "Готовлю ответ...")
 

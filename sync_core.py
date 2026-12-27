@@ -18,6 +18,7 @@ import hashlib
 import json
 
 import geo_points
+import packs
 
 # Телефондағы SQLite схемасы өзгерсе, осыны өсіреміз. Ескі қосымша
 # `min_app_schema` үлкен болса, «қосымшаны жаңарт» деген хабар көреді.
@@ -330,6 +331,11 @@ def fetch_snapshot(db, kind):
     hit = _SNAP_CACHE.get(kind)
     if hit and hit[0] == version and version > 0:
         return hit[1]
+    packed = packs.get(db, "snap_" + kind) if version > 0 else None
+    if packed and packed[0] == version:  # дәл осы нұсқаның дайын көшірмесі
+        payload = {"version": version, "kind": kind, "items": packed[1]}
+        _SNAP_CACHE[kind] = (version, payload)
+        return payload
     items = []
     for d in db.collection(RECORDS).where("kind", "==", code).stream():
         row = d.to_dict() or {}
@@ -340,4 +346,5 @@ def fetch_snapshot(db, kind):
     payload = {"version": version, "kind": kind, "items": items}
     if version > 0:
         _SNAP_CACHE[kind] = (version, payload)
+        packs.put_later(db, "snap_" + kind, version, items)
     return payload

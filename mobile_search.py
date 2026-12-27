@@ -11,7 +11,7 @@
 import re
 
 import geo_points
-from brand_names import brand_asked
+from brand_names import BrandIndex
 
 MAX_QUERY_LEN = 120
 MAX_RESULTS = 20
@@ -238,6 +238,25 @@ def _spots(snapshot_items):
     return out
 
 
+_TABLE = {"items": None}
+
+
+def table(snapshot_items):
+    """Орындардың дайын кестесі: нүктесі, қаласы, атауы бір рет есептеледі, база нұсқасы ауысқанда ғана қайта құрылады."""
+    global _TABLE
+    if _TABLE["items"] is not snapshot_items:
+        spots = _spots(snapshot_items)
+        centers = geo_points.shared_centers(
+            (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for _, d in spots)
+        rows = []
+        for key, d in spots:
+            point, _ = geo_points.resolve(key, d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"), centers)
+            approx = bool((geo_points.checked_entry(key, d.get("address")) or {}).get("approx"))
+            rows.append((key, d, point, None if point else geo_points.address_city(d.get("address")), approx))
+        _TABLE = {"items": snapshot_items, "rows": rows, "brands": BrandIndex([d for _, d in spots])}
+    return _TABLE
+
+
 def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", brand=""):
     """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа.
 
@@ -253,29 +272,28 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         return 400, {"error": "bad_params"}
     limit = max(1, min(int(limit or 3), MAX_PLACES))
     found, unplaced = [], []
-    spots = _spots(snapshot_items)
-    centers = geo_points.shared_centers(
-        (d.get("title"), d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon")) for _, d in spots)
+    ready = table(snapshot_items)
     named, name = None, ""
     for line in brand.splitlines():
-        hits = {key: m for key, d in spots for m in [brand_asked(d, line)] if m}
+        hits = ready["brands"].asked(line)
         if hits:
-            named = set(hits)
+            named = {ready["rows"][n][0] for n in hits}
             name = collections.Counter(hits.values()).most_common(1)[0][0]
             break
-    for key, d in spots:
+    near_lat = radius_km / 110  # бір градус ендік ~111 км: алыстағы орынның дәл қашықтығы есептелмейді
+    for key, d, point, city, approx in ready["rows"]:
         if named is not None and key not in named:
             continue
         it = {"k": key}
-        point, _ = geo_points.resolve(key, d.get("address"), d.get("map_link"), d.get("lat"), d.get("lon"), centers)
         if point is None:
             # Картада нүктесі жоқ, бірақ осы қаланікі: тізім мен іздеуде мекенжайымен тұрады.
-            city = geo_points.address_city(d.get("address"))
             status = _place_status(d, today_iso)
             if city and status in ("active", "expired") and geo_points.km((lat, lon), geo_points.CITY_CENTERS[city]) <= radius_km:
                 unplaced.append(_place(it, d, status, None, None, None))
             continue
         la, lo = point
+        if abs(la - lat) > near_lat:
+            continue
         dist = _haversine_m(lat, lon, la, lo)
         if dist > radius_km * 1000:
             continue
@@ -283,7 +301,7 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         if status in ("revoked", "unknown"):
             continue
         place = _place(it, d, status, la, lo, int(round(dist)))
-        if (geo_points.checked_entry(key, d.get("address")) or {}).get("approx"):
+        if approx:
             place["approx"] = True
         found.append(place)
     # Алдымен жарамдылар (қашықтық бойынша), мерзімі өткендер тек олардан кейін.

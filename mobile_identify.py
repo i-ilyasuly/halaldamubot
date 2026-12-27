@@ -9,14 +9,14 @@
 """
 import base64
 import binascii
-import concurrent.futures
 import datetime
-import hashlib
 import json
 import os
 import re
 import threading
 import time
+
+import quota
 
 MAX_IMAGE_BYTES = 1024 * 1024
 LIMITS = {"d": ("APP_IDENTIFY_PER_DEVICE", 400), "i": ("APP_IDENTIFY_PER_IP", 1500), "g": ("APP_IDENTIFY_PER_DAY", 5000)}
@@ -223,18 +223,9 @@ def _load(db):
 
 
 def _admit(db, install_id, ip, today):
-    from google.cloud import firestore
-
-    def one(kind, value):
-        digest = hashlib.sha256(f"{today}|identify|{value}".encode()).hexdigest()[:24]
-        ref = db.collection("app_chat_quota").document(f"{today}_s{kind}_{digest}")
-        ref.set({"n": firestore.Increment(1), "day": today}, merge=True)
-        name, default = LIMITS[kind]
-        return (ref.get().to_dict() or {}).get("n", 0) <= int(os.environ.get(name) or default)
-
-    keys = [("g", "all")] + ([("d", install_id)] if install_id else []) + ([("i", ip)] if ip else [])
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        return all(pool.map(lambda kv: one(*kv), keys))
+    limits = [("g", "all")] + ([("d", install_id)] if install_id else []) + ([("i", ip)] if ip else [])
+    counts = quota.bump(db, today, [(f"s{kind}", f"identify|{value}") for kind, value in limits])
+    return all(n <= int(os.environ.get(LIMITS[kind][0]) or LIMITS[kind][1]) for (kind, _), n in zip(limits, counts))
 
 
 def _learn(db, seen, item):

@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 import hashlib
+import os
+import time
 import unittest
 import json
 from unittest.mock import MagicMock, patch
@@ -3155,6 +3157,105 @@ class TestSnapshotCache(unittest.TestCase):
         self.assertEqual(db.collection.return_value.where.call_count, 1)
 
 
+class _Docs:
+    """Жадтағы кішкентай Firestore: collection().document().get()/set()."""
+
+    def __init__(self):
+        self.data = {}
+
+    def collection(self, name):
+        from types import SimpleNamespace as N
+        def document(key):
+            return N(get=lambda: N(exists=(name, key) in self.data, to_dict=lambda: self.data.get((name, key))),
+                     set=lambda value, merge=False: self.data.__setitem__((name, key), value))
+        return N(document=document)
+
+
+class TestReadyBase(unittest.TestCase):
+    """packs / base_pack / quota: база дайын көшірмеден ашылады, дерегі өзгермейді, ескісі пайдаланылмайды."""
+
+    FULL = [[{"id": "1", "title": "Жаңа", "source_ids": ["7"]}], [{"id": "9", "title": "E120"}]]
+
+    def setUp(self):
+        import base_pack, db_core
+        self.b, self.d, self.docs, self.reads = base_pack, db_core, _Docs(), []
+        real = db_core.load_cache
+        def full(fresh=False):
+            if not fresh:
+                return real()
+            self.reads.append(1)
+            db_core.fill_cache(*self.FULL, source="enriched", at=db_core._now())
+        self.saved = dict(db_core.CACHE)
+        db_core.CACHE.update(companies=[], ingredients=[], loaded=False, loaded_at=None)
+        for p in (mock.patch.object(db_core, "db", self.docs), mock.patch.object(db_core, "load_cache", full), mock.patch.object(db_core, "LOADER", base_pack.load)):
+            p.start(); self.addCleanup(p.stop)
+        self.addCleanup(lambda: (db_core.CACHE.clear(), db_core.CACHE.update(self.saved)))
+
+    def _pack(self, hours):
+        import datetime, packs
+        at = self.d._now() - datetime.timedelta(hours=hours)
+        self.assertTrue(packs.put(self.docs, "base", at.isoformat(), [[{"id": "1", "title": "Көшірме", "source_ids": ["7"]}], []]))
+
+    def _wait(self):
+        self.assertTrue(self.b._BUSY.acquire(timeout=5)); self.b._BUSY.release()
+
+    def test_pack_keeps_data_exactly_or_is_not_saved(self):
+        import packs
+        value = [{"t": "Қазақша «атау»", "n": 1.5, "x": None, "l": [1, {"a": True}]}]
+        self.assertTrue(packs.put(self.docs, "a", 7, value))
+        self.assertEqual(packs.get(self.docs, "a"), (7, value))
+        for bad in ([{1: "сан кілт"}], [(1, 2)], [self.d._now()], [os.urandom(1_000_000).hex()]):
+            self.assertFalse(packs.put(self.docs, "bad", 1, bad))
+        self.assertIsNone(packs.get(self.docs, "bad"))
+        self.docs.collection("app_cache").document("a").set({"stamp": 1, "z": b"broken"})
+        self.assertIsNone(packs.get(self.docs, "a"))
+
+    def test_fresh_pack_is_enough(self):
+        self._pack(2)
+        self.d.load_cache()
+        self.assertEqual((self.d.CACHE["companies"][0]["title"], self.d.CACHE["companies_by_id"]["7"]["id"], self.reads), ("Көшірме", "1", []))
+
+    def test_older_pack_is_shown_and_renewed_behind(self):
+        self._pack(13)
+        self.d.load_cache()
+        self._wait()
+        self.assertEqual((len(self.reads), self.d.CACHE["companies"][0]["title"]), (1, "Жаңа"))
+
+    def test_too_old_or_missing_pack_reads_the_base(self):
+        import packs
+        self._pack(25)
+        self.d.load_cache()
+        self.assertEqual((len(self.reads), self.d.CACHE["companies"][0]["title"]), (1, "Жаңа"))
+        for _ in range(50):
+            if packs.get(self.docs, "base")[1] == self.FULL:
+                break
+            time.sleep(0.05)
+        self.assertEqual(packs.get(self.docs, "base")[1], self.FULL)
+
+    def test_snapshot_pack_is_used_only_for_the_same_version(self):
+        import packs, sync_core
+        for version, title in ((7, "Көшірме"), (8, "Базадан")):
+            sync_core._SNAP_CACHE.clear()
+            db = MagicMock()
+            row = MagicMock(); row.id = "c_1"; row.to_dict.return_value = {"version": version, "data": {"title": "Базадан"}}
+            db.collection.return_value.where.return_value.stream.return_value = [row]
+            with mock.patch.object(sync_core, "fetch_meta", return_value={"version": version}), \
+                    mock.patch.object(packs, "get", return_value=(7, [{"k": "c_1", "v": 7, "data": {"title": "Көшірме"}}])), mock.patch.object(packs, "put_later"):
+                self.assertEqual(sync_core.fetch_snapshot(db, "companies")["items"][0]["data"]["title"], title)
+        sync_core._SNAP_CACHE.clear()
+
+    def test_quota_is_one_trip_with_hashed_names(self):
+        import quota
+        from types import SimpleNamespace as N
+        db = MagicMock()
+        db.batch.return_value.commit.return_value = [N(transform_results=[N(integer_value=n)]) for n in (5, 2)]
+        self.assertEqual(quota.bump(db, "2026-12-27", [("g", "all"), ("d", "менің-телефоным")]), [5, 2])
+        db.batch.return_value.commit.assert_called_once()
+        names = [c.args[0] for c in db.collection.return_value.document.call_args_list]
+        self.assertTrue(names[1].startswith("2026-12-27_d_"))
+        self.assertNotIn("телефоным", str(names))
+
+
 class TestMobilePlaces(unittest.TestCase):
     """/v1/places: жақын орындар (GPS), телефонсыз."""
 
@@ -3210,9 +3311,9 @@ class TestMobileChat(unittest.TestCase):
         self.assertFalse([k for k in keys if k.startswith("vertex:")])
 
     def _db(self, count=1):
+        from types import SimpleNamespace as N
         db = MagicMock()
-        ref = db.collection.return_value.document.return_value
-        ref.get.return_value.to_dict.return_value = {"n": count}
+        db.batch.return_value.commit.return_value = [N(transform_results=[N(integer_value=count)])] * 3
         return db
 
     def _result(self, **kw):
@@ -3380,25 +3481,60 @@ class TestMobileChat(unittest.TestCase):
         with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
             self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
 
-    def test_fast_search_gives_the_same_answer(self):
-        import fast_paths
-        titles = ["«Bahandi» фастфуд желісі", "ТОО «Рахат»", "KFC", "Мясной двор-1", "Hani", "Demilune", "Сүт әлемі", "«Maki Maki» Almaty", "E471 (моно- и диглицериды)", "5+", ""]
-        for q in ["Bahandi", "баханди", "Рахат шоколады", "KFC", "emil", "Hani", "хани", "сут алеми", "maki", "мясной", "моноглицериды", "Рахад", "xyz", "", "5+"]:
-            for title in titles:
-                self.assertEqual(fast_paths.is_match(q, title), search_logic._is_match(q, title), (q, title))
+    def test_search_match_stays_the_same(self):
+        """Іздеу жеделдегенде жауабы өзгермеуі керек: үлгі бұрынғы кодтан алынған (2026-12-27)."""
+        titles = ["«Bahandi» фастфуд желісі", "ТОО «Рахат»", "KFC", "Мясной двор-1", "Hani", "Demilune", "Сүт әлемі", "«Maki Maki» Almaty",
+                  "E471 (моно- и диглицериды)", "5+", "«94:7 BURGER»", "Almaty Halal Cafe", ""]
+        want = {"Bahandi": {"«Bahandi» фастфуд желісі": "exact", "Hani": "fuzzy"}, "баханди": {"«Bahandi» фастфуд желісі": "exact", "Hani": "fuzzy"},
+                "Рахат шоколады": {"ТОО «Рахат»": "exact"}, "KFC": {"KFC": "exact"}, "emil": {"Demilune": "fuzzy"}, "Hani": {"Hani": "exact"},
+                "хани": {"Hani": "exact"}, "сут алеми": {}, "maki": {"«Maki Maki» Almaty": "exact"}, "мясной": {"Мясной двор-1": "exact"},
+                "моноглицериды": {"E471 (моно- и диглицериды)": "fuzzy"}, "Рахад": {}, "xyz": {}, "": {}, "5+": {}, "burger": {"«94:7 BURGER»": "exact"}, "a": {}}
+        for q, hits in want.items():
+            self.assertEqual({t: r for t in titles for r in [search_logic._is_match(q, t)] if r != "none"}, hits, q)
 
-    def test_prefetch_names_the_company_of_another_city(self):
-        import agent_core, fast_paths
-        tools = {"search_qmdb_companies": lambda query: {"items": [], "total_found_other_cities": 1}}
-        with mock.patch.object(fast_paths, "brands_in", return_value=["Рахат"]), mock.patch("db_core.load_cache"), \
-                mock.patch.object(search_logic, "search_data", return_value=[{"type": "Мекеме", "title": "Рахат — Лукум", "status": "Мерзімі өткен"}]):
-            token = fast_paths.FAST.set(True)
-            try:
-                got = agent_core._prefetch(tools, "Рахат халал ма?")
-            finally:
-                fast_paths.FAST.reset(token)
+    def test_brand_index_finds_all_at_once(self):
+        from brand_names import BrandIndex, brand_asked
+        cards = [{"title": t} for t in ("«Bahandi» фастфуд", "«Maki Maki» Almaty", "«Maki»", "Алма", "«Bahandi» Астана", "«94:7 BURGER»")]
+        index = BrandIndex(cards)
+        for q in ("Баханди сертификаты бар ма?", "maki maki қайда", "алма халал ма", "94:7 burger", "", None):
+            self.assertEqual(index.asked(q), {n: b for n, c in enumerate(cards) for b in [brand_asked(c, q)] if b}, q)
+        self.assertEqual(index.names("Maki Maki халал ма?"), ["Maki Maki"])
+        self.assertEqual(sorted(index.names("Bahandi мен Maki")), ["Bahandi", "Maki"])
+
+    def _look(self, text, brands=(), city="", location=None, answer=None):
+        import agent_core
+        from types import SimpleNamespace as N
+        calls = []
+        def tool(name):
+            return lambda **kw: calls.append((name, kw)) or dict(answer or {"items": []})
+        tools = {n: tool(n) for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_by_category")}
+        with mock.patch.object(agent_core, "_brand_index", return_value=N(names=lambda t: list(brands))):
+            found = agent_core._look_first(N(user_city=city, user_location=location), tools, text)
+        return calls, found
+
+    def test_look_first_only_when_the_question_is_clear(self):
+        self.assertEqual(self._look("E120 мен е-322 айырмашылығы қандай?")[0],
+                         [("search_qmdb_ingredients", {"query": "E120"}), ("search_qmdb_ingredients", {"query": "E322"})])
+        self.assertEqual(self._look("Bahandi халал ма?", ["Bahandi"])[0], [("search_qmdb_companies", {"query": "Bahandi"})])
+        self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])  # қай құрал керегін модель шешеді
+        self.assertEqual(self._look("Астанада қандай халал кафелер бар?")[0], [("search_by_category", {"category": "catering", "city": "Астана"})])
+        self.assertEqual(self._look("Где купить халяль колбасу?", city="Алматы")[0], [("search_by_category", {"category": "sausage", "city": "Алматы"})])
+        for q, kw in (("Шұжықтың құрамын тексеру", {"city": "Алматы"}), ("Жақын маңдағы халал кафелер қайда?", {"city": "Алматы"}), ("Қандай халал кафелер бар?", {}),
+                      ("Қандай халал кафелер бар?", {"city": "Алматы", "location": (43.2, 76.9)}), ("Сәлем", {"city": "Алматы"}), ("2027 жылға дейін бе?", {})):
+            self.assertEqual(self._look(q, **kw)[0], [], q)
+
+    def test_look_first_names_the_company_of_another_city(self):
+        with mock.patch.object(search_logic, "search_data", return_value=[{"type": "Мекеме", "title": "Рахат — Лукум", "status": "Мерзімі өткен"}]):
+            _, got = self._look("Рахат халал ма?", ["Рахат"], answer={"items": [], "total_found_other_cities": 1})
         self.assertEqual(got[0]["result"]["other_city_items"][0]["title"], "Рахат — Лукум")
         self.assertIn("other_city_items", got[0]["result"]["note"])
+
+    def test_look_first_goes_only_from_the_app(self):
+        import inspect, agent_core, mobile_chat
+        seen = {}
+        mobile_chat.handle(self._db(), {"text": "q"}, "i", "ip", lambda **kw: seen.update(kw) or self._result())
+        self.assertTrue(seen["look_first"])
+        self.assertIs(inspect.signature(agent_core.run_halal_agent).parameters["look_first"].default, False)
 
     def test_trace_needs_the_key(self):
         import perf
@@ -3406,9 +3542,9 @@ class TestMobileChat(unittest.TestCase):
         self.assertIsNone(perf.open_trace({"trace": {"key": "болжам"}}))
         self.assertIsNone(perf.open_trace({"trace": True}))
         with mock.patch.object(perf, "KEY_HASH", hashlib.sha256(b"k").hexdigest()):
-            tr = perf.open_trace({"trace": {"key": "k", "exp": {"thinking": "minimal"}}})
+            tr = perf.open_trace({"trace": {"key": "k"}})
         tr("a", n=1)
-        self.assertEqual((tr.exp["thinking"], tr.dump()["marks"][0][1:]), ("minimal", ["a", {"n": 1}]))
+        self.assertEqual(tr.marks[0][1:], ["a", {"n": 1}])
 
     def test_model_plan_is_never_shown(self):
         import mobile_chat as m

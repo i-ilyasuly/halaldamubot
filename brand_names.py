@@ -31,16 +31,53 @@ bak bar ber bes bir eki tolik jana jaksi jakin algashki park plaza mall resto ki
 _ENDING = r"(?:(?:n?[iae]|d[aei]n?|t[aei]n?|n[aei]n?|[gk][ae]|[ndt]in|m[ae]n|b[ae]n|p[ae]n|[dt][ae]gi|niki|u|om|am|ah))?\b"
 
 
-def brand_asked(card, text):
-    """Сұрақта дәл осы мекеме сұралған ба -> атауы не "". brand_place-тен қатаң: атау толық жазылуы керек, кәдімгі сөз саналмайды."""
-    key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
-    title = str(card.get("title") or "")
+def _brands(title):
+    """Атаудағы брендтер, ретімен -> [(салыстырылатын сөздері, жазылуы)]; кәдімгі сөзден ғана тұратыны саналмайды."""
+    out = []
     for brand in re.findall(r"«([^»]+)»", title) or re.split(r"[,;]", title):
         words = re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN))
-        own = [w for w in words if len(w) >= (3 if w.isdigit() or len(words) > 1 else 4) and w not in _COMMON and w not in _ORDINARY]
-        if own and re.search(r"\b" + r"\W+".join(map(re.escape, words)) + _ENDING, key):
-            return brand.strip()
-    return ""
+        if any(len(w) >= (3 if w.isdigit() or len(words) > 1 else 4) and w not in _COMMON and w not in _ORDINARY for w in words):
+            out.append((tuple(words), brand.strip()))
+    return out
+
+
+class BrandIndex:
+    """Мәтінде қай мекеме сұралғанын бірден табады: атаулар бір рет бөлшектеледі, әр сұрауда емес."""
+
+    def __init__(self, cards):
+        self.by_word = {}  # бірінші сөзі -> {барлық сөзі: [(мекеме реті, атаудағы реті, жазылуы)]}
+        for n, card in enumerate(cards):
+            for order, (words, brand) in enumerate(_brands(str(card.get("title") or ""))):
+                self.by_word.setdefault(words[0], {}).setdefault(words, []).append((n, order, brand))
+
+    def _hits(self, text):
+        key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
+        said = key.split()
+        for first, brands in self.by_word.items():
+            if any(w.startswith(first) for w in said):
+                for words, where in brands.items():
+                    if re.search(r"\b" + r"\W+".join(map(re.escape, words)) + _ENDING, key):
+                        yield words, where
+
+    def asked(self, text):
+        """-> {мекеме реті: сұралған атауы}, мекемелердің ретімен."""
+        found = {}
+        for _, where in self._hits(text):
+            for n, order, brand in where:
+                if n not in found or order < found[n][0]:
+                    found[n] = (order, brand)
+        return {n: found[n][1] for n in sorted(found)}
+
+    def names(self, text):
+        """-> сұралған брендтер; ұзын атаудың ішіндегі қысқасы («Maki Maki» ішіндегі «Maki») бөлек саналмайды."""
+        found = {words: where[0][2] for words, where in self._hits(text)}
+        inside = lambda a, b: a != b and f" {' '.join(a)} " in f" {' '.join(b)} "
+        return [brand for words, brand in found.items() if not any(inside(words, other) for other in found)]
+
+
+def brand_asked(card, text):
+    """Сұрақта дәл осы мекеме сұралған ба -> атауы не "". brand_place-тен қатаң: атау толық жазылуы керек, кәдімгі сөз саналмайды."""
+    return BrandIndex([card]).asked(text).get(0, "")
 
 
 def brand_place(card, text):
