@@ -35,7 +35,11 @@ function results(items: AgentItem[]): Partial<Message> {
 async function classic(chatId: string, q: string, photo?: Photo) {
   if (photo) { chatStore.add(chatId, bot({ text: t('plus.noPhoto') })); return; }
   const r = await api.search(q);
-  if (r.items.length) {
+  // Сөздік іздеу сұрақтың мәнін түсінбейді («Желатин халал ма?» → «Halal Jelly Shop», Халал): орын табылса, оның жауап емес екені айтылады.
+  if (!/^\d{8,14}$/.test(q) && r.items.some((i) => i.kind === 'company')) {
+    chatStore.add(chatId, bot({ choices: r.items, text: t('chat.similar') }));
+    chatStore.remember(chatId, q, r.items.slice(0, 5).map((i) => i.title).join(', '));
+  } else if (r.items.length) {
     chatStore.add(chatId, bot({ ...results(r.items), text: r.items.length > 1 ? t('chat.pick', { n: r.items.length }) : '' }));
     chatStore.remember(chatId, q, r.items.slice(0, 5).map((i) => i.title).join(', '));
   } else {

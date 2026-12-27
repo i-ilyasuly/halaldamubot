@@ -545,7 +545,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             return
         payload = build_response(res, params["text"], params["location"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
-        want = bool(data.get("want_title"))
+        want = bool(data.get("want_title")) and getattr(res, "model_used", "") != "base"  # модельдер үндемей тұр: атауды да жасай алмайды
         if trace:
             trace("final", chars=len(payload["text"]))
             payload["trace"] = trace.dump()

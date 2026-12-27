@@ -3344,6 +3344,32 @@ class TestMobileChat(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 _race_turns([model("a", 1), model("b", 1)], 0.05, time.monotonic() + 0.2)
 
+    def test_answers_from_the_base_when_every_free_model_is_silent(self):
+        import base_answer
+        one = lambda tool, args, res: base_answer.compose([{"tool": tool, "args": args, "result": res}])
+        bah = {"query": "Bahandi"}
+        self.assertIn("5 орын табылды, бәрінің", one("search_qmdb_companies", bah, {"total_found": 5, "active_count": 5}))
+        self.assertIn("3 орын табылды, соның 1 орнында", one("search_qmdb_companies", bah, {"total_found": 3, "active_count": 1}))
+        expired = one("search_qmdb_companies", bah, {"total_found": 1, "active_count": 0, "items": [{"certificate_expired_on": "01.01.2025"}]})
+        self.assertIn("жарамды халал сертификаты жоқ", expired)
+        self.assertNotIn("жарамды.", expired)
+        self.assertIn("харам екенін білдірмейді", one("search_qmdb_companies", {"query": "KFC"}, {"total_found": 0}))
+        self.assertIn("Қарағанды қаласынан табылмады", one("search_qmdb_companies", bah, {"total_found_other_cities": 2, "city_filter": "Қарағанды"}))
+        add = lambda status: one("search_qmdb_ingredients", {"query": "E1"}, {"items": [{"title": "E1", "status": status, "info": "түсіндірме"}]})
+        self.assertIn("⚠️ <b>E1</b>: күмәнді. түсіндірме", add("⚠️ Күдікті"))
+        self.assertIn("❌ <b>E1</b>: харам", add("🚫 Харам"))
+        self.assertIn("✅ <b>E1</b>: рұқсат етілген", add("✅ Рұқсат етілген"))
+        long = "Бірінші сөйлем осындай ұзын болады. " * 30
+        fatwa = one("search_qmdb_official_sites", {"query": "q"}, {"documents": [{"title": "Желатин <b>", "text": long}]})
+        self.assertIn("Желатин &lt;b&gt;", fatwa)
+        self.assertIn("болады.» [Д1]", fatwa)
+        self.assertLess(len(fatwa), 900)
+        # Анық ештеңе аталмаса, дүкен не үкім ойдан шығарылмайды.
+        for lang, word in (("kz", "ЖИ көмекшісі қазір жауап бере алмай тұр"), ("ru", "ИИ-помощник сейчас не отвечает")):
+            self.assertIn(word, base_answer.compose([], lang))
+            self.assertIn(word, base_answer.compose([{"tool": "search_qmdb_official_sites", "args": {}, "result": {"found": False}}], lang))
+            self.assertIn(word, base_answer.compose([{"tool": "search_qmdb_companies", "args": bah, "result": {"error": "x"}}], lang))
+
     def test_app_server_never_calls_paid_gemini(self):
         """Ш-034: серверде басқаша қойылса да, қосымша тек тегін Gemini-ді қолданады."""
         import agent_core, mobile_api, mobile_identify

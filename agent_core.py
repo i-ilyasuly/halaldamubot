@@ -1283,6 +1283,7 @@ def run_halal_agent(
             f"[ЖҮЙЕЛІК ҚАРА ТІЗІМ ЕСКЕРТУІ — МІНДЕТТІ КӨРСЕТ]: {auto_blacklist_warning}"
         )
 
+    found = []
     if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
         try:
             found = _look_first(ctx, tools_map, clean_text)
@@ -1484,4 +1485,16 @@ def run_halal_agent(
             log_to_bigquery(user_id, "halal_agent_fail", "", ";".join(fail_reasons)[:180])
         except Exception:
             pass
-    return None
+    return _answer_from_base(ctx, found, auto_blacklist_warning, lang) if look_first and clean_text and not image_bytes else None
+
+
+def _answer_from_base(ctx, found, warning, lang):
+    """Қосымша: тегін модельдердің бәрі үндемесе, базадағы дерекпен ғана жауап (Патшаның шешімі: ақылы қосалқы жоқ, 2026-12-27)."""
+    import base_answer
+    html_text = fatwas.cite(base_answer.compose(found, lang), ctx.sources, lang)
+    if warning and "НАЗАР" not in html_text and "ВНИМАНИЕ" not in html_text:
+        html_text = f"<p>{warning}</p>{html_text}"
+    rich, fallback, plain = sanitize_agent_html(html_text, primary_image_url="", is_group=False)
+    return AgentResult(rich_html=rich, fallback_html=fallback, plain_summary=_append_structured_ids_to_summary(plain, ctx.last_items),
+                       model_used="base", tools_called=list(ctx.tools_called), needs_city_clarification=ctx.needs_city_clarification,
+                       items=list(ctx.last_items), last_category=ctx.last_category, map_links=list(ctx.map_links))
