@@ -1,3 +1,4 @@
 test_intake.py
+setup.sh
 __pycache__/
 *.pyc
