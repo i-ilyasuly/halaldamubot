@@ -27,12 +27,22 @@ import perf
 import sync_core
 
 
+_IMPORTS, _WARMING = threading.Lock(), threading.Lock()
+
+
+def _modules():
+    """Ауыр модульдер бір құлыппен, бір ретпен жүктеледі: екі ағын қатар жүктесе, жартылай жүктелген модуль көрінуі мүмкін."""
+    with _IMPORTS:
+        import base_pack  # noqa: F401  базаны дайын көшірмеден ашады
+        import agent_core  # noqa: F401
+        import mobile_chat  # noqa: F401
+        import mobile_identify  # noqa: F401
+        from google.genai import types  # noqa: F401
+    return base_pack
+
+
 def _warm(places=False):
-    import base_pack  # db_core Firestore клиентін ашады, сондықтан тек керек кезде
-    base_pack.warm(places)
-
-
-_WARMING = threading.Lock()
+    _modules().warm(places)
 
 
 def _warm_once():
@@ -112,9 +122,11 @@ def _parse_schema(request):
 
 @functions_framework.http
 def mobile_api(request):
-    import base_pack  # noqa: F401  базаны дайын көшірмеден ашады
-    from db_core import db  # кеш жүктелмейді, тек клиент
     _warm_once()
+    if request.method == "GET" and (request.path or "").rstrip("/") == "/v1/health":
+        return json.dumps({"ok": True}), 200, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
+    _modules()
+    from db_core import db  # кеш жүктелмейді, тек клиент
     perf.SERVED[0] += 1
     if request.method == "GET" and (request.path or "").rstrip("/") == "/v1/warm":
         _warm(places=True)
