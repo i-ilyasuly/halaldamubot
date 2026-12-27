@@ -10,7 +10,9 @@ import html as _html
 from html.parser import HTMLParser
 import json
 import os
+import queue
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -21,7 +23,9 @@ AGENT_VERTEX_MODEL = "gemini-3.5-flash-lite"
 AGENT_VERTEX_FALLBACK_MODEL = "gemini-3.8-flash"
 AGENT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
 AGENT_FALLBACK_MODEL = "gemini-3.8-flash"
-AGENT_FREE_BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
+# Тегін тарифтегі өлшем (2026-12-27, 40 минут): 3.5 және 3.1 Flash-Lite үнемі жауап берді, Helium мен 3.8 Flash көбіне 503/504.
+AGENT_FREE_BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-helium")
+RACE_AFTER_SECONDS = 0.9  # негізгі тегін модель осынша үндемесе, келесі тегіні қатар сұралады
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
 MAX_AGENT_SECONDS = 22.0       # Барлық деңгейлерге ортақ ҚАТАҢ қабырға таймері (ешқашан 22с-тан аспайды)
@@ -892,6 +896,7 @@ def _stream_model_turn(
     stream_callback=None,
     stop_check=None,
     trace=None,
+    claim=None,
 ):
     """
     Live Streaming Draft (#1):
@@ -925,7 +930,7 @@ def _stream_model_turn(
             contents=contents,
             config=config,
         ):
-            if stop_check and stop_check():
+            if (stop_check and stop_check()) or (claim and not claim()):
                 return "", [], None, True
             if time.monotonic() >= deadline - 0.5:
                 raise TimeoutError("Agent hard wall-clock deadline reached during stream")
@@ -994,6 +999,54 @@ def _stream_model_turn(
         txt = (getattr(resp, "text", None) or "").strip() if not fcalls else ""
         content = resp.candidates[0].content if (getattr(resp, "candidates", None) and resp.candidates[0].content) else None
         return txt, fcalls, content, False
+
+
+def _race_turns(runners: list, wait: float, deadline: float):
+    """Тегін модельдер жарысы -> (модель, нәтижесі). runners: [(модель, fn(claim))].
+
+    Біріншісі `wait` секунд үндемесе не қате берсе, келесісі қатар қосылады; кім бірінші сөйлесе, жауап соныкі, қалғаны тоқтайды.
+    """
+    lock, results, winner = threading.Lock(), queue.Queue(), []
+
+    def start(key, fn):
+        def claim():
+            with lock:
+                if not winner:
+                    winner.append(key)
+                return winner[0] == key
+
+        def run():
+            try:
+                results.put((key, fn(claim), None))
+            except Exception as e:
+                results.put((key, None, e))
+        threading.Thread(target=run, daemon=True).start()
+
+    waiting = list(runners)
+    start(*waiting.pop(0))
+    running, errors, next_at = 1, [], time.monotonic() + wait
+    while running or waiting:
+        now = time.monotonic()
+        if now >= deadline:
+            raise TimeoutError("race deadline")
+        if waiting and not winner and now >= next_at:
+            start(*waiting.pop(0))
+            running, next_at = running + 1, now + wait
+            continue
+        try:
+            key, result, err = results.get(timeout=max(0.01, min(deadline, next_at if waiting and not winner else deadline) - now))
+        except queue.Empty:
+            continue
+        running -= 1
+        if err is None and ((winner and winner[0] == key) or (not winner and not result[3])):
+            return key, result  # result[3] — тоқтатылды: жеңілген модельдің бос нәтижесі алынбайды
+        if err is not None:
+            _record_model_failure(key, err)
+            errors.append(err)
+            if winner and winner[0] == key:
+                winner.clear()  # сөйлеп тұрып үзілді: қалғандары жалғастыра алады
+            next_at = time.monotonic()  # келесісін күтпей қосамыз
+    raise errors[-1] if errors else RuntimeError("race: жауап жоқ")
 
 
 def _append_structured_ids_to_summary(plain_summary: str, items: list) -> str:
@@ -1243,6 +1296,34 @@ def run_halal_agent(
     deadline = time.monotonic() + MAX_AGENT_SECONDS
     fail_reasons = []
 
+    def model_config(use_thinking_level):
+        # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
+        thinking = gtypes.ThinkingConfig(thinking_level=trace.level if trace else "low") if use_thinking_level else gtypes.ThinkingConfig(thinking_budget=0)
+        return gtypes.GenerateContentConfig(
+            system_instruction=system_instruction, tools=tool_callables, thinking_config=thinking,
+            automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True))
+
+    # Қосымша: тегін модельдер жарысады, бірінші сөйлегені жауапты соңына дейін өзі жүргізеді.
+    opening = None
+    runners = [c for c in candidates if not _is_model_in_cooldown(c[0])] if look_first and ai_studio_only() else []
+    if len(runners) > 1:
+        def turn(c):
+            return lambda claim: _stream_model_turn(
+                client_obj=c[2], model_name=c[1], contents=list(base_contents), config=model_config(c[3]), deadline=deadline,
+                stream_callback=None if is_group else stream_callback, stop_check=stop_check, claim=claim, **({"trace": trace} if trace else {}))
+        if trace:
+            trace("prompt", model="race", sys_chars=len(system_instruction), history=len(history_pairs))
+        try:
+            first_key, opening = _race_turns([(c[0], turn(c)) for c in runners], RACE_AFTER_SECONDS, min(deadline, time.monotonic() + PER_CALL_TIMEOUT_SECONDS))
+            candidates = sorted(candidates, key=lambda c: c[0] != first_key)
+            if trace:
+                trace("race_won", model=first_key)
+        except Exception as err:
+            fail_reasons.append(f"race:{type(err).__name__}")
+            print(f"[agent_core] жарыста ешбір тегін модель жауап бермеді ({type(err).__name__})")
+            if trace:
+                trace("model_failed", model="race", error=re.sub(r"AIza[\w-]+", "***", str(err))[:900])
+
     for model_key, model_name, client_obj, use_thinking_level in candidates:
         remaining = deadline - time.monotonic()
         if remaining <= 1.5:
@@ -1255,19 +1336,9 @@ def run_halal_agent(
             continue
 
         contents = list(base_contents)
-        cfg_kwargs = {
-            "system_instruction": system_instruction,
-            "tools": tool_callables,
-            "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
-        }
-        if use_thinking_level:
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level=trace.level if trace else "low")
-        else:
-            # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_budget=0)
-        config = gtypes.GenerateContentConfig(**cfg_kwargs)
+        config = model_config(use_thinking_level)
 
-        if trace:
+        if trace and opening is None:
             trace("prompt", model=model_key, sys_chars=len(system_instruction), history=len(history_pairs))
         try:
             final_text = ""
@@ -1288,7 +1359,8 @@ def run_halal_agent(
 
                 # Тек жеке чатта live streaming draft қосамыз
                 turn_stream_cb = stream_callback if (stream_callback and not is_group) else None
-                turn_text, fcalls, model_content, was_stopped = _stream_model_turn(
+                turn_result, opening = opening, None
+                turn_text, fcalls, model_content, was_stopped = turn_result or _stream_model_turn(
                     client_obj=client_obj,
                     model_name=model_name,
                     contents=contents,

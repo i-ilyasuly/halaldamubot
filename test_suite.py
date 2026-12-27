@@ -3307,7 +3307,38 @@ class TestMobileChat(unittest.TestCase):
         with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
             self.assertTrue(agent_core.ai_studio_only())
             keys = [c[0] for c in agent_core._get_model_candidates(None, object())]
-        self.assertEqual(keys, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"])  # бірі бас тартса, келесі тегіні
+        self.assertEqual(keys, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-helium"])  # бірі бас тартса, келесі тегіні
+
+    def test_free_models_race_and_the_first_to_speak_answers(self):
+        from agent_core import _race_turns
+        said = []
+        def model(name, silence, text="жауап", error=None):
+            def run(claim):
+                time.sleep(silence)
+                if error:
+                    raise error
+                if not claim():
+                    return "", [], None, True
+                said.append(name)
+                return text, [], None, False
+            return name, run
+        end = lambda: time.monotonic() + 3
+        with patch("agent_core._record_model_failure") as failed:
+            self.assertEqual(_race_turns([model("a", 0.01), model("b", 0)], 0.2, end()), ("a", ("жауап", [], None, False)))
+            self.assertEqual(said, ["a"])  # тез жауап берсе, екіншісі мүлде сұралмайды
+            t = time.monotonic()
+            self.assertEqual(_race_turns([model("a", 1.5), model("b", 0.01)], 0.05, end())[0], "b")
+            self.assertLess(time.monotonic() - t, 1)
+            self.assertEqual(_race_turns([model("a", 0.2), model("b", 0.6)], 0.05, end())[0], "a")
+            failed.assert_not_called()
+            t = time.monotonic()
+            self.assertEqual(_race_turns([model("a", 0, error=RuntimeError("503")), model("b", 0.01)], 2, end())[0], "b")
+            self.assertLess(time.monotonic() - t, 1)  # қате берсе, күтпей бірден келесісі
+            failed.assert_called_once()
+            with self.assertRaises(RuntimeError):
+                _race_turns([model("a", 0, error=RuntimeError("503")), model("b", 0, error=RuntimeError("503"))], 0.05, end())
+            with self.assertRaises(TimeoutError):
+                _race_turns([model("a", 1), model("b", 1)], 0.05, time.monotonic() + 0.2)
 
     def test_app_server_never_calls_paid_gemini(self):
         """Ш-034: серверде басқаша қойылса да, қосымша тек тегін Gemini-ді қолданады."""

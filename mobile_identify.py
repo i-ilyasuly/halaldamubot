@@ -148,7 +148,7 @@ def _paths():
     """Чат агентінің төлем ережесімен бірдей: AGENT_AI_STUDIO_ONLY болса, Vertex шақырылмайды."""
     out = []
     model = (os.environ.get("APP_IDENTIFY_MODEL") or "gemini-3.5-flash-lite").strip()
-    backup = (os.environ.get("APP_IDENTIFY_BACKUP_MODEL") or "gemini-3.8-flash").strip()
+    backup = (os.environ.get("APP_IDENTIFY_BACKUP_MODEL") or "gemini-3.1-flash-lite").strip()
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     studio_only = (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on")
     if key:

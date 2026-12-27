@@ -335,9 +335,16 @@ def _title_model(prompt):
     from google import genai
     model = (os.environ.get("AGENT_PRIMARY_MODEL") or "gemini-3.5-flash-lite").strip()
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if key:  # тегін екі модель: тезі бірінші, ол бас тартса екіншісі
+        for name in ("gemini-3.1-flash-lite", model):
+            try:
+                client = genai.Client(api_key=key, http_options={"timeout": 4000})  # сұрау біткенше сақталуы керек
+                text = client.models.generate_content(model=name, contents=prompt).text
+                if text:
+                    return text
+            except Exception as e:
+                print(f"[mobile_chat] title error: {name} {type(e).__name__}")
     paths = []
-    if key:
-        paths.append(lambda: genai.Client(api_key=key, http_options={"timeout": 4000}))
     if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip() not in ("1", "true"):
         paths.append(lambda: genai.Client(vertexai=True, project=os.environ.get("PROJECT_ID", "momyn-t1"),
                                           location="global", http_options={"timeout": 4000}))
