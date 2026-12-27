@@ -13,6 +13,8 @@ import { REF } from '../../src/theme/tokens';
 import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
+import { cityCenter } from '../../src/places/cities';
+import { prefsStore } from '../../src/prefs';
 import { metres, rowAddress } from '../../src/places/address';
 import { PlacePhoto } from '../../src/places/PlacePhoto';
 import { SHADOW } from '../../src/theme/shadow';
@@ -48,7 +50,8 @@ export default function Places() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
   const loading = React.useRef(false);
-  const [cam, setCam] = useState<{ lat: number; lon: number; delta: number; n: number } | null>(null); // пайдаланушы өзі сұраған көрініс
+  const [cam, setCam] = useState<{ lat: number; lon: number; delta: number; n: number; jump?: boolean } | null>(null); // пайдаланушы өзі сұраған көрініс
+  const [start, setStart] = useState<{ lat: number; lon: number; delta: number } | null>(null); // карта салынатын жер: белгілі орын, болмаса қаласы
   const locate = React.useCallback(async (mine = false) => {
     if (loading.current) return;
     loading.current = true;
@@ -84,7 +87,8 @@ export default function Places() {
   // Карта қай кезде ашылса да, пайдаланушының өз орны көрінеді (Патша, 2026-12-27). Чаттан ашылса, сол көрініс бір рет көрсетіледі.
   // Камера бет ашылған сәтте ғана жылжиды: фонда тұрған карта жылжу бұйрығын елемейтін, содан бөтен жерде қалып қоятын.
   const touched = React.useRef(false);
-  const goHome = React.useCallback((loc: { lat: number; lon: number }) => { setMe(loc); setCam((v) => ({ ...loc, delta: 0.03, n: (v?.n ?? 0) + 1 })); }, []);
+  const goHome = React.useCallback((loc: { lat: number; lon: number }) => { setMe(loc); setCam((v) => ({ ...loc, delta: 0.03, jump: true, n: (v?.n ?? 0) + 1 })); }, []);
+  useEffect(() => { knownLocation().then((loc) => setStart(loc ? { ...loc, delta: 0.03 } : { ...cityCenter(prefsStore.get().city), delta: 0.12 })); }, []);
   useFocusEffect(React.useCallback(() => {
     if (demo || placesStore.takeAsked()) return;
     let gone = false;
@@ -103,7 +107,7 @@ export default function Places() {
   // Чатта басылған орын картада таңдалып көрсетіледі; «Бәрін» басылса, сол радиус пен сол мекеме түгел көрінеді.
   const showView = () => {
     const v = placesStore.view();
-    setCam((was) => (v?.at ? { ...v.at, n: (was?.n ?? 0) + 1 } : null));
+    setCam((was) => (v?.at ? { ...v.at, jump: true, n: (was?.n ?? 0) + 1 } : null));
     setQuery(v?.query ?? ''); setCategory(v?.category ?? 'all');
   };
   useEffect(() => { if (placesStore.view()) showView(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -147,7 +151,7 @@ export default function Places() {
   const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(shown.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
   // Іздеу не санат таңдалғанын көрсетпесе, карта сол тізімнің біріншісіне барады.
   const aim = found >= 0 ? pick : (query || far.length) && sel ? sel : null;
-  const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : undefined);
+  const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : start ?? undefined);
   const [boxH, setBoxH] = useState<number>(REF.height);
   const [headH, setHeadH] = useState(110);
   const kb = useKeyboardHeight();
@@ -155,7 +159,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} />
+        {start || demo ? <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} /> : null}
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>

@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { MapCanvas } from './PlacesParts';
 import type { MapPoint, PlaceMapProps } from './PlaceMap';
 import { type } from '../theme/type';
+import { Aim, strayed, zoomFor } from './camera';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
 
@@ -40,6 +41,7 @@ function regionOf(points: { lat: number; lon: number }[]) {
 
 const DOT = { light: require('../../assets/map/dot-light.png'), dark: require('../../assets/map/dot-dark.png') };
 const MID = { x: 0.5, y: 0.5 };
+const KAZAKHSTAN = { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 };
 
 const Dot = React.memo(function Dot({ id, lat, lon, on, dark, onPress }: { id: string; lat: number; lon: number; on: boolean; dark: boolean; onPress: (id: string) => void }) {
   return <Marker coordinate={{ latitude: lat, longitude: lon }} image={dark ? DOT.dark : DOT.light} anchor={MID} opacity={on ? 1 : 0} zIndex={on ? 1 : 0} tracksViewChanges={false} onPress={() => { if (on) onPress(id); }} />;
@@ -83,10 +85,30 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
   const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
   const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta},${center?.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
   const region = () => around ?? regionOf(focus);
+  const known = !!around || focus.length > 0;
+  const aimOf = (): Aim => { const r = region(); return { lat: r.latitude, lon: r.longitude, dLat: r.latitudeDelta, dLon: r.longitudeDelta }; };
+  const cameraOf = (a: Aim) => ({ center: { latitude: a.lat, longitude: a.lon }, zoom: zoomFor(a, screen, height - topPadding - bottomPadding), heading: 0, pitch: 0, altitude: 0 });
   const [up, setUp] = useState(false); // карта салынып бітпей берілген бұйрық орындалмайды: дайын болған соң қайталанады
+  // Нысана: камера шынымен сонда барғанша тексеріліп, жолда қалса қайта қойылады. Пайдаланушы картаға тисе, бірден босатылады.
+  const goal = useRef<{ a: Aim; until: number } | null>(null);
+  const put = () => { const g = goal.current; if (g) ref.current?.setCamera(cameraOf(g.a)); };
   useEffect(() => {
-    if (!lite && up && (around || focus.length)) ref.current?.animateToRegion(region(), 350);
+    if (lite || !up || !known) return;
+    const a = aimOf();
+    goal.current = { a, until: Date.now() + 2600 };
+    if (center?.jump) put(); else ref.current?.animateCamera(cameraOf(a), { duration: 350 });
+    const checks = [500, 1100, 2400].map((ms) => setTimeout(async () => {
+      const g = goal.current;
+      if (g?.a !== a) return;
+      const now = await ref.current?.getCamera().catch(() => null);
+      if (goal.current?.a === a && strayed(a, cameraOf(a).zoom, now)) put();
+      if (ms === 2400) goal.current = null;
+    }, ms));
+    return () => checks.forEach(clearTimeout);
   }, [key, up]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Төменгі карточка шығып, картаның ашық бөлігі өзгерсе, кітапхана жүріп бара жатқан камераны тоқтатып тастайды: нысанаға қайта қоямыз.
+  useEffect(() => { if (up && goal.current && Date.now() < goal.current.until) put(); }, [topPadding, bottomPadding, height]); // eslint-disable-line react-hooks/exhaustive-deps
+  const release = () => { goal.current = null; onTouch?.(); };
   // Көп мекемеде белгі — дайын сурет (бәріне бір бума), ал санат пен іздеу оларды тек көрсетеді не жасырады.
   // Бұрын әр белгі бөлек салынып, санат ауысқанда жүздегені қайта салынатын: карта содан қататын (Патша, 2026-12-26).
   const many = points.length > 20;
@@ -95,20 +117,19 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
   const press = useCallback((id: string) => pick.current?.(id), []);
   if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
   return (
-    <View style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
+    <View onTouchStart={lite ? undefined : release} style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
       <MapView
         ref={ref}
         // lite режимі аймақ өзгерісін елемейді, сондықтан жаңа нәтижеде қайта құрылады.
         key={lite ? key : 'full'}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         style={{ flex: 1 }}
-        initialRegion={around || focus.length ? region() : { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 }}
+        {...(lite || !known ? { initialRegion: known ? region() : KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
         liteMode={lite}
         customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
         showsPointsOfInterests={false}
         showsIndoors={false}
         onMapReady={() => setUp(true)}
-        onPanDrag={onTouch}
         showsUserLocation
         showsMyLocationButton={false}
         toolbarEnabled={false}

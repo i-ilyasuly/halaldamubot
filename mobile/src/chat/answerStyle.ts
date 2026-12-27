@@ -4,6 +4,7 @@ import { font } from '../theme/fonts';
 
 // Жауаптың көрінісі. Барлық сан Патша 2026-12-26 жіберген Gemini скриншоттарынан өлшенген (1080 px = 360 dp).
 export const LINE: TextStyle = { fontFamily: font.regular, fontSize: 16, lineHeight: 26 };
+export const SOURCE: TextStyle = { fontSize: 12, lineHeight: 17 }; // «Дереккөз: …»
 export const TABLE_LINE: TextStyle = { fontSize: 16, lineHeight: 22 };
 export const TABLE_TIGHT: TextStyle = { fontSize: 14, lineHeight: 20 };
 export const HEAD: Record<string, TextStyle> = {

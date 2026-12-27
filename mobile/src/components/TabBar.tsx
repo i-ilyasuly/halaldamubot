@@ -297,12 +297,12 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, name, ink, ink3,
   });
   const grey = useAnimatedStyle(() => ({ opacity: Math.min(1, onK(sel.get(), prevSel.get(), selT.get()) * 2.5) }));
   const dark = useAnimatedStyle(() => { const k = onK(sel.get(), prevSel.get(), selT.get()); return { opacity: k * k * (3 - 2 * k) }; });
-  const icon = name === 'chat' ? 'tabChat' : name === 'scanner' ? 'tabScan' : name === 'places' ? 'tabPlaces' : 'user';
+  const icon = name === 'chat' ? 'tabChat' : name === 'scanner' ? 'tabScan' : name === 'places' ? 'tabPin' : 'user';
   const on = (color: string) =>
     name === 'chat' ? <Icon name="tabChat" color={color} fill={color} size={ICON} />
       : name === 'scanner' ? <Icon name="tabScan" color={color} size={ICON} sw={2.9} />
         : name === 'profile' ? <Icon name="user" color={color} fill={color} size={ICON} />
-          : (<View><Icon name="storeRoof" color={color} fill={color} size={ICON} /><View style={StyleSheet.absoluteFill}><Icon name="storeDoor" color={cut} fill={cut} size={ICON} /></View></View>);
+          : (<View><Icon name="tabPinBody" color={color} fill={color} size={ICON} /><View style={StyleSheet.absoluteFill}><Icon name="tabPinDot" color={cut} fill={cut} size={ICON} /></View></View>);
   return (
     <Animated.View style={[{ width: ICON, height: ICON }, move]}>
       <Animated.View style={[StyleSheet.absoluteFill, line]}><Icon name={icon} size={ICON} color={ink3} /></Animated.View>
