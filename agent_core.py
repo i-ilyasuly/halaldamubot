@@ -1042,6 +1042,13 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
 
+_FOUND_NOTES = (
+    "[БАЗАДАН ДАЙЫН РЕСМИ НӘТИЖЕ. Сұраққа осы жетсе, құрал шақырмай, бірден осымен жауап бер. "
+    "Сұралған нәрсенің бірі мұнда болмаса не сұрақ басқа нәрсе туралы болса, керек құралды шақыр. "
+    "Пайдаланушыға «нәтиже дайын» деп айтпа.]",
+    "[БАЗАДАН АЛДЫН АЛА АЛЫНҒАН РЕСМИ НӘТИЖЕ, сол құралды қайта шақырма, бірден жауап бер]",
+    "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер; мұнда жоқ басқа мекеме не қоспа да сұралса ғана құрал шақыр]",
+)
 _LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
 _NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
 _BRANDS = {"of": None, "index": None}
@@ -1190,12 +1197,7 @@ def run_halal_agent(
         if trace:
             trace("look_first", found=[f["args"] for f in found])
         if found:
-            user_prompt += (
-                "\n\n[БАЗАДАН ДАЙЫН РЕСМИ НӘТИЖЕ. Сұраққа осы жетсе, құрал шақырмай, бірден осымен жауап бер. "
-                "Сұралған нәрсенің бірі мұнда болмаса не сұрақ басқа нәрсе туралы болса, керек құралды шақыр. "
-                "Пайдаланушыға «нәтиже дайын» деп айтпа.]\n"
-                + json.dumps(found, ensure_ascii=False, default=str)
-            )
+            user_prompt += "\n\n" + _FOUND_NOTES[trace.pick if trace else 0] + "\n" + json.dumps(found, ensure_ascii=False, default=str)
 
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])
