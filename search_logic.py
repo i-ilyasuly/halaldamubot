@@ -445,6 +445,8 @@ def _best_confidence(c1, c2):
 def search_data(query_text):
     load_cache()
     results = []
+    import fast_paths
+    match = fast_paths.is_match if fast_paths.FAST.get() else _is_match  # сынақ режимі, нәтижесі бірдей
 
     # ── E-КОД ІЗДЕУ ───────────────────────────────────────────────────────
     e_base, e_variant = parse_e_code(query_text)
@@ -472,8 +474,8 @@ def search_data(query_text):
         legal = c.get("legal_name", "") or ""
         if not title and not legal:
             continue
-        conf_title = _is_match(query_text, title) if title else 'none'
-        conf_legal = _is_match(query_text, legal) if (legal and legal != title) else 'none'
+        conf_title = match(query_text, title) if title else 'none'
+        conf_legal = match(query_text, legal) if (legal and legal != title) else 'none'
         confidence = _best_confidence(conf_title, conf_legal)
         if confidence != 'none':
             item = format_item_dict(c, "Мекеме")
@@ -501,8 +503,8 @@ def search_data(query_text):
     for i in CACHE["ingredients"]:
         title = i.get("title", "") or ""
         name = i.get("name", "") or ""
-        conf_title = _is_match(query_text, title) if title else 'none'
-        conf_name = _is_match(query_text, name) if name else 'none'
+        conf_title = match(query_text, title) if title else 'none'
+        conf_name = match(query_text, name) if name else 'none'
         confidence = _best_confidence(conf_title, conf_name)
         if confidence == 'none':
             continue

@@ -3380,6 +3380,13 @@ class TestMobileChat(unittest.TestCase):
         with mock.patch.object(geo_points, "_checked", {"c_9": {"address": c["address"], "lat": 42.91, "lon": 71.4}}):
             self.assertEqual(search_logic._true_coords(c, {(42.9, 71.37)}), (42.91, 71.4))
 
+    def test_fast_search_gives_the_same_answer(self):
+        import fast_paths
+        titles = ["«Bahandi» фастфуд желісі", "ТОО «Рахат»", "KFC", "Мясной двор-1", "Hani", "Demilune", "Сүт әлемі", "«Maki Maki» Almaty", "E471 (моно- и диглицериды)", "5+", ""]
+        for q in ["Bahandi", "баханди", "Рахат шоколады", "KFC", "emil", "Hani", "хани", "сут алеми", "maki", "мясной", "моноглицериды", "Рахад", "xyz", "", "5+"]:
+            for title in titles:
+                self.assertEqual(fast_paths.is_match(q, title), search_logic._is_match(q, title), (q, title))
+
     def test_trace_needs_the_key(self):
         import perf
         self.assertIsNone(perf.open_trace({"text": "x"}))

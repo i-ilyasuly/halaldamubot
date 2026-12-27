@@ -1056,7 +1056,8 @@ def _prefetch(tools_map: dict, text: str) -> list:
                 calls = [("search_qmdb_ingredients", {"query": name})]
                 break
     if not calls:
-        brands = dict.fromkeys(b for c in CACHE.get("companies") or [] for b in [brand_asked(c, text)] if b)
+        import fast_paths
+        brands = fast_paths.brands_in(text) if fast_paths.FAST.get() else dict.fromkeys(b for c in CACHE.get("companies") or [] for b in [brand_asked(c, text)] if b)
         calls = [("search_qmdb_companies", {"query": b}) for b in list(brands)[:2]]
     return [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
 
@@ -1101,6 +1102,12 @@ def run_halal_agent(
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
     exp = trace.exp if trace else {}
+    if trace:
+        import fast_paths
+        fast_paths.FAST.set(bool(exp.get("fast")))
+    if exp.get("pack"):
+        import perf
+        perf.pack_test(trace)
     if exp.get("model") and ai_studio_client is not None:
         candidates = [(exp["model"], exp["model"], ai_studio_client, True)]
     if trace:

@@ -24,7 +24,8 @@ class Trace:
         self.marks.append([round((time.perf_counter() - self.t0) * 1000, 1), name, extra] if extra else [round((time.perf_counter() - self.t0) * 1000, 1), name])
 
     def dump(self):
-        return {**self.info, "exp": self.exp, "marks": list(self.marks)}
+        from db_core import CACHE
+        return {**self.info, "exp": self.exp, "load_ms": CACHE.get("load_ms"), "size": [len(CACHE.get("companies") or []), len(CACHE.get("ingredients") or [])], "marks": list(self.marks)}
 
 
 def open_trace(data):
@@ -34,6 +35,19 @@ def open_trace(data):
     if not isinstance(key, str) or not hmac.compare_digest(hashlib.sha256(key.encode("utf-8")).hexdigest(), KEY_HASH):
         return None
     return Trace(req.get("exp"))
+
+
+def pack_test(trace):
+    """База бір қысылған файлда жатса, оны ашу қанша болар еді? Дерек ешқайда жазылмайды, тек жадта өлшенеді."""
+    import json
+    import zlib
+    from db_core import CACHE, load_cache
+    load_cache()
+    raw = json.dumps([CACHE["companies"], CACHE["ingredients"]], ensure_ascii=False, default=str).encode("utf-8")
+    packed = zlib.compress(raw, 6)
+    t = time.perf_counter()
+    json.loads(zlib.decompress(packed))
+    trace("pack_test", open_ms=round((time.perf_counter() - t) * 1000, 1), raw_kb=len(raw) // 1024, packed_kb=len(packed) // 1024)
 
 
 def usage(chunk):

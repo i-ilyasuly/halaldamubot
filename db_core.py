@@ -89,6 +89,8 @@ def load_cache():
 
     # 1. Алдымен таза Gold базасынан (`enriched_companies` / `enriched_ingredients`) оқимыз
     loaded_enriched = False
+    import time
+    took = [time.perf_counter()]  # базаны жүктеудің бөліктері (perf.py есебі үшін)
     try:
         enr_comps = db.collection("enriched_companies").select([
             "id", "source_ids", "title", "title_kz", "title_ru", "legal_name",
@@ -111,6 +113,7 @@ def load_cache():
             if not d.get("categories") and d.get("category_names"):
                 d["categories"] = d["category_names"]
             enr_list.append(d)
+        took.append(time.perf_counter())
         if enr_list:
             try:
                 from geo_points import correct_companies
@@ -121,6 +124,7 @@ def load_cache():
                 print(f"[db_core] нүкте мен қайталануды түзету іркілісі: {geo_err}")
             CACHE["companies"] = enr_list
             loaded_enriched = True
+        took.append(time.perf_counter())
     except Exception as enr_err:
         print(f"[db_core] enriched_companies оқу іркілісі, шикі базаға ауысу: {enr_err}")
 
@@ -167,6 +171,8 @@ def load_cache():
 
     CACHE["loaded"] = True
     CACHE["loaded_at"] = now
+    took.append(time.perf_counter())
+    CACHE["load_ms"] = [round((b - a) * 1000) for a, b in zip(took, took[1:])]  # [мекемелер, түзету, қалғаны мен қоспалар]
 
 def clear_cache():
     global CACHE
