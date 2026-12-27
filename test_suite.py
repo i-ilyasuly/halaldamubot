@@ -3312,15 +3312,16 @@ class TestMobileChat(unittest.TestCase):
     def test_free_models_race_and_the_first_to_speak_answers(self):
         from agent_core import _race_turns
         said = []
-        def model(name, silence, text="жауап", error=None):
+        def model(name, silence, text="жауап", error=None, freeze=0):
             def run(claim):
                 time.sleep(silence)
                 if error:
                     raise error
-                if not claim():
+                if not claim(True):
                     return "", [], None, True
                 said.append(name)
-                return text, [], None, False
+                time.sleep(freeze)
+                return (text, [], None, False) if claim(False) else ("", [], None, True)
             return name, run
         end = lambda: time.monotonic() + 3
         with patch("agent_core._record_model_failure") as failed:
@@ -3335,6 +3336,9 @@ class TestMobileChat(unittest.TestCase):
             self.assertEqual(_race_turns([model("a", 0, error=RuntimeError("503")), model("b", 0.01)], 2, end())[0], "b")
             self.assertLess(time.monotonic() - t, 1)  # қате берсе, күтпей бірден келесісі
             failed.assert_called_once()
+            t = time.monotonic()  # сөйлеп барып қатып қалса, екіншісі жауапты өзіне алады
+            self.assertEqual(_race_turns([model("a", 0, freeze=1.5), model("b", 0.01)], 0.05, end(), stall=0.2)[0], "b")
+            self.assertLess(time.monotonic() - t, 1)
             with self.assertRaises(RuntimeError):
                 _race_turns([model("a", 0, error=RuntimeError("503")), model("b", 0, error=RuntimeError("503"))], 0.05, end())
             with self.assertRaises(TimeoutError):

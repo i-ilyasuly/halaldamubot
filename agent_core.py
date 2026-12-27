@@ -930,7 +930,7 @@ def _stream_model_turn(
             contents=contents,
             config=config,
         ):
-            if (stop_check and stop_check()) or (claim and not claim()):
+            if (stop_check and stop_check()) or (claim and not claim(False)):
                 return "", [], None, True
             if time.monotonic() >= deadline - 0.5:
                 raise TimeoutError("Agent hard wall-clock deadline reached during stream")
@@ -943,6 +943,8 @@ def _stream_model_turn(
                     first = trace("chunk1") or True
             if c_fcalls:
                 fcalls.extend(c_fcalls)
+                if claim and not claim(True):
+                    return "", [], None, True
             cands = getattr(chunk, "candidates", None) or []
             if cands and getattr(cands[0], "content", None) and getattr(cands[0].content, "parts", None):
                 for p in cands[0].content.parts:
@@ -955,6 +957,9 @@ def _stream_model_turn(
                     text_parts.append(c_txt)
                     now = time.monotonic()
                     joined = "".join(text_parts)
+                    # Бір-екі әріп әлі сөз емес: экранға шығатын мәтін жиналғанда ғана «сөйледі» деп саналады.
+                    if claim and len(joined) >= 24 and not claim(True):
+                        return "", [], None, True
                     if (now - last_push) >= 0.35 and len(joined) >= 24:
                         last_push = now
                         try:
@@ -1001,19 +1006,23 @@ def _stream_model_turn(
         return txt, fcalls, content, False
 
 
-def _race_turns(runners: list, wait: float, deadline: float):
+def _race_turns(runners: list, wait: float, deadline: float, stall: float = 2.0):
     """Тегін модельдер жарысы -> (модель, нәтижесі). runners: [(модель, fn(claim))].
 
     Біріншісі `wait` секунд үндемесе не қате берсе, келесісі қатар қосылады; кім бірінші сөйлесе, жауап соныкі, қалғаны тоқтайды.
+    Сөйлеп тұрып `stall` секунд қатып қалса (~2 % жауапта болды), келесісі қосылып, қайта жарысады.
+    claim(True) — «сөйледім», claim(False) — «жалғастыра берсем бола ма»; False қайтса, модель тоқтауы керек.
     """
-    lock, results, winner = threading.Lock(), queue.Queue(), []
+    lock, results, winner, spoke = threading.Lock(), queue.Queue(), [], {}
 
     def start(key, fn):
-        def claim():
+        def claim(speaking):
             with lock:
-                if not winner:
-                    winner.append(key)
-                return winner[0] == key
+                if speaking:
+                    spoke[key] = time.monotonic()
+                    if not winner:
+                        winner.append(key)
+                return not winner or winner[0] == key
 
         def run():
             try:
@@ -1029,22 +1038,32 @@ def _race_turns(runners: list, wait: float, deadline: float):
         now = time.monotonic()
         if now >= deadline:
             raise TimeoutError("race deadline")
-        if waiting and not winner and now >= next_at:
-            start(*waiting.pop(0))
+        with lock:
+            due = (spoke[winner[0]] + stall) if winner else next_at
+            if waiting and now >= due:
+                winner.clear()
+                go = waiting.pop(0)
+            else:
+                go = None
+        if go:
+            start(*go)
             running, next_at = running + 1, now + wait
             continue
         try:
-            key, result, err = results.get(timeout=max(0.01, min(deadline, next_at if waiting and not winner else deadline) - now))
+            key, result, err = results.get(timeout=max(0.01, min(deadline, due if waiting else deadline) - now))
         except queue.Empty:
             continue
         running -= 1
-        if err is None and ((winner and winner[0] == key) or (not winner and not result[3])):
+        with lock:
+            mine = bool(winner) and winner[0] == key
+            if err is not None and mine:
+                winner.clear()  # сөйлеп тұрып үзілді: қалғандары жалғастыра алады
+            free = not winner
+        if err is None and (mine or (free and not result[3])):
             return key, result  # result[3] — тоқтатылды: жеңілген модельдің бос нәтижесі алынбайды
         if err is not None:
             _record_model_failure(key, err)
             errors.append(err)
-            if winner and winner[0] == key:
-                winner.clear()  # сөйлеп тұрып үзілді: қалғандары жалғастыра алады
             next_at = time.monotonic()  # келесісін күтпей қосамыз
     raise errors[-1] if errors else RuntimeError("race: жауап жоқ")
 
