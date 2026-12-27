@@ -3530,6 +3530,20 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(got[0]["result"]["other_city_items"][0]["title"], "Рахат — Лукум")
         self.assertIn("other_city_items", got[0]["result"]["note"])
 
+    def test_expired_date_is_never_called_valid(self):
+        from agent_tools import _compact_item
+        self.assertEqual(_compact_item({"title": "A", "status": "❌ Мерзімі аяқталған", "date_end": "10.08.2026"}).get("certificate_expired_on"), "10.08.2026")
+        self.assertNotIn("certificate_valid_until", _compact_item({"title": "A", "status": "🚫 Қайтарып алынған", "date_end": "10.08.2027"}))
+        self.assertEqual(_compact_item({"title": "A", "status": "✅ Белсенді", "date_end": "10.08.2027"})["certificate_valid_until"], "10.08.2027")
+
+    def test_list_tells_the_full_count_not_the_shown_five(self):
+        from agent_tools import AgentToolContext, build_agent_tools
+        many = [{"id": str(i), "type": "Мекеме", "title": f"Кафе {i}", "status": "✅ Белсенді"} for i in range(43)]
+        many.insert(0, {"id": "x", "type": "Мекеме", "title": "Кеше біткен", "status": "❌ Мерзімі аяқталған"})
+        with mock.patch.object(search_logic, "search_by_category", side_effect=lambda *a, limit=30, **k: many[:limit]):
+            res = build_agent_tools(AgentToolContext(0, "kz"))["search_by_category"]("кафе", "Астана")
+        self.assertEqual((res["total_found"], res["shown_count"], len(res["items"])), (43, 5, 5))
+
     def test_look_first_goes_only_from_the_app(self):
         import inspect, agent_core, mobile_chat
         seen = {}

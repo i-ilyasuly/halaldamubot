@@ -1191,7 +1191,8 @@ def run_halal_agent(
         if trace:
             trace("look_first", found=[f["args"] for f in found])
         if found:
-            user_prompt += "\n\n" + _FOUND_NOTE + "\n" + json.dumps(found, ensure_ascii=False, default=str)
+            from formatters import _localize_status  # орысша жауапта «Мерзімі аяқталған» деген қазақша сөз қалмасын
+            user_prompt += "\n\n" + _FOUND_NOTE + "\n" + _localize_status(json.dumps(found, ensure_ascii=False, default=str), lang)
 
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])

@@ -151,7 +151,8 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
     if item.get("desc"):
         out["legal_name_or_desc"] = str(item["desc"])[:200]
     if item.get("date_end"):
-        out["certificate_valid_until"] = item["date_end"]
+        # Мерзімі өткен күнді «valid_until» деп берсек, модель «… дейін жарамды» деп қателеседі (2026-12-27).
+        out["certificate_valid_until" if "Белсенді" in out["status"] else "certificate_expired_on"] = item["date_end"]
     if item.get("region"):
         out["region"] = item["region"]
     # Мекеменің телефон нөмірі агентке берілмейді: жауапта көрсетілмеуі керек.
@@ -541,14 +542,16 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             _, city_stems = extract_city_from_text(clean_city)
             if not city_stems:
                 city_stems = [clean_city.lower()[:5]]
-        items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=safe_lim)
+        items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=500)
+        items = [i for i in items if "Белсенді" in str(i.get("status") or "")]  # базадағы белгі ескірсе де, бүгінгі күнмен есептелген мәртебе шешеді
         ctx.record_items_hints(items[:5], category=cat_key)
         return {
             "category_key": cat_key,
             "city": clean_city,
-            "total_found": len(items),
+            "total_found": len(items),  # толық саны: бұрын көрсетілген бесеуі «барлығы бесеу» болып айтылатын
+            "shown_count": len(items[:min(safe_lim, 5)]),
             "numbered_buttons_attached": len(items) >= 2,
-            "items": [_compact_item(i) for i in items[:5]],
+            "items": [_compact_item(i) for i in items[:min(safe_lim, 5)]],
         }
 
     def find_nearby_halal(category: str = "", limit: int = 6) -> dict:
