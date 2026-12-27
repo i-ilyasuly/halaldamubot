@@ -163,7 +163,7 @@ export async function nearestFirst(chatId: string, m: Message): Promise<boolean>
   chatStore.add(chatId, { id: uid(), role: 'user', text: t('place.toMe') }, bot({
     placeDetails: placed.map((p) => toPlaceDetail(p)),
     places: {
-      title: '', say, radii: [], active: 0, total: placed.length, kind: 'visit', brand: branch ? title : undefined, me: loc, km: Math.max(1, (best.distance_m / 1000) * 1.3),
+      title: '', say, radii: [], active: 0, total: placed.length, kind: 'visit', brand: branch ? title : undefined, me: loc, km: Math.min(8, Math.max(1, (placed[Math.min(2, placed.length - 1)].distance_m / 1000) * 1.1)), // алғашқы үшеуі кадрға сыяды
       items: placed.slice(0, 3).map((p) => toPlaceItem(p, new Date(), branch)), openLabel: t('place.showMap'),
     },
   }));
