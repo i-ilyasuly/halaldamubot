@@ -5,6 +5,7 @@ import { offlineStore } from '../src/offline';
 import { api } from '../src/api/client';
 import { Slot } from 'expo-router';
 import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
@@ -12,8 +13,13 @@ import { fontAssets } from '../src/theme/fonts';
 import { useTheme } from '../src/theme/useTheme';
 import { OverlayHost } from '../src/menu/overlayStore';
 
+// Логотип қаріптер жүктелгенше тұрады: бос экран жылт етпейді.
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
 export default function RootLayout() {
-  const [loaded] = useFonts(fontAssets);
+  const [fontsLoaded, fontsFailed] = useFonts(fontAssets);
+  const loaded = fontsLoaded || !!fontsFailed; // қаріп жүктелмесе де, қосымша ашыла береді
+  useEffect(() => { if (loaded) SplashScreen.hideAsync().catch(() => {}); }, [loaded]);
   const { scheme } = useTheme();
   // Офлайн база жүктелген болса, жаңа нұсқа шыққанда өзі жаңарады.
   useEffect(() => {
