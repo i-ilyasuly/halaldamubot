@@ -3387,6 +3387,19 @@ class TestMobileChat(unittest.TestCase):
             for title in titles:
                 self.assertEqual(fast_paths.is_match(q, title), search_logic._is_match(q, title), (q, title))
 
+    def test_prefetch_names_the_company_of_another_city(self):
+        import agent_core, fast_paths
+        tools = {"search_qmdb_companies": lambda query: {"items": [], "total_found_other_cities": 1}}
+        with mock.patch.object(fast_paths, "brands_in", return_value=["Рахат"]), mock.patch("db_core.load_cache"), \
+                mock.patch.object(search_logic, "search_data", return_value=[{"type": "Мекеме", "title": "Рахат — Лукум", "status": "Мерзімі өткен"}]):
+            token = fast_paths.FAST.set(True)
+            try:
+                got = agent_core._prefetch(tools, "Рахат халал ма?")
+            finally:
+                fast_paths.FAST.reset(token)
+        self.assertEqual(got[0]["result"]["other_city_items"][0]["title"], "Рахат — Лукум")
+        self.assertIn("other_city_items", got[0]["result"]["note"])
+
     def test_trace_needs_the_key(self):
         import perf
         self.assertIsNone(perf.open_trace({"text": "x"}))

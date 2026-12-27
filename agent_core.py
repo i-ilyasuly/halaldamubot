@@ -1064,7 +1064,15 @@ def _prefetch(tools_map: dict, text: str, category: bool = False) -> list:
         kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0]
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
-    return [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
+    found = [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
+    for f in found:
+        # Пайдаланушының қаласында жоқ, басқа қалада бар: қайсысы екені көрінбесе, модель болжап қояды.
+        if f["result"].get("total_found_other_cities"):
+            from agent_tools import _compact_item
+            from search_logic import search_data
+            f["result"]["other_city_items"] = [_compact_item(i) for i in search_data(f["args"]["query"]) if i.get("type") == "Мекеме"][:3]
+            f["result"]["note"] = "Бұл қалада жоқ. other_city_items атауы сұралған атаудан өзгеше болса, екеуі басқа мекеме екенін айт; мәртебесін (мерзімі өткен-өтпегенін) дәл көрсет."
+    return found
 
 
 def run_halal_agent(
