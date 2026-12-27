@@ -32,8 +32,17 @@ def _warm(places=False):
     base_pack.warm(places)
 
 
-if os.environ.get("K_SERVICE"):  # тек Cloud Run-да: жаңа сервер бірінші сұрақ келгенше дайындала бастайды
-    threading.Thread(target=_warm, daemon=True).start()
+_WARMING = threading.Lock()
+
+
+def _warm_once():
+    """Жаңа серверде бірінші сұраумен қатар, артта дайындала бастайды (тек Cloud Run-да).
+
+    Модуль жүктелгенде бастауға БОЛМАЙДЫ: gunicorn одан кейін процесті екіге бөледі (fork), ал сол сәтте жүріп жатқан
+    ағын құлыптарын ұстап қалып, сервер мәңгі ілінеді (2026-12-27 солай болды).
+    """
+    if os.environ.get("K_SERVICE") and _WARMING.acquire(blocking=False):
+        threading.Thread(target=_warm, daemon=True).start()
 
 
 def route(db, method, path, args, app_schema=None):
@@ -105,6 +114,7 @@ def _parse_schema(request):
 def mobile_api(request):
     import base_pack  # noqa: F401  базаны дайын көшірмеден ашады
     from db_core import db  # кеш жүктелмейді, тек клиент
+    _warm_once()
     perf.SERVED[0] += 1
     if request.method == "GET" and (request.path or "").rstrip("/") == "/v1/warm":
         _warm(places=True)
