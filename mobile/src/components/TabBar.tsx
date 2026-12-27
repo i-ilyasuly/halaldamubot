@@ -16,6 +16,7 @@ import { useKeyboardVisible } from '../theme/useKeyboard';
 import { type } from '../theme/type';
 import { t, Key } from '../i18n';
 import { Icon } from './Icon';
+import { BetaTag } from './BetaTag';
 import { dimStore } from '../menu/dimStore';
 
 export type TabName = 'chat' | 'scanner' | 'places' | 'profile';
@@ -223,7 +224,7 @@ export function TabBar({ names, active, onTab }: Props) {
                 key={name}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: i === active }}
-                accessibilityLabel={t(TABS[name].label)}
+                accessibilityLabel={name === 'scanner' ? `${t(TABS[name].label)}, ${t('scan.beta')}` : t(TABS[name].label)}
                 delayLongPress={350}
                 onPressIn={() => { if (dragging.get()) return; swallow.set(false); if (at.get() === i) press(1); }}
                 onLongPress={() => { if (dragging.get() || swallow.get()) return; held.current = i; bx.set(slots[i]); setTip(i); }}
@@ -233,6 +234,7 @@ export function TabBar({ names, active, onTab }: Props) {
               >
                 <TabIcon idx={i} cx={slots[i]} slot={slot} px={px} drag={drag} sel={sel} prevSel={prevSel} selT={selT}
                   name={name} ink={c.ink} ink3={c.ink3} cut={c.pill} />
+                {name === 'scanner' ? <View pointerEvents="none" style={s.beta}><BetaTag ring={i === active ? c.pill : c.elevated} /></View> : null}
               </Pressable>
             ))}
             {tip >= 0 && names[tip] ? (
@@ -316,6 +318,7 @@ const s = StyleSheet.create({
   capsule: { height: TAB_BAR_HEIGHT, flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD },
   pill: { position: 'absolute', left: 0, top: (TAB_BAR_HEIGHT - PILL_H) / 2, height: PILL_H, borderRadius: PILL_H / 2 },
   tab: { height: TAB_H, alignItems: 'center', justifyContent: 'center' },
+  beta: { position: 'absolute', left: '50%', marginLeft: 9, top: -2 },
   tipAnchor: { position: 'absolute', left: 0, right: 0, bottom: TAB_BAR_HEIGHT + 12, height: 32 },
   measure: { position: 'absolute', left: 0, top: 0, opacity: 0, flexDirection: 'row', width: 400 },
   bubble: { position: 'absolute', left: 0, top: 0, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },

@@ -3,6 +3,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { BackHandler } from 'react-native';
 import { ScanHistory } from '../../src/scanner/ScanHistory';
 import { scanStore, useScanView } from '../../src/scanner/scanStore';
+import { BetaNote } from '../../src/components/BetaTag';
 import { useTabSpace } from '../../src/components/TabBar';
 import { Platform, View } from 'react-native';
 import { CameraDenied } from '../../src/states/StateParts';
@@ -99,6 +100,7 @@ export default function Scanner() {
           <Overlay items={st.items} />
         </>
       ) : <LiveScanner />}
+      <BetaNote />
       {/* Тарих камераның үстінен ашылады: камера өшпейді, қайтқанда лезде дайын. */}
       {view === 'history' ? (
         <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(140)} style={{ position: 'absolute', inset: 0 }}>
