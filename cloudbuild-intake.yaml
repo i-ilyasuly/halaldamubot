@@ -1,0 +1,61 @@
+# «Қабылдау терезесі» (intake/): мекеме паспорттарын тексеріп қабылдайтын бөлек қызмет. Ботқа да, қосымша серверіне де тимейді.
+# Триггер: claude/gracious-lovelace-bvwbi6 тармағына push, тек intake/** пен осы файл өзгергенде.
+steps:
+  # 1. Күзетші: сынақ өтпесе, деплой тоқтайды
+  - id: "test"
+    name: "python:3.11-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        cd intake
+        pip install -q -r requirements.txt
+        python -m py_compile *.py
+        python -m unittest test_intake -v
+
+  # 2. Деплой. Құпиялардың мәні Secret Manager-де, мұнда тек атауы
+  - id: "deploy"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["test"]
+    entrypoint: "gcloud"
+    args:
+      - "functions"
+      - "deploy"
+      - "halal-intake"
+      - "--gen2"
+      - "--project=momyn-t1"
+      - "--region=us-central1"
+      - "--runtime=python311"
+      - "--source=intake"
+      - "--entry-point=intake"
+      - "--trigger-http"
+      - "--allow-unauthenticated"
+      - "--memory=1Gi"
+      - "--cpu=1"
+      - "--timeout=300s"
+      - "--min-instances=0"
+      - "--max-instances=2"
+      - "--concurrency=4"
+      - "--service-account=halal-intake@momyn-t1.iam.gserviceaccount.com"
+      - "--set-env-vars=ORIGINALS_BUCKET=momyn-t1-org-originals,PUBLIC_BUCKET=momyn-t1-org-photos"
+      - "--set-secrets=INTAKE_KEY=INTAKE_KEY:latest,INTAKE_ADMIN_KEY=INTAKE_ADMIN_KEY:latest"
+      - "--quiet"
+
+  # 3. Тексеру: қызмет тірі, баптауы толық (ready), кілтсіз есік жабық
+  - id: "verify"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["deploy"]
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        URL=$(gcloud functions describe halal-intake --v2 --project=momyn-t1 --region=us-central1 --format="value(serviceConfig.uri)" --quiet)
+        curl -sf "$$URL/health" | tee /dev/stderr | grep -q '"ready": true'
+        CODE=$(curl -s -o /dev/null -w '%{http_code}' "$$URL/status")
+        echo "кілтсіз /status: $$CODE"
+        [ "$$CODE" = "401" ]
+
+options:
+  logging: CLOUD_LOGGING_ONLY

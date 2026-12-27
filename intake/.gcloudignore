@@ -1,0 +1,3 @@
+test_intake.py
+__pycache__/
+*.pyc
