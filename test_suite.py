@@ -3307,8 +3307,15 @@ class TestMobileChat(unittest.TestCase):
         with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
             self.assertTrue(agent_core.ai_studio_only())
             keys = [c[0] for c in agent_core._get_model_candidates(None, object())]
-        self.assertTrue(keys)
-        self.assertFalse([k for k in keys if k.startswith("vertex:")])
+        self.assertEqual(keys, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite"])  # бірі бас тартса, келесі тегіні
+
+    def test_app_server_never_calls_paid_gemini(self):
+        """Ш-034: серверде басқаша қойылса да, қосымша тек тегін Gemini-ді қолданады."""
+        import agent_core, mobile_api, mobile_identify
+        with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "0", "GEMINI_API_KEY": "k"}):
+            mobile_api.free_gemini_only()
+            self.assertTrue(agent_core.ai_studio_only())
+            self.assertEqual({kind for kind, _ in mobile_identify._paths()}, {"studio"})
 
     def _db(self, count=1):
         from types import SimpleNamespace as N

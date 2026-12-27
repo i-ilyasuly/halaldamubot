@@ -41,8 +41,14 @@ def _modules():
     return base_pack
 
 
-if os.environ.get("K_SERVICE"):  # сервер қосылып жатқанда жүктеледі (~4,5 с), бірінші сұрақ мұны күтпейді; ағын БАСТАЛМАЙДЫ
-    _modules()
+def free_gemini_only():
+    """Патшаның шешімі (Ш-034, 2026-12-27): қосымша ақылы Gemini-ді мүлде қолданбайды, тегіні бас тартса да."""
+    os.environ["AGENT_AI_STUDIO_ONLY"] = "1"
+
+
+if os.environ.get("K_SERVICE"):
+    free_gemini_only()
+    _modules()  # сервер қосылып жатқанда жүктеледі (~4,5 с), бірінші сұрақ мұны күтпейді; ағын БАСТАЛМАЙДЫ
 
 
 def _warm(places=False):

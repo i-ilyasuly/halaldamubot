@@ -20,6 +20,7 @@ AGENT_VERTEX_MODEL = "gemini-3.5-flash-lite"
 AGENT_VERTEX_FALLBACK_MODEL = "gemini-3.8-flash"
 AGENT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
 AGENT_FALLBACK_MODEL = "gemini-3.8-flash"
+AGENT_FREE_BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
 MAX_AGENT_SECONDS = 22.0       # Барлық деңгейлерге ортақ ҚАТАҢ қабырға таймері (ешқашан 22с-тан аспайды)
@@ -1038,6 +1039,9 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
             ai_list.append((primary_m, primary_m, ai_studio_client, True))
         if fallback_m and fallback_m != primary_m:
             ai_list.append((fallback_m, fallback_m, ai_studio_client, True))
+        if vertex_client is None and ai_studio_only():
+            # Ақылы резерв жоқ: негізгісі бас тартса (503, лимит), бөлек лимиті бар басқа тегін модельдер көмектеседі.
+            ai_list += [(m, m, ai_studio_client, True) for m in AGENT_FREE_BACKUP_MODELS if m not in {c[0] for c in ai_list}]
 
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
@@ -1129,6 +1133,7 @@ def run_halal_agent(
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
     if trace:
+        candidates = candidates[trace.skip:]
         trace("clients", models=[c[0] for c in candidates])
     if not candidates:
         return None
