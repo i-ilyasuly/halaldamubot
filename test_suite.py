@@ -3586,6 +3586,14 @@ class TestMobileChat(unittest.TestCase):
             res = build_agent_tools(AgentToolContext(0, "kz"))["search_by_category"]("кафе", "Астана")
         self.assertEqual((res["total_found"], res["shown_count"], len(res["items"])), (43, 5, 5))
 
+    def test_russian_question_is_not_left_with_a_kazakh_answer(self):
+        from agent_core import _wrong_language as wrong
+        kz = "<p>ҚМДБ «Халал Даму» базасында ірімшік өндіретін бірнеше кәсіпорын сертификатталған.</p>"
+        self.assertTrue(wrong("Какие сыры халяльные?", kz, "ru"))
+        for q, a, lang in (("Какие сыры халяльные?", "<p>В базе есть «Қазақша сүт өнімдері» и «Аққу», сертификаты действуют до 2027 года.</p>", "ru"),
+                           ("Қандай ірімшік халал?", kz, "ru"), ("Қандай ірімшік халал?", kz, "kz"), ("Какие сыры?", "", "ru")):
+            self.assertFalse(wrong(q, a, lang), (q, a))
+
     def test_look_first_goes_only_from_the_app(self):
         import inspect, agent_core, mobile_chat
         seen = {}

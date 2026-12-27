@@ -1054,8 +1054,16 @@ _RULING_ASKED = re.compile(r"үкім|пәтуа|бола\s?ма|болады\s?
 _RULING_NEEDED = re.compile(r"пәтуа|үкімі|бола\s?ма\b|болады\s?ма\b|харам ба|халал ма\b|фетв|можно ли|халяль(?:на|но|ный|ная)? ли|дозволен", re.I)
 _NEED_SOURCE = ("Жауабыңда құжат нөмірі жоқ. Үкім құжаттардың бірінде ДӘЛ жазылған болса, жауапты сол құжат бойынша қайта жазып, соңына нөмірін [Д1] түрінде қой. "
                 "Ешқайсысында жоқ болса, үкім айтпа: ресми пәтуаны таба алмағаныңды айтып, fatua.kz пен 1511-ді ұсын. Бұл ескерту туралы жазба, тілін өзгертпе.")
+_NEED_RUSSIAN = "Перепиши этот же ответ полностью на русском языке, ничего не добавляя и не упоминая эту просьбу."
 _NEED_TOOL = "Бұл сұраққа жадыңнан жауап берме: алдымен керек құралды шақыр (мекеме, қоспа не ресми пәтуа іздеу), содан кейін соның нәтижесімен жауап бер."
 _BRANDS = {"of": None, "index": None}
+
+
+def _wrong_language(question: str, answer: str, lang: str) -> bool:
+    """Орысша қойылған сұраққа қазақша жауап келді ме (мекеме атауындағы бірен-саран қазақ әрпі саналмайды)."""
+    kazakh = lambda s: len(re.findall(r"[әғқңөұүһі]", (s or "").lower()))
+    letters = len(re.findall(r"[^\W\d_]", re.sub(r"<[^>]+>|«[^»]*»", "", answer or "")))
+    return lang == "ru" and not kazakh(question) and letters > 40 and kazakh(re.sub(r"<[^>]+>|«[^»]*»", "", answer)) / letters > 0.04
 
 
 def _brand_index():
@@ -1207,6 +1215,9 @@ def run_halal_agent(
             from formatters import _localize_status  # орысша жауапта «Мерзімі аяқталған» деген қазақша сөз қалмасын
             user_prompt += "\n\n" + _FOUND_NOTE + "\n" + _localize_status(json.dumps(found, ensure_ascii=False, default=str), lang)
 
+    if look_first and lang == "ru" and not re.search(r"[әғқңөұүһі]", clean_text.lower()):
+        user_prompt += "\n\n[Ответ только на русском языке]"
+
     base_contents = [
         gtypes.Content(role=role, parts=[gtypes.Part.from_text(text=msg_txt)])
         for role, msg_txt in history_pairs
@@ -1291,10 +1302,11 @@ def run_halal_agent(
                     # Діни үкім тек ресми дереккөзбен айтылады: әуелі модельге ескертіледі, көнбесе, жауабы көрсетілмейді.
                     unsourced = bool(ctx.sources) and not fatwas.settled(turn_text, ctx.sources)
                     untried = look_first and not ctx.tools_called and bool(_RULING_NEEDED.search(clean_text))
-                    if (unsourced or untried) and not nudged and round_idx < MAX_TOOL_ROUNDS:
+                    foreign = look_first and _wrong_language(clean_text, turn_text, lang)
+                    if (unsourced or untried or foreign) and not nudged and round_idx < MAX_TOOL_ROUNDS:
                         nudged = True
                         contents.append(model_content or gtypes.Content(role="model", parts=[gtypes.Part.from_text(text=turn_text or "…")]))
-                        contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=_NEED_SOURCE if unsourced else _NEED_TOOL)]))
+                        contents.append(gtypes.Content(role="user", parts=[gtypes.Part.from_text(text=_NEED_SOURCE if unsourced else _NEED_TOOL if untried else _NEED_RUSSIAN)]))
                         continue
                     final_text = fatwas.not_found(ctx.sources, lang) if unsourced else turn_text
                     break
