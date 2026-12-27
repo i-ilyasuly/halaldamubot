@@ -1149,7 +1149,8 @@ def run_halal_agent(
     ai_studio_client = _get_agent_client()
     candidates = _get_model_candidates(vertex_client, ai_studio_client)
     if trace:
-        candidates = candidates[trace.skip:]
+        if trace.model and ai_studio_client is not None:
+            candidates = [(trace.model, trace.model, ai_studio_client, True)]
         trace("clients", models=[c[0] for c in candidates])
     if not candidates:
         return None
@@ -1242,6 +1243,8 @@ def run_halal_agent(
             print(f"[agent_core] Total agent budget ({MAX_AGENT_SECONDS}s) exceeded")
             break
         if _is_model_in_cooldown(model_key):
+            if trace:
+                trace("cooldown", model=model_key)
             continue
 
         contents = list(base_contents)
@@ -1251,7 +1254,7 @@ def run_halal_agent(
             "automatic_function_calling": gtypes.AutomaticFunctionCallingConfig(disable=True),
         }
         if use_thinking_level:
-            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level="low")
+            cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_level=trace.level if trace else "low")
         else:
             # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
             cfg_kwargs["thinking_config"] = gtypes.ThinkingConfig(thinking_budget=0)
@@ -1374,7 +1377,7 @@ def run_halal_agent(
             err_preview = re.sub(r"(?i)(api[_-]?key|token|bearer)\s*[=:]\s*\S+", r"\1=***", str(err))[:200]
             print(f"[agent_core] {model_key} іркілді ({type(err).__name__}: {err_preview}), келесі моделге ауысуда...")
             if trace:
-                trace("model_failed", model=model_key, error=err_preview[:120])
+                trace("model_failed", model=model_key, error=re.sub(r"AIza[\w-]+", "***", str(err))[:900])
             continue
 
     if fail_reasons:

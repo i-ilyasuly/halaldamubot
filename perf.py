@@ -13,9 +13,9 @@ SERVED = [0]           # осы дана неше сұрауға жауап бе
 
 
 class Trace:
-    def __init__(self, skip=0):
+    def __init__(self, model="", level="low"):
         self.t0 = time.perf_counter()
-        self.skip = skip  # алғашқы неше модельді өткізіп жіберу: резервтегілердің жауабын тексеруге
+        self.model, self.level = model, level  # тегін модельдерді бір-бірімен салыстыруға: осы сұрауға ғана қолданылады
         self.marks = []
         self.info = {"uptime_s": round(time.time() - BOOT, 1), "served": SERVED[0]}
 
@@ -34,7 +34,7 @@ def open_trace(data):
     key = req.get("key") if isinstance(req, dict) else None
     if not isinstance(key, str) or not hmac.compare_digest(hashlib.sha256(key.encode("utf-8")).hexdigest(), KEY_HASH):
         return None
-    return Trace(req["skip"] if req.get("skip") in (1, 2) else 0)
+    return Trace(str(req.get("model") or ""), str(req.get("level") or "low"))
 
 
 def usage(chunk):
