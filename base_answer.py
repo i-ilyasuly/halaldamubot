@@ -15,10 +15,10 @@ _KZ = {
     "none_active": "{n} орын табылды, бірақ ешқайсысының халал сертификаты қазір жарамды емес.",
     "one": "халал сертификаты {d} дейін жарамды.", "one_nodate": "халал сертификаты жарамды.", "one_expired": "жарамды халал сертификаты жоқ.",
     "absent": "ҚМДБ базасынан табылмады. Бұл оның харам екенін білдірмейді, тек сертификаты базада жоқ.",
-    "other": "{c} қаласынан табылмады, бірақ басқа қалаларда бар.", "city": "бірнеше қалада бар. Қалаңызды таңдаңыз.",
+    "other": "{c} қаласынан табылмады. Атауы ұқсас орын басқа қалада бар.", "city": "бірнеше қалада бар. Қалаңызды таңдаңыз.",
     "list": "{c}: ҚМДБ базасында сертификаты жарамды {n} орын бар.", "list_none": "{c}: бұл санат бойынша жарамды сертификаты бар орын табылмады.",
     "halal": "рұқсат етілген", "haram": "харам", "doubtful": "күмәнді", "code_absent": "қоспалар базасынан табылмады.",
-    "fatwa": "Ресми пәтуадан үзінді",
+    "fatwa": "Бұл сұраққа ҚМДБ-ның ресми пәтуасы бар: {t}. Үкімі мен шарттарын толық мәтінінен оқыңыз, не 1511 нөміріне хабарласыңыз.",
 }
 _RU = {
     "note": "ИИ-помощник сейчас не отвечает, поэтому эти сведения взяты прямо из базы.",
@@ -29,21 +29,18 @@ _RU = {
     "none_active": "найдено мест: {n}, но действующего халяль-сертификата сейчас нет ни у одного.",
     "one": "халяль-сертификат действует до {d}.", "one_nodate": "халяль-сертификат действует.", "one_expired": "действующего халяль-сертификата нет.",
     "absent": "в базе ДУМК не найдено. Это не значит, что оно харам: просто сертификата нет в базе.",
-    "other": "в городе {c} не найдено, но есть в других городах.", "city": "есть в нескольких городах. Выберите свой город.",
+    "other": "в городе {c} не найдено. Место с похожим названием есть в другом городе.", "city": "есть в нескольких городах. Выберите свой город.",
     "list": "{c}: в базе ДУМК {n} мест с действующим сертификатом.", "list_none": "{c}: мест с действующим сертификатом в этой категории не найдено.",
     "halal": "разрешено", "haram": "харам", "doubtful": "сомнительно", "code_absent": "в базе добавок не найдено.",
-    "fatwa": "Отрывок из официальной фетвы (на казахском)",
+    "fatwa": "По этому вопросу есть официальная фетва ДУМК: {t}. Решение и условия прочитайте в полном тексте (на казахском) или позвоните на номер 1511.",
 }
 _SIGN = {"halal": "✅", "haram": "❌", "doubtful": "⚠️"}
 
 
-def _cut(text, limit=520):
-    """Ресми мәтіннің басы, сөйлемнің соңынан қиылады."""
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text or "")).strip()
-    if len(text) <= limit:
-        return text
-    end = max(text.rfind(mark, 0, limit) for mark in (". ", "! ", "? "))
-    return text[:end + 1] if end > 120 else text[:limit].rsplit(" ", 1)[0] + "…"
+def _plain(text):
+    """Базадағы түсіндірме, толық күйінде."""
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text or "")).strip(" -")
+    return text if not text or text[-1] in ".!?" else text + "."
 
 
 def _company(args, res, w, esc):
@@ -67,7 +64,7 @@ def _additive(args, res, w, esc):
     lines = []
     for item in (res.get("items") or [])[:1]:
         code = _status_code(item.get("status"), _ADDITIVE_STATUS, "doubtful")
-        info = _cut(item.get("info"), 300)
+        info = _plain(item.get("info"))
         lines.append(f"{_SIGN[code]} <b>{esc(item.get('title'))}</b>: {w[code]}." + (f" {esc(info)}" if info else ""))
     return "<br/>".join(lines) or f"<b>{esc(args.get('query'))}</b>: {w['code_absent']}"
 
@@ -90,9 +87,8 @@ def compose(found, lang="kz"):
             n = int(res.get("total_found") or 0)
             parts.append((w["list"] if n else w["list_none"]).format(c=esc(res.get("city") or args.get("city")), n=n))
         elif tool == "search_qmdb_official_sites" and res.get("documents"):
-            doc = res["documents"][0]
-            parts.append(f"<b>{esc(doc.get('title'))}</b>")
-            parts.append(f"{w['fatwa']}: «{esc(_cut(doc.get('text')))}» [Д1]")
+            # Үкім мәтіні үзіп көрсетілмейді: басындағы «болмайды» соңында басқа пікірмен толықтырылуы мүмкін (асшаян пәтуасы).
+            parts.append(w["fatwa"].format(t=f"<b>{esc(res['documents'][0].get('title'))}</b>") + " [Д1]")
     if not parts:
         return w["nothing"]
     return "".join(f"<p>{p}</p>" for p in parts) + f"<p>{w['note']}</p>"

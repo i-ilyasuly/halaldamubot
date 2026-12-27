@@ -3359,11 +3359,10 @@ class TestMobileChat(unittest.TestCase):
         self.assertIn("⚠️ <b>E1</b>: күмәнді. түсіндірме", add("⚠️ Күдікті"))
         self.assertIn("❌ <b>E1</b>: харам", add("🚫 Харам"))
         self.assertIn("✅ <b>E1</b>: рұқсат етілген", add("✅ Рұқсат етілген"))
-        long = "Бірінші сөйлем осындай ұзын болады. " * 30
-        fatwa = one("search_qmdb_official_sites", {"query": "q"}, {"documents": [{"title": "Желатин <b>", "text": long}]})
+        fatwa = one("search_qmdb_official_sites", {"query": "q"}, {"documents": [{"title": "Желатин <b>", "text": "жеуге болмайды. Дегенмен рұқсат етеді."}]})
         self.assertIn("Желатин &lt;b&gt;", fatwa)
-        self.assertIn("болады.» [Д1]", fatwa)
-        self.assertLess(len(fatwa), 900)
+        self.assertIn("[Д1]", fatwa)
+        self.assertNotIn("болмайды", fatwa)  # үзілген үкім адастырады: тек толық мәтініне сілтеме
         # Анық ештеңе аталмаса, дүкен не үкім ойдан шығарылмайды.
         for lang, word in (("kz", "ЖИ көмекшісі қазір жауап бере алмай тұр"), ("ru", "ИИ-помощник сейчас не отвечает")):
             self.assertIn(word, base_answer.compose([], lang))
