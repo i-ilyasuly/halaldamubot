@@ -4120,6 +4120,17 @@ class TestOrgCatalog(unittest.TestCase):
         with mock.patch.object(self.c, "ready", return_value=True), mock.patch("db_core.load_cache"), mock.patch.object(self.c, "by_barcode", return_value=self.c._S["products"]["p4"]):
             self.assertEqual(mobile_search.barcode("4870000000012")[1]["candidates"][0]["status"], "unknown")  # расталмағаны ескі нұсқада да «халал» болмайды
 
+    def test_company_search_knows_the_studied_spelling(self):
+        """База «Natige» деп сақтаған, модель «Нәтиже» деп іздеді: «сертификаты жоқ» деген жауап шықпайды."""
+        import agent_tools
+        ctx = agent_tools.AgentToolContext(0, "kz")
+        search = agent_tools.build_agent_tools(ctx)["search_qmdb_companies"]
+        with mock.patch("search_logic.search_data", return_value=[]):
+            self.assertIn("Natige", json.dumps(search(query="Нәтиже")["studied"], ensure_ascii=False))
+            import base_answer
+            self.assertIn("Natige", base_answer.compose([{"tool": "search_qmdb_companies", "args": {"query": "Нәтиже"}, "result": search(query="Нәтиже")}]))
+            self.assertNotIn("studied", search(query="Мүлде бөтен атау", city="Алматы"))
+
     def test_chat_shows_the_product_instead_of_the_company(self):
         import agent_core, agent_tools, mobile_chat
         from types import SimpleNamespace as N

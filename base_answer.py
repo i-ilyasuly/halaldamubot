@@ -85,8 +85,8 @@ def compose(found, lang="kz"):
         tool, args, res = f["tool"], f["args"], f["result"] or {}
         if res.get("error"):
             continue
-        if tool == "search_studied_products":
-            parts.append(_studied(res, esc))
+        if tool == "search_studied_products" or res.get("studied"):
+            parts.append(_studied(res.get("studied") or res, esc))
         elif tool == "search_qmdb_ingredients":
             parts.append(_additive(args, res, w, esc))
         elif tool == "search_qmdb_companies":

@@ -419,6 +419,13 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         from search_logic import search_data, extract_city_from_text
         raw_items = search_data(clean_q) or []
         companies = [i for i in raw_items if i.get("type") == "Мекеме"]
+        if not companies:
+            # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
+            import org_catalog
+            studied, cards = org_catalog.look(clean_q, ctx.lang)
+            if studied:
+                ctx.show_products(cards)
+                return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
         all_cities = _detect_distinct_cities(companies)
 
         effective_city_raw = clean_city or ctx.user_city
