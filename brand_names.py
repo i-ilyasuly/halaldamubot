@@ -4,6 +4,13 @@ import re
 
 # Кирилл мен латынша жазылған бір атау («баханди», «Bahandi») бірдей кілт береді.
 _LATIN = str.maketrans({**dict(zip("абвгғдезийкқлмнңоөпрстуұүфхһцыіэ", "abvggdeziikklmnnooprstuuufhhciie")), "ё": "e", "ж": "j", "ч": "ch", "ш": "sh", "щ": "sh", "ю": "u", "я": "ya", "ә": "a", "ь": "", "ъ": ""})
+
+
+def _key(s):
+    """Салыстыру кілті: қазақша атаулар латынша әр түрлі жазылады («Бижан» — Bizhan, «Балғын» — Balgyn, «Қарқаралы» — Qarqaraly)."""
+    return (s or "").lower().translate(_LATIN).replace("zh", "j").replace("y", "i").replace("q", "k")
+
+
 # Атаудың ішіндегі жалпы сөздер: сұрақта «бургер» болғаны «94:7 BURGER» сұралғанын білдірмейді.
 _COMMON = {"burger", "doner", "pizza", "coffee", "kofe", "cafe", "kafe", "halal", "food", "meat", "shop", "market", "restoran", "restaurant",
            "milk", "house", "grill", "kebab", "plov", "sushi", "seasons", "city", "ujik", "shujik", "kalbasa", "kolbasa", "dukeni", "magazin",
@@ -33,7 +40,9 @@ abaya abiroi adal adami ademi aisberg alani alar alga algis amanat antiseptik ap
 bogatir chesnochnaya dami damdi damu dana elita gotovo igilik imperiya jasmin jastik jent jilik kamshat kanagat kartop kasaphana kazina keremet kinza lubimaya madlen mamini marcipan marsipan mirror
 nazar nyashki okpeti pahlava patriot patsha pecorino pekorino petrovskoe pishka prestij qulpynai raduga rakmet raqmet rizik sabr sable salamat sapar shattik shipa shukir shukr sirnie sladkaya stolichnii
 sweetness tabanan tamasha tanda tandau tobi ujnii vigodno yantarnoe yarko zaitun zali
+altin balgin balkaimak banoffi batis daiin delikatesi densaulik ertis oshak sandik takia tamir tari zeitun
 """.split()) | {"adal as", "sirnie palochki"}
+_COMMON, _ORDINARY, _ALONE = ({_key(w) for w in words} for words in (_COMMON, _ORDINARY, _ALONE))
 # «Bahandi-ді», «Лансюда»: атаудан кейін тек жалғау тұра алады.
 _ENDING = r"(?:(?:n?[iae]|d[aei]n?|t[aei]n?|n[aei]n?|[gk][ae]|[ndt]in|m[ae]n|b[ae]n|p[ae]n|[dt][ae]gi|niki|u|om|am|ah))?\b"
 
@@ -42,7 +51,7 @@ def _brands(title):
     """Атаудағы брендтер, ретімен -> [(салыстырылатын сөздері, жазылуы)]; кәдімгі сөзден ғана тұратыны саналмайды."""
     out = []
     for brand in re.findall(r"«([^»]+)»", title) or re.split(r"[,;]", title):
-        words = re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN))
+        words = re.findall(r"[a-z0-9]+", _key(brand))
         if " ".join(words) in _ALONE:
             continue
         if any(len(w) >= (3 if w.isdigit() or len(words) > 1 else 4) and w not in _COMMON and w not in _ORDINARY for w in words):
@@ -60,7 +69,7 @@ class BrandIndex:
                 self.by_word.setdefault(words[0], {}).setdefault(words, []).append((n, order, brand))
 
     def _hits(self, text):
-        key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
+        key = re.sub(r"[^a-z0-9]+", " ", _key(text))
         said = key.split()
         for first, brands in self.by_word.items():
             if any(w.startswith(first) for w in said):
@@ -91,12 +100,12 @@ def brand_asked(card, text):
 
 def brand_place(card, text):
     """Мекеме атауының мәтіндегі орны (кілт түрінде салыстырылады); аталмаса -1."""
-    key = re.sub(r"[^a-z0-9]+", " ", (text or "").lower().translate(_LATIN))
+    key = re.sub(r"[^a-z0-9]+", " ", _key(text))
     title = str(card.get("title") or "")
     found = []
     # Тырнақшадағысы ғана бренд: «Maki Maki» Almaty.
     for brand in re.findall(r"«([^»]+)»", title) or re.split(r"[,;]", title):
-        words = [w for w in re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN)) if len(w) > 1]
+        words = [w for w in re.findall(r"[a-z0-9]+", _key(brand)) if len(w) > 1]
         own = [w for w in words if w not in _COMMON and len(w) >= 3]
         if not own:
             continue

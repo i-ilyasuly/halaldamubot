@@ -3576,6 +3576,10 @@ class TestMobileChat(unittest.TestCase):
             self.assertEqual(index.names(q), [], q)
         for q, brand in (("Дәмді ет халал ма?", "Дәмді ет"), ("Рахат шоколады", "Рахат"), ("Асар дастархан қайда", "Asar dastarhan")):
             self.assertEqual(index.names(q), [brand], q)
+        # Латынша жазылуы әр түрлі: zh = ж, y = ы/й, q = қ («Бижан» десе «Bizhan» табылмай тұрған).
+        index = BrandIndex([{"title": f"«{x}»"} for x in ("Bizhan", "Balgyn Tort", "Qarqaraly", "ALTYN", "Altyn Sapa")])
+        for q, brands in (("Бижан шұжығы", ["Bizhan"]), ("Балғын торт қайда", ["Balgyn Tort"]), ("Қарқаралы ет", ["Qarqaraly"]), ("алтын дала пельмен", []), ("балғын ет керек", [])):
+            self.assertEqual(index.names(q), brands, q)
         import org_catalog
         for kz, ru in (("Белес ұны", "мука Белес"), ("Алан тосабы", "варенье Алан"), ("ет бәліші", "пирог ет")):  # қазақша сұрақ, орысша атау
             self.assertEqual(set(org_catalog._tokens(kz)), set(org_catalog._tokens(ru)), kz)
@@ -4048,6 +4052,14 @@ class TestOrgCatalog(unittest.TestCase):
         self.assertEqual(self.c.verdict([{"h": "restaurant", "q": "4"}, {"h": "none", "q": ""}], self.TODAY), "ok")  # мейрамханадағы бөтен сусын
         self.assertEqual(self.c.verdict([], self.TODAY), "")
 
+    def test_company_with_pork_goods_is_never_answered_without_a_warning(self):
+        """«Бижан халал ма?»: сертификаты бар, ал кей тауарында шошқа еті жазылған. Сұраққа қандай тауар түссе де, ескерту бірге беріледі."""
+        for q in ("Акнар Кулинар халал ма?", "Акнар Кулинар Арман пельмені"):
+            res = self.c.look(q, today=self.TODAY)[0]
+            self.assertIn("шошқа еті", " ".join(res["warning"]), q)
+        self.assertIn("свинина", " ".join(self.c.look("Акнар Кулинар халяль?", lang="ru", today=self.TODAY)[0]["warning"]))
+        self.assertNotIn("warning", self.c.look("Natige халал ма?", today=self.TODAY)[0])
+
     def test_only_a_newly_published_org_is_read_again(self):
         import types
         from types import SimpleNamespace as N
@@ -4136,7 +4148,7 @@ class TestOrgCatalog(unittest.TestCase):
         import base_answer
         res, _ = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)
         html_text = base_answer.compose([{"tool": "search_studied_products", "args": {}, "result": res}])
-        self.assertIn("дүкендегі атауында шошқа еті бар деп жазылған", html_text)
+        self.assertIn("дүкенде атауында не құрамында шошқа еті бар деп жазылған", html_text)
         self.assertNotIn("халал:", html_text)
 
 
