@@ -3902,6 +3902,15 @@ class TestMobileIdentify(unittest.TestCase):
         self.assertEqual(self.run_one(brand="Emblem", maker_known="Эмиль")[1]["match"], "guess")
         self.assertEqual(self.run_one({"emblem": "c2"}, brand="EMBLEM")[1]["match"], "link")
 
+    def test_the_named_maker_wins_over_a_namesake(self):
+        import mobile_identify as mi
+        rows = self.ROWS + [{"k": "c_7", "data": {"title": "«Арман»", "certificate_expires_iso": "2026-01-01"}}, {"k": "c_8", "data": {"title": "«Акнар»", "certificate_expires_iso": "2027-05-01"}}]
+        full = mi.clean_seen({"is_product": True, "confidence": 0.9, "brand": "Арман", "other_names": ["Акнар"]})
+        ask = lambda named: mi.handle(None, {"image_b64": "aGk="}, look_fn=lambda *_: full, admit_fn=lambda *_: True, today="2026-12-26", load_fn=lambda _: (mi.build_index(rows), {}),
+                                      studied_fn=lambda *_: {"org": "aknar-kulinar", "named": named, "qmdb_id": "8", "verdict": "pork", "products": []})[1]
+        with mock.patch("org_catalog.org_of", return_value=""):
+            self.assertEqual((ask(True)["item"]["title"], ask(False)["item"]["title"], ask(False)["studied"]["verdict"]), ("«Акнар»", "«Арман»", "pork"))
+
     def test_bad_input_and_limits(self):
         import mobile_identify as mi
         self.assertEqual(mi.handle(None, {"image_b64": "@@"}, admit_fn=lambda *_: True)[0], 400)
@@ -3992,13 +4001,25 @@ class TestOrgCatalog(unittest.TestCase):
     def test_scanner_never_calls_a_whole_brand_halal(self):
         check = lambda i, product="": self.c.brand_check(i, "", product, self.TODAY)
         self.assertEqual((check("c_1")["verdict"], check("c_1")["total"]), ("mixed", 3))
+        seen = lambda names, product="", i="": self.c.brand_check(i, names, product, self.TODAY)
+        got = seen("Алтын Дала", "Тұшпара", "900")  # 900 — базадағы аттас басқа мекеме
+        self.assertEqual((got["org"], got["verdict"], got["named"]), ("aknar-kulinar", "pork", False))
+        got = seen("АРМАН , Акнар", "тұлпара пельмені", "901")
+        self.assertEqual((got["verdict"], got["named"], got["qmdb_id"], [p["name"] for p in got["products"]]), ("unlisted", True, "3", ["Пельмени «Арман»"]))
+        self.assertEqual(seen("Natige , SÜT", "milk")["verdict"], "expired")
+        self.assertIsNone(seen("Рахат", "шоколад"))
         self.assertEqual((check("2", "печенье")["verdict"], len(check("2", "печенье")["products"])), ("ok", 1))
         self.assertEqual(check("3")["verdict"], "pork")
         self.assertIsNone(check("77"))
-        self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "4": "mixed"})
+        import agent_core
+        from brand_names import BrandIndex
+        base = [{"id": "3", "title": "«Акнар»"}, {"id": "900", "title": "«Алтын Дала»"}, {"id": "901", "title": "«Арман»"}]
+        with mock.patch.dict("db_core.CACHE", {"companies": base}), mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex(base)):
+            self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "4": "mixed", "900": "pork"})  # аттас мекемеге де «халал» делінбейді
         with mock.patch.dict("db_core.CACHE", {"companies_by_id": {"50": {"id": "50", "source_ids": ["3", "50"]}, "3": {"id": "50"}}}):
             self.assertEqual((self.c.org_of("c_50#b2"), self.c.org_of("51"), self.c.org_of("")), ("aknar-kulinar", "", ""))  # бірнеше жазбасы біріктірілген мекеме
-            self.assertEqual(self.c.careful_brands(self.TODAY)["50"], "pork")
+            with mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex([])):
+                self.assertEqual(self.c.careful_brands(self.TODAY)["50"], "pork")
         self.assertEqual(self.c.verdict([{"h": "restaurant", "q": "4"}, {"h": "none", "q": ""}], self.TODAY), "ok")  # мейрамханадағы бөтен сусын
         self.assertEqual(self.c.verdict([], self.TODAY), "")
 

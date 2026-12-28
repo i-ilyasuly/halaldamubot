@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 import packs
@@ -52,13 +53,13 @@ _RULE = {
 # Қазақша сұрақ пен орысша (не латынша) атау бір түбірге келеді; кілттер _norm-нан өткен күйінде.
 _SAME = {}
 for _to, _words in {
-    "moloko": "сүт сүті сүтін сүтінің сүттері молоко молочное молочные", "moroj": "балмұздақ балмұздағы балмұздағын балмұздағының балмұздақтар балмұздақтары мороженое мороженого",
-    "pelme": "тұшпара тұшпарасы тұшпаралары пельмен пельмені пельмендері пельмени", "kolba": "шұжық шұжығы шұжықтары колбаса колбасы колбасный", "maslo": "майы масло масла",
-    "voda": "суы вода воды", "chai": "шай шайы шайын чай", "hleb": "нан наны хлеб", "kuric": "тауық тауығы курица куриный куриная куриные курицей курицы цыплёнок цыпленок цыплёнка цыпленка балапан",
-    "govya": "сиыр говядина говяжий говяжья говяжьи говядины", "konin": "жылқы конина конины конский конские", "iablok": "алма алмалы яблоко яблочный яблочные яблока", "klubn": "құлпынай құлпынайлы клубника клубничный клубничная",
+    "moloko": "milk sut сүт сүті сүтін сүтінің сүттері молоко молочное молочные", "moroj": "icecream балмұздақ балмұздағы балмұздағын балмұздағының балмұздақтар балмұздақтары мороженое мороженого",
+    "pelme": "dumplings dumpling тұшпара тұшпарасы тұшпаралары пельмен пельмені пельмендері пельмени", "kolba": "sausage sausages шұжық шұжығы шұжықтары колбаса колбасы колбасный", "maslo": "butter майы масло масла",
+    "voda": "water суы вода воды", "chai": "tea шай шайы шайын чай", "hleb": "bread нан наны хлеб", "kuric": "chicken тауық тауығы курица куриный куриная куриные курицей курицы цыплёнок цыпленок цыплёнка цыпленка балапан",
+    "govya": "beef сиыр говядина говяжий говяжья говяжьи говядины", "konin": "жылқы конина конины конский конские", "iablok": "алма алмалы яблоко яблочный яблочные яблока", "klubn": "құлпынай құлпынайлы клубника клубничный клубничная",
     "granat": "анар гранат", "grush": "алмұрт груша грушевый грушевые", "persi": "шабдалы персик персиковый", "limon": "лимон лимонный", "vishn": "шие вишня вишневый", "malin": "таңқурай малина малиновый",
-    "sgush": "сгущёнка сгущенка сгущёнкой сгущенкой", "smetana": "қаймақ қаймағы сметана", "sir": "ірімшік ірімшігі сыр сыры", "airan": "айран айраны ayran", "tort": "торт торты торттары",
-    "pechen": "печенье печеньесі печеньелері", "mak": "макарон", "testo": "қамыр қамыры тесто", "sosis": "сосиска сосискасы сосиски", "file": "филе филесі", "smes": "ассорти набор",
+    "sgush": "сгущёнка сгущенка сгущёнкой сгущенкой", "smetana": "sour қаймақ қаймағы сметана", "sir": "cheese ірімшік ірімшігі сыр сыры", "airan": "айран айраны ayran", "tort": "cake торт торты торттары",
+    "pechen": "cookie cookies печенье печеньесі печеньелері", "limonad": "лимонад лимонады lemonade сусын сусыны напиток газировка soda drink", "iogur": "йогурт йогурты yogurt yoghurt", "mak": "макарон", "testo": "қамыр қамыры тесто", "sosis": "сосиска сосискасы сосиски", "file": "филе филесі", "smes": "ассорти набор",
 }.items():
     _SAME[_to] = _words
 _STOP = """халал халалма халяль харам ба ма ме бе па пе бар жоқ бола болады ма осы мына мынау анау қандай қайсы қалай неге неше қанша тұрады бағасы кім қайда қашан туралы айтшы айтып берші берші маған
@@ -79,6 +80,7 @@ _S = {"orgs": {}, "products": {}, "stamp": "", "checked": None, "index": None, "
 def _norm(s):
     """Кирилл мен латынша жазылуы бір түрге келеді: «Кока-кола» = «Coca-Cola», «Зиги» = «Zigi»."""
     s = str(s or "").lower().replace("ё", "е").translate(_LATIN)
+    s = re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", s)).replace("ı", "i")  # қаптамадағы «SÜT», «Hanı»
     for a, b in (("ch", "4"), ("ck", "k"), ("c", "k"), ("4", "ch"), ("q", "k"), ("x", "ks"), ("w", "v"), ("y", "i")):
         s = s.replace(a, b)
     return re.sub(r"(.)\1+", r"\1", re.sub(r"[^a-z0-9]+", " ", s)).split() if not s.isdigit() else [s]
@@ -317,17 +319,32 @@ def careful_brands(today=None):
         if v not in ("ok", "unlisted", ""):
             for i in _S["orgs"][key]["ids"]:
                 out[i] = out[str((_company(i) or {}).get("id") or i)] = v
+    # «Алтын дала» пельменінде шошқа еті көрсетілген, ал базада дәл сондай атпен БАСҚА, сертификаты бар мекеме тұр: телефон атын оқып, «халал» деп қоймасын.
+    pork = [p["n"] for p in _S["products"].values() if p["h"] == "pork"]
+    if pork:
+        from agent_core import _brand_index
+        from db_core import CACHE
+        companies = CACHE.get("companies") or []
+        for name in pork:
+            for n in _brand_index().asked(name):
+                out[str(companies[n].get("id") or "")] = "pork"
     return out
 
 
 def brand_check(qmdb_id="", names="", product="", today=None):
-    """Сканер брендті таныды: зерттелген мекеме болса, оның тауарлары туралы -> {org, title, verdict, total, products} не None."""
-    key = org_of(qmdb_id) or next(iter(orgs_in(names)), "")
-    if not key:
+    """Сканер қаптаманы оқыды: names — көрінген атаулар (бренд, өндіруші), product — тауар түрі -> {org, title, named, verdict, total, products} не None.
+
+    named — мекеменің өз аты қаптамада жазылған: сонда ҚМДБ базасындағы аттас басқа мекеме емес, осы мекеме дұрыс.
+    """
+    named = orgs_in(names)
+    key = (named or [org_of(qmdb_id)])[0]
+    near = (find(f"{names} {product}", [key], 5) or find(names, [key], 5) or find(product, [key], 5)) if key else find(f"{names} {product}", (), 5) or find(names, (), 5)
+    if not key and not near:
         return None
+    key = key or near[0]["o"]
     mine = [p for p in _S["products"].values() if p["o"] == key]
-    near = find(product, [key], 5) if product else []
-    return {"org": key, "title": _S["orgs"][key]["t"], "verdict": verdict(near or mine, today), "total": len(mine), "products": [card(p, today) for p in near]}
+    return {"org": key, "title": _S["orgs"][key]["t"], "named": bool(named), "verdict": verdict(near or mine, today), "total": len(mine),
+            "products": [card(p, today) for p in near], "qmdb_id": next((p["q"] for p in near + mine if p["q"]), "")}
 
 
 def orgs_in(text, qmdb_ids=()):

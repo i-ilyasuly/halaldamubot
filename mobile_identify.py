@@ -249,13 +249,18 @@ def _studied(seen, item):
         if not org_catalog.ready():
             return None
         load_cache()
-        return org_catalog.brand_check((item or {}).get("id"), " , ".join([seen["brand"]] + seen["other_names"]), " ".join([seen["product"]] + seen["other_names"]))
+        return org_catalog.brand_check((item or {}).get("id"), " , ".join([seen["brand"], seen["maker_printed"]] + seen["other_names"]), seen["product"])
     except Exception as e:  # зерттелген дерек ашылмаса, бұрынғы жауап өзгермейді
         print(f"[identify] studied: {type(e).__name__}")
         return None
 
 
-def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None):
+def _same_org(item, org):
+    import org_catalog
+    return bool(item) and org_catalog.org_of(item["id"]) == org
+
+
+def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None):
     """-> (status, payload)."""
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
@@ -278,6 +283,11 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
     match, item = resolve(seen, index, links, today) if seen["is_product"] else ("none", None)
     if match == "maker" and look_fn is None:
         _learn(db, seen, item)
-    brand = _studied(seen, item) if seen["is_product"] and look_fn is None else None
+    brand = (studied_fn or (_studied if look_fn is None else lambda *_: None))(seen, item) if seen["is_product"] else None
+    if brand and brand["named"] and not _same_org(item, brand["org"]):
+        # Қаптамада «Арман» да, «Акнар» да жазулы: базадағы «Арман» деген басқа мекеме емес, «Акнар» дұрыс.
+        row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in (f"c_{brand['qmdb_id']}", brand["qmdb_id"])), None)
+        if row:
+            match, item = "brand", _public(row, today)
     return 200, {"seen": seen, **({"studied": brand} if brand else {}), "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
                  "ms": {"base": int((t_index - t) * 1000), "vision": int((time.time() - t_index) * 1000)}}
