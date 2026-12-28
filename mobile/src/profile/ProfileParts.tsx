@@ -5,7 +5,8 @@ import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
 import { Icon } from '../components/Icon';
 import { RowTile } from '../components/Tile';
-import type { RowIcon, Tint } from '../theme/tiles';
+import type { RowIcon } from '../theme/glyphs';
+import type { Tint } from '../theme/tiles';
 import { t } from '../i18n';
 import { type } from '../theme/type';
 

@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Tone } from '../components/AnswerCard';
+import type { StatusKind } from '../theme/glyphs';
 
 // «Сақталғандар»: тек осы телефонда сақталады (серверге жіберілмейді).
-export type SavedItem = { key: string; group: 'product' | 'place'; title: string; sub: string; badge: string; tone: Tone };
+export type SavedItem = { key: string; group: 'product' | 'place'; title: string; sub: string; badge: string; tone: Tone; kind?: StatusKind };
 const KEY = 'saved.v1';
 let items: SavedItem[] = [];
 let loaded = false;

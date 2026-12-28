@@ -5,24 +5,16 @@ import { Icon } from '../components/Icon';
 import { PlaceMap } from './PlaceMap';
 import { toPoints } from './points';
 import { type } from '../theme/type';
-import { Tone, toneColors } from '../components/AnswerCard';
+import { kindOf, Tone } from '../components/AnswerCard';
+import { Status, StatusKind } from '../components/Status';
+import { useHue } from '../theme/hue';
+import { TILE_ALPHA } from '../theme/tiles';
 import { t } from '../i18n';
 
 export type PlaceTone = 'halal' | 'warn' | 'expired';
-export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; badge: string; lat?: number; lon?: number };
+export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; lat?: number; lon?: number };
 /** Тізім қатары: жақын орындар да, чаттағы таңдау да осы көріністе. */
-export type RowItem = { title: string; sub: string; tone: Tone; badge: string };
-
-export function StatusBadge({ tone, text }: { tone: Tone; text: string }) {
-  const { c } = useTheme();
-  const { bg, fg } = toneColors(c, tone);
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingTop: 4, paddingBottom: 4, paddingLeft: 8, paddingRight: 10, borderRadius: 999, backgroundColor: bg, height: 24 }}>
-      {tone === 'halal' ? <Icon name="check12" color={fg} size={12} /> : tone === 'warn' || tone === 'expired' ? <Icon name="clock12" color={fg} size={12} /> : null}
-      <Text style={{ ...type.labelStrong, color: fg }}>{text}</Text>
-    </View>
-  );
-}
+export type RowItem = { title: string; sub: string; tone: Tone; kind?: StatusKind };
 
 export function PrimaryButton({ label, onPress, flex, small }: { label: string; onPress?: () => void; flex?: number; small?: boolean }) {
   const { c } = useTheme();
@@ -43,11 +35,12 @@ export function OutlineButton({ label, onPress, flex, small }: { label: string; 
 
 // Figma «Ask card»: bg/surface r18 pad 14 gap 10.
 export function AskLocationCard({ title, desc, share, city, onShare, onCity }: { title: string; desc: string; share: string; city: string; onShare?: () => void; onCity?: () => void }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  const red = useHue()('pin', c.brandPrimary);
   return (
     <View style={{ padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgSurface }}>
-      <View style={{ width: 44, height: 44, borderRadius: 999, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="pin" color={c.brandPrimary} size={22} />
+      <View style={{ width: 44, height: 44, borderRadius: 999, backgroundColor: red + TILE_ALPHA[scheme], alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="pin" color={red} size={24} />
       </View>
       <Text style={{ ...type.heading, color: c.textPrimary }}>{title}</Text>
       <Text style={{ ...type.label, color: c.textSecondary }}>{desc}</Text>
@@ -118,7 +111,7 @@ export function PlaceRow({ n, item, onPress, compact }: { n: number; item: RowIt
         <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{item.title}</Text>
         {item.sub ? <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text> : null}
       </View>
-      {item.badge ? <StatusBadge tone={item.tone} text={item.badge} /> : null}
+      <View><Status kind={item.kind ?? kindOf(item.tone)} /></View>
     </Pressable>
   );
 }

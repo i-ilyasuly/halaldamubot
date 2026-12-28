@@ -5,7 +5,7 @@ import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t, Key } from '../i18n';
 import { ProfileTopBar } from '../profile/ProfileParts';
-import { toneColors, Tone } from '../components/AnswerCard';
+import { Status, StatusKind } from '../components/Status';
 import { dayLabel } from '../chat/ChatList';
 import { chatStore } from '../chat/store';
 import { ask } from '../chat/send';
@@ -15,10 +15,10 @@ import { scanStore, ScanTone, useScans } from './scanStore';
 const FILTERS: { k: ScanTone | 'all'; label: Key }[] = [
   { k: 'all', label: 'scans.all' }, { k: 'halal', label: 'card.halal' }, { k: 'expired', label: 'scan.expired' }, { k: 'missing', label: 'scans.missing' },
 ];
-const TONE: Record<ScanTone, { tone: Tone; label: Key }> = {
-  halal: { tone: 'halal', label: 'card.halal' }, soon: { tone: 'warn', label: 'scan.soon' },
-  expired: { tone: 'expired', label: 'scan.expired' }, missing: { tone: 'unknown', label: 'scans.missing' },
-  check: { tone: 'doubt', label: 'scan.verify' }, pork: { tone: 'haram', label: 'prod.pork' },
+const MARK: Record<ScanTone, { kind: StatusKind; label: Key }> = {
+  halal: { kind: 'active', label: 'card.halal' }, soon: { kind: 'soon', label: 'status.soon' },
+  expired: { kind: 'expired', label: 'status.expired' }, missing: { kind: 'none', label: 'scans.missing' },
+  check: { kind: 'doubt', label: 'scan.verify' }, pork: { kind: 'haram', label: 'prod.pork' },
 };
 
 export function ScanHistory({ bottom = 32, onBack }: { bottom?: number; onBack?: () => void }) {
@@ -43,7 +43,6 @@ export function ScanHistory({ bottom = 32, onBack }: { bottom?: number; onBack?:
           const label = dayLabel(x.at);
           const head = label !== day;
           day = label;
-          const { bg, fg } = toneColors(c, TONE[x.tone].tone);
           const d = new Date(x.at);
           return (
             <View key={x.code}>
@@ -54,9 +53,7 @@ export function ScanHistory({ bottom = 32, onBack }: { bottom?: number; onBack?:
                   <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{x.title}</Text>
                   <Text style={{ ...type.micro, color: c.textTertiary }}>{`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}${x.code.startsWith('brand:') ? '' : ` · ${x.code}`}`}</Text>
                 </View>
-                <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: bg }}>
-                  <Text style={{ ...type.labelStrong, color: fg }}>{t(TONE[x.tone].label)}</Text>
-                </View>
+                <View><Status kind={MARK[x.tone].kind} text={t(MARK[x.tone].label)} /></View>
               </Pressable>
             </View>
           );

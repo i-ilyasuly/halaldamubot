@@ -13,6 +13,7 @@ import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, OutlineButton, PlaceRow, PlacesResult } from '../places/PlacesParts';
 import { branchParts, rowAddress, sameBrand } from '../places/address';
 import { ProductList } from '../products/ProductList';
+import { useHue } from '../theme/hue';
 import { Icon } from './Icon';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
@@ -31,11 +32,12 @@ const PIN = '📍';
 
 export function BubbleText({ text }: { text: string }) {
   const { c } = useTheme();
+  const hue = useHue();
   // «Менің орным» хабарламасы: белгісі смайлик емес, иконка.
   if (text.startsWith(PIN)) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>
-        <Icon name="pin" color={c.halalFg} size={17} />
+        <Icon name="pin" color={hue('pin', c.halalFg)} size={18} />
         <Text style={{ ...type.chat, color: c.textPrimary, flexShrink: 1 }}>{text.slice(PIN.length).trim()}</Text>
       </View>
     );
@@ -92,13 +94,12 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
     <View style={{ gap: 6 }}>
       {shown.map((it, i) => {
         const m = toCardModel(it);
-        const badge = m.tone === 'halal' ? t('scan.halal') : m.tone === 'warn' ? t('scan.soon') : m.tone === 'expired' ? t('scan.expired') : m.tone === 'haram' ? t('card.haramShort') : m.tone === 'doubt' ? t('card.doubtShort') : '';
         const dist = it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx);
         const at = it.kind === 'company' ? branchParts(it.address || it.region) : { street: '', name: '' };
         const row = it.kind !== 'company' ? { title: it.title, sub: it.name }
           : branches ? { title: at.street, sub: [dist, it.date_end ? t('place.until', { d: it.date_end }) : '', at.name].filter(Boolean).join(' · ') }
             : { title: it.title, sub: [dist, rowAddress(it.address || it.region)].filter(Boolean).join(' · ') };
-        return <PlaceRow key={`${it.id}-${i}`} n={i + 1} compact item={{ ...row, tone: m.tone as Tone, badge }} onPress={() => onPick(it)} />;
+        return <PlaceRow key={`${it.id}-${i}`} n={i + 1} compact item={{ ...row, tone: m.tone as Tone, kind: m.kind }} onPress={() => onPick(it)} />;
       })}
       {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
       {placed > 1 && !sorted ? (

@@ -218,7 +218,7 @@ export default function ChatScreen() {
   };
   const save = (m: Message) => {
     const cm = m.card;
-    if (cm) savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone });
+    if (cm) savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone, kind: cm.kind });
   };
   const actions: ThreadActions = {
     onShareLocation: (q) => shareLocation(id, q),

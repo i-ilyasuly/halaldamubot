@@ -1,6 +1,7 @@
 import React from 'react';
 import { Image, Pressable, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
+import { useHue } from '../theme/hue';
 import { Icon, IconName } from '../components/Icon';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { t, Key } from '../i18n';
@@ -24,18 +25,19 @@ const ITEMS: { a: MenuAction; icon: IconName; key: Key }[] = [
 // Figma «Context menu»: 250 енді, bg/surface, 1px border, r18, pad 6, gap 2; жол 44 биік.
 export function ContextMenu({ onPick }: { onPick: (a: MenuAction) => void }) {
   const { c } = useTheme();
-  const row = (a: MenuAction, icon: IconName, label: string, color: string, iconColor: string) => (
+  const hue = useHue();
+  const row = (a: MenuAction, icon: IconName, label: string, color: string) => (
     <Pressable key={a} onPress={() => onPick(a)} accessibilityRole="menuitem"
       style={{ height: 38, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <Icon name={icon} color={iconColor} size={18} />
+      <Icon name={icon} color={hue(icon, color)} size={18} />
       <Text style={{ ...type.body, color }}>{label}</Text>
     </Pressable>
   );
   return (
     <View style={{ width: 220, paddingVertical: 6, gap: 2, borderRadius: 18, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface }}>
-      {ITEMS.map((i) => row(i.a, i.icon, t(i.key), c.textPrimary, i.a === 'save' ? c.textPrimary : c.textSecondary))}
+      {ITEMS.map((i) => row(i.a, i.icon, t(i.key), c.textPrimary))}
       <View style={{ height: 1, backgroundColor: c.borderDefault }} />
-      {row('report', 'flag', t('card.report'), c.feedbackNegative, c.feedbackNegative)}
+      {row('report', 'flag', t('card.report'), c.feedbackNegative)}
     </View>
   );
 }
@@ -85,6 +87,7 @@ const OWN_ROW = 46;
 export const OWN_MENU_H = 2 * OWN_ROW + 14;
 export function OwnMenu({ canEdit, onCopy, onEdit, onClose }: { canEdit: boolean; onCopy: () => void; onEdit: () => void; onClose: () => void }) {
   const { c } = useTheme();
+  const hue = useHue();
   const [done, setDone] = React.useState(false); // көшірілгені мәзірдің өзінен көрінеді, сосын жабылады
   const close = React.useRef(onClose);
   close.current = onClose;
@@ -96,7 +99,7 @@ export function OwnMenu({ canEdit, onCopy, onEdit, onClose }: { canEdit: boolean
   const row = (icon: IconName, label: string, on: () => void) => (
     <Pressable onPress={on} accessibilityRole="menuitem"
       style={({ pressed }) => ({ height: OWN_ROW, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-      <View style={{ width: 20, alignItems: 'center' }}><Icon name={icon} color={c.textPrimary} size={19} /></View>
+      <View style={{ width: 20, alignItems: 'center' }}><Icon name={icon} color={hue(icon, c.textPrimary)} size={19} /></View>
       <Text style={{ ...type.chat, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );
@@ -112,9 +115,10 @@ export function OwnMenu({ canEdit, onCopy, onEdit, onClose }: { canEdit: boolean
 // Хабарлама өзгертіліп жатқанда жазу жолағының үстінде тұрады.
 export function EditStrip({ more, onCancel }: { more: boolean; onCancel: () => void }) {
   const { c } = useTheme();
+  const hue = useHue();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 14, paddingRight: 4, paddingVertical: 6, borderRadius: 16, backgroundColor: c.bgSurface }}>
-      <Icon name="pencil" color={c.textSecondary} size={17} />
+      <Icon name="pencil" color={hue('pencil', c.textSecondary)} size={17} />
       <View style={{ flex: 1 }}>
         <Text style={{ ...type.labelStrong, color: c.textPrimary }}>{t('own.title')}</Text>
         <Text style={{ ...type.label, color: c.textSecondary }}>{t(more ? 'own.noteMore' : 'own.note')}</Text>
@@ -131,6 +135,7 @@ export type PlusAction = 'cam' | 'gal' | 'file' | 'loc';
 // «+» мәзірі: ықшам, сол жақта, жазу жолағының дәл үстінде.
 export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
   const { c } = useTheme();
+  const hue = useHue();
   const rows: { a: PlusAction; icon: IconName; k: Key }[] = [
     { a: 'cam', icon: 'cam24', k: 'plus.cam' },
     { a: 'gal', icon: 'gal24', k: 'plus.gal' },
@@ -143,7 +148,7 @@ export function PlusMenu({ onPick }: { onPick: (a: PlusAction) => void }) {
       {rows.map((r) => (
         <Pressable key={r.a} onPress={() => onPick(r.a)} accessibilityRole="menuitem"
           style={({ pressed }) => ({ height: 46, borderRadius: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-          <Icon name={r.icon} color={c.textPrimary} size={20} />
+          <Icon name={r.icon} color={hue(r.icon, c.textPrimary)} size={20} />
           <Text style={{ ...type.chat, color: c.textPrimary }}>{t(r.k)}</Text>
         </Pressable>
       ))}

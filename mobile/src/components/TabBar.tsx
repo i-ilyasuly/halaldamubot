@@ -15,14 +15,16 @@ import { useTheme } from '../theme/useTheme';
 import { useKeyboardVisible } from '../theme/useKeyboard';
 import { type } from '../theme/type';
 import { t, Key } from '../i18n';
-import { Icon } from './Icon';
+import { TAB_GLYPH } from '../theme/glyphs';
+import { TILE_ALPHA, TINTS } from '../theme/tiles';
+import { Glyph } from './Glyph';
 import { BetaTag } from './BetaTag';
 import { dimStore } from '../menu/dimStore';
 
 export type TabName = 'chat' | 'scanner' | 'places' | 'profile';
 const TABS: Record<TabName, { label: Key }> = { chat: { label: 'tab.chat' }, scanner: { label: 'tab.scanner' }, places: { label: 'tab.places' }, profile: { label: 'prof.title' } };
 
-const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 23;
+const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 25;
 export const TAB_BAR_HEIGHT = 64;
 /** Экран астынан таб-бардың үстіңгі шетіне дейін. */
 export function useTabSpace(): number {
@@ -44,6 +46,12 @@ const PALETTE = {
   dark: { elevated: '#0e1110', pill: '#222826', ink: '#f5f5f7', ink3: '#8e9491' },
 };
 
+/**
+ * Табтардың көрінісі (Патша, 2026-12-28: «қазірше жасыл болсын, кейін ақ-қараға ауыстыруымыз ықтимал»).
+ * 'green' — ашылғаны жасыл Bulk, 'ink' — ашылғаны толық қара (түнде ақ). Басылмағаны екеуінде де жіңішке сұр сызық.
+ */
+const TAB_STYLE: 'green' | 'ink' = 'green';
+
 type Props = { names: TabName[]; active: number; onTab: (i: number) => void };
 
 export function TabBar({ names, active, onTab }: Props) {
@@ -54,6 +62,9 @@ export function TabBar({ names, active, onTab }: Props) {
   const reduce = useReducedMotion();
   const kb = useKeyboardVisible();
   const dim = useSyncExternalStore(dimStore.subscribe, dimStore.get);
+  const green = (TAB_STYLE as string) === 'green';
+  const ink = green ? TINTS[scheme].green : c.ink;
+  const pill = green ? TINTS[scheme].green + TILE_ALPHA[scheme] : c.pill;
   const n = names.length;
   // Белгішелер экранды тең бөледі (Claude-тағыдай): орталары width/(n+1) қадаммен.
   const slot = Math.min(width, MAX_W + 2 * EDGE) / (n + 1);
@@ -217,8 +228,8 @@ export function TabBar({ names, active, onTab }: Props) {
       <View>
         <GestureDetector gesture={pan}>
           <View style={[s.capsule, { width: capW }]}>
-            <Animated.View style={[s.pill, { width: PILL_W, backgroundColor: c.pill }, ghost]} />
-            <Animated.View style={[s.pill, { backgroundColor: c.pill }, pillSt]} />
+            <Animated.View style={[s.pill, { width: PILL_W, backgroundColor: pill }, ghost]} />
+            <Animated.View style={[s.pill, { backgroundColor: pill }, pillSt]} />
             {names.map((name, i) => (
               <Pressable
                 key={name}
@@ -233,8 +244,8 @@ export function TabBar({ names, active, onTab }: Props) {
                 style={({ pressed }) => [s.tab, { width: slot, opacity: pressed ? 0.7 : 1 }]}
               >
                 <TabIcon idx={i} cx={slots[i]} slot={slot} px={px} drag={drag} sel={sel} prevSel={prevSel} selT={selT}
-                  name={name} ink={c.ink} ink3={c.ink3} cut={c.pill} />
-                {name === 'scanner' ? <View pointerEvents="none" style={s.beta}><BetaTag ring={i === active ? c.pill : c.elevated} /></View> : null}
+                  name={name} ink={ink} ink3={c.ink3} on={green ? 'bulk' : 'bold'} />
+                {name === 'scanner' ? <View pointerEvents="none" style={s.beta}><BetaTag ring={c.elevated} /></View> : null}
               </Pressable>
             ))}
             {tip >= 0 && names[tip] ? (
@@ -281,11 +292,11 @@ function Bubble({ label, x, fixedX, lo, hi, bg, fg }: { label: string; x?: Share
   );
 }
 
-// Белгіше төрт қабат: сұр сызық, қара сызық (сырғытқанда 30%), толған сұр, толған қара.
-function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, name, ink, ink3, cut }: {
+// Белгіше төрт қабат: сұр сызық, түсті сызық (сырғытқанда 30%), толған сұр, толған түсті.
+function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, name, ink, ink3, on }: {
   idx: number; cx: number; slot: number; px: SharedValue<number>; drag: SharedValue<number>;
   sel: SharedValue<number>; prevSel: SharedValue<number>; selT: SharedValue<number>;
-  name: TabName; ink: string; ink3: string; cut: string;
+  name: TabName; ink: string; ink3: string; on: 'bulk' | 'bold';
 }) {
   const near = (xv: number) => { 'worklet'; return Math.max(0, Math.min(1, 1 - Math.abs(xv - cx) / slot)); };
   const onK = (s0: number, p0: number, t0: number) => { 'worklet'; return s0 === idx ? (p0 === idx ? 1 : t0) : p0 === idx ? 1 - t0 : 0; };
@@ -295,20 +306,17 @@ function TabIcon({ idx, cx, slot, px, drag, sel, prevSel, selT, name, ink, ink3,
     const k = onK(sel.get(), prevSel.get(), selT.get());
     return { opacity: PREVIEW * near(px.get()) * drag.get() * (1 - Math.min(1, k * 2.5)) };
   });
-  const grey = useAnimatedStyle(() => ({ opacity: Math.min(1, onK(sel.get(), prevSel.get(), selT.get()) * 2.5) }));
-  const dark = useAnimatedStyle(() => { const k = onK(sel.get(), prevSel.get(), selT.get()); return { opacity: k * k * (3 - 2 * k) }; });
-  const icon = name === 'chat' ? 'tabChat' : name === 'scanner' ? 'tabScan' : name === 'places' ? 'tabPin' : 'user';
-  const on = (color: string) =>
-    name === 'chat' ? <Icon name="tabChat" color={color} fill={color} size={ICON} />
-      : name === 'scanner' ? <Icon name="tabScan" color={color} size={ICON} sw={2.9} />
-        : name === 'profile' ? <Icon name="user" color={color} fill={color} size={ICON} />
-          : (<View><Icon name="tabPinBody" color={color} fill={color} size={ICON} /><View style={StyleSheet.absoluteFill}><Icon name="tabPinDot" color={cut} fill={cut} size={ICON} /></View></View>);
+  const soft = (k: number) => { 'worklet'; return k * k * (3 - 2 * k); };
+  // Bulk жартылай мөлдір: астындағы сұр қабат түсті қабат толғанша бірге сөнеді, әйтпесе жасылы күңгірт көрінеді.
+  const grey = useAnimatedStyle(() => { const k = onK(sel.get(), prevSel.get(), selT.get()); return { opacity: Math.min(1, k * 2.5) * (1 - soft(k)) }; });
+  const full = useAnimatedStyle(() => ({ opacity: soft(onK(sel.get(), prevSel.get(), selT.get())) }));
+  const art = TAB_GLYPH[name];
   return (
     <Animated.View style={[{ width: ICON, height: ICON }, move]}>
-      <Animated.View style={[StyleSheet.absoluteFill, line]}><Icon name={icon} size={ICON} color={ink3} /></Animated.View>
-      <Animated.View style={[StyleSheet.absoluteFill, lineInk]}><Icon name={icon} size={ICON} color={ink} /></Animated.View>
-      <Animated.View style={[StyleSheet.absoluteFill, grey]}>{on(ink3)}</Animated.View>
-      <Animated.View style={[StyleSheet.absoluteFill, dark]}>{on(ink)}</Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, line]}><Glyph name={art.linear} size={ICON} color={ink3} /></Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, lineInk]}><Glyph name={art.linear} size={ICON} color={ink} /></Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, grey]}><Glyph name={art[on]} size={ICON} color={ink3} /></Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, full]}><Glyph name={art[on]} size={ICON} color={ink} /></Animated.View>
     </Animated.View>
   );
 }

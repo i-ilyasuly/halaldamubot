@@ -20,7 +20,9 @@ import { PlacePhoto } from '../../src/places/PlacePhoto';
 import { SHADOW } from '../../src/theme/shadow';
 import { toPoints } from '../../src/places/points';
 import { openRoute, sharePlace } from '../../src/places/actions';
-import { MAP_FULL, OutlineButton, PlaceRow, PrimaryButton, StatusBadge } from '../../src/places/PlacesParts';
+import { kindOf } from '../../src/components/AnswerCard';
+import { Status } from '../../src/components/Status';
+import { MAP_FULL, OutlineButton, PlaceRow, PrimaryButton } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { type } from '../../src/theme/type';
@@ -190,7 +192,7 @@ export default function Places() {
                 <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
                 <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{sel.subtitle}</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <StatusBadge tone={sel.tone} text={sel.badge} />
+                  <Status kind={kindOf(sel.tone)} />
                   <Text numberOfLines={1} style={{ flex: 1, ...type.micro, color: c.textSecondary }}>{sel.until ?? sel.cert}</Text>
                 </View>
               </View>

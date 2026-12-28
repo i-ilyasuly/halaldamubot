@@ -3,10 +3,14 @@ import { Linking, Pressable, ScrollView, Text, TextStyle, useWindowDimensions, V
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Icon } from '../components/Icon';
+import { Status } from '../components/Status';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
+import { useHue } from '../theme/hue';
+import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
+import { kindAfter, MARK, MARK_CHAR, wholeStatus } from './marks';
 import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, SOURCE, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
@@ -24,8 +28,7 @@ export function parseHtml(html: string): Node {
   const stack: Node[] = [root];
   const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^<>]*?)?)\s*\/?>/g;
   let last = 0, m: RegExpExecArray | null;
-  // Мәртебе белгісі өзінен кейінгі сөзден бөлініп, жеке жолда қалмайды.
-  const text = (s: string) => { if (s) stack[stack.length - 1].children.push(decode(s).replace(/([✅❌⚠❗]\uFE0F?) (?=\S)/gu, '$1\u00a0')); };
+  const text = (s: string) => { if (s) stack[stack.length - 1].children.push(decode(s)); };
   while ((m = re.exec(html))) {
     text(html.slice(last, m.index));
     last = re.lastIndex;
@@ -153,9 +156,26 @@ function trim(run: (Node | string)[]) {
   return r;
 }
 
+/** Сөйлем ішіндегі ✅ ⚠ ❌ — Iconsax белгісі, өз түсімен. Өзінен кейінгі сөзден бөлініп, жеке жолда қалмайды. */
+function Marks({ s }: { s: string }) {
+  const { scheme } = useTheme();
+  const parts = s.split(MARK); // [мәтін, белгі, мәтін, белгі, …]
+  if (parts.length === 1) return <>{s}</>;
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (i % 2 === 0) return p;
+        const kind = kindAfter(p, parts[i + 1]);
+        const [family, char] = MARK_CHAR[kind];
+        return <React.Fragment key={i}><Text style={{ fontFamily: family, color: STATUS[scheme][kind].icon }}>{char}</Text>{'\u00a0'}</React.Fragment>;
+      })}
+    </>
+  );
+}
+
 function Inline({ n }: { n: Node | string }) {
   const { c } = useTheme();
-  if (typeof n === 'string') return <>{n}</>;
+  if (typeof n === 'string') return <Marks s={n} />;
   if (n.tag === 'br') return <>{'\n'}</>;
   const kids = n.children.map((k, i) => <Inline key={i} n={k} />);
   switch (n.tag) {
@@ -224,6 +244,7 @@ const plainOf = (n: Node | string): string => (typeof n === 'string' ? n : n.tag
 
 function Code({ n }: { n: Node }) {
   const { c } = useTheme();
+  const hue = useHue();
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1200); return () => clearTimeout(timer); }, [done]);
   const text = plainOf(n).replace(/^\n+|\s+$/g, '');
@@ -235,7 +256,7 @@ function Code({ n }: { n: Node }) {
         <Text style={{ fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: c.textSecondary }}>{lang}</Text>
         <Pressable onPress={() => { Clipboard.setStringAsync(text); setDone(true); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={t('menu.copy')}
           style={({ pressed }) => ({ width: 32, height: 30, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
-          <Icon name={done ? 'ok' : 'copy'} color={c.textSecondary} size={16} />
+          <Icon name={done ? 'ok' : 'copy'} color={done ? hue('ok', c.textSecondary) : c.textSecondary} size={16} />
         </Pressable>
       </View>
       <Text selectable selectionColor={c.select} style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 19, color: c.textPrimary, padding: 12 }}>{text}</Text>
@@ -244,6 +265,11 @@ function Code({ n }: { n: Node }) {
 }
 
 const cellsOf = (tr: Node) => tr.children.filter((k): k is Node => typeof k !== 'string' && (k.tag === 'td' || k.tag === 'th'));
+
+function Cell({ n, style }: { n: Node; style: TextStyle }) {
+  const status = n.tag === 'td' ? wholeStatus(plainOf(n)) : null;
+  return status ? <Status kind={status.kind} text={status.text} /> : <Blocks nodes={n.children} style={style} />;
+}
 
 // Кесте торлы, бас жолы сұр. Экранға сыймаса, мәтін қысылмайды: кесте солға сырғиды, жалғасы бар шеті ақшылданып тұрады.
 function Table({ n }: { n: Node }) {
@@ -267,7 +293,7 @@ function Table({ n }: { n: Node }) {
             {widths.map((w, j) => (
               // Екі шеттегі бағаннан сыртқы жиектің қалыңдығы алынады.
               <View key={j} style={{ width: w - (j === 0 ? 1 : 0) - (j === widths.length - 1 ? 1 : 0), justifyContent: 'center', paddingHorizontal: tight ? CELL.tightX : CELL.x, paddingVertical: CELL.y, borderLeftWidth: j ? 1 : 0, borderLeftColor: head ? c.answerHeadLine : c.answerLine }}>
-                {r[j] ? <Blocks nodes={r[j].children} style={head ? { ...line, fontFamily: font.medium } : line} /> : null}
+                {r[j] ? <Cell n={r[j]} style={head ? { ...line, fontFamily: font.medium } : line} /> : null}
               </View>
             ))}
           </View>

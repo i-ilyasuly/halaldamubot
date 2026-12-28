@@ -13,7 +13,8 @@ import { api, ApiItem, ApiProduct, Verdict } from '../api/client';
 import { careful } from './careful';
 import { Icon } from '../components/Icon';
 import { useTabSpace } from '../components/TabBar';
-import { toneColors, Tone } from '../components/AnswerCard';
+import { Status } from '../components/Status';
+import { TINTS } from '../theme/tiles';
 import { toCardModel } from '../components/cardModel';
 import { CameraDenied } from '../states/StateParts';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
@@ -55,11 +56,11 @@ const toneOfItem = (item?: ApiItem): ScanTone => {
 
 const foundProduct = (p: ApiProduct): Found => {
   const v = productView(p);
-  return { product: p, text: v.short, tone: v.tone === 'halal' ? 'halal' : v.tone === 'warn' || v.tone === 'doubt' ? 'soon' : 'expired' };
+  return { product: p, text: v.short, tone: v.kind === 'active' ? 'halal' : v.kind === 'soon' || v.kind === 'doubt' ? 'soon' : 'expired' };
 };
 const productRecord = (p: ApiProduct): Pick<ScanRecord, 'title' | 'tone'> => {
-  const { tone } = productView(p);
-  return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : tone === 'halal' ? 'halal' : tone === 'warn' ? 'soon' : tone === 'expired' ? 'expired' : tone === 'doubt' ? 'check' : 'missing' };
+  const { kind } = productView(p);
+  return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : kind === 'active' ? 'halal' : kind === 'doubt' ? 'check' : kind === 'soon' || kind === 'expired' ? kind : 'missing' };
 };
 /** Бренд базада бар, бірақ тауарларының бәрі бірдей емес (бірі халал, бірінде шошқа еті көрсетілген): бүкіл брендке «халал» делінбейді. */
 const WHY: Partial<Record<Verdict, Key>> = { mixed: 'scan.mixed', pork: 'scan.porkBrand', expired: 'scan.expiredBrand', none: 'scan.noProof', unclear: 'scan.noProof' };
@@ -429,7 +430,7 @@ export function LiveScanner() {
   const round = (icon: 'bolt' | 'chevL20', label: string, on: () => void, lit?: boolean) => (
     <Pressable onPress={on} accessibilityRole="button" accessibilityLabel={label}
       style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: lit ? '#ffffff' : 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={icon} color={lit ? '#000000' : '#ffffff'} size={18} />
+      <Icon name={icon} color={lit ? TINTS.light.amber : '#ffffff'} size={18} />
     </Pressable>
   );
   // Карточка: кадрда тұрған және базадан табылғандар.
@@ -519,17 +520,15 @@ function Card({ f, narrow, width, onPress }: { f: Found; narrow: boolean; width:
   }
   const item = f.item!;
   const m = toCardModel(item);
-  const tone = toneColors(c, f.why ? (f.tone === 'expired' ? 'expired' : 'warn') : (m.tone as Tone));
+  const kind = f.why ? (f.tone === 'expired' ? 'expired' : 'doubt') : m.kind ?? 'none';
   const logo = narrow ? 40 : 52;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" style={box}>
       {item.image_url ? <Image source={{ uri: item.image_url }} resizeMode="contain" style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: '#ffffff' }} />
-        : <View style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="tabPlaces" color={c.textTertiary} size={22} /></View>}
+        : <View style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="store" color={c.textTertiary} size={22} /></View>}
       <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
         <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{m.title}</Text>
-        <View style={{ alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: tone.bg }}>
-          <Text numberOfLines={1} style={{ ...type.labelStrong, color: tone.fg }}>{t(f.label ?? LABEL[toneOfItem(item)])}</Text>
-        </View>
+        <Status kind={kind} text={t(f.label ?? LABEL[toneOfItem(item)])} />
         <Text numberOfLines={narrow ? 5 : 2} style={{ ...type.micro, color: c.textSecondary }}>{t(f.why ?? (f.brand ? 'scan.brandOnly' : 'scan.possible'))}</Text>
       </View>
     </Pressable>

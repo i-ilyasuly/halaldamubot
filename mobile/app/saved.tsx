@@ -1,21 +1,17 @@
 import React, { useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
 import { Icon } from '../src/components/Icon';
+import { useHue } from '../src/theme/hue';
 import { goBack } from '../src/profile/ProfileParts';
 import { savedStore, useSaved, SavedItem } from '../src/saved/savedStore';
-import type { Tone } from '../src/components/AnswerCard';
+import { kindOf, Tone } from '../src/components/AnswerCard';
+import { Status } from '../src/components/Status';
 import { t } from '../src/i18n';
 import { type } from '../src/theme/type';
 
-// Figma 134:2219 «Сақталғандар». Маркер түстері: күндізгі — Figma-дан, түнгі — шамамен.
-const MARK: Record<'light' | 'dark', Record<Tone, string>> = {
-  light: { halal: '#cdebd6', warn: '#fbe7a0', expired: '#f6c6c2', haram: '#f6c6c2', doubt: '#fbe7a0', unknown: '#e3e3e8' },
-  dark: { halal: '#1c4a2d', warn: '#4d3d0e', expired: '#5a2320', haram: '#5a2320', doubt: '#4d3d0e', unknown: '#2c3330' },
-};
-
+// Figma 134:2219 «Сақталғандар».
 // Вебте (тек салыстыру үшін): ?demo=saved — Figma мысал деректері.
 if (Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === 'saved') {
   const d = (title: string, sub: string, badge: string, tone: Tone): SavedItem => ({ key: title, group: 'product', title, sub, badge, tone });
@@ -24,6 +20,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined' && new URLSearchParam
 
 export default function Saved() {
   const { c, scheme } = useTheme();
+  const hue = useHue();
   const top = useTopInset();
   const all = useSaved();
   const [tab, setTab] = useState<'product' | 'place'>('product');
@@ -55,14 +52,10 @@ export default function Saved() {
             <View style={{ flex: 1, gap: 3, alignItems: 'flex-start' }}>
               <Text style={{ ...type.heading, color: c.textPrimary }}>{i.title}</Text>
               <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{i.sub}</Text>
-              <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, backgroundColor: MARK[scheme === 'dark' ? 'dark' : 'light'][i.tone] }}>
-                <Text style={{ ...type.labelStrong, color: c.textPrimary }}>{i.badge}</Text>
-              </View>
+              <Status kind={i.kind ?? kindOf(i.tone)} text={i.badge} />
             </View>
             <Pressable onPress={() => savedStore.remove(i.key)} hitSlop={10} accessibilityRole="button" accessibilityLabel="remove">
-              <Svg width={22} height={22} viewBox="0 0 22 22">
-                <Path d="M17.4167 19.25L11 15.5833L4.58333 19.25V4.58333C4.58333 4.0971 4.77649 3.63079 5.1203 3.28697C5.46412 2.94315 5.93044 2.75 6.41667 2.75H15.5833C16.0696 2.75 16.5359 2.94315 16.8797 3.28697C17.2235 3.63079 17.4167 4.0971 17.4167 4.58333V19.25Z" fill="#1F9D55" stroke="#1F9D55" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" />
-              </Svg>
+              <Icon name="bookmark" color={hue('bookmark', c.textPrimary)} size={22} />
             </Pressable>
           </View>
         ))}

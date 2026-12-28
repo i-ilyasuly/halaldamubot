@@ -1,9 +1,9 @@
 import React from 'react';
 import { Tile } from '../components/Tile';
 import type { Tint } from '../theme/tiles';
-import { TOPIC_PATHS, TopicIconName } from './topicPaths';
+import { TOPIC_GLYPH, TopicIconName } from '../theme/glyphs';
 
-const has = (n: string | undefined): n is TopicIconName => !!n && Object.prototype.hasOwnProperty.call(TOPIC_PATHS, n);
+const has = (n: string | undefined): n is TopicIconName => !!n && Object.prototype.hasOwnProperty.call(TOPIC_GLYPH, n);
 
 const OF: [Tint, string][] = [
   ['red', 'beef drumstick ham map-pin circle-x'],
@@ -21,7 +21,7 @@ const TINT_OF = Object.fromEntries(OF.flatMap(([tint, list]) => list.split(' ').
 /** Чаттың боялған тақырып белгісі. Сервер жинақтан тыс ат берсе, жалпы белгі шығады. */
 export function TopicIcon({ name, size }: { name?: string; size?: number }) {
   const n = has(name) ? name : 'message-circle';
-  return <Tile paths={TOPIC_PATHS[n]} tint={TINT_OF[n] ?? 'slate'} size={size} />;
+  return <Tile glyph={TOPIC_GLYPH[n]} tint={TINT_OF[n] ?? 'slate'} size={size} />;
 }
 
 // Бұрынғы чаттардың атауы эмодзимен басталатын: ол иконкаға ауысады.

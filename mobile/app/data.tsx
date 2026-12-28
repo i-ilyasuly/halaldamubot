@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../src/theme/useTheme';
 import { Icon } from '../src/components/Icon';
+import { useHue } from '../src/theme/hue';
 import { t } from '../src/i18n';
 import { Group, ProfileTopBar, Row, StatCard } from '../src/profile/ProfileParts';
 import { offlineStore, useOffline } from '../src/offline';
@@ -18,6 +19,7 @@ const stamp = (iso: string | number) => {
 
 export default function DataScreen() {
   const { c } = useTheme();
+  const hue = useHue();
   const prefs = usePrefs();
   const off = useOffline();
   const [server, setServer] = useState<Awaited<ReturnType<typeof api.manifest>> | null>(null);
@@ -48,7 +50,7 @@ export default function DataScreen() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: 32, gap: 16 }}>
         <View style={{ borderRadius: 18, backgroundColor: c.bgSurface, padding: 16, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Icon name={failed || stale ? 'alert' : 'ok'} color={c.textPrimary} />
+            <Icon name={failed || stale ? 'alert' : 'ok'} color={hue(failed || stale ? 'alert' : 'ok', c.textPrimary)} />
             <Text style={{ flex: 1, ...type.heading, color: c.textPrimary }}>{t(failed ? 'data.noNet' : stale ? 'data.stale' : 'data.fresh')}</Text>
           </View>
           {server?.updated_at ? <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.last', { d: stamp(server.updated_at) })}</Text> : null}

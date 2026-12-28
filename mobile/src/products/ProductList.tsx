@@ -4,7 +4,7 @@ import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
-import { toneColors } from '../components/AnswerCard';
+import { Status } from '../components/Status';
 import { OutlineButton } from '../places/PlacesParts';
 import type { ApiProduct } from '../api/client';
 import { photo, productNote, productSub, productView, ProductView } from './model';
@@ -12,16 +12,7 @@ import { photo, productNote, productSub, productView, ProductView } from './mode
 const FIRST = 4; // одан көбі «Тағы N» арқылы ашылады
 const PHOTO = 64;
 
-export function ProductBadge({ v, short }: { v: ProductView; short?: boolean }) {
-  const { c } = useTheme();
-  const { bg, fg } = toneColors(c, v.tone);
-  return (
-    <View style={{ alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingLeft: 8, paddingRight: 10, borderRadius: 999, backgroundColor: bg }}>
-      {v.icon ? <Icon name={v.icon} color={fg} size={12} /> : null}
-      <Text numberOfLines={1} style={{ ...type.labelStrong, color: fg, flexShrink: 1 }}>{short ? v.short : v.badge}</Text>
-    </View>
-  );
-}
+export const ProductBadge = ({ v, short }: { v: ProductView; short?: boolean }) => <Status kind={v.kind} text={short ? v.short : v.badge} />;
 
 /** Тауардың суреті. Ақ фонда тұрады: қаптама суреттерінің көбі ақ фонда түсірілген. Жоқ болса не ашылмаса, бос белгі. */
 export function ProductPhoto({ url, size, onPress }: { url?: string; size: number; onPress?: () => void }) {

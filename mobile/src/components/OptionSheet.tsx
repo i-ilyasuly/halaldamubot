@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { font } from '../theme/fonts';
+import { useHue } from '../theme/hue';
 import { Icon } from './Icon';
 import { t } from '../i18n';
 
@@ -26,6 +27,7 @@ export function OptionSheet({ visible, title, options, value, onPick, onClose }:
   visible: boolean; title: string; options: { value: string; label: string }[]; value?: string; onPick: (v: string) => void; onClose: () => void;
 }) {
   const { c } = useTheme();
+  const hue = useHue();
   return (
     <Sheet visible={visible} title={title} onClose={onClose}>
       <ScrollView>
@@ -33,7 +35,7 @@ export function OptionSheet({ visible, title, options, value, onPick, onClose }:
           <Pressable key={o.value} onPress={() => { onClose(); onPick(o.value); }} accessibilityRole="radio" accessibilityState={{ selected: o.value === value }}
             style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, borderRadius: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
             <Text style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{o.label}</Text>
-            {o.value === value ? <Icon name="ok" color={c.textPrimary} /> : null}
+            {o.value === value ? <Icon name="ok" color={hue('ok', c.textPrimary)} /> : null}
           </Pressable>
         ))}
       </ScrollView>

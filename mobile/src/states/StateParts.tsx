@@ -2,7 +2,8 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Icon } from '../components/Icon';
-import { toneColors } from '../components/AnswerCard';
+import { useHue } from '../theme/hue';
+import { STATUS } from '../theme/status';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { t } from '../i18n';
 import { type } from '../theme/type';
@@ -36,9 +37,10 @@ export function NoResult({ query, onScan, onReport }: { query: string; onScan?: 
 // Figma «Offline banner»: warn фон, r14, pad 12×14, gap 10.
 export function OfflineBanner() {
   const { c } = useTheme();
+  const hue = useHue();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: c.warnBg }}>
-      <Icon name="wifioff" color={c.warnFg} />
+      <Icon name="wifioff" color={hue('wifioff', c.warnFg)} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ ...type.bodyStrong, color: c.warnFg }}>{t('st.offTitle')}</Text>
         <Text style={{ ...type.label, color: c.warnFg }}>{t('st.offSub')}</Text>
@@ -84,8 +86,8 @@ export function ErrorCard({ onRetry, onReport }: { onRetry?: () => void; onRepor
 
 // Figma «6 · Базада жоқ»: unknown тонды баннер + кеңес + 3 қадам түймесі.
 export function NotInDb({ query, onScan, onRetype }: { query: string; onScan?: () => void; onRetype?: () => void }) {
-  const { c } = useTheme();
-  const { bg, fg } = toneColors(c, 'unknown');
+  const { c, scheme } = useTheme();
+  const { bg, fg } = STATUS[scheme].none;
   return (
     <View style={{ gap: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: bg }}>

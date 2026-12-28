@@ -50,32 +50,30 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
     const code = it.title;
     const base = { title: it.title, subtitle: `${t('card.additive')}${it.name ? ` · ${it.name}` : ''}` };
     if (it.status === 'haram') {
-      return { ...base, tone: 'haram', icon: 'ban', bannerTitle: t('card.haramAdd'), bannerSub: t('card.haramAddSub', { c: code }),
+      return { ...base, tone: 'haram', kind: 'haram', bannerTitle: t('card.haramAdd'), bannerSub: t('card.haramAddSub', { c: code }),
         rows: [{ code, label: it.info || it.name, tone: 'haram' }] };
     }
     if (it.status === 'doubtful') {
-      return { ...base, tone: 'doubt', icon: 'flask', bannerTitle: t('card.doubt'), bannerSub: condition(it.info) ?? t('card.doubtSub'),
+      return { ...base, tone: 'doubt', kind: 'doubt', bannerTitle: t('card.doubt'), bannerSub: condition(it.info) ?? t('card.doubtSub'),
         advice: t('card.doubtAdvice') };
     }
-    return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };
+    return { ...base, tone: 'halal', kind: 'allowed', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };
   }
   const place = it.address || it.region;
   const base = { title: it.title, subtitle: place ? place.replace(/\s*[\r\n]+\s*/g, ' ').replace(/^(ҚР|РК|КР)\s*,\s*/i, '').slice(0, 140) : t('card.company') };
   if (it.status === 'active') {
     const n = daysLeft(it.date_end, now);
     if (n !== null && n <= 30) {
-      return { ...base, tone: 'warn', icon: 'clock', bannerTitle: t('card.soon', { n: Math.max(n, 0) }), bannerSub: t('card.soonSub', { d: it.date_end }),
-        advice: t('card.soonAdvice') };
+      return { ...base, tone: 'warn', kind: 'soon', bannerTitle: t('card.soon', { n: Math.max(n, 0) }), bannerSub: t('card.soonSub', { d: it.date_end, n: Math.max(n, 0) }) };
     }
-    return { ...base, tone: 'halal', icon: 'ok', bannerTitle: t('card.halal'), bannerSub: t('card.halalSub'),
-      advice: it.date_end ? t('card.validUntil', { d: it.date_end }) : undefined };
+    return { ...base, tone: 'halal', kind: 'active', bannerTitle: t('card.halal'), bannerSub: it.date_end ? t('card.validUntil', { d: it.date_end }) : t('card.halalSub') };
   }
   if (it.status === 'expired') {
-    return { ...base, tone: 'expired', icon: 'alert', bannerTitle: t('card.expired'), bannerSub: t('card.expiredSub', { d: it.date_end }), advice: t('card.expiredAdvice') };
+    return { ...base, tone: 'expired', kind: 'expired', bannerTitle: t('card.expired'), bannerSub: t('card.expiredSub', { d: it.date_end }), advice: t('card.expiredAdvice') };
   }
   if (it.status === 'revoked') {
-    return { ...base, tone: 'haram', icon: 'ban', bannerTitle: t('card.revoked'), bannerSub: t('card.revokedSub'),
+    return { ...base, tone: 'haram', kind: 'stopped', bannerTitle: t('card.revoked'), bannerSub: t('card.revokedSub'),
       buttons: [{ label: t('card.revokedBtn'), primary: true }] };
   }
-  return { ...base, tone: 'unknown', icon: 'alert', bannerTitle: t('card.unknown'), bannerSub: t('card.unknownSub'), advice: t('card.unknownAdvice') };
+  return { ...base, tone: 'unknown', kind: 'none', bannerTitle: t('card.unknown'), bannerSub: t('card.unknownSub'), advice: t('card.unknownAdvice') };
 }

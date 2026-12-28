@@ -3,13 +3,15 @@ import { Image, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Icon, IconName } from './Icon';
 import { t } from '../i18n';
-import type { Colors } from '../theme/tokens';
+import { useHue } from '../theme/hue';
+import { STATUS } from '../theme/status';
+import { Status, StatusKind } from './Status';
 import type { ShareData } from '../share/shareStore';
 import type { PlaceDetail } from '../places/store';
 import { type } from '../theme/type';
 import { Appear } from './FadeIn';
 
-// Figma «Жауап карточкасы» (A нұсқасы — статус жолағы). 6 күй, пиксельге-пиксел.
+// Жауап карточкасы: атауы, мәртебе белгісі, бір ауыз түсіндірмесі.
 export type Tone = 'halal' | 'warn' | 'expired' | 'haram' | 'doubt' | 'unknown';
 export type ERow = { code: string; label: string; tone: Tone };
 export type CardModel = {
@@ -17,8 +19,8 @@ export type CardModel = {
   subtitle: string;
   imageUrl?: string;
   tone: Tone;
-  icon: IconName;
-  bannerTitle: string;
+  kind?: StatusKind;   // мәртебе белгісі
+  bannerTitle: string; // көшіргенде, бөліскенде жазылатын сөзі
   bannerSub: string;
   advice?: string;
   rows?: ERow[];
@@ -29,16 +31,9 @@ export type CardModel = {
 
 export type CardActions = { onCopy?: () => void; onUp?: () => void; onDown?: () => void; onShare?: () => void; onReport?: () => void; onMore?: (pageY: number) => void; onButton?: (label: string) => void; picked?: 'up' | 'down' };
 
-export function toneColors(c: Colors, tone: Tone): { bg: string; fg: string } {
-  switch (tone) {
-    case 'halal': return { bg: c.halalBg, fg: c.halalFg };
-    case 'warn': return { bg: c.warnBg, fg: c.warnFg };
-    case 'expired': return { bg: c.expiredBg, fg: c.expiredFg };
-    case 'haram': return { bg: c.haramBg, fg: c.haramFg };
-    case 'doubt': return { bg: c.doubtBg, fg: c.doubtFg };
-    default: return { bg: c.unknownBg, fg: c.unknownFg };
-  }
-}
+/** Мәртебесі бөлек жазылмаған жерде (бұрын сақталған карточка, тізім) реңінен табылады. */
+export const kindOf = (tone: Tone, additive = false): StatusKind =>
+  tone === 'halal' ? (additive ? 'allowed' : 'active') : tone === 'warn' ? 'soon' : tone === 'haram' ? (additive ? 'haram' : 'stopped') : tone === 'unknown' ? 'none' : tone;
 
 function Head({ m }: { m: CardModel }) {
   const { c } = useTheme();
@@ -57,38 +52,35 @@ function Head({ m }: { m: CardModel }) {
   );
 }
 
-function Banner({ m }: { m: CardModel }) {
+function Verdict({ m }: { m: CardModel }) {
   const { c } = useTheme();
-  const { bg, fg } = toneColors(c, m.tone);
+  // Ескі чаттардағы карточкада kind жоқ: қоспаның бөлісу дерегі болмайды, мекеме «Тоқтатылған» болса, батырмасы бар.
+  const kind = m.kind ?? kindOf(m.tone, !!m.rows || (!m.share && !m.buttons && m.tone !== 'expired'));
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: bg }}>
-      <View style={{ width: 30, height: 30, borderRadius: 999, backgroundColor: fg, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={m.icon} color={bg} size={17} />
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ ...type.heading, color: fg }}>{m.bannerTitle}</Text>
-        <Text style={{ ...type.label, color: fg }}>{m.bannerSub}</Text>
-      </View>
+    <View style={{ gap: 6 }}>
+      <Status big kind={kind} />
+      <Text style={{ ...type.body, color: c.textSecondary }}>{kind === 'stopped' ? t('card.revokedSub') : m.bannerSub}</Text>
     </View>
   );
 }
 
 function Advice({ text }: { text: string }) {
   const { c } = useTheme();
+  const hue = useHue();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
-      <Icon name="flask" color={c.textSecondary} size={16} />
+      <Icon name="lamp" color={hue('lamp', c.textSecondary)} size={16} />
       <Text style={{ flex: 1, ...type.label, color: c.textSecondary }}>{text}</Text>
     </View>
   );
 }
 
 function ERows({ rows }: { rows: ERow[] }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   return (
     <View style={{ gap: 8 }}>
       {rows.map((r, i) => {
-        const { bg, fg } = toneColors(c, r.tone);
+        const { bg, fg } = STATUS[scheme][kindOf(r.tone, true)];
         return (
           <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
             <View style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, backgroundColor: bg }}>
@@ -128,6 +120,7 @@ function Buttons({ items, onPress }: { items: { label: string; primary: boolean 
 
 function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label: string; on?: () => void; onAt?: (pageY: number) => void; active?: boolean }) {
   const { c } = useTheme();
+  const hue = useHue();
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -142,9 +135,9 @@ function ActionButton({ icon, label, on, onAt, active }: { icon: IconName; label
   return (
     <Pressable onPress={(e) => { press(); onAt?.(e.nativeEvent.pageY); }} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
       style={({ pressed }) => ({ width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-      {/* Белгіше серпілмейді: түсі не өзі жұмсақ ауысады. */}
+      {/* Белгіше серпілмейді: түсі не өзі жұмсақ ауысады. Әр жауапта қайталанатындықтан сұр тұрады, басылғанда боялады. */}
       <Appear key={`${done}${active}`} on={done || !!active}>
-        <Icon name={done ? 'ok' : icon} color={active || done ? c.brandPrimary : c.textTertiary} size={17} />
+        <Icon name={done ? 'ok' : icon} color={done ? hue('ok', c.brandPrimary) : active ? hue(icon, c.brandPrimary) : c.textTertiary} size={17} />
       </Appear>
     </Pressable>
   );
@@ -166,7 +159,7 @@ export function AnswerCard({ m, a }: { m: CardModel; a?: CardActions }) {
   return (
     <View style={{ gap: 10 }}>
       <Head m={m} />
-      <Banner m={m} />
+      <Verdict m={m} />
       {m.rows ? <ERows rows={m.rows} /> : null}
       {m.advice ? <Advice text={m.advice} /> : null}
       {m.buttons ? <Buttons items={m.buttons} onPress={a?.onButton} /> : null}

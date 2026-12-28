@@ -38,8 +38,8 @@ export default function ShareScreen() {
       Alert.alert(t('share.saved'));
     } catch { Alert.alert(t('chat.error')); }
   };
-  const apps: { icon: IconName; label: string }[] = [
-    { icon: 'tgsend', label: t('share.telegram') }, { icon: 'wabubble', label: t('share.whatsapp') }, { icon: 'dots', label: t('share.other') },
+  const apps: { icon: IconName; label: string; color?: string }[] = [
+    { icon: 'tgsend', label: t('share.telegram'), color: '#229ed9' }, { icon: 'wabubble', label: t('share.whatsapp'), color: '#25d366' }, { icon: 'dots', label: t('share.other') },
   ];
   const chipBg = c.bgSurface === '#f5f5f7' ? '#f3f3f5' : '#1c1c1e';
   const dark = c.bgBase !== '#ffffff';
@@ -57,7 +57,7 @@ export default function ShareScreen() {
         {apps.map((a) => (
           <Pressable key={a.label} onPress={send} style={{ alignItems: 'center', gap: 6 }}>
             <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: chipBg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={a.icon} color={c.textPrimary} />
+              <Icon name={a.icon} color={a.color ?? c.textPrimary} />
             </View>
             <Text style={{ ...type.label, color: c.textSecondary }}>{a.label}</Text>
           </Pressable>

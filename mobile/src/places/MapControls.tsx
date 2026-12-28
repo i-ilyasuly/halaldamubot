@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useHue } from '../theme/hue';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
@@ -13,10 +14,11 @@ const lift = { boxShadow: SHADOW.lift } as const;
 /** Картаның үстіндегі дөңгелек батырма (тізім, менің орным). */
 export function RoundButton({ icon, label, onPress, busy }: { icon: IconName; label: string; onPress: () => void; busy?: boolean }) {
   const { c } = useTheme();
+  const hue = useHue();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
       style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed), ...lift })}>
-      <Icon name={icon} color={busy ? c.textTertiary : c.textPrimary} size={24} />
+      <Icon name={icon} color={busy ? c.textTertiary : hue(icon, c.textPrimary)} size={24} />
     </Pressable>
   );
 }

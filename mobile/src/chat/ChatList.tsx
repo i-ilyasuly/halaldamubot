@@ -3,6 +3,7 @@ import { Modal, Pressable, Share, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t } from '../i18n';
+import { useHue } from '../theme/hue';
 import { Icon, IconName } from '../components/Icon';
 import { FadeIn } from '../components/FadeIn';
 import { chatStore } from './store';
@@ -29,6 +30,7 @@ export function dayLabel(ts: number, now = new Date()): string {
 // Чаттар тізімі: басу — ашу, ұзақ басу — атын өзгерту / бекіту / бөлісу / жою (Figma «2 · Мәзір · чатты ұзақ басу»).
 export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; onOpen: (id: string) => void; showDate?: boolean; active?: string | null }) {
   const { c } = useTheme();
+  const hue = useHue();
   const [menu, setMenu] = useState<Chat | null>(null);
   const [rename, setRename] = useState<{ id: string; title: string } | null>(null);
   const items: { icon: IconName; label: string; danger?: boolean; on: (ch: Chat) => void }[] = [
@@ -56,7 +58,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
             {items.map((i) => (
               <Pressable key={i.icon} onPress={() => { const ch = menu!; setMenu(null); i.on(ch); }} accessibilityRole="menuitem"
                 style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 10, borderRadius: 10, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-                <Icon name={i.icon} color={i.danger ? c.feedbackNegative : c.textPrimary} size={20} />
+                <Icon name={i.icon} color={hue(i.icon, c.textPrimary)} size={20} />
                 <Text style={{ ...type.menu, color: i.danger ? c.feedbackNegative : c.textPrimary }}>{i.label}</Text>
               </Pressable>
             ))}
