@@ -17,6 +17,17 @@ export type ApiItem =
   | { kind: 'company'; id: string; title: string; status: 'active' | 'expired' | 'revoked' | 'unknown'; date_end: string; region: string; address: string; lat: number | null; lon: number | null; image_url?: string }
   | { kind: 'additive'; id: string; title: string; name: string; info: string; status: 'halal' | 'haram' | 'doubtful' };
 
+/** Зерттелген мекеменің тауары (сервердегі org_catalog.py). photos — соңына `_320.webp` не `_1080.webp` жалғанатын адрестер. */
+export type ApiProduct = {
+  id: string; name: string; weight: string; price: string; barcode: string; org: string; org_title: string;
+  /** listed — ҚМДБ тізімінде; restaurant — мейрамхана сертификаты; unlisted — өндірушісінде сертификат бар, тауар тізімі жарияланбаған. */
+  status: 'listed' | 'restaurant' | 'unlisted' | 'expired' | 'none' | 'unclear' | 'nonfood' | 'pork';
+  until: string; note: string; photos: string[];
+};
+/** Брендтің тауарларының мәртебесі бірдей ме: ok мен unlisted-тен басқасында брендке қарап «халал» деуге болмайды. */
+export type Verdict = 'ok' | 'unlisted' | 'mixed' | 'pork' | 'expired' | 'none' | 'unclear' | '';
+export type BrandCheck = { org: string; title: string; verdict: Verdict; total: number; products: ApiProduct[] };
+
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
 export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
   category?: PlaceCategory;
@@ -27,7 +38,9 @@ export const api = {
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
   places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}) }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
-  barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible'; candidates: ApiItem[]; disclaimer: string }>(`/v1/barcode/${code}`),
+  barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible' | 'product'; candidates: ApiItem[]; products?: ApiProduct[]; disclaimer: string }>(`/v1/barcode/${code}`),
+  /** Тауарларының бәрі бірдей расталмаған брендтер: ҚМДБ жазбасының нөмірі → неге. */
+  brands: () => get<{ careful: Record<string, Verdict> }>('/v1/brands'),
   /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */
   refresh: () => fetch(`${BASE}/v1/sync/refresh`, { method: 'POST' }),
   manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number } }>('/v1/sync/manifest'),
@@ -40,6 +53,8 @@ export type Identified = {
   /** brand/maker/link — базада расталған; guess — модельдің өз білімі ғана; none — базада жоқ. */
   match: 'brand' | 'maker' | 'link' | 'guess' | 'none';
   item: (ApiItem & { image_url?: string }) | null;
+  /** Бренді зерттелген болса: дәл осы тауарларының мәртебесі. */
+  studied?: BrandCheck;
   seen: { is_product: boolean; brand: string; product: string; halal_mark: 'none' | 'qmdb' | 'other'; confidence: number };
 };
 export async function identifyProduct(jpegB64: string, installId: string): Promise<Identified> {
@@ -61,6 +76,7 @@ export type AgentReply = {
   text: string;
   html?: string;
   items: AgentItem[];
+  products?: ApiProduct[];
   links: { title: string; url: string }[];
   needs_location: boolean;
   needs_city: boolean;
@@ -82,6 +98,7 @@ export type StreamHandlers = {
   onDelta: (html: string) => void;
   onStatus?: (step: string) => void;
   onItems?: (items: AgentItem[]) => void;
+  onProducts?: (products: ApiProduct[]) => void;
   onTitle?: (title: string, icon?: string) => void; // want_title берілсе, жауаптан кейін келеді
 };
 
@@ -131,6 +148,7 @@ export async function askAgent(body: AgentRequest, installId: string, signal?: A
           if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
           else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
           else if (ev.type === 'items') on?.onItems?.(ev.items);
+          else if (ev.type === 'products') on?.onProducts?.(ev.products ?? []);
           else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }
           else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title, ev.icon); return; }
           else if (ev.type === 'error') throw new AgentUnavailable();

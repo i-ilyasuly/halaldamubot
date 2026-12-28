@@ -1,6 +1,6 @@
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api, askAgent, AgentItem, AgentUnavailable, DailyLimit } from '../api/client';
+import { api, askAgent, AgentItem, ApiProduct, AgentUnavailable, DailyLimit } from '../api/client';
 import { toCardModel } from '../components/cardModel';
 import { fmtDist, toPlaceDetail, toPlaceItem, walkMin } from '../places/mapPlaces';
 import { placesStore } from '../places/store';
@@ -86,6 +86,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     onStatus: (step: string) => { if (!stopper.signal.aborted) chatStore.setBusy(chatId, t(STEPS[step as keyof typeof STEPS] ?? 'step.think')); },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
+    onProducts: (products: ApiProduct[]) => show({ products }),
     // Атауды пайдаланушы өзі өзгертпеген болса ғана ауыстырамыз.
     onTitle: (title: string, icon?: string) => { if (chatStore.get().chats.find((c) => c.id === chatId)?.title === autoTitle) chatStore.name(chatId, title, icon); },
   };
@@ -100,7 +101,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     if (stopper.signal.aborted) return;
     const answer: Partial<Message> = {
       // Алдын ала шыққан тізім соңғы жауапқа қайшы болса, алынып тасталады.
-      text: r.text, html: r.html, streaming: false, card: undefined, choices: undefined, ...results(r.items), links: r.html ? undefined : r.links.length ? r.links : undefined,
+      text: r.text, html: r.html, streaming: false, card: undefined, choices: undefined, ...results(r.items), products: r.products?.length ? r.products : undefined, links: r.html ? undefined : r.links.length ? r.links : undefined,
       cities: r.needs_city || undefined, ask: r.needs_location && extra.lat === undefined && !prefsStore.get().city ? true : undefined,
       question: r.needs_city || r.needs_location ? q : undefined,
     };

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Сканерлеу тарихы — тек осы телефонда.
-export type ScanTone = 'halal' | 'soon' | 'expired' | 'missing';
+export type ScanTone = 'halal' | 'soon' | 'expired' | 'missing' | 'check' | 'pork';
 export type ScanRecord = { code: string; at: number; title: string; tone: ScanTone };
 const KEY = 'scans.v1';
 let items: ScanRecord[] = [];

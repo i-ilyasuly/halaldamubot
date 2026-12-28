@@ -1,7 +1,7 @@
 import type { CardModel } from '../components/AnswerCard';
 import type { PlacesData } from '../places/PlacesParts';
 import type { PlaceDetail } from '../places/store';
-import type { AgentItem } from '../api/client';
+import type { AgentItem, ApiProduct } from '../api/client';
 
 export type Message = {
   id: string;
@@ -12,6 +12,7 @@ export type Message = {
   photos?: string[];
   card?: CardModel;
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
+  products?: ApiProduct[];             // сұралған тауарлар, суретімен
   links?: { title: string; url: string }[];
   cities?: boolean;                    // «қай қала?» чиптері
   ask?: boolean;                       // орналасуды сұрау карточкасы

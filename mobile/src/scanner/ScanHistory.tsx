@@ -18,6 +18,7 @@ const FILTERS: { k: ScanTone | 'all'; label: Key }[] = [
 const TONE: Record<ScanTone, { tone: Tone; label: Key }> = {
   halal: { tone: 'halal', label: 'card.halal' }, soon: { tone: 'warn', label: 'scan.soon' },
   expired: { tone: 'expired', label: 'scan.expired' }, missing: { tone: 'unknown', label: 'scans.missing' },
+  check: { tone: 'doubt', label: 'scan.verify' }, pork: { tone: 'haram', label: 'prod.pork' },
 };
 
 export function ScanHistory({ bottom = 32, onBack }: { bottom?: number; onBack?: () => void }) {

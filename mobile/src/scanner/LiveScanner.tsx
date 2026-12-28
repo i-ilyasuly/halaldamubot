@@ -9,7 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { Key, t } from '../i18n';
-import { api, ApiItem } from '../api/client';
+import { api, ApiItem, ApiProduct, Verdict } from '../api/client';
+import { careful } from './careful';
 import { Icon } from '../components/Icon';
 import { useTabSpace } from '../components/TabBar';
 import { toneColors, Tone } from '../components/AnswerCard';
@@ -27,9 +28,12 @@ import { cloudConsent, useCloudConsent } from './cloudConsent';
 import { identifyProduct } from '../api/client';
 import { installId } from '../chat/installId';
 import type { ScanTone } from './scanTheme';
-import { scanStore } from './scanStore';
+import { ScanRecord, scanStore } from './scanStore';
+import { productAsk, productView } from '../products/model';
+import { ProductBadge, ProductPhoto } from '../products/ProductList';
 
-type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; error?: boolean; brand?: boolean; label?: Key; hidden?: boolean };
+// product — штрихкоды бойынша дәл табылған тауар; why — брендтің кей тауары халал емес болса, соның түсіндірмесі.
+type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; product?: ApiProduct; why?: Key; error?: boolean; brand?: boolean; label?: Key; text?: string; hidden?: boolean };
 type Track = { code: string; x: number; y: number; w: number; h: number; seen: number; read?: number; held?: boolean; centre?: boolean }; // held: ұяшықты телефондағы бақылаушы ұстап тұр
 
 const LOST_MS = 650;        // осынша уақыт көрінбесе, ұяшық өшеді
@@ -48,6 +52,22 @@ const toneOfItem = (item?: ApiItem): ScanTone => {
   const m = toCardModel(item);
   return m.tone === 'halal' ? 'halal' : m.tone === 'warn' || m.tone === 'doubt' ? 'soon' : 'expired';
 };
+
+const foundProduct = (p: ApiProduct): Found => {
+  const v = productView(p);
+  return { product: p, text: v.short, tone: v.tone === 'halal' ? 'halal' : v.tone === 'warn' || v.tone === 'doubt' ? 'soon' : 'expired' };
+};
+const productRecord = (p: ApiProduct): Pick<ScanRecord, 'title' | 'tone'> => {
+  const { tone } = productView(p);
+  return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : tone === 'halal' ? 'halal' : tone === 'warn' ? 'soon' : tone === 'expired' ? 'expired' : tone === 'doubt' ? 'check' : 'missing' };
+};
+/** Бренд базада бар, бірақ тауарларының бәрі бірдей емес (бірі халал, бірінде шошқа еті көрсетілген): бүкіл брендке «халал» делінбейді. */
+const WHY: Partial<Record<Verdict, Key>> = { mixed: 'scan.mixed', pork: 'scan.porkBrand', expired: 'scan.expiredBrand', none: 'scan.noProof', unclear: 'scan.noProof' };
+const byBrand = (f: Found, v?: Verdict): Found => {
+  const why = v && f.tone !== 'expired' && WHY[v];
+  return why ? { ...f, why, tone: v === 'expired' ? 'expired' : 'soon', label: v === 'expired' ? 'scan.expired' : 'scan.verify' } : f;
+};
+const recordTone = (f: Found): ScanRecord['tone'] => (f.tone === 'searching' ? 'missing' : f.why && f.tone === 'soon' ? 'check' : f.tone);
 
 const NO_FRAMES = 'no camera frames';
 
@@ -91,6 +111,7 @@ export function LiveScanner() {
   const painted = useRef(0);
 
   useFocusEffect(useCallback(() => {
+    careful.refresh();
     if (cool.current) clearTimeout(cool.current);
     setFocused(true);
     setCamera(true);
@@ -114,7 +135,14 @@ export function LiveScanner() {
     const put = (f: Found) => { results.current.set(code, f); setFound((v) => ({ ...v, [code]: f })); };
     put({ tone: 'searching' });
     try {
-      const item = (await api.barcode(code)).candidates?.[0];
+      const { candidates, products } = await api.barcode(code);
+      if (products?.[0]) {
+        put(foundProduct(products[0]));
+        scanStore.add({ code, at: Date.now(), ...productRecord(products[0]) });
+        Vibration.vibrate(30);
+        return;
+      }
+      const item = candidates?.[0];
       const tone = toneOfItem(item);
       put({ tone, item });
       scanStore.add({ code, at: Date.now(), title: item?.title ?? code, tone: tone === 'searching' ? 'missing' : tone });
@@ -130,7 +158,8 @@ export function LiveScanner() {
     // Код тауар ұяшығының ішінде болса, бөлек ұяшық салынбайды: нәтижесі сол тауарға беріледі.
     const owner = ownerOf(bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
     if (owner) {
-      const give = () => { const r = results.current.get(data); if (r?.item && !results.current.get(owner)?.item) settle(owner, r); };
+      // Штрихкод дәл тауарды білдіреді, сондықтан бренд бойынша табылғаннан жоғары тұрады.
+      const give = () => { const r = results.current.get(data), now = results.current.get(owner); if ((r?.product && now?.product !== r.product) || (r?.item && !now?.item && !now?.product)) settle(owner, r); };
       if (results.current.has(data)) give(); else lookup(data).then(give);
       return;
     }
@@ -215,12 +244,13 @@ export function LiveScanner() {
     flying.current++;
     try {
       const r = await identifyProduct(jpeg, await installId());
-      if (!live.current.has(code) || results.current.get(code)?.item) return; // телефон бұрын тапты не тауар кетті
+      const had = results.current.get(code);
+      if (!live.current.has(code) || had?.item || had?.product) return; // телефон бұрын тапты не тауар кетті
       const { seen, match, item } = r;
       if (item && (match === 'brand' || match === 'maker' || match === 'link')) {
-        const tone = toneOfItem(item);
-        settle(code, { tone, item, brand: true });
-        scanStore.add({ code: `brand:${item.id}`, at: Date.now(), title: item.title, tone: tone === 'searching' ? 'missing' : tone });
+        const f = byBrand({ tone: toneOfItem(item), item, brand: true }, r.studied?.verdict);
+        settle(code, f);
+        scanStore.add({ code: `brand:${item.id}`, at: Date.now(), title: item.title, tone: recordTone(f) });
         Vibration.vibrate(30);
       } else if (!seen.is_product) {
         settle(code, { tone: 'searching', hidden: true }); // қол, сөре, еден: ұяшық көрсетілмейді
@@ -236,7 +266,7 @@ export function LiveScanner() {
         scanStore.add({ code: `brand:${seen.brand}`, at: Date.now(), title: seen.brand, tone: 'missing' });
       }
     } catch {
-      if (live.current.has(code) && !results.current.get(code)?.item) {
+      if (live.current.has(code) && !results.current.get(code)?.item && !results.current.get(code)?.product) {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
         settle(code, { tone: 'searching', label: last ? 'scan.error' : 'scan.checking' });
         if (!last) setTimeout(() => wantCrop(code), 2000);
@@ -356,12 +386,12 @@ export function LiveScanner() {
       const owner = ownerOf(cx, cy);
       if (owner) {
         if (known) { live.current.delete(code); HalalOcr?.drop(code); fresh = true; }
-        if (!results.current.get(owner)?.item) {
+        if (!results.current.get(owner)?.item && !results.current.get(owner)?.product) {
           const rows = index.rows.get(hit.key)!;
           const item = rows.find((r) => r.status === 'active') ?? rows[0];
-          const tone = toneOfItem(item);
-          settle(owner, { tone, item, brand: true });
-          scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: tone === 'searching' ? 'missing' : tone });
+          const f = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
+          settle(owner, f);
+          scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(f) });
           Vibration.vibrate(30);
         }
         continue;
@@ -376,11 +406,10 @@ export function LiveScanner() {
         // Бір брендтің бірнеше жазбасы болса, қолданыстағы сертификат бірінші алынады.
         const rows = index.rows.get(hit.key)!;
         const item = rows.find((r) => r.status === 'active') ?? rows[0];
-        const tone = toneOfItem(item);
-        const found: Found = { tone, item, brand: true };
+        const found = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
         results.current.set(code, found);
         setFound((v) => ({ ...v, [code]: found }));
-        scanStore.add({ code, at: now, title: item.title, tone: tone === 'searching' ? 'missing' : tone });
+        scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(found) });
       }
       if (!known) Vibration.vibrate(30);
     }
@@ -407,7 +436,8 @@ export function LiveScanner() {
   const codes = tracks.map((x) => x.code);
   const hint = !HalalOcr ? t('scan.hint') : preparing ? t('scan.base') : baseFail ? t('scan.baseFail')
     : typeof reader === 'object' ? `${t('scan.readFail')} (${reader.problem})` : t(reader === 'wait' ? 'scan.warm' : 'scan.hintText') + (reader !== 'wait' && speed ? ` · ${speed} с` : '');
-  const cards = codes.filter((code, i) => found[code]?.item && codes.findIndex((x) => found[x]?.item?.id === found[code].item!.id) === i);
+  const idOf = (code: string) => found[code]?.product?.id ?? found[code]?.item?.id;
+  const cards = codes.filter((code, i) => idOf(code) && codes.findIndex((x) => idOf(x) === idOf(code)) === i);
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }} />
@@ -419,7 +449,7 @@ export function LiveScanner() {
       {tracks.map((tr) => {
         const f = found[tr.code];
         if (f?.hidden) return null;
-        return <Frame key={tr.code} movers={movers.current} tr={tr} tone={f?.tone ?? 'searching'} label={t(f?.label ?? (f?.error ? 'scan.error' : LABEL[f?.tone ?? 'searching']))} />;
+        return <Frame key={tr.code} movers={movers.current} tr={tr} tone={f?.tone ?? 'searching'} label={f?.text ?? t(f?.label ?? (f?.error ? 'scan.error' : LABEL[f?.tone ?? 'searching']))} />;
       })}
       <View style={{ position: 'absolute', left: 14, right: 14, top: insets.top + 8, flexDirection: 'row', justifyContent: 'space-between' }}>
         {round('chevL20', t('prof.back'), () => router.navigate('/chat'))}
@@ -431,8 +461,9 @@ export function LiveScanner() {
         {cards.length ? (
           <ScrollView horizontal scrollEnabled={cards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {cards.map((code) => (
-              <Card key={code} item={found[code].item!} brand={!!found[code].brand} narrow={cards.length > 1}
-                width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25} onPress={() => askChat(found[code].item!.title)} />
+              <Card key={code} f={found[code]} narrow={cards.length > 1}
+                width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25}
+                onPress={() => { const { product, item } = found[code]; askChat(product ? productAsk(product) : item!.title); }} />
             ))}
           </ScrollView>
         ) : null}
@@ -470,21 +501,36 @@ function Frame({ tr, tone, label, movers }: { movers: Map<string, (x: number, y:
   );
 }
 
-function Card({ item, brand, narrow, width, onPress }: { item: ApiItem & { image_url?: string }; brand: boolean; narrow: boolean; width: number; onPress: () => void }) {
+function Card({ f, narrow, width, onPress }: { f: Found; narrow: boolean; width: number; onPress: () => void }) {
   const { c } = useTheme();
+  const box = { width, flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, padding: 12, borderRadius: 18, backgroundColor: c.bgBase, alignItems: narrow ? 'flex-start' : 'center' } as const;
+  if (f.product) {
+    const v = productView(f.product);
+    return (
+      <Pressable onPress={onPress} accessibilityRole="button" style={box}>
+        <ProductPhoto url={f.product.photos[0]} size={narrow ? 48 : 72} />
+        <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
+          <Text numberOfLines={2} style={{ ...type.bodyStrong, color: c.textPrimary }}>{f.product.name}</Text>
+          <ProductBadge v={v} short={narrow} />
+          <Text numberOfLines={narrow ? 6 : 4} style={{ ...type.micro, color: c.textSecondary }}>{v.why}</Text>
+        </View>
+      </Pressable>
+    );
+  }
+  const item = f.item!;
   const m = toCardModel(item);
-  const tone = toneColors(c, m.tone as Tone);
+  const tone = toneColors(c, f.why ? (f.tone === 'expired' ? 'expired' : 'warn') : (m.tone as Tone));
   const logo = narrow ? 40 : 52;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={{ width, flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, padding: 12, borderRadius: 18, backgroundColor: c.bgBase, alignItems: narrow ? 'flex-start' : 'center' }}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={box}>
       {item.image_url ? <Image source={{ uri: item.image_url }} resizeMode="contain" style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: '#ffffff' }} />
         : <View style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="tabPlaces" color={c.textTertiary} size={22} /></View>}
       <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
         <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{m.title}</Text>
         <View style={{ alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: tone.bg }}>
-          <Text numberOfLines={1} style={{ ...type.labelStrong, color: tone.fg }}>{t(LABEL[toneOfItem(item)])}</Text>
+          <Text numberOfLines={1} style={{ ...type.labelStrong, color: tone.fg }}>{t(f.label ?? LABEL[toneOfItem(item)])}</Text>
         </View>
-        <Text numberOfLines={narrow ? 5 : 2} style={{ ...type.micro, color: c.textSecondary }}>{t(brand ? 'scan.brandOnly' : 'scan.possible')}</Text>
+        <Text numberOfLines={narrow ? 5 : 2} style={{ ...type.micro, color: c.textSecondary }}>{t(f.why ?? (f.brand ? 'scan.brandOnly' : 'scan.possible'))}</Text>
       </View>
     </Pressable>
   );

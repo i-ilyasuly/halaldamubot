@@ -12,6 +12,7 @@ import { fmtDist } from '../places/mapPlaces';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
 import { AskLocationCard, OutlineButton, PlaceRow, PlacesResult } from '../places/PlacesParts';
 import { branchParts, rowAddress, sameBrand } from '../places/address';
+import { ProductList } from '../products/ProductList';
 import { Icon } from './Icon';
 import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
@@ -195,6 +196,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
           : <RichText html={m.html} />)
           : <AssistantText text={m.text} />}</View> : null}
+        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} /> : null}
         {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
