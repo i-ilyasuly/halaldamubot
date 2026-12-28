@@ -260,6 +260,12 @@ class Audit(Base):
         self.st.public.pop(next(iter(self.st.public)))
         self.assertIn("жоқ сурет", self.run_audit()[0])
 
+    def test_transparent_photo_is_not_taken_for_a_broken_one(self):
+        """Мөлдір фонның астында сұр түс жасырынып тұрған сурет бүтін, ал астыңғы жағы шынымен сұр сурет бүлінген."""
+        clear = Image.new("RGBA", (100, 100), (128, 128, 128, 0)); clear.paste((200, 30, 30, 255), (20, 20, 80, 60))
+        self.assertFalse(pasport.broken(clear))
+        self.assertTrue(pasport.broken(clear.convert("RGB")))
+
 
 if __name__ == "__main__":
     unittest.main()

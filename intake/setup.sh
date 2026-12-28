@@ -61,11 +61,11 @@ case "$step" in
     say "деплой басталды: gcloud builds list --project=$P --limit=3" ;;
 
   ignore)
-    f="$(mktemp -d)/trigger.yaml"; gcloud builds triggers export $OLD --project=$P --destination="$f"; cp "$f" "$f.bak"
+    f="$(mktemp -d)/trigger.yaml"; gcloud alpha builds triggers export $OLD --project=$P --destination="$f"; cp "$f" "$f.bak"
     if grep -q 'intake/\*\*' "$f"; then say "бұрыннан бар"; exit 0; fi
     if grep -q '^ignoredFiles:' "$f"; then sed -i "/^ignoredFiles:/a - intake/**\n- cloudbuild-intake.yaml" "$f"; else printf 'ignoredFiles:\n- intake/**\n- cloudbuild-intake.yaml\n' >> "$f"; fi
     diff "$f.bak" "$f" || true
-    gcloud builds triggers import --project=$P --source="$f"; say "дайын; ескісі: $f.bak" ;;
+    gcloud alpha builds triggers import --project=$P --source="$f"; say "дайын; ескісі: $f.bak" ;;
 
   health)
     u="$(url)"; echo "адресі: $u"; curl -s "$u/health"; echo

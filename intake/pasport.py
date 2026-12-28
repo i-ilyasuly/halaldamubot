@@ -36,6 +36,8 @@ def look(im):
 
 def broken(im):
     """Жарты түскен сурет: астыңғы жағы тегіс сұр болып қалады."""
+    if im.mode in ('RGBA', 'LA', 'P', 'PA'):  # мөлдір фонның астында сұр түс жасырынып тұруы мүмкін: экранда ол көрінбейді
+        im = im.convert('RGBA'); im = Image.alpha_composite(Image.new('RGBA', im.size, 'white'), im)
     im = im.convert('RGB').resize((64, 64), Image.NEAREST); b = im.tobytes(); n = 0
     for r in range(63, -1, -1):
         row = b[r * 192:r * 192 + 192]
