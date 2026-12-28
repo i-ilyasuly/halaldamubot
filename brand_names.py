@@ -27,6 +27,13 @@ summer suiinshi sut suti sybaga sibaga taga tagam tagami tandir tatti tattim tat
 umit urta verde vkusno vkusnaya volinka vostochnaya vostochnii zaman zarechnoe zara zor zhibek jibek jilki siir koi kazi kazakh kazaksha halyal halial eti etteri onimderi onim nan nani
 bak bar ber bes bir eki tolik jana jaksi jakin algashki park plaza mall resto kids mama papa dom hleb hlebnii produkti eda domashnee domashnii narodnii zavod agro kaz qaz kz
 """.split())
+# Жалғыз тұрса кәдімгі сөз («керемет торт», «пахлава халал ма?», «ассаламу алейкум»), ал бірнеше сөзді атаудың ішінде бренд бола алады («Дәмді ет», «Asar dastarhan»).
+_ALONE = set("""
+abaya abiroi adal adami ademi aisberg alani alar alga algis amanat antiseptik aport asar asik asil assalam assalamu ayat azamat baget bailik baton bauirlar bereket bidai biik bizdi bizdin
+bogatir chesnochnaya dami damdi damu dana elita gotovo igilik imperiya jasmin jastik jent jilik kamshat kanagat kartop kasaphana kazina keremet kinza lubimaya madlen mamini marcipan marsipan mirror
+nazar nyashki okpeti pahlava patriot patsha pecorino pekorino petrovskoe pishka prestij qulpynai raduga rakmet raqmet rizik sabr sable salamat sapar shattik shipa shukir shukr sirnie sladkaya stolichnii
+sweetness tabanan tamasha tanda tandau tobi ujnii vigodno yantarnoe yarko zaitun zali
+""".split()) | {"adal as", "sirnie palochki"}
 # «Bahandi-ді», «Лансюда»: атаудан кейін тек жалғау тұра алады.
 _ENDING = r"(?:(?:n?[iae]|d[aei]n?|t[aei]n?|n[aei]n?|[gk][ae]|[ndt]in|m[ae]n|b[ae]n|p[ae]n|[dt][ae]gi|niki|u|om|am|ah))?\b"
 
@@ -36,6 +43,8 @@ def _brands(title):
     out = []
     for brand in re.findall(r"«([^»]+)»", title) or re.split(r"[,;]", title):
         words = re.findall(r"[a-z0-9]+", brand.lower().translate(_LATIN))
+        if " ".join(words) in _ALONE:
+            continue
         if any(len(w) >= (3 if w.isdigit() or len(words) > 1 else 4) and w not in _COMMON and w not in _ORDINARY for w in words):
             out.append((tuple(words), brand.strip()))
     return out

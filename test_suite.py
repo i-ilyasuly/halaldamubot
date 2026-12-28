@@ -3568,6 +3568,18 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(index.names("Maki Maki халал ма?"), ["Maki Maki"])
         self.assertEqual(sorted(index.names("Bahandi мен Maki")), ["Bahandi", "Maki"])
 
+    def test_everyday_words_are_not_taken_for_a_company(self):
+        """Базада «Ассалам», «Pahlava», «Дәмді», «Керемет», «Dana», «Адал» атты мекемелер бар: жай сөзді сұрақ солар туралы емес (2026-12-28)."""
+        from brand_names import BrandIndex
+        index = BrandIndex([{"title": f"«{x}»"} for x in ("Ассалам", "Pahlava", "Дәмді", "Дәмді ет", "Керемет", "Dana", "Аdal", "Аят", "Bizdin", "Батон", "Рахат", "Asar dastarhan", "Сырные палочки")])
+        for q in ("Ассаламу алейкум", "Пахлава халал ма?", "маған дәмді тамақ тап", "керемет дәмді торт қайда бар", "бұл дана ма", "адал тамақ", "аят айтып берші", "біздің балаға не алайық", "Батон халал ма?", "сырные палочки"):
+            self.assertEqual(index.names(q), [], q)
+        for q, brand in (("Дәмді ет халал ма?", "Дәмді ет"), ("Рахат шоколады", "Рахат"), ("Асар дастархан қайда", "Asar dastarhan")):
+            self.assertEqual(index.names(q), [brand], q)
+        import org_catalog
+        for kz, ru in (("Белес ұны", "мука Белес"), ("Алан тосабы", "варенье Алан"), ("ет бәліші", "пирог ет")):  # қазақша сұрақ, орысша атау
+            self.assertEqual(set(org_catalog._tokens(kz)), set(org_catalog._tokens(ru)), kz)
+
     def _look(self, text, brands=(), city="", location=None, answer=None):
         import agent_core
         from types import SimpleNamespace as N
