@@ -318,6 +318,22 @@ def _expand_companies_to_branches(companies: list, city_stems: list = None, effe
     return expanded
 
 
+def _only_in_city(item: dict, city_stems: list) -> dict:
+    """Көп қалалы мекеме бір қала бойынша сұралды: карточкада сол қаланың ғана мекенжайы мен нүктесі тұрады
+    (Қарағанды сұралғанда «Happy Cake» бірінші жазылған Өскеменнің мекенжайымен шыққан, 2026-12-28)."""
+    branches = [b for b in item.get("branches") or [] if isinstance(b, dict)]
+    mine = [b for b in branches if any(st in str(b.get("city") or "").lower() for st in city_stems or [])]
+    if not mine or len(mine) == len(branches):
+        return item
+    city = str(mine[0]["city"]).strip()
+    text = " · ".join(dict.fromkeys(str(b.get("address") or "").strip() for b in mine if b.get("address")))
+    first = next((b for b in mine if b.get("lat") is not None and b.get("lon") is not None), mine[0])
+    out = {k: v for k, v in item.items() if k not in ("branches", "branches_by_city")}
+    out.update(region=city, cities=[city], address=text if city.lower() in text.lower() else f"{city}, {text}" if text else city,
+               lat=first.get("lat"), lon=first.get("lon"), map_link=first.get("map_link") or item.get("map_link"))
+    return out
+
+
 # Ресми сайттардан іздеу агенттің 22 секундтық бюджетін жеп қоймауы керек.
 SEARCH_BUDGET_SECONDS = 9.0     # екі жолға ортақ қатаң шек
 SEARCH_FIRST_SECONDS = 5.0      # бірінші жолға (резервке уақыт қалуы үшін)
@@ -562,6 +578,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 city_stems = [clean_city.lower()[:5]]
         items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=500)
         items = [i for i in items if "Белсенді" in str(i.get("status") or "")]  # базадағы белгі ескірсе де, бүгінгі күнмен есептелген мәртебе шешеді
+        items[:5] = [_only_in_city(i, city_stems) for i in items[:5]]
         ctx.record_items_hints(items[:5], category=cat_key)
         return {
             "category_key": cat_key,

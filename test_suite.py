@@ -3580,6 +3580,19 @@ class TestMobileChat(unittest.TestCase):
         for kz, ru in (("Белес ұны", "мука Белес"), ("Алан тосабы", "варенье Алан"), ("ет бәліші", "пирог ет")):  # қазақша сұрақ, орысша атау
             self.assertEqual(set(org_catalog._tokens(kz)), set(org_catalog._tokens(ru)), kz)
 
+    def test_category_card_shows_the_asked_city_only(self):
+        from agent_tools import _only_in_city
+        cake = {"id": "1", "title": "«Happy Cake»", "region": "Абай облысы", "address": "Өскемен · Казахстан, 72 · Қарағанды · Гульдер 9/1", "lat": 50, "lon": 82, "map_link": "a", "branches": [
+            {"city": "Өскемен", "address": "Казахстан, 72", "lat": 50, "lon": 82, "map_link": "a"}, {"city": "Қарағанды", "address": "Гульдер 9/1", "lat": 49.8, "lon": 73.1, "map_link": "b"},
+            {"city": "Қарағанды", "address": "Степной 8", "lat": 49.9, "lon": 73.2, "map_link": "c"}]}
+        got = _only_in_city(cake, ["қарағанд", "караганд"])
+        self.assertEqual((got["region"], got["address"], got["lat"], got["map_link"], got["title"]), ("Қарағанды", "Қарағанды, Гульдер 9/1 · Степной 8", 49.8, "b", "«Happy Cake»"))
+        self.assertEqual(cake["region"], "Абай облысы")  # базадағы жазба өзгермейді
+        for stems in ([], None, ["алмат"]):
+            self.assertIs(_only_in_city(cake, stems), cake)
+        one = {"id": "2", "address": "Қарағанды", "branches": [{"city": "Қарағанды", "address": "x"}]}
+        self.assertIs(_only_in_city(one, ["қарағанд"]), one)
+
     def _look(self, text, brands=(), city="", location=None, answer=None):
         import agent_core
         from types import SimpleNamespace as N
