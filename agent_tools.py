@@ -369,6 +369,14 @@ def _run_search_paths(paths):
     return None
 
 
+def _studied(ctx: AgentToolContext, query: str):
+    """Зерттелген мекемелердегі дерегі (тауарлары карточка болып шығады) не None."""
+    import org_catalog
+    found, cards = org_catalog.look(query, ctx.lang)
+    ctx.show_products(cards)
+    return found
+
+
 def build_agent_tools(ctx: AgentToolContext) -> dict:
     """
     Агент шақыра алатын 11 функцияның сөздігін (`{name: callable}`) қайтарады.
@@ -421,10 +429,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         companies = [i for i in raw_items if i.get("type") == "Мекеме"]
         if not companies:
             # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
-            import org_catalog
-            studied, cards = org_catalog.look(clean_q, ctx.lang)
+            studied = _studied(ctx, clean_q)
             if studied:
-                ctx.show_products(cards)
                 return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
         all_cities = _detect_distinct_cities(companies)
 
@@ -466,6 +472,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                     "total_found_other_cities": len(companies),
                     "available_cities": all_cities[:10],
                     "items": [],
+                    # Цехы басқа қалада болса да, тауары мұнда сатылуы мүмкін: сертификаты сол тауарға да жүреді.
+                    **({"studied": studied} if (studied := _studied(ctx, clean_q)) else {}),
                 }
 
         if active_only:

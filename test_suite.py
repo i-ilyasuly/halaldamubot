@@ -4130,6 +4130,10 @@ class TestOrgCatalog(unittest.TestCase):
             import base_answer
             self.assertIn("Natige", base_answer.compose([{"tool": "search_qmdb_companies", "args": {"query": "Нәтиже"}, "result": search(query="Нәтиже")}]))
             self.assertNotIn("studied", search(query="Мүлде бөтен атау", city="Алматы"))
+        here = {"id": "2", "type": "Мекеме", "title": "Natige", "status": "Белсенді", "region": "Алматы қаласы", "address": "Алматы қ., Абай 1"}
+        with mock.patch("search_logic.search_data", return_value=[here]):
+            away = search(query="Нәтиже", city="Астана")
+            self.assertEqual((away["total_found_other_cities"], "Natige" in json.dumps(away["studied"], ensure_ascii=False)), (1, True))
 
     def test_chat_shows_the_product_instead_of_the_company(self):
         import agent_core, agent_tools, mobile_chat
