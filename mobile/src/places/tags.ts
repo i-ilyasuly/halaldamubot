@@ -4,8 +4,8 @@ import { advance } from '../thinking/metrics';
 // Есеп бүкіл картаға бір-ақ рет, үлкейту деңгейіне қарап жасалады: картаны жылжытқанда атаулар орнынан секірмейді.
 
 /** Белгінің өлшемі, dp. at — иконка ортасының шеткі қырынан қашықтығы: дәл осы нүкте мекеменің орнында тұрады. */
-export const TAG = { h: 26, at: 13, icon: 16, gap: 3, end: 9, font: 12 } as const;
-export const TAG_ON = { h: 34, at: 17, icon: 21, gap: 4, end: 13, font: 14 } as const;
+export const TAG = { h: 24, at: 12, icon: 16, gap: 3, end: 9, font: 12 } as const;
+export const TAG_ON = { h: 32, at: 16, icon: 21, gap: 4, end: 13, font: 14 } as const;
 const MAX_TEXT = 118;
 const DOT = 5;      // көрші иконканың жабылмауы керек жүрегі (жарты ені)
 const STACK = 13;   // бұдан жақын иконкалар онсыз да бірінің үстінде тұр: бір ғимарат

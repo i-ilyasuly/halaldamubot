@@ -15,11 +15,20 @@ export const EM = {
   glowSigma: 20 / 128,          // жарықтың бұлдырлығы
 } as const;
 
-// Түнде түстер видеодағыдай. Күндіз ақ бетте ақ жарық көрінбейді, сондықтан керісінше: сұр жазу сәуле астында қараяды.
+// Сұр жазу сәуле астында көк, жасыл, сары болып жанады (Патша, 2026-12-28): чаттағы көк, «Белсенді» мен «Мерзімі таяу» түстері.
+// Нүктелі белгінің түстері де осы: tools/thinking/curves.json, hues.
 export const COLOR = {
-  dark: { text: '#666666', light: '#ffffff', glow: [255, 132, 29, 0.9] },
-  light: { text: '#85858c', light: '#111111', glow: [255, 140, 40, 0.75] },
+  dark: { text: '#666a68', light: ['#6fade6', '#5cc46f', '#e5bc3a'], glow: 0.8 },
+  light: { text: '#8b8b92', light: ['#3f86cc', '#2f9e2a', '#c98f00'], glow: 0.6 },
 } as const;
+
+const TURN = 2.3; // бір түстен келесісіне дейін, em: сәуленің ішінде қашан да екі-үш түс көрінеді
+/** Жазудың бойымен түстер: көк, жасыл, сары, жасыл, көк, … k — нешінші аялдама, n — түс саны. */
+const wave = (k: number, n: number) => { const i = k % (2 * n - 2); return i < n ? i : 2 * n - 2 - i; };
+/** Түстердің аялдамалары. at — жазу басынан em, i — түстің нөмірі. */
+export const hueStops = (n: number, width: number) => Array.from({ length: Math.ceil(width / TURN) + 1 }, (_, k) => ({ at: k * TURN, i: wave(k, n) }));
+/** Әріптің жарығы қай түсте: ең жақын аялдама. */
+export const hueAt = (n: number, x: number) => wave(Math.round(x / TURN), n);
 
 export type IconKind = 'ring' | 'walk';
 // Кадр парақтары (assets/thinking): 60 кадр/с. ring — ортадан жайылатын сақина, walk — ортаға жиналатын нүктелер.

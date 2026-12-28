@@ -20,6 +20,10 @@ DISC = np.array([[(r - 3) ** 2 + (c - 3) ** 2 <= 10 for c in range(7)] for r in 
 ROUND = 1.1                                            # дөңгелек нүкте шаршыдан кіші көрінбеуі үшін
 DX, DY = np.abs(xx - (CI + 0.5) * PITCH), np.abs(yy - (RI + 0.5) * PITCH)
 
+# Түсі орнына қарай (Патша 2026-12-28): ортасы көк, айналасы жасыл, шеті сары. Сақина жайылғанда үш түстен өтеді.
+ZONE = np.array([[0 if (r - 3) ** 2 + (c - 3) ** 2 <= 2 else 1 if (r - 3) ** 2 + (c - 3) ** 2 <= 8 else 2 for c in range(7)] for r in range(7)])
+rgb = lambda h: [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
 def dots(half):
     h = np.where(DISC, half, 0)[RI, CI] * S * ROUND
     return np.clip(0.5 + h - np.hypot(DX, DY), 0, 1) * (h > 0)
@@ -33,12 +37,14 @@ def over(top, alpha, under):
 
 def draw(level):
     on = level > 0
-    color = np.stack([np.interp(level, K['levels'], [c[i] for c in K['color']]) for i in range(3)], -1)
+    hue, page = np.array([rgb(h) for h in K['hues']], float)[ZONE], np.array(K['page'], float)
+    tint, flare = (np.interp(level, K['levels'], K[k])[..., None] if k in K else 0 for k in ('tint', 'flare'))
+    color = (page * (1 - tint) + hue * tint) * (1 - flare) + 255 * flare
     lit = dots(np.where(on, np.interp(level, K['sizeLevels'], K['halfSize']), 0))
     strength = np.interp(level, K['sizeLevels'], K['glow']) * on * K.get('glowScale', 1)
     glow = gaussian_filter(lit * strength[RI, CI], K['glowSigma'] * S).clip(0, 1)
-    im = over(K['restColor'], dots(np.full((7, 7), K['restHalf'])), np.zeros((N, N, 4)))
-    im = over(K['glowColor'], glow, im)
+    im = over((page * (1 - K['restTint']) + hue * K['restTint'])[RI, CI], dots(np.full((7, 7), K['restHalf'])), np.zeros((N, N, 4)))
+    im = over(hue[RI, CI], glow, im)
     im = over(color[RI, CI], lit, im)
     return im.reshape(SIZE, SS, SIZE, SS, 4).mean((1, 3))
 

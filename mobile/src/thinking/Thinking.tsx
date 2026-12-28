@@ -6,7 +6,7 @@ import { font } from '../theme/fonts';
 import type { ColorScheme } from '../theme/tokens';
 import { useTheme } from '../theme/useTheme';
 import { ASCENT, DESCENT } from './metrics';
-import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, IconKind, Line, measure, SHEET, sheetFrame } from './model';
+import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, hueAt, hueStops, IconKind, Line, measure, SHEET, sheetFrame } from './model';
 
 const ART = {
   dark: { ring: require('../../assets/thinking/ring-dark.png'), walk: require('../../assets/thinking/walk-dark.png') },
@@ -33,9 +33,11 @@ function glowRadius(sigma: number) {
   return Platform.OS === 'android' ? (PixelRatio.getPixelSizeForLayoutSize(sigma) - 0.5) / 0.57735 : sigma * 2;
 }
 
-// Бір әріптің қызғылт сары жарығы. Әріптің өзі көрінбейді, тек көлеңкесі; күші сәуле жақындаған сайын артады.
-function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseline: number; center: SharedValue<number>; color: readonly [number, number, number, number] }) {
-  const [r, gr, b, a] = color;
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
+
+// Бір әріптің жарығы, өз түсінде. Әріптің өзі көрінбейді, тек көлеңкесі; күші сәуле жақындаған сайын артады.
+function Glow({ g, em, baseline, center, color, power }: { g: Glyph; em: number; baseline: number; center: SharedValue<number>; color: string; power: number }) {
+  const ink = rgb(color);
   const mid = g.x + g.w / 2;
   const style = useAnimatedStyle(() => ({ opacity: bandLevel(mid, center.get()) }));
   const sigma = EM.glowSigma * em;
@@ -47,39 +49,52 @@ function Glow({ g, em, baseline, center, color }: { g: Glyph; em: number; baseli
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: g.x * em - pad, top: baseline - base - pad, width: g.w * em + 2 * pad, height: line + 2 * pad }, style]}>
       <Text allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip"
         style={{ width: g.w * em + 2 * pad, height: line + 2 * pad, paddingTop: pad, textAlign: 'center', includeFontPadding: false, fontFamily: font.medium, fontSize: em, lineHeight: line,
-          color: `rgba(${r},${gr},${b},0.01)`, textShadowColor: `rgba(${r},${gr},${b},${a})`, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: glowRadius(sigma) }}>
+          color: `rgba(${ink},0.01)`, textShadowColor: `rgba(${ink},${power})`, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: glowRadius(sigma) }}>
         {g.ch}
       </Text>
     </Animated.View>
   );
 }
 
-/** glow берілмесе, түс тек әріптердің ішімен жүреді. */
-export type Tone = { text: string; light: string; glow?: readonly [number, number, number, number] };
+/** light — бір түс не жазудың бойымен ауысатын бірнеше түс. glow — жарықтың күші; берілмесе, түс тек әріптердің ішімен жүреді. */
+export type Tone = { text: string; light: string | readonly string[]; glow?: number };
 
 /** Жарық жүгіретін жазу. center — сәуленің ортасы, осы жазудың басынан em. */
 export function ShineText({ line, center, tone: own }: { line: Line; center: SharedValue<number>; tone?: Tone }) {
   const { scheme, c } = useTheme();
   const tone: Tone = own ?? COLOR[scheme];
-  const { em } = line;
+  const { em } = line, wide = line.bandWidth, high = line.stripHeight;
+  const hues = typeof tone.light === 'string' ? [tone.light, tone.light] : tone.light;
+  const stops = hueStops(hues.length, line.textEm), end = stops[stops.length - 1].at;
   const sweep = useAnimatedStyle(() => ({ transform: [{ translateX: (center.get() - EM.bandHalf) * em }] }));
   return (
     <View style={{ width: line.textWidth, height: line.height }}>
-      <View style={{ position: 'absolute', left: 0, top: line.stripTop, width: line.textWidth, height: line.stripHeight, overflow: 'hidden', backgroundColor: tone.text }}>
-        <Animated.View style={[{ ...fill, width: line.bandWidth, height: line.stripHeight }, sweep]}>
-          <Svg width={line.bandWidth} height={line.stripHeight}>
+      {/* Астында түрлі түсті жолақ тұрады, үстінде — ортасы мөлдір сұр перде. Перде жылжығанда түстер сәуле болып көрінеді. */}
+      <View style={{ position: 'absolute', left: 0, top: line.stripTop, width: line.textWidth, height: high, overflow: 'hidden' }}>
+        <Svg width={line.textWidth} height={high} style={fill}>
+          <Defs>
+            <LinearGradient id="hues" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={end * em} y2="0">
+              {stops.map((s) => <Stop key={s.at} offset={s.at / end} stopColor={hues[s.i]} />)}
+            </LinearGradient>
+          </Defs>
+          <Rect width={line.textWidth} height={high} fill="url(#hues)" />
+        </Svg>
+        <Animated.View style={[{ ...fill, width: wide, height: high }, sweep]}>
+          <View style={{ position: 'absolute', right: wide - 1, top: 0, width: line.textWidth + wide, height: high, backgroundColor: tone.text }} />
+          <Svg width={wide} height={high}>
             <Defs>
-              <LinearGradient id="band" x1="0" y1="0" x2="1" y2="0">
-                <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.light} /><Stop offset="1" stopColor={tone.text} />
+              <LinearGradient id="veil" x1="0" y1="0" x2="1" y2="0">
+                <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.text} stopOpacity={0} /><Stop offset="1" stopColor={tone.text} />
               </LinearGradient>
             </Defs>
-            <Rect width={line.bandWidth} height={line.stripHeight} fill="url(#band)" />
+            <Rect width={wide} height={high} fill="url(#veil)" />
           </Svg>
+          <View style={{ position: 'absolute', left: wide - 1, top: 0, width: line.textWidth + wide, height: high, backgroundColor: tone.text }} />
         </Animated.View>
       </View>
       {/* Маска жарық жолағынан жан-жағынан сәл кең: шетінен сұр сызық көрінбейді. */}
       <Letters glyphs={line.glyphs} em={em} left={-line.bleed} top={line.stripTop - line.bleed} width={line.textWidth + 2 * line.bleed} height={line.stripHeight + 2 * line.bleed} baseline={line.baseline} page={c.bgBase} />
-      {tone.glow ? line.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={line.baseline} center={center} color={tone.glow!} />)) : null}
+      {tone.glow ? line.glyphs.map((g, i) => (g.ch === ' ' ? null : <Glow key={`${i}${g.ch}`} g={g} em={em} baseline={line.baseline} center={center} color={hues[hueAt(hues.length, g.x + g.w / 2)]} power={tone.glow!} />)) : null}
     </View>
   );
 }

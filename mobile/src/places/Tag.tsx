@@ -14,19 +14,17 @@ const SOLID: Record<ColorScheme, Partial<Record<StatusKind, string>>> = { light:
 
 /**
  * Картадағы мәртебе белгісі: «Белсенді» сөзінің орнында мекеменің аты. Өлшемі алдын ала есептелген (tags.ts):
- * иконкасының ортасы дәл мекеменің орнына түседі. Телефон оны сурет қылып бір рет салады, сондықтан көлеңке емес, жиек қана.
+ * иконкасының ортасы дәл мекеменің орнына түседі. Телефон оны сурет қылып бір рет салады, сондықтан көлеңкесі жоқ, жиегі — өз түсінің жіңішке сызығы.
  */
 export const Tag = React.memo(function Tag({ title, kind, side, scheme, on }: { title: string; kind: StatusKind; side: Side; scheme: ColorScheme; on?: boolean }) {
   const size = on ? TAG_ON : TAG, { text, w } = tagOf(title, on), look = STATUS[scheme][kind];
-  const ring = scheme === 'dark' ? '#0e1110' : '#ffffff', edge = on ? 2 : 1.5, line = on ? 0 : 1;
-  const [bg, icon, fg] = on ? [SOLID[scheme][kind] ?? look.icon, ring, ring] : [look.bg, look.icon, look.fg];
-  const lead = size.at - size.icon / 2 - edge - line;
+  const paper = scheme === 'dark' ? '#0e1110' : '#ffffff', line = on ? 0 : 1;
+  const [bg, icon, fg] = on ? [SOLID[scheme][kind] ?? look.icon, paper, paper] : [look.bg, look.icon, look.fg];
+  const lead = size.at - size.icon / 2 - line;
   return (
-    <View style={{ width: w, height: size.h, padding: edge, borderRadius: size.h / 2, backgroundColor: ring }}>
-      <View style={{ flex: 1, flexDirection: side === 'left' ? 'row-reverse' : 'row', alignItems: 'center', gap: size.gap, borderRadius: size.h / 2, borderWidth: line, borderColor: `${look.icon}66`, backgroundColor: bg, ...(side === 'left' ? { paddingRight: lead } : { paddingLeft: lead }) }}>
-        <Glyph name={STATUS_GLYPH[kind]} color={icon} size={size.icon} />
-        <Text numberOfLines={1} allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize: size.font, lineHeight: size.font + 5, color: fg }}>{text}</Text>
-      </View>
+    <View style={{ width: w, height: size.h, flexDirection: side === 'left' ? 'row-reverse' : 'row', alignItems: 'center', gap: size.gap, borderRadius: size.h / 2, borderWidth: line, borderColor: `${look.icon}80`, backgroundColor: bg, ...(side === 'left' ? { paddingRight: lead } : { paddingLeft: lead }) }}>
+      <Glyph name={STATUS_GLYPH[kind]} color={icon} size={size.icon} />
+      <Text numberOfLines={1} allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize: size.font, lineHeight: size.font + 5, color: fg }}>{text}</Text>
     </View>
   );
 });
