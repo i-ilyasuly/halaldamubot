@@ -30,20 +30,20 @@ CODES = ("listed", "restaurant", "unlisted", "expired", "none", "unclear", "nonf
 
 _TEXT = {
     "kz": {"listed": "халал: ҚМДБ сертификатының тізімінде бар, {d} дейін жарамды", "restaurant": "халал: мейрамхананың ҚМДБ сертификаты бар, {d} дейін жарамды",
-           "unlisted": "өндірушісінің ҚМДБ сертификаты бар ({d} дейін), бірақ тауарлар тізімі жарияланбаған: дәл осы тауарға қатысы расталмаған",
+           "unlisted": "өндірушісінің ҚМДБ сертификаты жарамды ({d} дейін), бірақ қай тауарларға берілгені жарияланбаған, сондықтан дәл осы тауардың халал екенін растай алмаймыз",
            "expired": "сертификатының мерзімі өткен ({d})", "none": "сертификат алмаған: ҚМДБ базасында жоқ", "unclear": "мәртебесі анықталмаған",
            "nonfood": "тағам емес", "pork": "дүкендегі атауында шошқа еті бар деп жазылған"},
     "ru": {"listed": "халяль: есть в перечне сертификата ДУМК, действует до {d}", "restaurant": "халяль: у ресторана есть сертификат ДУМК, действует до {d}",
-           "unlisted": "у производителя есть сертификат ДУМК (до {d}), но перечень товаров не опубликован: именно этот товар не подтверждён",
+           "unlisted": "у производителя действует сертификат ДУМК (до {d}), но не опубликовано, на какие товары он выдан, поэтому подтвердить халяльность именно этого товара мы не можем",
            "expired": "срок сертификата истёк ({d})", "none": "сертификата нет: в базе ДУМК не найдено", "unclear": "статус не установлен",
            "nonfood": "не еда", "pork": "в названии в магазине указана свинина"},
 }
 _RULE = {
-    "kz": "Бұл өзіміз зерттеген тауарлар. Әр тауардың мәртебесін дәл status өрісіндегідей айт. «Халал» деген сөзді тек status «халал:» деп басталса ғана қолдан. "
+    "kz": "Бұл өзіміз зерттеген тауарлар. Сұралғаны products ішінде тұр: тек соларды айт, мекеменің басқа тауарлары туралы жалпылама сөйлеме. Әр тауардың мәртебесін дәл status өрісіндегідей айт. «Халал» деген сөзді тек status «халал:» деп басталса ғана қолдан. "
           "«Расталмаған» мен «анықталмаған» тауарды халал да, харам да деме. Атауы бірдей тауар бірнеше мекемеде болса, мекемесін атап айт. "
           "Табылғандардың ішінде шошқа еті көрсетілгені болса, оны міндетті түрде бірінші айт. Мәртебелері әртүрлі болса, қайсысы қандай екенін қысқа айт. "
           "Тауарлардың карточкасы мен суреті жауаптың астында өзі шығады: тізімді қайталама, 1-3 сөйлемдік түйін жеткілікті. about пен facts ішінде жоқ нәрсені айтпа.",
-    "ru": "Это товары, которые мы изучили сами. Статус каждого товара называй точно как в поле status. Слово «халяль» используй, только если status начинается с «халяль:». "
+    "ru": "Это товары, которые мы изучили сами. Спрошенное находится в products: говори только об этих товарах, не обобщай на другие товары компании. Статус каждого товара называй точно как в поле status. Слово «халяль» используй, только если status начинается с «халяль:». "
           "Неподтверждённый товар не называй ни халяльным, ни харамным. Если товар с таким названием есть у нескольких компаний, назови компанию. "
           "Если среди найденных есть товар с указанной свининой, обязательно скажи об этом первым. Если статусы разные, коротко скажи, у каких какой. "
           "Карточки товаров с фото появятся под ответом сами: список не повторяй, достаточно вывода в 1-3 предложениях. Не говори того, чего нет в about и facts.",
@@ -108,13 +108,22 @@ def _shard(key):
     return int(hashlib.sha1(key.encode()).hexdigest()[:4], 16) % SHARDS
 
 
+# Телефон нөмірі қосымшада ешқашан көрсетілмейді (жобаның ережесі); БСН мен тексерушінің аты да чатқа керек емес.
+_PHONE = re.compile(r"(?:\+?7|\b8)[\s(-]*7?\d{2,3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}\b")
+_HIDDEN = re.compile(r"телефон|whatsapp|ватсап|бсн|жсн|бақылаушы|email|пошта", re.I)
+
+
+def _facts(org):
+    """Модельге берілетін деректер: сертификаты бөлек есептеледі, телефоны мен бос өрістері жоқ."""
+    return [f"{n}: {v}" for n, v, _, group in org["f"] if group != "Сертификат" and not _HIDDEN.search(n) and not _PHONE.search(v)][:30]
+
+
 def slim_org(key, d):
     """Чатқа керегі ғана: фото тізімі мен қызметтік өрістерсіз."""
     empty = lambda v: not v or str(v).lower().startswith("табылмады")
     return {"k": key, "t": d.get("title") or key, "ids": [str(i) for i in d.get("qmdb_ids") or []], "at": d.get("approved_at") or "",
             "kz": " ".join(d.get("desc_kz") or [])[:2600], "ru": " ".join(d.get("desc_ru") or [])[:2600],
-            "f": [[f.get("name"), str(f.get("value"))[:220], f.get("date") or "", f.get("group") or ""] for f in d.get("fields") or [] if not empty(f.get("value"))][:45],
-            "q": [[str(a)[:160], str(b)[:400]] for a, b in ((x[0], x[1]) if isinstance(x, (list, tuple)) else (x.get("q"), x.get("a")) for x in d.get("faq") or [])][:8]}
+            "f": [[f.get("name"), str(f.get("value"))[:220], f.get("date") or "", f.get("group") or ""] for f in d.get("fields") or [] if not empty(f.get("value"))][:45]}
 
 
 def slim_product(pid, d):
@@ -381,7 +390,7 @@ def find(text, orgs=(), limit=MAX_CARDS):
         for p in found:
             turn[p["o"]] = order[p["i"]] = turn.get(p["o"], 0) + 1
         found.sort(key=lambda p: order[p["i"]])
-    return found[:limit]
+    return sorted(found[:limit * 2], key=lambda p: p["h"] != "pork")[:limit]  # шошқа еті көрсетілгені «Тағы N» астында қалып қоймайды
 
 
 def look(text, lang="kz", qmdb_ids=(), today=None):
@@ -400,16 +409,21 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     res = {"rule": _RULE["ru" if ru else "kz"]}
     if cards:
         res["products"] = [say(c) for c in cards]
-    for k in orgs if orgs else list(dict.fromkeys(p["o"] for p in products))[:1]:
+        counts = {}
+        for c in cards:
+            s = status_text(c["status"], c["until"], lang)
+            counts[s] = counts.get(s, 0) + 1
+        res["products_by_status"] = counts
+    # Тауар табылса, мекеменің жалпы санақтары берілмейді: сұралған сүттің бәрінің мерзімі өтіп тұрғанда модель «бір бөлігі халал» деп жалпылаған (2026-12-28).
+    for k in orgs if orgs and (not cards or ABOUT.search(text)) else []:
         o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k]
         counts = {}
         for p in mine:
             s = status_text(*live_status(p, today), lang)
             counts[s] = counts.get(s, 0) + 1
         entry = {"company": o["t"], "products_total": len(mine), "products_by_status": counts, "certificates": _certificates(o, lang, today)}
-        if orgs and (not cards or ABOUT.search(text)):
-            entry["about"] = (o["ru"] if ru and o["ru"] else o["kz"])[:1500]
-            entry["facts"] = [f"{n}: {v}" + (f" ({d})" if d and "көрсетілмеген" not in d else "") for n, v, d, g in o["f"] if g != "Сертификат" and not str(v).startswith("http")][:22]
+        entry["about"] = _PHONE.sub("", o["ru"] if ru and o["ru"] else o["kz"])[:1500]
+        entry["facts"] = _facts(o)
         res.setdefault("companies", []).append(entry)
     if orgs and not cards and not PLACE.search(text) and _asks_product(text, orgs):
         res["not_found"] = "Сұралған тауар біздің зерттеуде табылмады" if not ru else "Спрошенный товар в нашем исследовании не найден"

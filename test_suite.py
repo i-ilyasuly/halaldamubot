@@ -3915,9 +3915,10 @@ class TestOrgCatalog(unittest.TestCase):
 
     ORGS = {"natige": {"title": "Natige", "qmdb_ids": ["1", "2"], "desc_kz": ["Natige сүт өнімдерін шығарады."], "desc_ru": ["Natige делает молочное."], "approved_at": "2026-12-01T00:00:00+00:00",
                        "fields": [{"group": "Негізгі мәлімет", "name": "Басқа атаулары", "value": "Нәтиже", "date": ""}, {"group": "Негізгі мәлімет", "name": "Құрылған жылы", "value": "2009", "date": "2026"},
-                                  {"group": "Негізгі мәлімет", "name": "Иесі", "value": "Табылмады", "date": ""}], "faq": [["Қайда?", "Қарағандыда"]]},
-            "aknar-kulinar": {"title": "Акнар Кулинар", "qmdb_ids": ["3"], "desc_kz": ["Пельмен."], "desc_ru": [], "approved_at": "2026-12-02T00:00:00+00:00", "fields": [], "faq": []},
-            "zigi-zagi": {"title": "Zigi-Zagi, Zigi Cola", "qmdb_ids": ["4"], "desc_kz": ["Сусын."], "desc_ru": [], "approved_at": "2026-12-02T00:00:00+00:00", "fields": [], "faq": []}}
+                                  {"group": "Негізгі мәлімет", "name": "Иесі", "value": "Табылмады", "date": ""}, {"group": "Байланыс", "name": "Телефоны", "value": "+7 701 000 00 00", "date": ""},
+                                  {"group": "Қызмет", "name": "Тапсырыс", "value": "8 (7212) 00-00-00 арқылы", "date": ""}, {"group": "Байланыс", "name": "Instagram", "value": "@natige", "date": ""}]},
+            "aknar-kulinar": {"title": "Акнар Кулинар", "qmdb_ids": ["3"], "desc_kz": ["Пельмен."], "desc_ru": [], "approved_at": "2026-12-02T00:00:00+00:00", "fields": []},
+            "zigi-zagi": {"title": "Zigi-Zagi, Zigi Cola", "qmdb_ids": ["4"], "desc_kz": ["Сусын."], "desc_ru": [], "approved_at": "2026-12-02T00:00:00+00:00", "fields": []}}
     ROWS = [("natige", "Молоко 3,2% натиже", "0,9 л", "4870000000012", 0, "1"), ("natige", "Печенье Natige Pro творожное", "130 г", "", 0, "2"), ("natige", "Айран турецкий", "900 г", "", 5, ""),
             ("aknar-kulinar", "Пельмени «Алтын дала» говядина/свинина", "450 г", "", 7, ""), ("aknar-kulinar", "Пельмени «Арман»", "900 г", "", 2, "3"),
             ("zigi-zagi", "Zigi Cola", "1 л", "", 0, "4"), ("zigi-zagi", "Zigi-Zagi гранат", "0,45 л", "", 0, "4"), ("zigi-zagi", "Zigi Su вода", "1 л", "", 4, "")]
@@ -3978,11 +3979,12 @@ class TestOrgCatalog(unittest.TestCase):
 
     def test_look_gives_the_model_only_what_is_known(self):
         res, cards = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)
-        self.assertEqual({c["status"] for c in cards}, {"pork", "unlisted"})
-        self.assertNotIn("about", res["companies"][0])
+        self.assertEqual([c["status"] for c in cards], ["pork", "unlisted"])  # шошқа еті көрсетілгені бірінші
+        self.assertNotIn("companies", res)  # тек сұралған тауарлар: мекеменің жалпы санағы шатастырады
+        self.assertEqual(sum(res["products_by_status"].values()), 2)
         self.assertTrue(cards[0]["photos"][0].endswith("/aknar-kulinar/ab12"))
         res, cards = self.c.look("Natige қай жылы құрылған?", today=self.TODAY)
-        self.assertEqual((cards, res["companies"][0]["facts"][1:]), ([], ["Құрылған жылы: 2009 (2026)"]))  # «Табылмады» берілмейді
+        self.assertEqual((cards, res["companies"][0]["facts"][1:]), ([], ["Құрылған жылы: 2009", "Instagram: @natige"]))  # «Табылмады» мен телефон берілмейді
         self.assertEqual(res["companies"][0]["certificates"], ["Natige Milk: мерзімі 31.10.2026 өткен", "Natige: 03.11.2027 дейін жарамды"])
         self.assertEqual(self.c.look("Natige сүті қайда сатылады?", today=self.TODAY)[1], [])  # орын сұралып тұр
         self.assertEqual(self.c.look("Bahandi халал ма?"), (None, []))
@@ -4064,6 +4066,7 @@ class TestOrgCatalog(unittest.TestCase):
         with mock.patch.object(agent_core, "_brand_index", return_value=index("Zigi Cola")):
             found = agent_core._look_first(ctx, tools, "Zigi cola халал ма?")
         self.assertEqual(([f["tool"] for f in found], calls, len(seen[-1])), (["search_studied_products"], [], 1))
+        self.assertEqual(ctx.tools_called, ["search_studied_products"])
         with mock.patch.object(agent_core, "_brand_index", return_value=index()):
             self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "Нәтиже халал ма?")], ["search_qmdb_companies", "search_studied_products"])
             self.assertEqual(calls, [("search_qmdb_companies", {"query": "Natige"})])

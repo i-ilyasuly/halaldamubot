@@ -1186,6 +1186,7 @@ def _look_studied(ctx, text):
     result, cards = org_catalog.look(text, ctx.lang, ids)
     if not result:
         return None
+    ctx.tools_called.append("search_studied_products")  # дерек табылды: модельге «құрал шақыр» деп қайта айтылмайды
     ctx.show_products(cards)
     # Тауар не мекеменің тарихы сұралса, жауабы осы жерде. «Bahandi халал ма?», «Bahandi қайда?» дегенге ҚМДБ базасы да керек.
     alone = bool(cards or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
