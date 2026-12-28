@@ -3284,6 +3284,21 @@ class TestMobilePlaces(unittest.TestCase):
         st, p = mobile_search.nearby(items, 43.25, 76.95, 5, 5, "2026-12-21")
         self.assertEqual([x["id"] for x in p["items"]], ["act", "exp"])
 
+    def test_stopped_certificates_are_told_from_expired(self):
+        """ҚМДБ API-і тоқтатылғанды да expired дейді; карта мен чат оны бөлек көрсетеді, ескі қосымшаға бұрынғыдай expired барады."""
+        import agent_tools, mobile_identify, mobile_search, stopped
+        row = lambda k, i, end: {"k": k, "data": {"title": "Орын " + "абв"[i], "lat": 43.2501 + i / 300, "lon": 76.9501, "certificate_expires_iso": end}}
+        items = [row("c_5#1", 0, "2025-01-01"), row("c_6", 1, "2025-01-01"), row("c_7", 2, "2099-01-01")]
+        ask = lambda **kw: {p["id"]: p["status"] for p in mobile_search.nearby(items, 43.25, 76.95, 2, 9, "2026-12-28", **kw)[1]["items"]}
+        with mock.patch.object(stopped, "IDS", frozenset({"5", "7"})):
+            self.assertEqual(ask(with_stopped=True), {"c_5#1": "revoked", "c_6": "expired", "c_7": "active"})  # жаңарған сертификат тоқтатылған болып қалмайды
+            self.assertEqual(ask(), {"c_5#1": "expired", "c_6": "expired", "c_7": "active"})
+            card = lambda i, st: mobile_search.to_api_item({"type": "Мекеме", "id": i, "status": st})["status"]
+            self.assertEqual([card("5", "❌ Мерзімі аяқталған"), card("7", "✅ Белсенді"), card("6", "❌ Мерзімі аяқталған")], ["revoked", "active", "expired"])
+            self.assertEqual(agent_tools._compact_item({"id": "5", "status": "❌ Мерзімі аяқталған"})["status"], "❌ Тоқтатылған")
+            self.assertEqual(mobile_identify._status({"certificate_expires_iso": "2025-01-01"}, "2026-12-28", "c_5"), "revoked")
+        self.assertTrue(stopped.is_stopped("c_16611#2") and not stopped.is_stopped(""))
+
     def test_nearby_bad_params(self):
         import mobile_search
         one = lambda cat: mobile_search.nearby([{"k": "1", "data": {"title": "A", "lat": 43, "lon": 76, "certificate_expires_iso": "2027-01-01", "category_type": cat}}], 43, 76, 1, 1, "2026-12-26")[1]["items"][0]["category"]

@@ -1,7 +1,8 @@
 import React from 'react';
+import type { StatusKind } from '../theme/glyphs';
 import { MapCanvas, MapSpec } from './PlacesParts';
 
-export type MapPoint = { id: string; lat: number; lon: number };
+export type MapPoint = { id: string; lat: number; lon: number; kind: StatusKind };
 export type PlaceMapProps = {
   spec: MapSpec; // кілт/координат жоқта көрсетілетін стильдендірілген карта
   points: MapPoint[];

@@ -16,11 +16,12 @@ export function toPlaceItem(p: ApiPlace, now: Date = new Date(), branch = false)
   const at = branchParts(p.address || p.region);
   return {
     id: p.id, title: branch ? at.street : p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m, p.approx), branch ? at.name : rowAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
-    tone: p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
+    tone: p.status === 'revoked' ? 'haram' : p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
     lat: p.lat ?? undefined, lon: p.lon ?? undefined,
   };
 }
 export function toPlaceDetail(p: ApiPlace, now: Date = new Date()): PlaceDetail {
   const it = toPlaceItem(p, now);
-  return { id: p.id, title: p.title, subtitle: p.distance_m === null ? `${p.address || p.region} · ${t('map.noPoint')}` : [fmtDist(p.distance_m, p.approx), p.distance_m <= 5000 ? t('place.walk', { n: walkMin(p.distance_m) }) : '', shortAddress(p.address || p.region)].filter(Boolean).join(' · '), cert: p.date_end ? t('place.cert', { d: p.date_end }) : '', tone: it.tone, badge: t(it.tone === 'expired' ? 'status.expired' : it.tone === 'warn' ? 'status.soon' : 'card.halal'), lat: p.lat ?? undefined, lon: p.lon ?? undefined, address: p.address || p.region, image: p.image_url || undefined, until: p.date_end ? t('place.until', { d: p.date_end }) : undefined, category: p.category ?? 'other', dist: p.distance_m === null ? undefined : fmtDist(p.distance_m, p.approx) };
+  const end = p.status === 'revoked' ? '' : p.date_end; // тоқтатылған сертификаттың жазулы күні ештеңені білдірмейді
+  return { id: p.id, title: p.title, subtitle: p.distance_m === null ? `${p.address || p.region} · ${t('map.noPoint')}` : [fmtDist(p.distance_m, p.approx), p.distance_m <= 5000 ? t('place.walk', { n: walkMin(p.distance_m) }) : '', shortAddress(p.address || p.region)].filter(Boolean).join(' · '), cert: it.tone === 'haram' ? t('card.revoked') : it.tone === 'expired' ? t('card.expiredSub', { d: end }) : end ? t('place.cert', { d: end }) : '', tone: it.tone, badge: t(it.tone === 'haram' ? 'status.stopped' : it.tone === 'expired' ? 'status.expired' : it.tone === 'warn' ? 'status.soon' : 'card.halal'), lat: p.lat ?? undefined, lon: p.lon ?? undefined, address: p.address || p.region, image: p.image_url || undefined, until: end ? t('place.until', { d: end }) : undefined, category: p.category ?? 'other', dist: p.distance_m === null ? undefined : fmtDist(p.distance_m, p.approx) };
 }

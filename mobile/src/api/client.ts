@@ -29,14 +29,15 @@ export type Verdict = 'ok' | 'unlisted' | 'mixed' | 'pork' | 'expired' | 'none' 
 export type BrandCheck = { org: string; title: string; verdict: Verdict; total: number; products: ApiProduct[] };
 
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
-export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
+export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired' | 'revoked'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
   category?: PlaceCategory;
   approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
 export const api = {
   // brand — мекеме аталуы мүмкін сұрақ: танылса, тек соның орындары келеді (жауапта brand — танылған атау).
+  // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
-  places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}) }),
+  places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string, stopped = false) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}), ...(stopped ? { stopped: 1 } : {}) }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
   barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible' | 'product'; candidates: ApiItem[]; products?: ApiProduct[]; disclaimer: string }>(`/v1/barcode/${code}`),
   /** Тауарларының бәрі бірдей расталмаған брендтер: ҚМДБ жазбасының нөмірі → неге. */

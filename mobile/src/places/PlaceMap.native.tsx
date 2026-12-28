@@ -5,7 +5,10 @@ import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
 import { MapCanvas } from './PlacesParts';
 import type { MapPoint, PlaceMapProps } from './PlaceMap';
+import type { StatusKind } from '../theme/glyphs';
+import { ColorScheme } from '../theme/tokens';
 import { type } from '../theme/type';
+import { metres } from './address';
 import { Aim, strayed, zoomFor } from './camera';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
@@ -39,24 +42,41 @@ function regionOf(points: { lat: number; lon: number }[]) {
   };
 }
 
-const DOT = { light: require('../../assets/map/dot-light.png'), dark: require('../../assets/map/dot-dark.png') };
+// Картада әр мекеме өз мәртебесінің иконкасымен тұрады (Патша, 2026-12-28). Суреттері дайын: tools/icons/pins.py.
+type Mark = { image: number; on: number; z: number };
+const MARKS: Record<ColorScheme, Partial<Record<StatusKind, Mark>> & { active: Mark }> = {
+  light: {
+    active: { image: require('../../assets/map/pin-active-light.png'), on: require('../../assets/map/pin-active-light-on.png'), z: 5 },
+    soon: { image: require('../../assets/map/pin-soon-light.png'), on: require('../../assets/map/pin-soon-light-on.png'), z: 4 },
+    expired: { image: require('../../assets/map/pin-expired-light.png'), on: require('../../assets/map/pin-expired-light-on.png'), z: 3 },
+    stopped: { image: require('../../assets/map/pin-stopped-light.png'), on: require('../../assets/map/pin-stopped-light-on.png'), z: 2 },
+  },
+  dark: {
+    active: { image: require('../../assets/map/pin-active-dark.png'), on: require('../../assets/map/pin-active-dark-on.png'), z: 5 },
+    soon: { image: require('../../assets/map/pin-soon-dark.png'), on: require('../../assets/map/pin-soon-dark-on.png'), z: 4 },
+    expired: { image: require('../../assets/map/pin-expired-dark.png'), on: require('../../assets/map/pin-expired-dark-on.png'), z: 3 },
+    stopped: { image: require('../../assets/map/pin-stopped-dark.png'), on: require('../../assets/map/pin-stopped-dark-on.png'), z: 2 },
+  },
+};
+const ME = require('../../assets/map/me.png');
 const MID = { x: 0.5, y: 0.5 };
 const KAZAKHSTAN = { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 };
 
-const Dot = React.memo(function Dot({ id, lat, lon, on, dark, onPress }: { id: string; lat: number; lon: number; on: boolean; dark: boolean; onPress: (id: string) => void }) {
-  return <Marker coordinate={{ latitude: lat, longitude: lon }} image={dark ? DOT.dark : DOT.light} anchor={MID} opacity={on ? 1 : 0} zIndex={on ? 1 : 0} tracksViewChanges={false} onPress={() => { if (on) onPress(id); }} />;
+/** Бірінің үстіне бірі түссе, жарамдысы жоғарыда тұрады. */
+const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress }: { id: string; lat: number; lon: number; kind: StatusKind; show: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
+  const mark = MARKS[scheme][kind] ?? MARKS[scheme].active;
+  return <Marker coordinate={{ latitude: lat, longitude: lon }} image={mark.image} anchor={MID} opacity={show ? 1 : 0} zIndex={show ? mark.z : 0} tracksViewChanges={false} onPress={() => { if (show) onPress(id); }} />;
 });
 
-// Нөмірі не белгісі бар дөңгелек. Салынып болған соң суреті қайта жаңартылмайды.
-function Pin({ p, label, on, onPress }: { p: MapPoint; label: string; on?: boolean; onPress: (id: string) => void }) {
+// Нөмірі бар дөңгелек (чаттағы шағын карта). Салынып болған соң суреті қайта жаңартылмайды.
+function Pin({ p, label, onPress }: { p: MapPoint; label: string; onPress: (id: string) => void }) {
   const { c } = useTheme();
   const [live, setLive] = useState(true);
   useEffect(() => { const timer = setTimeout(() => setLive(false), 1500); return () => clearTimeout(timer); }, []);
-  const s = on ? 34 : 28;
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={MID} onPress={() => onPress(p.id)} tracksViewChanges={live} zIndex={on ? 10 : 2}>
-      <View style={{ minWidth: s, height: s, paddingHorizontal: label.length > 2 ? 9 : 0, borderRadius: 999, borderWidth: 2, borderColor: c.brandPrimary, backgroundColor: on ? c.brandPrimary : c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ ...type.labelStrong, color: on ? c.textOnBrand : c.brandPrimary }}>{label}</Text>
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={MID} onPress={() => onPress(p.id)} tracksViewChanges={live}>
+      <View style={{ minWidth: 34, height: 34, paddingHorizontal: label.length > 2 ? 9 : 0, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{label}</Text>
       </View>
     </Marker>
   );
@@ -108,10 +128,12 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
   }, [key, up]); // eslint-disable-line react-hooks/exhaustive-deps
   // Төменгі карточка шығып, картаның ашық бөлігі өзгерсе, кітапхана жүріп бара жатқан камераны тоқтатып тастайды: нысанаға қайта қоямыз.
   useEffect(() => { if (up && goal.current && Date.now() < goal.current.until) put(); }, [topPadding, bottomPadding, height]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Өз орнының айналасы: көк нүктенің өзін Google жылжытады, шеңбері он метрден көп жүргенде соңынан барады.
+  const [here, setHere] = useState(me);
+  useEffect(() => { if (me) setHere(me); }, [me]);
   const release = () => { goal.current = null; onTouch?.(); };
-  // Көп мекемеде белгі — дайын сурет (бәріне бір бума), ал санат пен іздеу оларды тек көрсетеді не жасырады.
+  // Белгі — дайын сурет (бір мәртебенің бәріне бір бума), ал санат пен іздеу оларды тек көрсетеді не жасырады.
   // Бұрын әр белгі бөлек салынып, санат ауысқанда жүздегені қайта салынатын: карта содан қататын (Патша, 2026-12-26).
-  const many = points.length > 20;
   const pick = useRef(onSelect);
   pick.current = onSelect;
   const press = useCallback((id: string) => pick.current?.(id), []);
@@ -132,15 +154,18 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
         onMapReady={() => setUp(true)}
         showsUserLocation
         showsMyLocationButton={false}
+        onUserLocationChange={lite ? undefined : (e) => {
+          const at = e.nativeEvent.coordinate;
+          if (at) setHere((was) => (was && metres(was, { lat: at.latitude, lon: at.longitude }) < 10 ? was : { lat: at.latitude, lon: at.longitude }));
+        }}
         toolbarEnabled={false}
         mapPadding={{ top: topPadding, left: 0, right: 0, bottom: bottomPadding }}
       >
         {lite
-          ? stacks(points, region(), { w: screen - 32, h: height }).map(({ p, label }) => <Pin key={`${p.id}-${label}-${scheme}`} p={p} label={label} on onPress={press} />)
-          : many
-          ? points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} dark={scheme === 'dark'} on={p.id !== selected && (!only || only.has(p.id))} onPress={press} />)
-          : points.map((p, i) => (!only || only.has(p.id)) && p.id !== selected ? <Pin key={`${p.id}-${i}-${scheme}`} p={p} label={String(i + 1)} onPress={press} /> : null)}
-        {chosen && !lite ? <Pin key={`${chosen.id}-on-${scheme}`} p={chosen} label={many ? '✓' : String(points.indexOf(chosen) + 1)} on onPress={press} /> : null}
+          ? stacks(points, region(), { w: screen - 32, h: height }).map(({ p, label }) => <Pin key={`${p.id}-${label}-${scheme}`} p={p} label={label} onPress={press} />)
+          : points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={p.id !== selected && (!only || only.has(p.id))} onPress={press} />)}
+        {chosen && !lite ? <Marker key={`${chosen.id}-on-${scheme}`} coordinate={{ latitude: chosen.lat, longitude: chosen.lon }} image={(MARKS[scheme][chosen.kind] ?? MARKS[scheme].active).on} anchor={MID} tracksViewChanges={false} zIndex={10} onPress={() => press(chosen.id)} /> : null}
+        {here && !lite ? <Marker coordinate={{ latitude: here.lat, longitude: here.lon }} image={ME} anchor={MID} tracksViewChanges={false} zIndex={1} tappable={false} /> : null}
       </MapView>
     </View>
   );

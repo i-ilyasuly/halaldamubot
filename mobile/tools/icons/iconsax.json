@@ -41,7 +41,7 @@
   "stop": "video-audio-image/stop:bold",
   "clock": "time/clock:bulk",
   "flag": "essential/flag:bulk",
-  "user": "users/user:linear",
+  "user": "users/profile:linear",
   "pinned": "pushpin"
  },
  "row": {
@@ -105,7 +105,7 @@
   "chat": "emails-messages/messages-2",
   "scanner": "security/scan",
   "places": "location/location",
-  "profile": "users/user"
+  "profile": "users/profile"
  },
  "status": {
   "active": "essential/verify:bold",

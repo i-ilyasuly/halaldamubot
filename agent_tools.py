@@ -9,6 +9,8 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
+import stopped
+
 # ҚМДБ-ның ресми 22 сайты + 8 онлайн платформасы (https://digital.muftyat.kz/)
 QMDB_OFFICIAL_DOMAINS = (
     "muftyat.kz",
@@ -153,6 +155,8 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
         "title": item.get("title") or "",
         "status": item.get("status") or "",
     }
+    if out["type"] == "Мекеме" and "аяқталған" in out["status"] and stopped.is_stopped(out["id"]):
+        out["status"] = "❌ Тоқтатылған"  # ҚМДБ сайтындағы мәртебесі; карточкада да осы сөз тұрады
     if item.get("desc"):
         out["legal_name_or_desc"] = str(item["desc"])[:200]
     if item.get("date_end"):

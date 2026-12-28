@@ -36,7 +36,7 @@ function isDemo(): boolean {
 
 // Басқа қаладан табылған мекеме (сервер іздеуі): қашықтығы белгісіз, сондықтан көрсетілмейді.
 function farPlace(it: ApiItem): PlaceDetail | null {
-  if (it.kind !== 'company' || (it.status !== 'active' && it.status !== 'expired')) return null;
+  if (it.kind !== 'company' || it.status === 'unknown') return null;
   const p: ApiPlace = { id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat, lon: it.lon, distance_m: null, image_url: it.image_url, category: (it as { category_type?: ApiPlace['category'] }).category_type };
   return { ...toPlaceDetail(p), dist: undefined, subtitle: [it.region, it.address].filter(Boolean).join(' · ') };
 }
@@ -66,7 +66,7 @@ export default function Places() {
         setMe(loc);
         if (mine) setCam((v) => ({ ...loc, delta: 0.012, n: (v?.n ?? 0) + 1 }));
         // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
-        const r = await api.places(loc.lat, loc.lon, 30, 1500);
+        const r = await api.places(loc.lat, loc.lon, 30, 1500, undefined, undefined, true);
         setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(p)));
         setStatus(r.items.length ? 'idle' : 'empty');
       }

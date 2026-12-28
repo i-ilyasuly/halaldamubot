@@ -11,6 +11,7 @@
 import re
 
 import geo_points
+import stopped
 from brand_names import BrandIndex
 
 MAX_QUERY_LEN = 120
@@ -46,7 +47,7 @@ def to_api_item(item, extract_coords=None):
             "id": str(item.get("id") or ""),
             "title": item.get("title") or "",
             "legal_name": item.get("desc") or "",
-            "status": _status_code(item.get("status"), _COMPANY_STATUS, "unknown"),
+            "status": stopped.refine(_status_code(item.get("status"), _COMPANY_STATUS, "unknown"), item.get("id")),
             "date_start": item.get("date_start") or "",
             "date_end": item.get("date_end") or "",
             "region": item.get("region") or "",
@@ -205,12 +206,12 @@ def _iso_to_dmy(iso):
     return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else ""
 
 
-def _place_status(data, today_iso):
+def _place_status(data, today_iso, key=""):
     end = (data.get("certificate_expires_iso") or "")[:10]
     if data.get("is_stopped"):
         return "revoked"
     if end:
-        return "active" if end >= today_iso else "expired"
+        return "active" if end >= today_iso else stopped.refine("expired", key)
     return "active" if data.get("is_active_live") else "unknown"
 
 
@@ -280,12 +281,14 @@ def table(snapshot_items):
     return _TABLE
 
 
-def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", brand=""):
+def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", brand="", with_stopped=False):
     """snapshot_items: sync_core.fetch_snapshot('companies')['items']. Жақыннан алысқа.
 
     kind берілсе, тек жарамды әрі сол түрдегі орындар; count — радиустағы толық саны (limit-ке тәуелсіз).
     brand — мекеме аталған сұрақ («Баханди сертификаты бар ма?»): тек соның орындары. Бірнеше жол болса, алдымен
     бірінші жол қаралады. Ешбір мекеме аталмаса, сүзгі қолданылмайды; жауаптағы brand — танылған атау не "".
+    with_stopped — тоқтатылғандар revoked болып бөлек белгіленеді. Тек сұраған қосымшаға беріледі: ескі нұсқа бұл
+    мәртебені «Халал» деп көрсететін, оған бұрынғыдай expired беріледі.
     """
     try:
         lat, lon, radius_km = float(lat), float(lon), float(radius_km)
@@ -295,6 +298,7 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         return 400, {"error": "bad_params"}
     limit = max(1, min(int(limit or 3), MAX_PLACES))
     found, unplaced = [], []
+    shown = ("active", "expired", "revoked") if with_stopped else ("active", "expired")
     ready = table(snapshot_items)
     named, name = None, ""
     for line in brand.splitlines():
@@ -310,8 +314,8 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         it = {"k": key}
         if point is None:
             # Картада нүктесі жоқ, бірақ осы қаланікі: тізім мен іздеуде мекенжайымен тұрады.
-            status = _place_status(d, today_iso)
-            if city and status in ("active", "expired") and geo_points.km((lat, lon), geo_points.CITY_CENTERS[city]) <= radius_km:
+            status = _place_status(d, today_iso, key if with_stopped else "")
+            if city and status in shown and geo_points.km((lat, lon), geo_points.CITY_CENTERS[city]) <= radius_km:
                 unplaced.append(_place(it, d, status, None, None, None))
             continue
         la, lo = point
@@ -320,8 +324,8 @@ def nearby(snapshot_items, lat, lon, radius_km, limit=3, today_iso="", kind="", 
         dist = _haversine_m(lat, lon, la, lo)
         if dist > radius_km * 1000:
             continue
-        status = _place_status(d, today_iso)
-        if status in ("revoked", "unknown"):
+        status = _place_status(d, today_iso, key if with_stopped else "")
+        if status not in shown:
             continue
         place = _place(it, d, status, la, lo, int(round(dist)))
         if approx:

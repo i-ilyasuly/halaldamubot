@@ -11,7 +11,7 @@ import { useHue } from '../theme/hue';
 import { TILE_ALPHA } from '../theme/tiles';
 import { t } from '../i18n';
 
-export type PlaceTone = 'halal' | 'warn' | 'expired';
+export type PlaceTone = 'halal' | 'warn' | 'expired' | 'haram'; // haram — сертификаты тоқтатылған
 export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; lat?: number; lon?: number };
 /** Тізім қатары: жақын орындар да, чаттағы таңдау да осы көріністе. */
 export type RowItem = { title: string; sub: string; tone: Tone; kind?: StatusKind };

@@ -146,5 +146,7 @@ for family, chars in FONTS.items():
     fb.setupNameTable({"familyName": family, "styleName": "Regular"})
     fb.setupOS2(sTypoAscender=966, sTypoDescender=-286, usWinAscent=966, usWinDescent=286)
     fb.setupPost()
+    fb.font["head"].created = fb.font["head"].modified = 3900000000  # қайта жасалғанда файл өзгермесін
+    fb.font.recalcTimestamp = False
     fb.save(APP / f"assets/fonts/{family}.ttf")
 print(len(GLYPHS), "иконка")

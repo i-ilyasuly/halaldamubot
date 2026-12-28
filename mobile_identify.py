@@ -17,6 +17,7 @@ import threading
 import time
 
 import quota
+import stopped
 
 MAX_IMAGE_BYTES = 1024 * 1024
 LIMITS = {"d": ("APP_IDENTIFY_PER_DEVICE", 400), "i": ("APP_IDENTIFY_PER_IP", 1500), "g": ("APP_IDENTIFY_PER_DAY", 5000)}
@@ -70,12 +71,12 @@ def build_index(items):
     return {"brands": brands, "legal": legal}
 
 
-def _status(d, today):
+def _status(d, today, key=""):
     end = str(d.get("certificate_expires_iso") or "")[:10]
     if d.get("is_stopped"):
         return "revoked"
     if end:
-        return "active" if end >= today else "expired"
+        return "active" if end >= today else stopped.refine("expired", key)
     return d.get("status") if d.get("status") in ("active", "expired") else "unknown"
 
 
@@ -90,7 +91,7 @@ def _pick(rows, today):
 def _public(row, today):
     d = row["d"]
     return {"kind": "company", "id": str(row["k"] or ""), "title": d.get("title") or "", "legal_name": d.get("legal_name") or "",
-            "status": _status(d, today), "date_end": d.get("certificate_date_end") or "", "region": d.get("region_name") or "",
+            "status": _status(d, today, row["k"]), "date_end": d.get("certificate_date_end") or "", "region": d.get("region_name") or "",
             "address": d.get("address") or "", "lat": d.get("lat"), "lon": d.get("lon"), "image_url": d.get("image_url") or ""}
 
 
