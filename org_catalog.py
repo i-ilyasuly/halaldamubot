@@ -156,7 +156,7 @@ def _read_packs(db):
     return orgs, products
 
 
-def refresh(db):
+def refresh(db, locked=False):
     """Соңғы көшірмеден кейін жарияланған мекемелерді ғана оқиды -> неше мекеме жаңарды."""
     q = db.collection("orgs")
     if _S["stamp"]:
@@ -172,8 +172,11 @@ def refresh(db):
                 v = d.to_dict() or {}
                 if not v.get("gone"):
                     products[d.id] = slim_product(d.id, v)
-        with _LOCK:
+        if locked:
             _install(orgs, products)
+        else:
+            with _LOCK:
+                _install(orgs, products)
         for n in {_shard(k) for k in changed}:
             mine = {k for k in orgs if _shard(k) == n}
             packs.put(db, f"orgs_{n:02d}", max(orgs[k]["at"] for k in mine), {"o": [orgs[k] for k in sorted(mine)], "p": [p for p in products.values() if p["o"] in mine]})
@@ -195,6 +198,12 @@ def _refresh_later(db):
     threading.Thread(target=work, daemon=True).start()
 
 
+def wait(seconds=20):
+    """Артта жаңарып жатса, аяқталуын күтеді: сұрау біткен соң сервер баяулайды."""
+    if _BUSY.acquire(timeout=seconds):
+        _BUSY.release()
+
+
 def ready(db=None):
     """Дерек бар ма. Бірінші рет дайын көшірмеден ашады, ескірсе артта жаңартады; пайдаланушыны күттірмейді."""
     try:
@@ -205,6 +214,8 @@ def ready(db=None):
                 if _S["checked"] is None:
                     _install(*_read_packs(db))
                     _S["checked"] = 0.0
+                    if not _S["products"]:
+                        refresh(db, locked=True)  # көшірме әлі жоқ (бірінші рет қана): Cloud Run-да артқы ағын сұрау біткен соң тоқтап қалады
         if time.monotonic() - _S["checked"] > REFRESH_S or not _S["checked"]:
             _refresh_later(db)
     except Exception as e:
@@ -240,12 +251,20 @@ def status_text(code, date, lang="kz"):
     return s.replace(" ()", "").replace(" (до )", "").replace(" ( дейін)", "").replace(",  дейін жарамды", "").replace(", действует до ", ", действует до " if date else "") if not date else s
 
 
+# Ескертпеде қызметтік сөздер де бар («Ayan-да қоймада жоқ», «суреті ЖИ-мен салынған»): экранға тек тауардың өзі туралысы шығады.
+_FOR_READER = re.compile(r"^(Құрам|Компания|Каталогта шошқа|Сайтында:|Мәзірдегі сипаттамасы|Басқа өндіруші|Кім жасағаны|Пастерленген|Тауық еті)")
+
+
+def reader_note(note):
+    return " ".join(s for s in re.split(r"(?<=\.)\s+(?=[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ])", note or "") if _FOR_READER.match(s))
+
+
 def card(p, today=None):
     """Қосымша көрсететін тауар карточкасы."""
     code, date = live_status(p, today)
     org = _S["orgs"].get(p["o"]) or {}
     return {"id": p["i"], "name": p["n"], "weight": "" if p["w"].lower() in p["n"].lower() else p["w"], "price": p["p"], "barcode": p["b"], "org": p["o"], "org_title": org.get("t", ""),
-            "status": code, "until": date, "note": p["t"], "photos": [f"{PHOTO_URL}/{p['o']}/{i}" for i in p["f"]]}  # соңына _320.webp не _1080.webp жалғанады
+            "status": code, "until": date, "note": reader_note(p["t"]), "photos": [f"{PHOTO_URL}/{p['o']}/{i}" for i in p["f"]]}  # соңына _320.webp не _1080.webp жалғанады
 
 
 # ── Іздеу ────────────────────────────────────────────────────────────────────
@@ -259,7 +278,8 @@ def by_barcode(code):
 
 def org_of(qmdb_id):
     """ҚМДБ жазбасы зерттелген мекеменікі ме -> кілт не ""."""
-    return (_S.get("ids") or {}).get(re.sub(r"^c_|#.*$", "", str(qmdb_id or "")), "")  # телефон көшірмесінде «c_18907», филиалда «18907#b2»
+    ids, one = _S.get("ids") or {}, re.sub(r"^c_|#.*$", "", str(qmdb_id or ""))  # телефон көшірмесінде «c_18907», филиалда «18907#b2»
+    return ids.get(one) or next((ids[str(i)] for i in (_company(one) or {}).get("source_ids") or [] if str(i) in ids), "") if ids and one else ""
 
 
 def verdict(products, today=None):
@@ -276,6 +296,19 @@ def verdict(products, today=None):
     if codes <= {"listed", "restaurant", "unlisted"}:
         return "unlisted"
     return codes.pop() if len(codes) == 1 else "mixed"
+
+
+def careful_brands(today=None):
+    """Бренді базада бар, бірақ тауарының бәрі бірдей расталмаған мекемелер -> {ҚМДБ жазбасы: verdict}. Сканер ашылғанда бір рет алады."""
+    mine, out = {}, {}
+    for p in _S["products"].values():
+        mine.setdefault(p["o"], []).append(p)
+    for key, products in mine.items():
+        v = verdict(products, today)
+        if v not in ("ok", "unlisted", ""):
+            for i in _S["orgs"][key]["ids"]:
+                out[i] = out[str((_company(i) or {}).get("id") or i)] = v
+    return out
 
 
 def brand_check(qmdb_id="", names="", product="", today=None):
@@ -361,8 +394,9 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     if not products and not orgs:
         return None, []
     cards = [card(p, today) for p in products]
+    notes = {p["i"]: p["t"] for p in products}
     say = lambda c: {k: v for k, v in {"name": f"{c['name']} {c['weight']}".strip(), "company": c["org_title"], "status": status_text(c["status"], c["until"], lang),
-                                       "price": c["price"], "note": c["note"]}.items() if v}
+                                       "price": c["price"], "note": notes[c["id"]]}.items() if v}
     res = {"rule": _RULE["ru" if ru else "kz"]}
     if cards:
         res["products"] = [say(c) for c in cards]

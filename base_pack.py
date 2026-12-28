@@ -96,6 +96,7 @@ def warm(places=False):
             import mobile_search
             import sync_core
             mobile_search.table((sync_core.fetch_snapshot(db_core.db, "companies") or {"items": []})["items"])
+            org_catalog.wait()
             if _BUSY.acquire(timeout=20):  # артта жаңарып жатса, аяқталуын күтеді: сұрау біткен соң сервер баяулайды
                 _BUSY.release()
     except Exception as e:

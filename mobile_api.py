@@ -10,7 +10,7 @@
   /v1/sync/manifest
   /v1/sync/delta?since=N
   /v1/sync/snapshot?kind=companies|ingredients
-  /v1/brand?id=N   (зерттелген мекеме болса, тауарларының мәртебесі бірдей ме)
+  /v1/brands   (тауарларының бәрі бірдей расталмаған брендтер, сканерге)
   POST /v1/chat   (ЖИ агенті, mobile_chat.py)
   POST /v1/sync/refresh   (телефон көшірмесі ескірсе, жаңартады)
   POST /v1/identify   (сканер: бір тауардың суреті, mobile_identify.py)
@@ -86,14 +86,11 @@ def route(db, method, path, args, app_schema=None):
         status, payload = mobile_search.barcode(code)
         return status, payload, (300 if status == 200 else 0)
 
-    if path == "/v1/brand":  # сканер брендті өзі таныса: оның тауарларының бәрі бірдей ме
+    if path == "/v1/brands":  # телефон брендті өзі таныса да, қайсысына «халал» демеу керегін білуі үшін
         import org_catalog
         from db_core import load_cache
-        found = None
-        if args.get("id") and org_catalog.ready(db):
-            load_cache()
-            found = org_catalog.brand_check(str(args.get("id"))[:40])
-        return 200, {"brand": found}, 300
+        load_cache()
+        return 200, {"careful": org_catalog.careful_brands() if org_catalog.ready(db) else {}}, 300
 
     if path == "/v1/places":
         import datetime

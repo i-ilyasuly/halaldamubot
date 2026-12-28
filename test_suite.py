@@ -3971,6 +3971,11 @@ class TestOrgCatalog(unittest.TestCase):
         self.assertEqual({p["o"] for p in self.c.find("пельмен мен сүт", ["natige", "aknar-kulinar"], 2)}, {"natige", "aknar-kulinar"})
         self.assertEqual(self.c.by_barcode("4870000000099"), None)
 
+    def test_card_shows_only_the_note_about_the_product(self):
+        note = "Құрамы: су, қант. Ayan-да 28.12.2026 күні қоймада жоқ. Компания өндірістен алып тастадым дейді. Суреті ЖИ-мен салынған."
+        self.assertEqual(self.c.reader_note(note), "Құрамы: су, қант. Компания өндірістен алып тастадым дейді.")
+        self.assertEqual(self.c.reader_note("Ayan дүкені, Қарағанды"), "")
+
     def test_look_gives_the_model_only_what_is_known(self):
         res, cards = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)
         self.assertEqual({c["status"] for c in cards}, {"pork", "unlisted"})
@@ -3988,6 +3993,10 @@ class TestOrgCatalog(unittest.TestCase):
         self.assertEqual((check("2", "печенье")["verdict"], len(check("2", "печенье")["products"])), ("ok", 1))
         self.assertEqual(check("3")["verdict"], "pork")
         self.assertIsNone(check("77"))
+        self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "4": "mixed"})
+        with mock.patch.dict("db_core.CACHE", {"companies_by_id": {"50": {"id": "50", "source_ids": ["3", "50"]}, "3": {"id": "50"}}}):
+            self.assertEqual((self.c.org_of("c_50#b2"), self.c.org_of("51"), self.c.org_of("")), ("aknar-kulinar", "", ""))  # бірнеше жазбасы біріктірілген мекеме
+            self.assertEqual(self.c.careful_brands(self.TODAY)["50"], "pork")
         self.assertEqual(self.c.verdict([{"h": "restaurant", "q": "4"}, {"h": "none", "q": ""}], self.TODAY), "ok")  # мейрамханадағы бөтен сусын
         self.assertEqual(self.c.verdict([], self.TODAY), "")
 
@@ -4026,6 +4035,12 @@ class TestOrgCatalog(unittest.TestCase):
         reads.clear()
         self.c._install(*self.c._read_packs(db))
         self.assertEqual((self.c._S["products"], reads), (fresh, []))
+        self.c._S.update(orgs={}, products={}, stamp="", checked=None)  # көшірмесі мүлде жоқ: бірінші сұраудың өзінде оқылады
+        db.data.clear()
+        with mock.patch.dict(sys.modules, {"google.cloud.firestore_v1.base_query": module}):
+            self.assertTrue(self.c.ready(db))
+            self.c.wait(5)
+        self.assertEqual(self.c._S["products"], fresh)
 
     def test_barcode_answers_with_the_very_product(self):
         import mobile_search
