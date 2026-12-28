@@ -306,6 +306,11 @@ def build_response(res, question="", location=None):
         rich = re.sub(r"(?is)<table[^>]*>.*?</table>", "", rich)
     rich = clean_rich(rich)
     items, asks_city = fitting_items(items, question, rich)
+    products = list(getattr(res, "products", None) or [])
+    if products:  # тауардың өз карточкасында мекемесі мен мерзімі тұр: мекеме карточкасы екінші рет шықпайды, қала да сұралмайды
+        import org_catalog
+        shown = {p.get("org") for p in products}
+        items, asks_city = [i for i in items if org_catalog.org_of(i.get("id")) not in shown], False
     if len(items) > 1:
         rich = drop_listed(rich, items)
     rich = align_status(rich, items)
@@ -314,9 +319,10 @@ def build_response(res, question="", location=None):
         "html": rich or res.fallback_html,
         "text": text,
         "items": items,
+        "products": products,
         "links": links,
         "needs_location": bool(res.needs_location_button),
-        "needs_city": bool(res.needs_city_clarification) or asks_city,
+        "needs_city": (bool(res.needs_city_clarification) or asks_city) and not products,
         "tools": list(res.tools_called or []),
         # Келесі сұрауда тарих ретінде қайтарылады («екіншісін көрсет» жұмыс істеуі үшін).
         "memory": (text if drop_plan(rich_raw) != rich_raw else res.plain_summary or text)[:MAX_HISTORY_TEXT],
@@ -539,6 +545,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
 
     def work():
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
+                   products_callback=lambda cards: events.put({"type": "products", "products": cards}),
                    status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}), **timed)
         if not res:
             events.put({"type": "error", "error": "agent_unavailable", **({"trace": trace.dump()} if trace else {})})

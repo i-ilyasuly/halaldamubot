@@ -122,6 +122,26 @@ def _brand_candidates(brands, search_fn, coords_fn, limit=5):
     return out
 
 
+def _studied_product(code):
+    """Штрихкоды зерттелген тауардікі болса, дәл сол тауардың карточкасы -> жауап не None."""
+    import org_catalog
+    from db_core import load_cache
+    if not org_catalog.ready():
+        return None
+    found = org_catalog.by_barcode(code)
+    if not found:
+        return None
+    load_cache()  # мәртебесі сертификаттың бүгінгі мерзімінен шығады
+    c = org_catalog.card(found)
+    # Телефондағы ескі нұсқа тек candidates-ті біледі: онда расталған ғана «халал» болып көрінеді.
+    old = {"listed": "active", "restaurant": "active", "expired": "expired"}.get(c["status"], "unknown")
+    return {"barcode": code, "country_hint": _PREFIX_HINTS.get(code[:3]), "match": "product", "products": [c],
+            "product": {"name": c["name"], "brands": c["org_title"], "ingredients_text": ""}, "disclaimer": "",
+            "candidates": [{"kind": "company", "id": c["id"], "title": c["name"], "legal_name": c["org_title"], "status": old, "date_start": "", "date_end": c["until"], "region": "",
+                            "address": c["org_title"], "categories": [], "category_type": "manufacturer", "image_url": (c["photos"][0] + "_320.webp") if c["photos"] else "",
+                            "confidence": "exact", "lat": None, "lon": None}]}
+
+
 def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
     """-> (status, payload)."""
     code = normalize_barcode(raw)
@@ -129,6 +149,9 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
         return 400, {"error": "empty_barcode"}
     if not gs1_checksum_ok(code):
         return 400, {"error": "invalid_barcode", "barcode": code}
+    studied = _studied_product(code) if search_fn is None else None
+    if studied:
+        return 200, studied
     if search_fn is None:
         search_fn, coords_fn = _default_search()
     if off_fn is None:

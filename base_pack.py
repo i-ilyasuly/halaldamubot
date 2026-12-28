@@ -89,6 +89,8 @@ def warm(places=False):
         import search_logic
         agent_core._get_agent_client()
         search_logic.search_data("bahandi")
+        import org_catalog
+        org_catalog.ready()
         search_logic._false_spots()
         if places:
             import mobile_search

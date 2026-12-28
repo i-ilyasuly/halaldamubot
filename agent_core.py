@@ -74,6 +74,7 @@ class AgentResult:
     reaction_hint: str = None
     effect_hint: str = None
     stopped: bool = False
+    products: list = field(default_factory=list)  # зерттелген тауарлардың карточкалары (org_catalog.py), тек қосымша
 
 
 # Негізгі main бұтағымен толық үйлесімділік (merge кезінде өндірісте агент өздігінен қосылып кетпейді!):
@@ -1163,10 +1164,40 @@ def _look_first(ctx, tools_map: dict, text: str) -> list:
     from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
     if not _short_question(text):
         return []
+    studied = _look_studied(ctx, text)
+    if studied and not studied["more"]:
+        return [studied["found"]]
+    brands = studied["brands"] if studied else None
+    return _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data) + ([studied["found"]] if studied else [])
+
+
+def _look_studied(ctx, text):
+    """Зерттелген мекеме не тауар сұралды ма -> {found, more, brands} не None; more — ҚМДБ базасы да қаралсын ба."""
+    if "search_studied_products" not in getattr(ctx, "extra_tools", {}) or re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text):
+        return None
+    import org_catalog
+    from db_core import CACHE
+    index = _brand_index()
+    names = index.names(text)
+    ids = [str((CACHE.get("companies") or [])[n].get("id") or "") for n in index.asked(text)][:20]
+    known = org_catalog.orgs_in(text, ids)
+    if len(names) > 1 and not known:
+        return None  # салыстыру: қай құрал керегін модель шешеді
+    result, cards = org_catalog.look(text, ctx.lang, ids)
+    if not result:
+        return None
+    ctx.show_products(cards)
+    # Тауар не мекеменің тарихы сұралса, жауабы осы жерде. «Bahandi халал ма?», «Bahandi қайда?» дегенге ҚМДБ базасы да керек.
+    alone = bool(cards or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
+    return {"found": {"tool": "search_studied_products", "args": {"query": text}, "result": result}, "more": not alone,
+            "brands": names or [org_catalog.short_name(k) for k in known[:1]]}
+
+
+def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data):
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
-        brands = _brand_index().names(text)
+        brands = _brand_index().names(text) if brands is None else brands
         if len(brands) > 1:
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
         city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
@@ -1205,6 +1236,7 @@ def run_halal_agent(
     format_note: str = "",
     trace=None,
     look_first: bool = False,
+    products_callback=None,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1266,6 +1298,11 @@ def run_halal_agent(
         ctx.effect_hint = "expired"
 
     tools_map = build_agent_tools(ctx)
+    if look_first:  # тек мобильді қосымша: зерттелген мекемелердің тауарлары
+        from agent_tools import studied_tool
+        ctx.products_callback = products_callback
+        ctx.extra_tools = studied_tool(ctx)
+        tools_map.update(ctx.extra_tools)
     tool_callables = list(tools_map.values())
     system_instruction = _build_agent_system_instruction(
         lang=lang, suppress_promo=suppress_promo, is_group=is_group, user_city=user_city
@@ -1468,6 +1505,7 @@ def run_halal_agent(
                 reaction_hint=ctx.reaction_hint,
                 effect_hint=ctx.effect_hint,
                 stopped=False,
+                products=list(ctx.products),
             )
 
         except Exception as err:
@@ -1497,4 +1535,4 @@ def _answer_from_base(ctx, found, warning, lang):
     rich, fallback, plain = sanitize_agent_html(html_text, primary_image_url="", is_group=False)
     return AgentResult(rich_html=rich, fallback_html=fallback, plain_summary=_append_structured_ids_to_summary(plain, ctx.last_items),
                        model_used="base", tools_called=list(ctx.tools_called), needs_city_clarification=ctx.needs_city_clarification,
-                       items=list(ctx.last_items), last_category=ctx.last_category, map_links=list(ctx.map_links))
+                       items=list(ctx.last_items), last_category=ctx.last_category, map_links=list(ctx.map_links), products=list(ctx.products))

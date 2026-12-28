@@ -241,6 +241,20 @@ def _learn(db, seen, item):
         print(f"[identify] learn: {type(e).__name__}")
 
 
+def _studied(seen, item):
+    """Бренді зерттелген болса, дәл осы тауарларының мәртебесі: бір брендтің бір тауары халал, екіншісі шошқа етінен болуы мүмкін."""
+    try:
+        import org_catalog
+        from db_core import load_cache
+        if not org_catalog.ready():
+            return None
+        load_cache()
+        return org_catalog.brand_check((item or {}).get("id"), " , ".join([seen["brand"]] + seen["other_names"]), " ".join([seen["product"]] + seen["other_names"]))
+    except Exception as e:  # зерттелген дерек ашылмаса, бұрынғы жауап өзгермейді
+        print(f"[identify] studied: {type(e).__name__}")
+        return None
+
+
 def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None):
     """-> (status, payload)."""
     if not isinstance(data, dict):
@@ -264,5 +278,6 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
     match, item = resolve(seen, index, links, today) if seen["is_product"] else ("none", None)
     if match == "maker" and look_fn is None:
         _learn(db, seen, item)
-    return 200, {"seen": seen, "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
+    brand = _studied(seen, item) if seen["is_product"] and look_fn is None else None
+    return 200, {"seen": seen, **({"studied": brand} if brand else {}), "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
                  "ms": {"base": int((t_index - t) * 1000), "vision": int((time.time() - t_index) * 1000)}}

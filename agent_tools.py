@@ -214,6 +214,9 @@ class AgentToolContext:
         self.effect_hint = None      # "halal" / "expired"
         self.tools_called = []
         self.sources = []            # fatua.kz құжаттары: [{title, url}], жауаптағы [Д1] белгісі осыған сілтейді
+        self.extra_tools = {}        # тек қосымшаға берілетін құралдар (studied_tool)
+        self.products = []           # зерттелген тауарлардың карточкалары (org_catalog.py)
+        self.products_callback = None
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -221,6 +224,15 @@ class AgentToolContext:
                 self.status_callback(label_ru if self.lang == "ru" else label_kz)
             except Exception:
                 pass
+
+    def show_products(self, cards: list):
+        """Табылған тауарлар жауаптың астында карточка болып шығады; қайталанбайды."""
+        have = {c["id"] for c in self.products}
+        fresh = [c for c in cards or [] if c["id"] not in have]
+        if fresh:
+            self.products = (self.products + fresh)[:10]
+            if self.products_callback:
+                self.products_callback(list(self.products))
 
     def record_items_hints(self, items: list, category: str = None):
         if not items:
@@ -786,3 +798,25 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         "search_qmdb_official_sites": search_qmdb_official_sites,
         "get_qmdb_digital_resources": get_qmdb_digital_resources,
     }
+
+
+def studied_tool(ctx: AgentToolContext) -> dict:
+    """Қосымшаның қосымша құралы: өзіміз зерттеген мекемелердің тауарлары. Дерек жоқ болса, бос."""
+    import org_catalog
+
+    if not org_catalog.ready():
+        return {}
+
+    def search_studied_products(query: str) -> dict:
+        """Нақты ТАУАРДЫҢ не мәзірдегі тағамның (мысалы, «Natige айран», «Zigi Cola», «Aiza пломбир») мәртебесін және зерттелген мекеме туралы мәліметті (құрылған жылы, иесі, бренді, тауарлары) береді. Тауар аталса, алдымен осыны қолдан.
+
+        Args:
+            query: Бренд пен тауар атауы бірге, мысалы: 'Natige айран'.
+        """
+        ctx.tools_called.append("search_studied_products")
+        ctx.notify("Базадан ізделуде...", "Ищу в базе...")
+        result, cards = org_catalog.look(_safe_str(query, 150), ctx.lang)
+        ctx.show_products(cards)
+        return result or {"found": False, "message": "Бұл тауар біздің зерттеуде жоқ. Мекеменің ҚМДБ сертификатын search_qmdb_companies арқылы тексер."}
+
+    return {"search_studied_products": search_studied_products}

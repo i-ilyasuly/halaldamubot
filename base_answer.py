@@ -69,6 +69,14 @@ def _additive(args, res, w, esc):
     return "<br/>".join(lines) or f"<b>{esc(args.get('query'))}</b>: {w['code_absent']}"
 
 
+def _studied(res, esc):
+    """Зерттелген тауарлар: әрқайсысының мәртебесі карточкасындағыдай; тауары жоқ болса, мекеменің сертификаттары."""
+    lines = [f"<b>{esc(p['name'])}</b> ({esc(p['company'])}): {esc(p['status'])}." for p in (res.get("products") or [])[:3]]
+    if not lines:
+        lines = [f"<b>{esc(c['company'])}</b>. {esc('; '.join(c.get('certificates') or []))}" for c in (res.get("companies") or [])[:2]]
+    return "<br/>".join(lines)
+
+
 def compose(found, lang="kz"):
     """found — _look_first нәтижесі -> HTML. Сұрақта анық ештеңе болмаса, ЖИ-дің үндемегені ашық айтылады."""
     w, esc = (_RU if lang == "ru" else _KZ), lambda s: html.escape(str(s or ""), quote=False)
@@ -77,7 +85,9 @@ def compose(found, lang="kz"):
         tool, args, res = f["tool"], f["args"], f["result"] or {}
         if res.get("error"):
             continue
-        if tool == "search_qmdb_ingredients":
+        if tool == "search_studied_products":
+            parts.append(_studied(res, esc))
+        elif tool == "search_qmdb_ingredients":
             parts.append(_additive(args, res, w, esc))
         elif tool == "search_qmdb_companies":
             parts.append(_company(args, res, w, esc))
