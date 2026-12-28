@@ -25,6 +25,8 @@ URL параметрлері (тек вебте): `?theme=dark|light`, `?inset=4
 - `app/` — Expo Router (`(tabs)/chat|scanner|places`)
 - `src/theme/` — токендер, `useTheme`, қаріптер (Google Sans), `motion.ts` — қимыл ережесі
 - `src/components/` — Icon, Chip, InputBar, TabBar, ChatEmpty…
+- `src/theme/glyphs.ts` — иконкалар (Iconsax, MIT; тағамдардың бір бөлігі Lucide, ISC). Қолмен өзгертілмейді: тізімі `tools/icons/iconsax.json`, жинайтыны `tools/icons/iconsax.py`
+- `src/components/Status.tsx`, `src/theme/status.ts` — мәртебе белгілері (халалдаму сайтындағыдай); `src/theme/hue.ts` — иконкалардың түсі
 - `src/thinking/` — күту белгісі: фонсыз нүктелі белгі және үстімен жарық жүгіретін жазу (tools/thinking/README.md)
 - `src/i18n/` — қазақша/орысша (орысша — ұсыныс, Патша бекітуі керек)
 - `src/api/client.ts` — `/v1/search`, `/v1/barcode`, `/v1/sync/*`
