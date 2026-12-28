@@ -16,18 +16,19 @@ export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTon
 /** Тізім қатары: жақын орындар да, чаттағы таңдау да осы көріністе. */
 export type RowItem = { title: string; sub: string; tone: Tone; kind?: StatusKind };
 
-export function PrimaryButton({ label, onPress, flex, small }: { label: string; onPress?: () => void; flex?: number; small?: boolean }) {
+/** blue — чаттағы «картадан көру»: сайттағы «Белсенді» белгісінің көгі (Патша, 2026-12-28). */
+export function PrimaryButton({ label, onPress, flex, small, blue }: { label: string; onPress?: () => void; flex?: number; small?: boolean; blue?: boolean }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: small ? 36 : 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
-      <Text style={{ ...type.bodyStrong, color: c.tonalFg }}>{label}</Text>
+    <Pressable onPress={onPress} style={{ height: small ? 36 : 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: blue ? c.blue : c.tonalBg, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+      <Text style={{ ...type.bodyStrong, color: blue ? c.textOnBlue : c.tonalFg }}>{label}</Text>
     </Pressable>
   );
 }
-export function OutlineButton({ label, onPress, flex, small }: { label: string; onPress?: () => void; flex?: number; small?: boolean }) {
+export function OutlineButton({ label, onPress, flex, small, height = small ? 36 : 40 }: { label: string; onPress?: () => void; flex?: number; small?: boolean; height?: number }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ height: small ? 36 : 40, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
+    <Pressable onPress={onPress} style={{ height, borderRadius: 999, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, ...(flex ? { flexGrow: flex, flexBasis: 0 } : {}) }}>
       <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{label}</Text>
     </Pressable>
   );
@@ -149,7 +150,7 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
         {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} compact onPress={() => onOpen?.(i)} />)}
       </View>
       {d.note ? <Text style={{ ...type.label, color: c.textSecondary }}>{d.note}</Text> : null}
-      <PrimaryButton label={d.openLabel} onPress={() => onOpen?.()} />
+      <PrimaryButton blue label={d.openLabel} onPress={() => onOpen?.()} />
     </View>
   );
 }

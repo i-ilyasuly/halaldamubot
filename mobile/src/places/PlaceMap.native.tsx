@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, useWindowDimensions, View } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import Constants from 'expo-constants';
 import { useTheme } from '../theme/useTheme';
@@ -7,9 +7,12 @@ import { MapCanvas } from './PlacesParts';
 import type { MapPoint, PlaceMapProps } from './PlaceMap';
 import type { StatusKind } from '../theme/glyphs';
 import { ColorScheme } from '../theme/tokens';
-import { type } from '../theme/type';
 import { metres } from './address';
-import { Aim, strayed, zoomFor } from './camera';
+import { Aim, aimAt, strayed, zoomFor } from './camera';
+import { ME, pinOf } from './pins';
+import { NAMED, Tag } from './Tag';
+import { project, Side, TAG, TAG_ON, tagOf } from './tags';
+import { useTags } from './useTags';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
 
@@ -32,81 +35,38 @@ const CLEAN = [
   { featureType: 'transit', stylers: [{ visibility: 'off' }] },
 ];
 
-function regionOf(points: { lat: number; lon: number }[]) {
-  const lats = points.map((p) => p.lat);
-  const lons = points.map((p) => p.lon);
-  const [a, b, c, d] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
-  return {
-    latitude: (a + b) / 2, longitude: (c + d) / 2,
-    latitudeDelta: Math.max((b - a) * 1.6, 0.006), longitudeDelta: Math.max((d - c) * 1.6, 0.006),
-  };
-}
-
-// Картада әр мекеме өз мәртебесінің иконкасымен тұрады (Патша, 2026-12-28). Суреттері дайын: tools/icons/pins.py.
-type Mark = { image: number; on: number; z: number };
-const MARKS: Record<ColorScheme, Partial<Record<StatusKind, Mark>> & { active: Mark }> = {
-  light: {
-    active: { image: require('../../assets/map/pin-active-light.png'), on: require('../../assets/map/pin-active-light-on.png'), z: 5 },
-    soon: { image: require('../../assets/map/pin-soon-light.png'), on: require('../../assets/map/pin-soon-light-on.png'), z: 4 },
-    expired: { image: require('../../assets/map/pin-expired-light.png'), on: require('../../assets/map/pin-expired-light-on.png'), z: 3 },
-    stopped: { image: require('../../assets/map/pin-stopped-light.png'), on: require('../../assets/map/pin-stopped-light-on.png'), z: 2 },
-  },
-  dark: {
-    active: { image: require('../../assets/map/pin-active-dark.png'), on: require('../../assets/map/pin-active-dark-on.png'), z: 5 },
-    soon: { image: require('../../assets/map/pin-soon-dark.png'), on: require('../../assets/map/pin-soon-dark-on.png'), z: 4 },
-    expired: { image: require('../../assets/map/pin-expired-dark.png'), on: require('../../assets/map/pin-expired-dark-on.png'), z: 3 },
-    stopped: { image: require('../../assets/map/pin-stopped-dark.png'), on: require('../../assets/map/pin-stopped-dark-on.png'), z: 2 },
-  },
-};
-const ME = require('../../assets/map/me.png');
 const MID = { x: 0.5, y: 0.5 };
 const KAZAKHSTAN = { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 };
 
 /** Бірінің үстіне бірі түссе, жарамдысы жоғарыда тұрады. */
 const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress }: { id: string; lat: number; lon: number; kind: StatusKind; show: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
-  const mark = MARKS[scheme][kind] ?? MARKS[scheme].active;
+  const mark = pinOf(scheme, kind);
   return <Marker coordinate={{ latitude: lat, longitude: lon }} image={mark.image} anchor={MID} opacity={show ? 1 : 0} zIndex={show ? mark.z : 0} tracksViewChanges={false} onPress={() => { if (show) onPress(id); }} />;
 });
 
-// Нөмірі бар дөңгелек (чаттағы шағын карта). Салынып болған соң суреті қайта жаңартылмайды.
-function Pin({ p, label, onPress }: { p: MapPoint; label: string; onPress: (id: string) => void }) {
-  const { c } = useTheme();
+/** Атауы жазылған белгі. Салынып болған соң суреті қайта жаңартылмайды; астында иконкасы тұрғандықтан, ешқашан жыпылықтамайды. */
+const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: MapPoint; side: Side; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
   const [live, setLive] = useState(true);
-  useEffect(() => { const timer = setTimeout(() => setLive(false), 1500); return () => clearTimeout(timer); }, []);
+  useEffect(() => { const timer = setTimeout(() => setLive(false), 600); return () => clearTimeout(timer); }, []);
+  const at = (on ? TAG_ON : TAG).at / tagOf(p.title, on).w;
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={MID} onPress={() => onPress(p.id)} tracksViewChanges={live}>
-      <View style={{ minWidth: 34, height: 34, paddingHorizontal: label.length > 2 ? 9 : 0, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{label}</Text>
-      </View>
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: side === 'left' ? 1 - at : at, y: 0.5 }} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={live} onPress={() => onPress(p.id)}>
+      <Tag title={p.title} kind={p.kind} side={side} scheme={scheme} on={on} />
     </Marker>
   );
-}
+});
 
-/** Экранда бірінің үстіне бірі түсетін нүктелер бір белгіге бірігеді: «1–3». Әйтпесе астындағылары көрінбей қалады. */
-function stacks(points: MapPoint[], region: { latitudeDelta: number; longitudeDelta: number }, box: { w: number; h: number }) {
-  const squeeze = Math.cos((points[0]?.lat ?? 0) * Math.PI / 180);
-  const perDeg = Math.min(box.h / region.latitudeDelta, box.w / (region.longitudeDelta * squeeze)); // dp бір градус ендікке
-  const groups: { p: MapPoint; at: number[] }[] = [];
-  points.forEach((p, i) => {
-    const near = groups.find((g) => Math.hypot((g.p.lat - p.lat) * perDeg, (g.p.lon - p.lon) * squeeze * perDeg) < 30);
-    if (near) near.at.push(i + 1); else groups.push({ p, at: [i + 1] });
-  });
-  return groups.map(({ p, at }) => ({ p, label: at.length > 2 && at[at.length - 1] - at[0] === at.length - 1 ? `${at[0]}–${at[at.length - 1]}` : at.join(', ') }));
-}
-
-export function PlaceMap({ spec, points: found, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
-  const { c, scheme } = useTheme();
+export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, reveal, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
+  const { scheme } = useTheme();
   const ref = useRef<MapView>(null);
-  const points = found;
-  const chosen = points.find((p) => p.id === selected);
   const { width: screen } = useWindowDimensions();
   // Шағын картада пайдаланушының өз орны да кадрға кіреді: қай жақта екені көрінуі керек.
   const focus = points.length ? (lite && me ? [...points, me] : points) : me ? [me] : [];
-  const around = center ? { latitude: center.lat, longitude: center.lon, latitudeDelta: center.delta, longitudeDelta: center.delta } : null;
-  const key = around ? `${around.latitude},${around.longitude},${around.latitudeDelta},${center?.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
-  const region = () => around ?? regionOf(focus);
-  const known = !!around || focus.length > 0;
-  const aimOf = (): Aim => { const r = region(); return { lat: r.latitude, lon: r.longitude, dLat: r.latitudeDelta, dLon: r.longitudeDelta }; };
+  const key = center ? `${center.lat},${center.lon},${center.delta},${center.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
+  const known = !!center || focus.length > 0;
+  const aimOf = (): Aim => (center ? { lat: center.lat, lon: center.lon, dLat: center.delta, dLon: center.delta } : aimAt(focus));
+  const [look, setLook] = useState<{ lat: number; lon: number; zoom: number; heading: number; pitch: number } | null>(null); // карта қазір қарап тұрған жер
+  const looked = () => ref.current?.getCamera().then((v) => { if (typeof v?.zoom === 'number') setLook({ lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 }); }).catch(() => {});
   const cameraOf = (a: Aim) => ({ center: { latitude: a.lat, longitude: a.lon }, zoom: zoomFor(a, screen, height - topPadding - bottomPadding), heading: 0, pitch: 0, altitude: 0 });
   const [up, setUp] = useState(false); // карта салынып бітпей берілген бұйрық орындалмайды: дайын болған соң қайталанады
   // Нысана: камера шынымен сонда барғанша тексеріліп, жолда қалса қайта қойылады. Пайдаланушы картаға тисе, бірден босатылады.
@@ -115,6 +75,9 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
   useEffect(() => {
     if (lite || !up || !known) return;
     const a = aimOf();
+    // Белгіні басу үшін картаны өзі үлкейтіп алған болса, қайта кішірейтілмейді.
+    const closer = center?.near && look ? 2 ** Math.min(0, cameraOf(a).zoom - look.zoom) : 1;
+    a.dLat *= closer; a.dLon *= closer;
     goal.current = { a, until: Date.now() + 2600 };
     if (center?.jump) put(); else ref.current?.animateCamera(cameraOf(a), { duration: 350 });
     const checks = [500, 1100, 2400].map((ms) => setTimeout(async () => {
@@ -126,6 +89,14 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
     }, ms));
     return () => checks.forEach(clearTimeout);
   }, [key, up]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Карточка сырғытылғанда таңдалған мекеме көрініп тұрса, карта қозғалмайды; көрінбесе, үлкейтуі сақталып, соған жылжиды.
+  useEffect(() => {
+    if (!reveal || !look || lite) return;
+    const { x, y } = project(look)(reveal);
+    if (x > 40 - screen / 2 && x < screen / 2 - 90 && Math.abs(y) < (height - topPadding - bottomPadding) / 2 - 24) return;
+    goal.current = null;
+    ref.current?.animateCamera({ center: { latitude: reveal.lat, longitude: reveal.lon }, zoom: look.zoom, heading: look.heading, pitch: look.pitch, altitude: 0 }, { duration: 350 });
+  }, [reveal?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Төменгі карточка шығып, картаның ашық бөлігі өзгерсе, кітапхана жүріп бара жатқан камераны тоқтатып тастайды: нысанаға қайта қоямыз.
   useEffect(() => { if (up && goal.current && Date.now() < goal.current.until) put(); }, [topPadding, bottomPadding, height]); // eslint-disable-line react-hooks/exhaustive-deps
   // Өз орнының айналасы: көк нүктенің өзін Google жылжытады, шеңбері он метрден көп жүргенде соңынан барады.
@@ -137,6 +108,11 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
   const pick = useRef(onSelect);
   pick.current = onSelect;
   const press = useCallback((id: string) => pick.current?.(id), []);
+  // Шағын карта жылжымайды, сондықтан қайда қарап тұрғаны есептен белгілі.
+  const still = lite && known ? aimOf() : null;
+  const { tags, chosen } = useTags({ points, only, me, selected: lite ? undefined : selected, view: still ? { lat: still.lat, lon: still.lon, zoom: zoomFor(still, screen - 32, height) } : look, w: lite ? screen - 32 : screen, h: height, lite });
+  // Камера әр тоқтаған сайын жүздеген иконка қайта салыстырылмауы үшін.
+  const dots = useMemo(() => points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={!only || only.has(p.id)} onPress={press} />), [points, only, scheme, press]);
   if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
   return (
     <View onTouchStart={lite ? undefined : release} style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
@@ -146,12 +122,13 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
         key={lite ? key : 'full'}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         style={{ flex: 1 }}
-        {...(lite || !known ? { initialRegion: known ? region() : KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
+        {...(still ? { initialRegion: { latitude: still.lat, longitude: still.lon, latitudeDelta: still.dLat, longitudeDelta: still.dLon } } : !known ? { initialRegion: KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
         liteMode={lite}
         customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
         showsPointsOfInterests={false}
         showsIndoors={false}
-        onMapReady={() => setUp(true)}
+        onMapReady={() => { setUp(true); if (!lite) looked(); }}
+        onRegionChangeComplete={lite ? undefined : looked}
         showsUserLocation
         showsMyLocationButton={false}
         onUserLocationChange={lite ? undefined : (e) => {
@@ -161,10 +138,11 @@ export function PlaceMap({ spec, points: found, only, me, selected, onSelect, on
         toolbarEnabled={false}
         mapPadding={{ top: topPadding, left: 0, right: 0, bottom: bottomPadding }}
       >
-        {lite
-          ? stacks(points, region(), { w: screen - 32, h: height }).map(({ p, label }) => <Pin key={`${p.id}-${label}-${scheme}`} p={p} label={label} onPress={press} />)
-          : points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={p.id !== selected && (!only || only.has(p.id))} onPress={press} />)}
-        {chosen && !lite ? <Marker key={`${chosen.id}-on-${scheme}`} coordinate={{ latitude: chosen.lat, longitude: chosen.lon }} image={(MARKS[scheme][chosen.kind] ?? MARKS[scheme].active).on} anchor={MID} tracksViewChanges={false} zIndex={10} onPress={() => press(chosen.id)} /> : null}
+        {dots}
+        {tags.map(({ p, side }) => <Named key={`${p.id}-${side}-${scheme}`} p={p} side={side} scheme={scheme} onPress={press} />)}
+        {!chosen ? null : NAMED.has(chosen.kind)
+          ? <Named key={`${chosen.id}-on-${scheme}`} p={chosen} side="right" on scheme={scheme} onPress={press} />
+          : <Marker key={`${chosen.id}-on-${scheme}`} coordinate={{ latitude: chosen.lat, longitude: chosen.lon }} image={pinOf(scheme, chosen.kind).on} anchor={MID} tracksViewChanges={false} zIndex={10} onPress={() => press(chosen.id)} />}
         {here && !lite ? <Marker coordinate={{ latitude: here.lat, longitude: here.lon }} image={ME} anchor={MID} tracksViewChanges={false} zIndex={1} tappable={false} /> : null}
       </MapView>
     </View>

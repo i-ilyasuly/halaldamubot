@@ -2,6 +2,13 @@
  *  шеттеріне (padding) тәуелді, сол себепті бет жаңа ашылғанда камера жолда тоқтап, айдалада қалатын (Патша, 2026-12-27). */
 export type Aim = { lat: number; lon: number; dLat: number; dLon: number };
 
+/** Барлық нүкте шеттеріне тығылмай сыятын аймақ. */
+export function aimAt(points: { lat: number; lon: number }[]): Aim {
+  const lats = points.map((p) => p.lat), lons = points.map((p) => p.lon);
+  const [a, b, c, d] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+  return { lat: (a + b) / 2, lon: (c + d) / 2, dLat: Math.max((b - a) * 1.6, 0.006), dLon: Math.max((d - c) * 1.6, 0.006) };
+}
+
 /** dLat × dLon градус ашық көрінетін w × h dp терезеге түгел сыятын үлкейту деңгейі. */
 export function zoomFor(a: Aim, w: number, h: number): number {
   const across = Math.log2((Math.max(w, 80) * 360) / (256 * a.dLon));

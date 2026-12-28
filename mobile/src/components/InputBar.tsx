@@ -47,7 +47,7 @@ function Frame({ from, radius }: { from: number; radius: number }) {
   useEffect(() => { if (from) rest.set(withDelay(63, withTiming(0, { duration: 220, easing: Easing.out(Easing.exp) }))); }, [from, rest]);
   const st = useAnimatedStyle(() => ({ top: -rest.get() }));
   return (
-    <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
+    <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
       boxShadow: SHADOW.bar }, st]} />
   );
 }

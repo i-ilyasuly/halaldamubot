@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, Platform, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import { useTabSpace } from '../../src/components/TabBar';
@@ -16,13 +16,9 @@ import { PlaceMap } from '../../src/places/PlaceMap';
 import { cityCenter } from '../../src/places/cities';
 import { prefsStore } from '../../src/prefs';
 import { metres, rowAddress } from '../../src/places/address';
-import { PlacePhoto } from '../../src/places/PlacePhoto';
-import { SHADOW } from '../../src/theme/shadow';
+import { CardDeck } from '../../src/places/CardDeck';
 import { toPoints } from '../../src/places/points';
-import { openRoute, sharePlace } from '../../src/places/actions';
-import { kindOf } from '../../src/components/AnswerCard';
-import { Status } from '../../src/components/Status';
-import { MAP_FULL, OutlineButton, PlaceRow, PrimaryButton } from '../../src/places/PlacesParts';
+import { MAP_FULL, PlaceRow, PrimaryButton } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { type } from '../../src/theme/type';
@@ -51,6 +47,11 @@ export default function Places() {
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
+  // Камера баратын мекеме: картадан, тізімнен не чаттан басылғаны. Карточканы сырғыту камераны үлкейтпейді, тек көрінбей тұрғанына жылжытады.
+  const [goal, setGoal] = useState<{ p: PlaceDetail; n: number } | null>(() => (pick ? { p: pick, n: 0 } : null));
+  const [reveal, setReveal] = useState<{ lat: number; lon: number; n: number } | undefined>();
+  const target = React.useCallback((p: PlaceDetail | null) => { setPick(p); setGoal((v) => (p ? { p, n: (v?.n ?? 0) + 1 } : null)); }, []);
+  const base = React.useRef<{ lat: number; lon: number } | null>(null); // тізімнің қашықтықтары осы жерден есептелген
   const loading = React.useRef(false);
   const [cam, setCam] = useState<{ lat: number; lon: number; delta: number; n: number; jump?: boolean } | null>(null); // пайдаланушы өзі сұраған көрініс
   const [start, setStart] = useState<{ lat: number; lon: number; delta: number } | null>(null); // карта салынатын жер: белгілі орын, болмаса қаласы
@@ -67,6 +68,7 @@ export default function Places() {
         if (mine) setCam((v) => ({ ...loc, delta: 0.012, n: (v?.n ?? 0) + 1 }));
         // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
         const r = await api.places(loc.lat, loc.lon, 30, 1500, undefined, undefined, true);
+        base.current = loc;
         setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(p)));
         setStatus(r.items.length ? 'idle' : 'empty');
       }
@@ -95,7 +97,7 @@ export default function Places() {
     if (demo || placesStore.takeAsked()) return;
     let gone = false;
     touched.current = false;
-    setQuery(''); setCategory('all'); setPick(null); setAsList(false);
+    setQuery(''); setCategory('all'); target(null); setAsList(false);
     (async () => {
       const known = await knownLocation();
       if (known && !gone) goHome(known);
@@ -103,9 +105,11 @@ export default function Places() {
       const now = await currentLocation().catch(() => null);
       // Пайдаланушы картаны өзі жылжытып үлгерсе, камера оның қолынан тартып алынбайды.
       if (now && !gone && !touched.current && (!known || metres(known, now) > 60)) goHome(now);
+      // Басқа жерге барып алған болса, «ең жақыны» жаңа орнынан қайта есептеледі.
+      if (now && !gone && base.current && metres(base.current, now) > 300) locate();
     })();
     return () => { gone = true; };
-  }, [demo, goHome]));
+  }, [demo, goHome, locate, target]));
   // Чатта басылған орын картада таңдалып көрсетіледі; «Бәрін» басылса, сол радиус пен сол мекеме түгел көрінеді.
   const showView = () => {
     const v = placesStore.view();
@@ -113,7 +117,7 @@ export default function Places() {
     setQuery(v?.query ?? ''); setCategory(v?.category ?? 'all');
   };
   useEffect(() => { if (placesStore.view()) showView(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => placesStore.subscribe(() => { if (!placesStore.view()) return; showView(); setAsList(false); setPick(placesStore.get()[placesStore.selected()] ?? null); }), []);
+  useEffect(() => placesStore.subscribe(() => { if (!placesStore.view()) return; showView(); setAsList(false); target(placesStore.get()[placesStore.selected()] ?? null); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const all = useMemo(() => {
     const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
     return list.length ? [...list, ...extra] : placesStore.get();
@@ -131,7 +135,7 @@ export default function Places() {
     return () => { gone = true; clearTimeout(timer); };
   }, [query, category, near.length]);
   const shown = near.length ? near : far;
-  const choose = (p: PlaceDetail) => { Keyboard.dismiss(); setCam(null); setPick(p); setAsList(false); };
+  const choose = React.useCallback((p: PlaceDetail) => { Keyboard.dismiss(); setCam(null); target(p); setAsList(false); }, [target]);
   const back = React.useCallback(() => {
     Keyboard.dismiss();
     if (asList) { setAsList(false); return true; }
@@ -143,17 +147,24 @@ export default function Places() {
     return () => sub.remove();
   }, [back]));
 
-  const found = pick ? shown.findIndex((p) => p.id === pick.id) : -1;
-  const idx = found >= 0 ? found : 0;
-  const sel = demo ? DEMO : shown[idx];
+  // Карточкалар нағыз қашықтықпен: ең жақыны бірінші (Патша, 2026-12-28). Тізімде бұрынғыдай жарамдылары алда.
+  const cards = useMemo(() => (demo ? [DEMO] : [...shown].sort((a, b) => (a.m ?? Infinity) - (b.m ?? Infinity) || 0)), [demo, shown]);
+  const idx = Math.max(0, pick ? cards.findIndex((p) => p.id === pick.id) : 0);
+  const sel = cards[idx];
+  const swiped = (i: number) => {
+    const p = cards[i];
+    if (!p) return;
+    setPick(p);
+    if (typeof p.lat === 'number') setReveal((v) => ({ lat: p.lat as number, lon: p.lon as number, n: (v?.n ?? 0) + 1 }));
+  };
   // Нүктесі белгісіз мекеме картада белгісіз қалады, бірақ тізімде мекенжайымен тұрады.
   // Белгілер бір-ақ рет қойылады; санат пен іздеу тек қайсысы көрінетінін айтады.
   const points = useMemo(() => toPoints([...all, ...far].filter((p) => typeof p.lat === 'number' && typeof p.lon === 'number')), [all, far]);
   const only = useMemo(() => (shown.length === all.length ? undefined : new Set(shown.map((p) => p.id))), [shown, all]);
   const spec = demo ? MAP_FULL : { ...MAP_FULL, pins: MAP_FULL.pins.slice(0, Math.min(Math.max(shown.length, 1), MAP_FULL.pins.length)).map((p, i) => ({ ...p, selected: i === idx })) };
   // Іздеу не санат таңдалғанын көрсетпесе, карта сол тізімнің біріншісіне барады.
-  const aim = found >= 0 ? pick : (query || far.length) && sel ? sel : null;
-  const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012 } : me ? { ...me, delta: 0.05 } : start ?? undefined);
+  const aim = goal && shown.some((p) => p.id === goal.p.id) ? goal.p : (query || far.length) && shown[0] ? shown[0] : null;
+  const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012, n: aim === goal?.p ? goal.n : 0, near: aim === goal?.p } : me ? { ...me, delta: 0.05 } : start ?? undefined);
   const [boxH, setBoxH] = useState<number>(REF.height);
   const [headH, setHeadH] = useState(110);
   const kb = useKeyboardHeight();
@@ -161,7 +172,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        {start || demo ? <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); setPick(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} /> : null}
+        {start || demo ? <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} reveal={reveal} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); target(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} /> : null}
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>
@@ -184,27 +195,8 @@ export default function Places() {
         </View>
       ) : null}
       {asList ? null : sel ? (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 6)} style={{ position: 'absolute', left: 10, right: 10, bottom: space + 6, borderRadius: 20, backgroundColor: c.bgBase, boxShadow: SHADOW.card }}>
-          <View style={{ gap: 12, padding: 12 }}>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <PlacePhoto key={sel.id} url={sel.image} size={84} />
-              <View style={{ flex: 1, gap: 4, justifyContent: 'center' }}>
-                <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{sel.title}</Text>
-                <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{sel.subtitle}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Status kind={kindOf(sel.tone)} />
-                  <Text numberOfLines={1} style={{ flex: 1, ...type.micro, color: c.textSecondary }}>{sel.until ?? sel.cert}</Text>
-                </View>
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <PrimaryButton small label={t('place.route')} flex={1} onPress={async () => { if (!(await openRoute(sel))) Alert.alert(t('place.routeFail')); }} />
-              <OutlineButton small label={t('place.shareBtn')} flex={1} onPress={async () => {
-                const r = await sharePlace(sel);
-                if (r !== 'shared') Alert.alert(t(r === 'copied' ? 'place.copied' : 'place.shareFail'));
-              }} />
-            </View>
-          </View>
+        <View pointerEvents="box-none" onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space - 4)} style={{ position: 'absolute', left: 0, right: 0, bottom: space + 4 }}>
+          <CardDeck items={cards} index={idx} onIndex={swiped} onPress={choose} />
         </View>
       ) : (
         <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 8)} style={{ position: 'absolute', left: 16, right: 16, bottom: space + 8, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>

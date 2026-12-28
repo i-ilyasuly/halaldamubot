@@ -51,7 +51,7 @@ for theme in RING:
     for kind in KINDS:
         for suffix, dims in SIZES.items():
             save(f"pin-{kind}-{theme}{suffix}", *svg(kind, theme, *dims))
-# Пайдаланушының көк нүктесінің айналасы: көк мәртебе белгілерінің арасында өз орны бірден көзге түседі.
+# Пайдаланушының көк нүктесінің айналасы: белгілердің арасында өз орны бірден көзге түседі.
 save("me", 72, '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">'
      '<circle cx="36" cy="36" r="35" fill="#4285f4" fill-opacity=".16"/><circle cx="36" cy="36" r="34.5" fill="none" stroke="#4285f4" stroke-opacity=".45"/></svg>')
 print(len(list(OUT.glob("*.png"))), "сурет")

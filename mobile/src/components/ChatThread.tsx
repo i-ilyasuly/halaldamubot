@@ -65,7 +65,7 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
       ) : null}
       {m.text ? (
         <Pressable ref={ref} onLongPress={hold} delayLongPress={350} accessibilityHint={t('own.hint')}
-          style={{ maxWidth: '82%', backgroundColor: held ? c.borderDefault : c.bubbleUser, borderRadius: BUBBLE.radius, opacity: flying ? 0 : 1 }}>
+          style={{ maxWidth: '82%', backgroundColor: held ? c.bubbleHeld : c.bubbleUser, borderRadius: BUBBLE.radius, opacity: flying ? 0 : 1 }}>
           <BubbleText text={m.text} />
         </Pressable>
       ) : null}

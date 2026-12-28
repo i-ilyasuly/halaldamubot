@@ -3284,6 +3284,14 @@ class TestMobilePlaces(unittest.TestCase):
         st, p = mobile_search.nearby(items, 43.25, 76.95, 5, 5, "2026-12-21")
         self.assertEqual([x["id"] for x in p["items"]], ["act", "exp"])
 
+    def test_one_company_with_two_points_is_shown_once(self):
+        """Аты мен мекенжайы бірдей екі жазба картада қатар екі карточка болып шықпайды; басқа мекенжайдағы филиал қалады."""
+        import mobile_search
+        row = lambda k, lat, addr: {"k": k, "data": {"title": "«Үлгі»", "address": addr, "lat": lat, "lon": 73.1, "certificate_expires_iso": "2099-01-01"}}
+        items = [row("c_5", 49.80, "Қарағанды қаласы, Складская көшесі, 18."), row("c_9", 49.81, "Қарағанды қаласы, Складская көшесі, 18"), row("c_7", 49.82, "Қарағанды қаласы, Гоголь көшесі, 18")]
+        got = mobile_search.nearby(items, 49.80, 73.1, 9, 9, "2026-12-28")[1]["items"]
+        self.assertEqual([p["id"] for p in got], ["c_9", "c_7"])
+
     def test_stopped_certificates_are_told_from_expired(self):
         """ҚМДБ API-і тоқтатылғанды да expired дейді; карта мен чат оны бөлек көрсетеді, ескі қосымшаға бұрынғыдай expired барады."""
         import agent_tools, mobile_identify, mobile_search, stopped

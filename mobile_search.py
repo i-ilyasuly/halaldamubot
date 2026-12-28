@@ -239,7 +239,14 @@ def _once(places):
         rank = (p["status"] == "active", p["date_end"][6:] + p["date_end"][3:5] + p["date_end"][:2], "қ" in p["address"].lower())
         if key not in best or rank > best[key][0]:
             best[key] = (rank, best[key][1] if key in best else i, p)
-    return [p for _, _, p in sorted(best.values(), key=lambda x: x[1])]
+    # Аты да, мекенжайы да сөзбе-сөз бірдей екі жазбаның нүктесі ғана басқа болса, ол да бір орын: кейін тіркелгені қалады.
+    same = {}
+    for rank, i, p in best.values():
+        key = (re.sub(r"\W+", "", p["title"].lower()), re.sub(r"\W+", "", p["address"].lower()) or p["id"])
+        rank = (*rank, int((re.search(r"\d+", p["id"]) or [0])[0]))
+        if key not in same or rank > same[key][0]:
+            same[key] = (rank, i, p)
+    return [p for _, _, p in sorted(same.values(), key=lambda x: x[1])]
 
 
 # Чаттағы «жақын жер»: баруға болатын орындар ғана. eat — тамақтану, shop — дүкен, visit — өндірістен басқасы.
