@@ -214,6 +214,18 @@ class Intake(Base):
         self.assertIn("бұзылған", bad(lambda d: d["products"].append("мәтін")))
         self.assertFalse(self.st.docs)
 
+    def test_pork_in_the_name(self):
+        """Атауында шошқа еті жазылған тауар «жарамды» не «анықтау керек» болып өтпейді; сақтанып жазылған атаулар қате танылмайды."""
+        def errors(name, halal):
+            d = passport(); d["products"][0].update(name=name, halal=halal, qmdb_id=101)
+            return [e for e in pasport.check_text(d)[0] if "шошқа" in e]
+        for name in ("Пельмени говядина/свинина", "Манты гов/свин", "Стейк свиной", "Шошқа еті қосылған тұшпара"):
+            self.assertTrue(errors(name, pasport.HALAL[2]), name)
+            self.assertTrue(errors(name, "Анықтау керек"), name)
+            self.assertFalse(errors(name, pasport.PORK), name)
+        for name in ("Колбаса без свинины", "Печенье «Свинка Пеппа»", "Пельмени говяжьи"):
+            self.assertFalse(errors(name, pasport.HALAL[2]), name)
+
     def test_photos(self):
         self.call("POST", "/passport", passport(), key="k1")
         send = lambda raw, file="ayran.png": self.call("POST", "/photo", raw, key="k1", org="synaq", file=file)
