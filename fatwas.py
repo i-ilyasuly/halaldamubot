@@ -122,11 +122,11 @@ def hide_marks(partial):
 
 
 def cite(rich, sources, lang="kz"):
-    """Жауаптағы [Д1] белгісінің орнына ең соңына fatua.kz сілтемесі қойылады."""
+    """Жауаптағы [Д1] белгісінің орнына ең соңына fatua.kz сілтемесі қойылады. Сайттың аты жақшада қайталанбайды (Патша, 2026-12-28)."""
     used = [sources[int(n) - 1] for n in dict.fromkeys(_MARK.findall(rich or "")) if 0 < int(n) <= len(sources)]
     rich = _MARK.sub("", rich or "")
     links = "; ".join(f'<a href="{html.escape(s["url"], quote=True)}">{html.escape(s["title"], quote=False)}</a>' for s in used)
-    return f"{rich}\n<p>{'Источник' if lang == 'ru' else 'Дереккөз'}: {links} (fatua.kz)</p>" if links else rich
+    return f"{rich}\n<p>{'Источник' if lang == 'ru' else 'Дереккөз'}: {links}</p>" if links else rich
 
 
 def settled(rich, sources):

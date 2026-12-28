@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { ComponentRef, useEffect, useRef } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { font } from '../theme/fonts';
 import { useHue } from '../theme/hue';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
-import { dimmed } from '../theme/motion';
+import { dimmed, EASE } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
@@ -42,19 +44,44 @@ export function SearchBar({ value, onChange, onFocus, onBack }: { value: string;
   );
 }
 
+// Санаттар жолағы Додо қосымшасының скриншотынан өлшенді (Патша, 2026-12-28; iPhone, 402 нүкте): батырма 32, ішкі шеті 12,
+// батырмалар арасы 0, жазуы 13; таңдалғаны қара таблетка, қалғаны фонсыз. Карта үстінде жазу оқылуы үшін асты — тұтас ақ жолақ.
+const TAB = { h: 32, side: 12, inset: 4 } as const;
+const INK = { light: { on: '#171717', text: '#171717', onText: '#ffffff' }, dark: { on: '#f2f4f3', text: '#f2f4f3', onText: '#111111' } } as const;
+
 export function CategoryBar({ value, onChange }: { value: Category; onChange: (v: Category) => void }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  const ink = INK[scheme];
+  const spots = useRef<Partial<Record<Category, { x: number; w: number }>>>({});
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const x = useSharedValue(0), w = useSharedValue(0);
+  // Қара таблетка таңдалған санатқа сырғып барады; ол шетте тұрса, жолақ та соған қарай жылжиды.
+  const go = (k: Category, slide: boolean) => {
+    const at = spots.current[k];
+    if (!at) return;
+    x.set(slide ? withTiming(at.x, { duration: 200, easing: EASE }) : at.x);
+    w.set(slide ? withTiming(at.w, { duration: 200, easing: EASE }) : at.w);
+    list.current?.scrollTo({ x: Math.max(0, at.x - 56), animated: slide });
+  };
+  useEffect(() => { go(value, true); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pill = useAnimatedStyle(() => ({ width: w.get(), transform: [{ translateX: x.get() }] }));
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 6 }}>
-      {CATEGORIES.map((k) => {
-        const on = k === value;
-        return (
-          <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }}
-            style={({ pressed }) => ({ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center', backgroundColor: on ? c.tonalBg : c.bgBase, opacity: dimmed(pressed), ...lift })}>
-            <Text style={{ ...type.bodyStrong, color: on ? c.tonalFg : c.textPrimary }}>{t(`cat.${k}` as const)}</Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <View style={{ marginHorizontal: 16, height: TAB.h + 2 * TAB.inset, borderRadius: TAB.h / 2 + TAB.inset, backgroundColor: c.bgBase, ...lift }}>
+      <View style={{ flex: 1, borderRadius: TAB.h / 2 + TAB.inset, overflow: 'hidden' }}>
+        <ScrollView ref={list} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" overScrollMode="never" contentContainerStyle={{ padding: TAB.inset }}>
+          <Animated.View style={[{ position: 'absolute', left: 0, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: ink.on }, pill]} />
+          {CATEGORIES.map((k) => {
+            const on = k === value;
+            return (
+              <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }} hitSlop={{ top: 6, bottom: 6 }}
+                onLayout={(e) => { const at = e.nativeEvent.layout; spots.current[k] = { x: at.x, w: at.width }; if (on) go(k, false); }}
+                style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: TAB.side, justifyContent: 'center', opacity: dimmed(pressed) })}>
+                <Text style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 18, letterSpacing: 0.25, color: on ? ink.onText : ink.text }}>{t(`cat.${k}` as const)}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    </View>
   );
 }

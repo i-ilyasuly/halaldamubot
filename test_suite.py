@@ -3284,6 +3284,20 @@ class TestMobilePlaces(unittest.TestCase):
         st, p = mobile_search.nearby(items, 43.25, 76.95, 5, 5, "2026-12-21")
         self.assertEqual([x["id"] for x in p["items"]], ["act", "exp"])
 
+    def test_a_link_copied_from_another_branch_is_replaced(self):
+        """ҚМДБ-да екі филиалға бір сілтеме қойылған: қатесі ашық картадан тексеріліп түзетіледі, ҚМДБ түзетсе, сілтемеге қайта сенеміз."""
+        import geo_points as g
+        c = {"address": "Алматы қаласы, Жароков көшесі, 91", "lat": 43.2423, "lon": 76.8986, "wrong": [43.2644, 76.9318]}
+        firm = lambda m: "https://2gis.kz/almaty/firm/7000?m=" + m
+        with mock.patch.object(g, "_checked", {"c_5": c}):
+            self.assertEqual(g.resolve("c_5", c["address"], firm("76.9318,43.2644/16")), ((43.2423, 76.8986), "checked"))
+            self.assertEqual(g.resolve("c_5", c["address"], firm("76.8990,43.2420/16"))[1], "link")
+            self.assertEqual(g.resolve("c_6", c["address"], firm("76.9318,43.2644/16"))[1], "link")
+            d = {"id": 5, "title": "x", "address": c["address"], "map_link": firm("76.9318,43.2644/16"), "lat": 43.2644, "lon": 76.9318}
+            g.correct_companies([d])
+        self.assertEqual((d["lat"], d["lon"]), (43.2423, 76.8986))
+        self.assertTrue(d["map_link"].startswith("https://2gis.kz/search/") and "7000" not in d["map_link"])
+
     def test_one_company_with_two_points_is_shown_once(self):
         """Аты мен мекенжайы бірдей екі жазба картада қатар екі карточка болып шықпайды; басқа мекенжайдағы филиал қалады."""
         import mobile_search
@@ -3661,7 +3675,7 @@ class TestMobileChat(unittest.TestCase):
         src = [{"title": "Желатиннің үкімі", "url": "https://fatua.kz/kk/a"}]
         got = fatwas.cite("<p>Харам. [Д1]</p>", src)
         self.assertIn('<p>Харам.</p>', got)
-        self.assertIn('Дереккөз: <a href="https://fatua.kz/kk/a">Желатиннің үкімі</a> (fatua.kz)', got)
+        self.assertIn('Дереккөз: <a href="https://fatua.kz/kk/a">Желатиннің үкімі</a></p>', got)
         self.assertEqual(fatwas.cite("<p>Жоқ [Д3]</p>", src), "<p>Жоқ</p>")
         self.assertTrue(fatwas.settled("<p>Харам [Д1]</p>", src) and fatwas.settled("<p>Ресми пәтуаны таба алмадым.</p>", src))
         self.assertFalse(fatwas.settled("<p>Темекі шегу харам.</p>", src) or fatwas.settled("<p>Харам [Д2]</p>", src))

@@ -139,7 +139,7 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
     }
     if (typeof n === 'string' || !BLOCK.has(n.tag)) { run.push(n); continue; }
     flushRun();
-    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (isSource(n) ? [SOURCE, { color: c.textSecondary }] : undefined) : HEAD[n.tag]}>{trim(n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, n);
+    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (isSource(n) ? [SOURCE, { color: c.textSecondary }] : undefined) : HEAD[n.tag]}>{trim(isSource(n) ? n.children.map(noSite) : n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, n);
   }
   flush();
   return <View>{out}</View>;
@@ -147,6 +147,9 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
 const P: Node = { tag: 'p', attrs: {}, children: [] };
 /** «Дереккөз: …» жолы: жауаптың өзі емес, анықтама, сондықтан кіші әрі бозғылт (Патша, 2026-12-27). */
 const isSource = (n: Node) => /^\s*(дереккөз|источник)[а-яәіңғүұқөһ]*\s*:/i.test(plainOf(n));
+
+/** Сілтеменің артындағы «(fatua.kz)» керек емес: сайты сілтеменің өзінде тұр (Патша, 2026-12-28). Бұрынғы чаттарда да жасырылады. */
+const noSite = (k: Node | string) => (typeof k === 'string' ? k.replace(/\s*\((?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\/?\)/g, '') : k);
 
 function trim(run: (Node | string)[]) {
   const r = [...run];

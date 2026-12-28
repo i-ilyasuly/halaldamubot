@@ -117,12 +117,20 @@ def checked_points():
 def checked_entry(item_id, address):
     """Қолмен не ашық картадан табылған нүкте -> {address, lat, lon, approx?, link?} не None.
 
-    approx — дәл үйі емес, сол көшедегі көрші үй: қашықтық «шамамен» деп көрсетіледі.
+    approx — дәл үйі емес, көрші үй не сол ықшам аудан: қашықтық «шамамен» деп көрсетіледі.
+    wrong — ҚМДБ сілтемесі апаратын қате жер (басқа филиалдың сілтемесі көшіріліп қойылған). Сілтеме сол күйі тұрғанда
+    біздің нүкте алынады; ҚМДБ оны түзетсе, қайтадан сілтеменің өзіне сенеміз.
     """
     known = checked_points()
     # Чат карточкасында id «c_» белгісінсіз келеді; филиалдың тұрақты id-і жоқ, сондықтан ол мекенжайымен ізделеді.
     c = known.get(str(item_id)) or known.get(f"c_{item_id}") or known.get("a:" + str(address or ""))
     return c if c and c.get("address") == (address or "") else None  # мекенжай өзгерсе, ескі нүкте қолданылмайды
+
+
+def known_wrong(item_id, address, point):
+    """Сілтеме бұрын тексеріліп, қате деп табылған нүктеге апара ма."""
+    c = checked_entry(item_id, address)
+    return bool(point and c and c.get("wrong") and km(point, c["wrong"]) < 0.1)
 
 
 def _spot(p):
@@ -172,6 +180,9 @@ def resolve(item_id, address, map_link, lat=None, lon=None, centers=frozenset())
         return _spot(q) in centers or _spot(q[::-1]) in centers
 
     p = link_point(map_link)
+    if known_wrong(item_id, address, p):
+        c = checked_entry(item_id, address)
+        return (c["lat"], c["lon"]), "checked"
     if p and not false(p) and fits(p, address):
         return p, "link"
     try:
@@ -198,7 +209,9 @@ def _correct(d, key, address, spots):
             d["point_approx"] = True
     link = d.get("map_link") or ""
     shown = link_point(link)
-    if shown and (point is None or km(shown, point) > 0.3):
+    if known_wrong(key, address, shown):  # басқа филиалдың беті: орнына осы мекенжайды іздеу
+        link = "https://2gis.kz/search/" + quote(re.sub(r"^(ҚР|РК)\s*,\s*", "", address).strip(" .,;")[:120], safe="")
+    elif shown and (point is None or km(shown, point) > 0.3):
         # Сілтеменің ішіндегі жалған нүкте алынады; мекенжаймен іздейтін бөлігі қалады.
         link = link.split("?m=")[0]
         if link_point(link):  # бүкіл қаланы көрсететін сілтеме: орнына мекенжайдың өзімен іздеу

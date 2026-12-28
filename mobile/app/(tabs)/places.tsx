@@ -184,7 +184,7 @@ export default function Places() {
             renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${rowAddress(item.address ?? '')}` : item.address || item.subtitle }} onPress={() => choose(item)} />} />
         </View>
       ) : null}
-      <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 6 }}>
+      <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 8 }}>
         <SearchBar value={query} onChange={(v) => { setCam(null); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
         <CategoryBar value={chip} onChange={(v) => { setCam(null); setCategory(v); }} />
       </View>
