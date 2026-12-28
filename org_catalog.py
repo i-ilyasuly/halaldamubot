@@ -169,13 +169,25 @@ def _read_packs(db):
     return orgs, products
 
 
+def _since(stamp):
+    """Қай уақыттан бергісі оқылады. approved_at бекіту басталғанда қойылады, ал суреттері көшіп біткенше жазылмайды: қатар бекітілген
+    екеудің баяуы соңғы белгіден ескі болып түседі. Сондықтан жаңа жарияланған кезде 15 минут артқа да қаралады."""
+    try:
+        at = datetime.datetime.fromisoformat(stamp)
+        fresh = datetime.datetime.now(datetime.timezone.utc) - at < datetime.timedelta(hours=2)
+        return (at - datetime.timedelta(minutes=15)).isoformat() if fresh else stamp
+    except (TypeError, ValueError):
+        return stamp
+
+
 def refresh(db, locked=False):
     """Соңғы көшірмеден кейін жарияланған мекемелерді ғана оқиды -> неше мекеме жаңарды."""
     q = db.collection("orgs")
     if _S["stamp"]:
         from google.cloud.firestore_v1.base_query import FieldFilter
-        q = q.where(filter=FieldFilter("approved_at", ">", _S["stamp"]))
+        q = q.where(filter=FieldFilter("approved_at", ">", _since(_S["stamp"])))
     changed = {d.id: slim_org(d.id, d.to_dict() or {}) for d in q.stream()}
+    changed = {k: o for k, o in changed.items() if (_S["orgs"].get(k) or {}).get("at") != o["at"]}
     if changed:
         from google.cloud.firestore_v1.base_query import FieldFilter
         orgs = {**_S["orgs"], **changed}

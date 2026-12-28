@@ -4076,6 +4076,16 @@ class TestOrgCatalog(unittest.TestCase):
             self.assertTrue(self.c.ready(db))
             self.c.wait(5)
         self.assertEqual(self.c._S["products"], fresh)
+        # Екі мекеме қатар бекітілді: баяуы (суреті көп) бұрын басталып, кейін жазылды. Ол түсіп қалмауы керек, ал өзгермегені қайта оқылмайды.
+        import datetime
+        at = lambda m: (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=m)).isoformat(timespec="seconds")
+        rows["orgs"]["tez"] = dict(self.ORGS["natige"], title="Tez", approved_at=at(1))
+        with mock.patch.dict(sys.modules, {"google.cloud.firestore_v1.base_query": module}):
+            self.assertEqual(self.c.refresh(db), 1)
+            rows["orgs"]["bayau"] = dict(self.ORGS["natige"], title="Bayau", approved_at=at(5))
+            self.assertEqual((self.c.refresh(db), self.c.refresh(db)), (1, 0))
+        self.assertLessEqual({"tez", "bayau"}, set(self.c._S["orgs"]))
+        self.assertEqual(self.c._since("2026-01-01T00:00:00+00:00"), "2026-01-01T00:00:00+00:00")
 
     def test_barcode_answers_with_the_very_product(self):
         import mobile_search
