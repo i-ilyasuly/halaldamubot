@@ -61,15 +61,11 @@ export function Drawer() {
             ? <ChatList chats={sortChats(chats)} active={currentId} onOpen={(id) => close(() => { router.navigate('/chat'); chatStore.open(id); })} />
             : <Text style={{ ...type.chat, color: c.textTertiary, paddingHorizontal: 14, paddingTop: 8 }}>{t('hist.empty')}</Text>}
         </ScrollView>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 12 }}>
+        <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingTop: 12 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
             style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.tonalBg, opacity: dimmed(pressed) })}>
             <Icon name="newchat" color={c.tonalFg} size={21} />
             <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.tonalFg }}>{t('hist.new')}</Text>
-          </Pressable>
-          <Pressable onPress={() => close(() => router.navigate('/profile'))} accessibilityRole="button" accessibilityLabel={t('prof.title')}
-            style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="user" color={c.textPrimary} size={23} />
           </Pressable>
         </View>
       </Animated.View>

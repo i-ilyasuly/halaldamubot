@@ -10,7 +10,8 @@ import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
 import { fmtDist } from '../places/mapPlaces';
 import { FailedBlock, ErrorCard, NotInDb } from '../states/StateParts';
-import { AskLocationCard, OutlineButton, PlaceRow, PlacesResult } from '../places/PlacesParts';
+import { ListCard } from '../places/ListCard';
+import { AskLocationCard, OutlineButton, PlacesResult } from '../places/PlacesParts';
 import { branchParts, rowAddress, sameBrand } from '../places/address';
 import { ProductList } from '../products/ProductList';
 import { useHue } from '../theme/hue';
@@ -80,8 +81,7 @@ export function AssistantText({ text }: { text: string }) {
 
 const FIRST = 6; // одан көбі «Тағы N» арқылы ашылады
 
-// Бірнеше нәтиже: ықшам тізім, басқанда толық карточка ашылады. Бір желінің филиалдарында атауы бірдей,
-// сондықтан бірінші орында көшесі тұрады (Патша, 2026-12-26).
+// Бірнеше нәтиже: басқанда толық карточка ашылады. Әрқайсысында бренд аты мен суреті, астында мекенжайы (Патша, 2026-12-28).
 function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i: AgentItem) => void; onNearest: () => Promise<void> }) {
   const { c } = useTheme();
   const [all, setAll] = useState(false);
@@ -91,15 +91,14 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
   const placed = items.filter((it) => it.kind === 'company' && typeof it.lat === 'number').length;
   const sorted = items.some((it) => it.distance_m !== undefined);
   return (
-    <View style={{ gap: 6 }}>
+    <View style={{ gap: 8 }}>
       {shown.map((it, i) => {
-        const m = toCardModel(it);
-        const dist = it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx);
-        const at = it.kind === 'company' ? branchParts(it.address || it.region) : { street: '', name: '' };
-        const row = it.kind !== 'company' ? { title: it.title, sub: it.name }
-          : branches ? { title: at.street, sub: [dist, it.date_end ? t('place.until', { d: it.date_end }) : '', at.name].filter(Boolean).join(' · ') }
-            : { title: it.title, sub: [dist, rowAddress(it.address || it.region)].filter(Boolean).join(' · ') };
-        return <PlaceRow key={`${it.id}-${i}`} n={i + 1} compact item={{ ...row, tone: m.tone as Tone, kind: m.kind }} onPress={() => onPick(it)} />;
+        const kind = toCardModel(it).kind ?? 'none';
+        if (it.kind !== 'company') return <ListCard key={`${it.id}-${i}`} n={i + 1} item={{ title: it.title, sub: it.name, kind }} onPress={() => onPick(it)} />;
+        const at = branches ? branchParts(it.address || it.region).name : '';
+        const sub = [it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx), rowAddress(it.address || it.region), at].filter(Boolean).join(' · ');
+        return <ListCard key={`${it.id}-${i}`} n={i + 1} onPress={() => onPick(it)}
+          item={{ title: it.title, sub, kind, place: { image: it.image_url || undefined, until: it.date_end && kind !== 'stopped' ? t('place.until', { d: it.date_end }) : undefined } }} />;
       })}
       {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
       {placed > 1 && !sorted ? (
@@ -186,7 +185,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     if (m.state?.kind === 'failed') return <FailedBlock onRetry={a.onRetry} />;
     if (m.state?.kind === 'error') return <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
     if (m.state?.kind === 'nodb') return <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
-    if (m.places) return <PlacesResult d={m.places} onRadius={(i) => a.onRadius(m, i)} onOpen={(i) => a.onOpenMap(m, i)} />;
+    if (m.places) return <PlacesResult d={m.places} details={m.placeDetails} onRadius={(i) => a.onRadius(m, i)} onOpen={(i) => a.onOpenMap(m, i)} />;
     const acts = cardActions(m);
     // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
     if (m.streaming) typing.add(m.id);

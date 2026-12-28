@@ -44,14 +44,20 @@ const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress 
   return <Marker coordinate={{ latitude: lat, longitude: lon }} image={mark.image} anchor={MID} opacity={show ? 1 : 0} zIndex={show ? mark.z : 0} tracksViewChanges={false} onPress={() => { if (show) onPress(id); }} />;
 });
 
-/** Атауы жазылған белгі. Салынып болған соң суреті қайта жаңартылмайды; астында иконкасы тұрғандықтан, ешқашан жыпылықтамайды. */
+/**
+ * Атауы жазылған белгі. Кітапхана оның суретін қорабы орналасқан сәтте, ішіндегі иконкасы мен жазуы әлі орнына тұрмай
+ * салады, сосын сол суреттің (Bitmap) үстінен қайта салады; Google оны көбіне байқамай, белгі бос қорап болып қалатын
+ * (Патшаның телефоны, 2026-12-28). Сондықтан кітапхананың өз бақылауы өшірулі, ал қораптың ені REDRAW уақыттарында 1 dp
+ * өзгереді: әр өзгеріс — ішіндегісі дайын тұрған жаңа сурет. Біріншісіне дейін белгі көрінбейді, орнында иконкасы тұрады.
+ */
+const REDRAW = [90, 500, 1600];
 const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: MapPoint; side: Side; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
-  const [live, setLive] = useState(true);
-  useEffect(() => { const timer = setTimeout(() => setLive(false), 600); return () => clearTimeout(timer); }, []);
-  const at = (on ? TAG_ON : TAG).at / tagOf(p.title, on).w;
+  const [step, setStep] = useState(0);
+  useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
+  const { w } = tagOf(p.title, on), { at, h } = on ? TAG_ON : TAG, box = w + 1 + (step % 2); // шеттегі бос 1–2 dp
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: side === 'left' ? 1 - at : at, y: 0.5 }} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={live} onPress={() => onPress(p.id)}>
-      <Tag title={p.title} kind={p.kind} side={side} scheme={scheme} on={on} />
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: (side === 'left' ? w - at : at) / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
+      <View collapsable={false} style={{ width: box, height: h, alignItems: 'flex-start' }}><Tag title={p.title} kind={p.kind} side={side} scheme={scheme} on={on} /></View>
     </Marker>
   );
 });

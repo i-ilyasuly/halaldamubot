@@ -2,8 +2,11 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Icon } from '../components/Icon';
+import { branchParts, rowAddress } from './address';
+import { ListCard } from './ListCard';
 import { PlaceMap } from './PlaceMap';
 import { toPoints } from './points';
+import type { PlaceDetail } from './store';
 import { type } from '../theme/type';
 import { kindOf, Tone } from '../components/AnswerCard';
 import { Status, StatusKind } from '../components/Status';
@@ -13,7 +16,7 @@ import { t } from '../i18n';
 
 export type PlaceTone = 'halal' | 'warn' | 'expired' | 'haram'; // haram — сертификаты тоқтатылған
 export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; lat?: number; lon?: number };
-/** Тізім қатары: жақын орындар да, чаттағы таңдау да осы көріністе. */
+/** Карта бетіндегі тізімнің қатары (чатта — ListCard). */
 export type RowItem = { title: string; sub: string; tone: Tone; kind?: StatusKind };
 
 /** blue — чаттағы «картадан көру»: сайттағы «Белсенді» белгісінің көгі (Патша, 2026-12-28). */
@@ -100,11 +103,11 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
   );
 }
 
-export function PlaceRow({ n, item, onPress, compact }: { n: number; item: RowItem; onPress?: () => void; compact?: boolean }) {
+export function PlaceRow({ n, item, onPress }: { n: number; item: RowItem; onPress?: () => void }) {
   const { c } = useTheme();
   return (
     <Pressable onPress={onPress} accessibilityRole="button"
-      style={({ pressed }) => ({ minHeight: compact ? 58 : 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: compact ? 8 : 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
+      style={({ pressed }) => ({ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
       <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
         <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{n}</Text>
       </View>
@@ -129,8 +132,14 @@ function RadiusChip({ label, active, onPress }: { label: string; active: boolean
 export type PlacesData = { title: string; say?: string; radii: string[]; active: number; items: PlaceItem[]; openLabel: string; total?: number; kind?: 'eat' | 'shop' | 'visit'; about?: string; brand?: string; note?: string; km?: number; me?: { lat: number; lon: number } };
 
 // Figma «2 · Нәтиже»: тақырып, радиус чиптері, шағын карта, 3 орын, «Картада ашу».
-export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
+/** details — сол орындардың толық дерегі (суреті, мерзімі); ескі чаттарда да бар, сондықтан олар да осылай көрінеді. */
+export function PlacesResult({ d, details, onRadius, onOpen }: { d: PlacesData; details?: PlaceDetail[]; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
   const { c } = useTheme();
+  const items = d.items.map((it) => {
+    const p = details?.find((x) => x.id === it.id);
+    const at = p?.address ?? '';
+    return p ? { ...it, title: p.title, sub: [p.dist, rowAddress(at), d.brand ? branchParts(at).name : ''].filter(Boolean).join(' · '), image: p.image, until: p.until } : { ...it, image: undefined, until: undefined };
+  });
   return (
     <View style={{ gap: 12 }}>
       {d.say ? <Text selectable selectionColor={c.select} style={{ ...type.chat, color: c.textPrimary }}>{d.say}</Text> : <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>}
@@ -140,14 +149,14 @@ export function PlacesResult({ d, onRadius, onOpen }: { d: PlacesData; onRadius?
         </View>
       ) : null}
       <View>
-        <PlaceMap spec={{ ...MAP_MINI, pins: MAP_MINI.pins.slice(0, d.items.length) }} points={toPoints(d.items)} me={d.me} width="100%" height={136} radius={18} lite />
+        <PlaceMap spec={{ ...MAP_MINI, pins: MAP_MINI.pins.slice(0, d.items.length) }} points={toPoints(items)} me={d.me} width="100%" height={136} radius={18} lite />
         {/* Картаның үстін кез келген жерінен басса, толық карта ашылады (Google-дың өз қосымшасына кетпейді). */}
         <Pressable onPress={() => onOpen?.()} accessibilityRole="button" accessibilityLabel={d.openLabel}
           style={({ pressed }) => ({ position: 'absolute', inset: 0, borderRadius: 18, backgroundColor: pressed ? 'rgba(127,127,127,0.18)' : 'transparent' })} />
       </View>
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: 8 }}>
         {d.total && d.total > d.items.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('place.nearest')}</Text> : null}
-        {d.items.map((it, i) => <PlaceRow key={it.id} n={i + 1} item={it} compact onPress={() => onOpen?.(i)} />)}
+        {items.map((it, i) => <ListCard key={it.id} n={i + 1} item={{ title: it.title, sub: it.sub, kind: kindOf(it.tone), place: { image: it.image, until: it.until } }} onPress={() => onOpen?.(i)} />)}
       </View>
       {d.note ? <Text style={{ ...type.label, color: c.textSecondary }}>{d.note}</Text> : null}
       <PrimaryButton blue label={d.openLabel} onPress={() => onOpen?.()} />

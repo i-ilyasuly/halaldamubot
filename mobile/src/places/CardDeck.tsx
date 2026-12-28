@@ -1,19 +1,17 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Alert, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, FlatList, Pressable, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedScrollHandler, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { kindOf } from '../components/AnswerCard';
-import { Status } from '../components/Status';
 import { t } from '../i18n';
 import { EASE } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
-import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { openRoute, sharePlace } from './actions';
 import { rowAddress } from './address';
 import { GisButton } from './GisButton';
 import { PagerDots } from './PagerDots';
-import { PlacePhoto } from './PlacePhoto';
+import { PlaceHead } from './PlaceHead';
 import { OutlineButton } from './PlacesParts';
 import type { PlaceDetail } from './store';
 
@@ -26,17 +24,7 @@ const Card = React.memo(function Card({ p, w, onPress }: { p: PlaceDetail; w: nu
   const sub = p.dist ? [p.dist, rowAddress(p.address ?? '')].filter(Boolean).join(' · ') : p.address || p.subtitle;
   return (
     <Pressable onPress={() => onPress(p)} style={{ width: w, padding: 10, gap: 8, borderRadius: 18, backgroundColor: c.bgBase, boxShadow: SHADOW.lift }}>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <PlacePhoto url={p.image} size={60} />
-        <View style={{ flex: 1, gap: 2, justifyContent: 'center' }}>
-          <Text numberOfLines={1} style={{ ...type.heading, lineHeight: 19, color: c.textPrimary }}>{p.title}</Text>
-          <Text numberOfLines={1} style={{ ...type.label, lineHeight: 15, color: c.textSecondary }}>{sub}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
-            <Status kind={kindOf(p.tone)} />
-            <Text numberOfLines={1} style={{ flex: 1, ...type.micro, color: c.textSecondary }}>{p.until ?? ''}</Text>
-          </View>
-        </View>
-      </View>
+      <PlaceHead title={p.title} sub={sub} kind={kindOf(p.tone)} until={p.until} image={p.image} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <GisButton height={BUTTON} onPress={async () => { if (!(await openRoute(p))) Alert.alert(t('place.routeFail')); }} />
         <OutlineButton height={BUTTON} label={t('place.shareBtn')} flex={1} onPress={async () => {

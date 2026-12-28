@@ -9,13 +9,13 @@ import { PlaceDetail } from './store';
 export const fmtDist = (m: number, approx = false) => (approx ? '≈ ' : '') + (m < 1000 ? t('place.m', { n: m }) : t('place.km', { n: (m / 1000).toFixed(1).replace('.', ',') }));
 export const walkMin = (m: number) => Math.max(1, Math.round(m / 80));
 
-/** branch — бір желінің филиалдары ғана тұрған тізім: атаудың орнына көшесі жазылады. */
+/** branch — бір желінің филиалдары ғана тұрған тізім: көшесінен кейін филиалдың аты да жазылады. */
 export function toPlaceItem(p: ApiPlace, now: Date = new Date(), branch = false): PlaceItem {
   const left = daysLeft(p.date_end, now);
   const soon = p.status === 'active' && left !== null && left <= 30;
   const at = branchParts(p.address || p.region);
   return {
-    id: p.id, title: branch ? at.street : p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m, p.approx), branch ? at.name : rowAddress(p.address || p.region)].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
+    id: p.id, title: p.title, sub: [p.distance_m === null ? '' : fmtDist(p.distance_m, p.approx), rowAddress(p.address || p.region), branch ? at.name : ''].filter(Boolean).join(' · '), // қашықтық алда: кесіліп қалмауы керек
     tone: p.status === 'revoked' ? 'haram' : p.status === 'expired' ? 'expired' : soon ? 'warn' : 'halal',
     lat: p.lat ?? undefined, lon: p.lon ?? undefined,
   };
