@@ -36,21 +36,26 @@ export const gapBetween = (a: Block, b: Block): number =>
 const MAX_CELL = 200; // мәтін бұдан ұзын болса, келесі жолға көшеді
 const textWidth = (s: string, em: number) => { let w = 0; for (const ch of s) w += ch.length > 1 ? 1.3 : advance(ch); return w * em; };
 
+/** Мәртебе белгісінің ені, dp (Status.tsx: иконкасы 15, арасы 4, шеттері 14). Жазуы жартылай қалың, сондықтан сәл енді. */
+export const statusWidth = (label: string, fontScale: number) => Math.ceil(textWidth(label, 12 * fontScale) * 1.08) + 35;
+
 export type Grid = { widths: number[]; tight: boolean };
 /**
  * Баған ендері, dp. Сыйса, кесте толық енге жайылады; сыймаса, ең енді бағандар қысылады (сөз ортасынан бөлінбейді);
  * сонда да сыймаса, жазуы кішірек ықшам түрі алынады: салыстыруда екінші нәрсе экраннан тыс қалып қоймауы керек
  * (Патша, 2026-12-26). Мүлде сыймаса ғана табиғи енінде қалып, сырғытылады.
+ * Ұяшық — мәтін не ені белгілі мәртебе белгісі (сан, dp): белгі қысылмайды.
  */
-export function gridOf(rows: string[][], box: number, fontScale: number): Grid {
+export function gridOf(rows: (string | number)[][], box: number, fontScale: number): Grid {
   const cols = Math.max(1, ...rows.map((r) => r.length));
   const measure = (size: number, x: number) => {
     const em = size * fontScale, pad = 2 * x + 2;
     const natural: number[] = [], least: number[] = [];
     for (let j = 0; j < cols; j++) {
       const cells = rows.map((r) => r[j] ?? '');
-      natural.push(Math.ceil(Math.min(MAX_CELL * fontScale, Math.max(...cells.map((c) => Math.max(...c.split('\n').map((l) => textWidth(l, em))))))) + pad);
-      least.push(Math.min(natural[j], Math.ceil(Math.max(...cells.flatMap((c) => c.split(/[ \n\t]+/)).map((w) => textWidth(w, em)))) + pad));
+      const texts = cells.filter((x): x is string => typeof x === 'string'), fixed = Math.max(0, ...cells.filter((x): x is number => typeof x === 'number'));
+      natural.push(Math.ceil(Math.max(fixed, Math.min(MAX_CELL * fontScale, Math.max(0, ...texts.flatMap((x) => x.split('\n').map((l) => textWidth(l, em))))))) + pad);
+      least.push(Math.min(natural[j], Math.ceil(Math.max(fixed, ...texts.flatMap((x) => x.split(/[ \n\t]+/)).map((w) => textWidth(w, em)))) + pad));
     }
     return { natural, least };
   };

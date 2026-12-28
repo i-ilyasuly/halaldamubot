@@ -11,7 +11,7 @@ import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { kindAfter, MARK, MARK_CHAR, wholeStatus } from './marks';
-import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, SOURCE, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
+import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, SOURCE, statusWidth, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
 export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
@@ -278,7 +278,10 @@ function Table({ n }: { n: Node }) {
   const [box, setBox] = useState(screen - 32);
   const [at, setAt] = useState({ left: false, right: true });
   const full = n.full ?? n;
-  const { widths, tight } = useMemo(() => gridOf(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => plainOf(x).trim())), box, fontScale), [full, box, fontScale]);
+  const { widths, tight } = useMemo(() => gridOf(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => {
+    const status = x.tag === 'td' ? wholeStatus(plainOf(x)) : null;
+    return status ? statusWidth(status.text, fontScale) : plainOf(x).trim();
+  })), box, fontScale), [full, box, fontScale]);
   const rows = nodesOf(n, ['tr']).map(cellsOf).filter((r) => r.length);
   if (!rows.length) return null;
   const line = tight ? TABLE_TIGHT : TABLE_LINE;
