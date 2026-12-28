@@ -61,14 +61,15 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
   }
   const place = it.address || it.region;
   const base = { title: it.title, subtitle: place ? place.replace(/\s*[\r\n]+\s*/g, ' ').replace(/^(ҚР|РК|КР)\s*,\s*/i, '').slice(0, 140) : t('card.company') };
-  if (it.status === 'active') {
-    const n = daysLeft(it.date_end, now);
+  const n = daysLeft(it.date_end, now);
+  const over = it.status === 'active' && n !== null && n < 0; // офлайн база ескіріп, мерзімі сол арада бітіп қалған
+  if (it.status === 'active' && !over) {
     if (n !== null && n <= 30) {
-      return { ...base, tone: 'warn', kind: 'soon', bannerTitle: t('card.soon', { n: Math.max(n, 0) }), bannerSub: t('card.soonSub', { d: it.date_end, n: Math.max(n, 0) }) };
+      return { ...base, tone: 'warn', kind: 'soon', bannerTitle: t('card.soon', { n }), bannerSub: t('card.soonSub', { d: it.date_end, n }) };
     }
     return { ...base, tone: 'halal', kind: 'active', bannerTitle: t('card.halal'), bannerSub: it.date_end ? t('card.validUntil', { d: it.date_end }) : t('card.halalSub') };
   }
-  if (it.status === 'expired') {
+  if (it.status === 'expired' || over) {
     return { ...base, tone: 'expired', kind: 'expired', bannerTitle: t('card.expired'), bannerSub: t('card.expiredSub', { d: it.date_end }), advice: t('card.expiredAdvice') };
   }
   if (it.status === 'revoked') {
