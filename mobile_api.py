@@ -180,9 +180,7 @@ def mobile_api(request):
         auth_header = request.headers.get("Authorization", "")
         if auth_header:
             try:
-                auth_pair = mobile_auth.authenticate(db, auth_header)
-                if auth_pair:
-                    auth_user_id = str(auth_pair[0].get("id") or "")
+                auth_user_id = mobile_auth.authenticate_uid(db, auth_header)
             except Exception as e:
                 print(f"[mobile_api] chat auth check error: {type(e).__name__}")
         if isinstance(data, dict) and data.get("stream"):
@@ -202,9 +200,7 @@ def mobile_api(request):
         auth_header = request.headers.get("Authorization", "")
         if auth_header:
             try:
-                auth_pair = mobile_auth.authenticate(db, auth_header)
-                if auth_pair:
-                    auth_user_id = str(auth_pair[0].get("id") or "")
+                auth_user_id = mobile_auth.authenticate_uid(db, auth_header)
             except Exception as e:
                 print(f"[mobile_api] feedback auth check error: {type(e).__name__}")
         status, payload = mobile_chat.handle_feedback(

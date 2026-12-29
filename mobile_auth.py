@@ -567,6 +567,59 @@ def _signed_in_response(db, provider: str, subject: str, profile: dict, data: di
     return 200, {"ok": True, "session": session, "user": public_user(user), "isNew": is_new}
 
 
+_UID_CACHE = {}
+_UID_CACHE_LOCK = threading.Lock()
+_UID_CACHE_TTL_SEC = 60.0
+
+
+def _invalidate_uid_cache(sid: str):
+    if not sid:
+        return
+    with _UID_CACHE_LOCK:
+        for k in [k for k in _UID_CACHE if k[1] == sid]:
+            _UID_CACHE.pop(k, None)
+
+
+def authenticate_uid(db, auth_header: str, now: float = None) -> str:
+    """/v1/chat және /v1/feedback үшін жылдам аутентификация: тек user_id қайтарады.
+
+    COL_USERS құжатын артық оқымайды (1 Firestore RPC үнемдейді) және расталған сессияны
+    60 секундқа RAM-да кэштейді (қайталама сұрауларда 0 Firestore RPC, ~80-120 мс үнем).
+    """
+    if not isinstance(auth_header, str) or not auth_header.startswith("Bearer "):
+        return ""
+    token = auth_header[7:].strip()
+    key = _get_signing_key(db)
+    parsed = parse_access_token(key, token, now=now)
+    if not parsed:
+        return ""
+    sid, token_exp = parsed
+    now_ts = time.time() if now is None else now
+    cache_key = (id(db), sid)
+    with _UID_CACHE_LOCK:
+        hit = _UID_CACHE.get(cache_key)
+        if hit and hit[1] > now_ts:
+            return hit[0]
+    s_snap = db.collection(COL_SESSIONS).document(sid).get()
+    if not s_snap.exists:
+        return ""
+    s = s_snap.to_dict() or {}
+    if s.get("revoked_at"):
+        return ""
+    exp_ts = _as_float_ts(s.get("expires_at"))
+    if exp_ts is None or exp_ts <= now_ts:
+        return ""
+    uid = str(s.get("user_id") or "")
+    if not uid:
+        return ""
+    ttl_until = min(now_ts + _UID_CACHE_TTL_SEC, exp_ts, float(token_exp))
+    with _UID_CACHE_LOCK:
+        if len(_UID_CACHE) > 2048:
+            _UID_CACHE.clear()
+        _UID_CACHE[cache_key] = (uid, ttl_until)
+    return uid
+
+
 def authenticate(db, auth_header: str, now: float = None):
     if not isinstance(auth_header, str) or not auth_header.startswith("Bearer "):
         return None
@@ -931,6 +984,7 @@ def handle_logout(db, data, now: float = None):
         cur_hash = s.get("refresh_hash") or ""
         if cur_hash and hmac.compare_digest(_sha256_hex(secret), cur_hash):
             ref.set({"revoked_at": time.time() if now is None else now, "revoke_reason": "logout"}, merge=True)
+            _invalidate_uid_cache(sid)
     return 200, {"ok": True}
 
 

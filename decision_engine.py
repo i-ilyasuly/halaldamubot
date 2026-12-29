@@ -60,6 +60,8 @@ DECISION_THRESHOLDS = {
     "audit_asks_city_noul": 0.78,            # Жауап қала сұрап тұр ма шегі
     "audit_asks_location_noul": 0.78,        # Жауап геолокация сұрап тұр ма шегі
     "audit_contradiction_noul": 0.80,        # База мәртебесіне қайшы жауапты ұстау шегі
+    "mobile_gate_broad_noul": 0.55,          # Кең/жалпылама санат сұрауы (мыс. «халал дүкен») шегі
+    "mobile_gate_complexity_conf": 0.55,     # Жауап күрделілігін (simple/standard/complex) таңдау шегі
 }
 
 _CLIENT = None
@@ -167,6 +169,8 @@ _TEXT_INTENT_QUESTIONS = {
             "bakery": "Bread, pastries, baked goods (нан, тоқаш, бәліш, хлебобулочные изделия, выпечка).",
             "semifinished": "Frozen dumplings, manty, pelmeni, semi-finished foods (жартылай фабрикат, тұшпара, манты, пельмени, полуфабрикаты).",
             "drinks": "Drinks, juices, water, tea, beverages (сусын, шырын, шай, напитки, сок).",
+            "store": "Halal shops, grocery stores, markets, butcher/meat shops, retail stores selling halal goods (халал дүкен, маркет, магазин, сауда орны, ет дүкені, лавка, супермаркет, халал тауар сататын жер).",
+            "all_places": "Broad request for any halal places/establishments in a city without specifying cafe vs shop vs product type (халал орындар, халал мекемелер).",
             "none": "Not a category list request.",
         },
     },
@@ -642,6 +646,27 @@ _MOBILE_GATE_QUESTIONS = {
         },
     },
     "food_category": _TEXT_INTENT_QUESTIONS["food_category"],
+    "is_broad_category": {
+        "type": "noul",
+        "instructions": (
+            "Is the user asking broadly or ambiguously for halal places/shops/products (e.g. 'халал дүкен іздеп бер', "
+            "'найди халяль магазин', 'халал жерлер бар ма') where they might mean retail shops OR also be open to cafes, "
+            "manufacturers, or specific product categories?"
+        ),
+        "criteria": {
+            "true_description": "Broad/generic place or shop request like 'халал дүкен', 'халал магазин', 'халал орындар' without specifying a narrow product or named brand.",
+            "false_description": "Specific brand name, specific E-code, specific product type (e.g. 'халал шұжық', 'Bahandi', 'E471'), or non-search dialog.",
+        },
+    },
+    "complexity": {
+        "type": "choice",
+        "instructions": "Estimate the reasoning complexity needed by the main LLM to answer this user message.",
+        "criteria": {
+            "simple": "Single straightforward fact, single brand/E-code lookup, single category list, greeting, or app how-to question (e.g. 'E471 халал ма?', 'Bahandi сертификаты бар ма?', 'Халал дүкен іздеп бер', 'Сертификатты қалай тексеремін?').",
+            "standard": "Normal multi-part halal question, fatwa explanation, or city/branch clarification.",
+            "complex": "Comparing multiple brands/additives, analyzing a full ingredient list or photo, nuanced fiqh/medicine question, or multi-step reasoning.",
+        },
+    },
 }
 
 _MOBILE_GATE_PHOTO_QUESTION = {
@@ -685,7 +710,7 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     Қайтарады:
       {"ok": False} — API өшірулі не қолжетімсіз болса (негізгі агентке өтеді);
       {"ok": True, "allowed": bool, "reason": str, "scope": str, "route": str, "food_category": str,
-       "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
+       "is_broad_category": bool, "complexity": str, "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
     """
     clean_text = (text or "").strip()
     if not clean_text and not image_bytes:
@@ -753,6 +778,13 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     food_cat = getattr(cat_ans, "choice", "none") if cat_ans else "none"
     food_cat_conf = float(getattr(cat_ans, "confidence", 0.0) or 0.0) if cat_ans else 0.0
 
+    broad_ans = answers.get("is_broad_category")
+    broad_prob = float(getattr(broad_ans, "noul", 0.0) or 0.0) if broad_ans else 0.0
+
+    comp_ans = answers.get("complexity")
+    complexity = str(getattr(comp_ans, "choice", "") or "") if comp_ans else ""
+    comp_conf = float(getattr(comp_ans, "confidence", 0.0) or 0.0) if comp_ans else 0.0
+
     icon_ans = answers.get("chat_icon")
     chat_icon = ""
     if icon_ans:
@@ -797,6 +829,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "route_confidence": route_conf,
         "food_category": food_cat if food_cat_conf >= DECISION_THRESHOLDS["mobile_gate_route_conf"] else "none",
         "food_category_confidence": food_cat_conf,
+        "is_broad_category": broad_prob >= DECISION_THRESHOLDS["mobile_gate_broad_noul"],
+        "is_broad_category_prob": round(broad_prob, 3),
+        "complexity": complexity if comp_conf >= DECISION_THRESHOLDS["mobile_gate_complexity_conf"] else "standard",
+        "complexity_confidence": round(comp_conf, 3),
         "chat_icon": chat_icon,
         "photo_relevance": photo_rel,
         "photo_relevance_confidence": photo_conf,

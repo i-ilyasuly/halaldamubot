@@ -3991,6 +3991,98 @@ class TestMobileChat(unittest.TestCase):
             merge=True,
         )
 
+    def test_store_category_search_broad_note_and_city_region(self):
+        import agent_core, agent_tools, db_core, decision_engine, search_logic
+        from types import SimpleNamespace
+
+        # 1) category_type=='store' және region/branches арқылы Қарағанды дүкендері табылады («дүкен» сөзі атауында жоқ болса да!)
+        sample_companies = [
+            {"id": "16046", "title": "«Аdal»", "category_type": "store", "certificate_status": "active",
+             "certificate_date_end": "01.12.2027", "region": "Қарағанды қ.", "address": "Қ.Аманжолов көшесі, 45"},
+            {"id": "19085", "title": "«Сыбаға»", "category_type": "store", "certificate_status": "active",
+             "certificate_date_end": "27.08.2027", "region": "", "address": "Молокова, 108",
+             "branches": [{"city": "Қарағанды", "address": "Молокова, 108"}]},
+            {"id": "20001", "title": "«Bahandi»", "category_type": "restaurant", "certificate_status": "active",
+             "certificate_date_end": "24.08.2027", "region": "Қарағанды қ.", "address": "Бұқар жырау, 50"},
+        ]
+        with mock.patch.dict(db_core.CACHE, {"companies": sample_companies, "loaded": True, "loaded_at": db_core._now()}):
+            found_store = search_logic.search_by_category("store", city_stems=["қарағанд", "караганд"])
+            found_kz = search_logic.search_by_category("дүкен", city_stems=["қарағанд", "караганд"])
+            self.assertEqual({x["title"] for x in found_store}, {"«Аdal»", "«Сыбаға»"})
+            self.assertEqual({x["title"] for x in found_kz}, {"«Аdal»", "«Сыбаға»"})
+
+            # agent_tools.search_by_category("дүкен") -> дүкендер + «тікелей түсіндім, басқа да іздей аламын» ескертуі
+            ctx = agent_tools.AgentToolContext(chat_id=0, lang="kz", user_city="Қарағанды", is_mobile=True)
+            tmap = agent_tools.build_agent_tools(ctx)
+            tool_res = tmap["search_by_category"](category="дүкен", city="Қарағанды")
+            self.assertEqual(tool_res["total_found"], 2)
+            self.assertIn("тікелей", tool_res.get("note", ""))
+
+            # _look_first: route="category_list", food_category="store", is_broad_category=True -> 1 раундта табады
+            lf = agent_core._look_first(
+                ctx, tmap, "Халал дүкен іздеп бер",
+                route="category_list", food_category="store", is_broad_category=True,
+            )
+            self.assertEqual(len(lf), 1)
+            self.assertEqual(lf[0]["tool"], "search_by_category")
+            self.assertEqual(lf[0]["result"]["total_found"], 2)
+
+            # Дүкен жоқ қалада да other_active_in_city ұсынады
+            sample_no_store = [sample_companies[2]]
+            with mock.patch.dict(db_core.CACHE, {"companies": sample_no_store, "loaded": True}):
+                empty_res = tmap["search_by_category"](category="дүкен", city="Қарағанды")
+                self.assertEqual(empty_res["total_found"], 0)
+                self.assertGreaterEqual(empty_res["other_active_in_city"]["catering"], 1)
+                self.assertIn("тікелей", empty_res.get("note", ""))
+
+        # 2) decision_engine.gate_mobile_request store + is_broad_category + complexity қайтарады
+        fake_gate = MagicMock()
+        fake_gate.decisions.create.return_value = SimpleNamespace(answers={
+            "scope": SimpleNamespace(choice="halal_domain", confidence=0.98, probabilities={"halal_domain": 0.98}),
+            "is_on_topic": SimpleNamespace(noul=0.99, confidence=0.99),
+            "allow_fatwa": SimpleNamespace(noul=0.02, confidence=0.98),
+            "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+            "route": SimpleNamespace(choice="category_list", confidence=0.93),
+            "food_category": SimpleNamespace(choice="store", confidence=0.91),
+            "is_broad_category": SimpleNamespace(noul=0.84, confidence=0.84),
+            "complexity": SimpleNamespace(choice="simple", confidence=0.89),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_gate):
+            g = decision_engine.gate_mobile_request("Халал дүкен іздеп бер")
+        self.assertTrue(g["ok"] and g["allowed"] and g["is_broad_category"])
+        self.assertEqual((g["food_category"], g["complexity"]), ("store", "simple"))
+
+    def test_mobile_prompt_cache_adaptive_speed_and_selective_audit(self):
+        import agent_core, mobile_chat
+
+        # 1) Мобильді system_instruction қалаға тәуелсіз (Gemini implicit prompt cache сақталады!)
+        p_almaty = agent_core._build_agent_system_instruction(lang="kz", user_city="Алматы", format_note=mobile_chat.FORMAT_NOTE)
+        p_kar = agent_core._build_agent_system_instruction(lang="kz", user_city="Қарағанды", format_note=mobile_chat.FORMAT_NOTE)
+        self.assertEqual(p_almaty, p_kar)
+
+        # 2) mobile_chat.handle broad & complexity өрістерін агентке жеткізеді
+        seen_kw = {}
+        st, _ = mobile_chat.handle(
+            self._db(), {"text": "Халал дүкен іздеп бер", "city": "Қарағанды"}, "i1", "1.1.1.1",
+            run_agent=lambda **kw: seen_kw.update(kw) or self._result(),
+            gate_fn=lambda **kw: {
+                "ok": True, "allowed": True, "reason": "ok", "scope": "halal_domain",
+                "is_on_topic_prob": 0.99, "allow_fatwa": False,
+                "route": "category_list", "food_category": "store",
+                "is_broad_category": True, "complexity": "simple",
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(seen_kw["is_broad_category"])
+        self.assertEqual(seen_kw["complexity"], "simple")
+        self.assertEqual(seen_kw["food_category"], "store")
+
+        # 3) _maybe_audit: сұрақ белгісі жоқ таза фактілік жауапта артық аудит шақырмайды
+        clean_res = self._result(rich_html="<p>Балық желатині халал.</p>", items=[])
+        with mock.patch("decision_engine.audit_mobile_answer", side_effect=AssertionError("таза жауапта шақырылмауы керек")):
+            self.assertIsNone(mobile_chat._maybe_audit(clean_res, {"text": "Желатин халал ма?"}, run_agent=None))
+
     def test_geocoder_does_not_take_the_city_for_the_house(self):
         import data_enrichment as d
         def google(**r):

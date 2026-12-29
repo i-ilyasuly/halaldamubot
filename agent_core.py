@@ -629,10 +629,17 @@ def _build_agent_system_instruction(
         if lang == "kz"
         else "Основной язык ответа — грамотный, уважительный русский (если пользователь пишет на казахском — отвечай на казахском)."
     )
+    is_mobile = bool(format_note)
+    # Мобильді қосымшада қала user_prompt соңына беріледі: статикалық system_instruction барлық қалада бірдей болып,
+    # Gemini implicit prompt cache іске қосылады (~4100 токен кэштеледі, TTFT 200-400 мс жылдамдайды).
     city_line = (
-        f"Қолданушының базада сақталған қаласы: <b>{user_city}</b> (барлық филиалдарды ТЕК осы қала бойынша сүз!)."
-        if user_city
-        else "Қолданушының қаласы әлі БЕЛГІСІЗ (базада сақталмаған)."
+        "Қолданушының қаласы хабарламада көрсетілсе, филиалдар мен тізімдерді ТЕК сол қала бойынша сүз."
+        if is_mobile
+        else (
+            f"Қолданушының базада сақталған қаласы: <b>{user_city}</b> (барлық филиалдарды ТЕК осы қала бойынша сүз!)."
+            if user_city
+            else "Қолданушының қаласы әлі БЕЛГІСІЗ (базада сақталмаған)."
+        )
     )
     group_note = (
         "\n- ТОПТЫҚ ЧАТ РЕЖИМІ: Жауабың өте ықшам, жинақы болсын (ұзақ кестелер жазба, 5–8 жолдан асырма)."
@@ -645,7 +652,6 @@ def _build_agent_system_instruction(
         else ""
     )
 
-    is_mobile = bool(format_note)
     telegram_section1_rules = (
         ""
         if is_mobile
@@ -937,11 +943,13 @@ def _stream_model_turn(
     stop_check=None,
     trace=None,
     claim=None,
+    stream_interval: float = 0.35,
+    min_stream_chars: int = 24,
 ):
     """
     Live Streaming Draft (#1):
-    Мәтін бөлшектеп келген сайын әр ~350 мс сайын stream_callback арқылы
-    Telegram sendRichMessageDraft-қа тірідей жібереді; function_calls келсе оларды жинап қайтарады.
+    Мәтін бөлшектеп келген сайын stream_interval (Telegram ~350 мс, мобильді ~60 мс) сайын
+    stream_callback арқылы тірідей жібереді; function_calls келсе оларды жинап қайтарады.
     Қайтарады: (final_text, fcalls, model_content, stopped_bool)
     """
     if stream_callback is None or not hasattr(client_obj.models, "generate_content_stream"):
@@ -998,9 +1006,9 @@ def _stream_model_turn(
                     now = time.monotonic()
                     joined = "".join(text_parts)
                     # Бір-екі әріп әлі сөз емес: экранға шығатын мәтін жиналғанда ғана «сөйледі» деп саналады.
-                    if claim and len(joined) >= 24 and not claim(True):
+                    if claim and len(joined) >= min_stream_chars and not claim(True):
                         return "", [], None, True
-                    if (now - last_push) >= 0.35 and len(joined) >= 24:
+                    if (last_push == 0.0 or (now - last_push) >= stream_interval) and len(joined) >= min_stream_chars:
                         last_push = now
                         try:
                             partial_rich, _, _ = sanitize_agent_html(fatwas.hide_marks(joined), is_group=False)
@@ -1171,7 +1179,7 @@ def _get_model_candidates(vertex_client, ai_studio_client) -> list:
 
 
 _FOUND_NOTE = "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер. Сұрақта аты аталған басқа мекеме не қоспа мұнда болмаса, әуелі сол үшін құрал шақыр; тексерілмегені туралы «төменде көрсетілген» не «базада бар» деп айтпа. Басқа жағдайда құрал шақырма]"
-_LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|какие|какая|какой|где|список|есть ли|посовет", re.I)
+_LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|ізде|тауып|көрсет|какие|какая|какой|где|список|есть ли|посовет|найд|подскаж|покаж", re.I)
 _NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
 _RULING_ASKED = re.compile(
     r"үкім|пәтуа|бола\s?ма|болады\s?ма|рұқсат|парыз|уәжіп|дұрыс па|халал ма|харам ба|дегеніміз не"
@@ -1209,7 +1217,7 @@ def _brand_index():
     return _BRANDS["index"]
 
 
-def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none") -> list:
+def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False) -> list:
     """Сұрақта не ізделетіні анық болса, базадан модельсіз-ақ бірден табады -> [{tool, args, result}]; анық болмаса [].
 
     Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
@@ -1226,7 +1234,7 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
     brands = studied["brands"] if studied else None
     return _look_in_base(
         ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data,
-        allow_fatwa=allow_fatwa, route=route, food_category=food_category,
+        allow_fatwa=allow_fatwa, route=route, food_category=food_category, is_broad_category=is_broad_category,
     ) + ([studied["found"]] if studied else [])
 
 
@@ -1257,7 +1265,7 @@ def _look_studied(ctx, text):
             "brands": names or [org_catalog.short_name(k) for k in known[:1]]}
 
 
-def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True, route: str = "", food_category: str = "none"):
+def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False):
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
@@ -1284,6 +1292,14 @@ def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, ex
             from agent_tools import _compact_item
             f["result"]["other_city_items"] = [_compact_item(i) for i in search_data(f["args"]["query"]) if i.get("type") == "Мекеме"][:3]
             f["result"]["note"] = "Бұл қалада жоқ. other_city_items атауы сұралған атаудан өзгеше болса, екеуі басқа мекеме екенін айт; мәртебесін (мерзімі өткен-өтпегенін) дәл көрсет."
+        elif is_broad_category and f["tool"] == "search_by_category" and not f["result"].get("note"):
+            f["result"]["note"] = (
+                "Запрос широкий: покажи найденные результаты по выбранной категории и в конце коротко предложи "
+                "при желании поискать также другие заведения (кафе, магазины, производителей) или конкретные продукты."
+                if getattr(ctx, "lang", "kz") == "ru"
+                else "Сұрау жалпылама: табылған нәтижелерді көрсетіп, соңында қаласа басқа бағыттағы мекемелерді "
+                "(дүкендер, кафелер, өндірушілер) немесе нақты өнім түрлерін де іздеп бере алатыныңды қысқаша айт."
+            )
     return found
 
 
@@ -1309,6 +1325,8 @@ def run_halal_agent(
     allow_fatwa: bool = True,
     route: str = "",
     food_category: str = "none",
+    is_broad_category: bool = False,
+    complexity: str = "",
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1392,16 +1410,21 @@ def run_halal_agent(
     )
 
     user_prompt = clean_text
+    if format_note and user_city:
+        user_prompt += f"\n\n[Қолданушының қаласы: {user_city}]"
     if auto_blacklist_warning:
         user_prompt = (
-            f"{clean_text}\n\n"
+            f"{user_prompt}\n\n"
             f"[ЖҮЙЕЛІК ҚАРА ТІЗІМ ЕСКЕРТУІ — МІНДЕТТІ КӨРСЕТ]: {auto_blacklist_warning}"
         )
 
     found = []
     if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
         try:
-            found = _look_first(ctx, tools_map, clean_text, allow_fatwa=allow_fatwa, route=route, food_category=food_category)
+            found = _look_first(
+                ctx, tools_map, clean_text, allow_fatwa=allow_fatwa,
+                route=route, food_category=food_category, is_broad_category=is_broad_category,
+            )
         except Exception as e:  # табылмаса, модель бұрынғыша өзі іздейді
             print(f"[agent_core] look_first error: {type(e).__name__}: {e}")
             found = []
@@ -1432,12 +1455,25 @@ def run_halal_agent(
     deadline = time.monotonic() + MAX_AGENT_SECONDS
     fail_reasons = []
 
+    # gemini-decision-2 бағасы бойынша адаптивті жылдамдық:
+    # dialog_only сұрауда 11 құрал схемасын (-1241 токен) жібермейміз; қарапайым дайын деректе minimal ойлану.
+    is_dialog_only = bool(look_first and route == "dialog_only" and not image_bytes and not found)
+    is_fast_simple = bool(look_first and not image_bytes and (is_dialog_only or (bool(found) and complexity == "simple")))
+    stream_interval = 0.06 if look_first else 0.35
+    min_stream_chars = 12 if look_first else 24
+
     def model_config(use_thinking_level):
         # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
-        thinking = gtypes.ThinkingConfig(thinking_level=trace.level if trace else "low") if use_thinking_level else gtypes.ThinkingConfig(thinking_budget=0)
-        return gtypes.GenerateContentConfig(
-            system_instruction=system_instruction, tools=tool_callables, thinking_config=thinking,
-            automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True))
+        lvl = trace.level if trace else ("minimal" if is_fast_simple else "low")
+        thinking = gtypes.ThinkingConfig(thinking_level=lvl) if use_thinking_level else gtypes.ThinkingConfig(thinking_budget=0)
+        cfg_kwargs = dict(
+            system_instruction=system_instruction,
+            thinking_config=thinking,
+            automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True),
+        )
+        if not is_dialog_only:
+            cfg_kwargs["tools"] = tool_callables
+        return gtypes.GenerateContentConfig(**cfg_kwargs)
 
     # Қосымша: тегін модельдер жарысады, бірінші сөйлегені жауапты соңына дейін өзі жүргізеді.
     opening = None
@@ -1446,7 +1482,8 @@ def run_halal_agent(
         def turn(c):
             return lambda claim: _stream_model_turn(
                 client_obj=c[2], model_name=c[1], contents=list(base_contents), config=model_config(c[3]), deadline=deadline,
-                stream_callback=None if is_group else stream_callback, stop_check=stop_check, claim=claim, **({"trace": trace} if trace else {}))
+                stream_callback=None if is_group else stream_callback, stop_check=stop_check, claim=claim,
+                stream_interval=stream_interval, min_stream_chars=min_stream_chars, **({"trace": trace} if trace else {}))
         if trace:
             trace("prompt", model="race", sys_chars=len(system_instruction), history=len(history_pairs))
         try:
@@ -1504,6 +1541,8 @@ def run_halal_agent(
                     deadline=deadline,
                     stream_callback=turn_stream_cb,
                     stop_check=stop_check,
+                    stream_interval=stream_interval,
+                    min_stream_chars=min_stream_chars,
                     **({"trace": trace} if trace else {}),
                 )
                 if was_stopped or (stop_check and stop_check()):

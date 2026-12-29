@@ -331,6 +331,25 @@ class MobileAuthTest(unittest.TestCase):
         st_lo_me, _ = mobile_auth.handle_me_get(self.db, f"Bearer {signed2['session']['accessToken']}")
         self.assertEqual(st_lo_me, 401)
 
+    def test_authenticate_uid_caches_and_invalidates_on_logout(self):
+        from unittest import mock
+        _, start = mobile_auth.handle_telegram_link_start(self.db)
+        doc = mobile_auth.lookup_tg_login(self.db, start["token"])
+        mobile_auth.confirm_tg_login(self.db, doc, {"id": 55501, "first_name": "Айдос"})
+        st, signed = mobile_auth.handle_telegram_link_poll(self.db, {"token": start["token"]})
+        self.assertEqual(st, 200)
+        hdr = f"Bearer {signed['session']['accessToken']}"
+        uid = signed["user"]["id"]
+
+        # 1-шақыру: сессиядан оқып user_id қайтарады (COL_USERS оқылмайды)
+        self.assertEqual(mobile_auth.authenticate_uid(self.db, hdr), uid)
+        # 2-шақыру: RAM кэштен 0 Firestore оқуымен қайтарады
+        with mock.patch.object(self.db, "collection", side_effect=AssertionError("кэштен қайтуы керек")):
+            self.assertEqual(mobile_auth.authenticate_uid(self.db, hdr), uid)
+        # Logout кезінде кэш бірден тазаланады
+        mobile_auth.handle_logout(self.db, {"refreshToken": signed["session"]["refreshToken"]})
+        self.assertEqual(mobile_auth.authenticate_uid(self.db, hdr), "")
+
 
 if __name__ == "__main__":
     unittest.main()

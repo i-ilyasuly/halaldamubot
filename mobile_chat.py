@@ -461,12 +461,43 @@ def make_title(question, answer, lang="kz", generate=None, preset_icon=""):
     return clean_title(tail if sep and re.fullmatch(r"[\s`*a-z0-9-]+", head) else line), ""
 
 
-def _admit(db, data, install_id, ip, today, trace=None, auth_user_id=""):
+def _start_gate_thread(params, want_icon=False):
+    """gemini-decision-2 қақпасын квота тексеруімен ҚАТАР бастау үшін фондық ағын ашады (~55 мс үнем)."""
+    box = {"done": threading.Event(), "val": None}
+
+    def _go():
+        try:
+            import decision_engine
+            box["val"] = decision_engine.gate_mobile_request(
+                text=params["text"],
+                history=params["history"],
+                image_bytes=params["image"],
+                image_mime=params["mime"],
+                want_icon=bool(want_icon),
+            )
+        except Exception as e:
+            print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
+        finally:
+            box["done"].set()
+
+    threading.Thread(target=_go, daemon=True).start()
+    return box
+
+
+def _admit(db, data, install_id, ip, today, trace=None, auth_user_id="", preload_gate=False, want_icon=False):
     """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
     if err:
         return None, (400, {"error": err})
     today = today or _today_kz()
+    gate_box = None
+    if preload_gate:
+        try:
+            import decision_engine
+            if decision_engine.is_mobile_gate_enabled():
+                gate_box = _start_gate_thread(params, want_icon=want_icon)
+        except Exception:
+            gate_box = None
     try:
         if trace:
             trace("parsed")
@@ -478,6 +509,8 @@ def _admit(db, data, install_id, ip, today, trace=None, auth_user_id=""):
         return None, (503, {"error": "agent_unavailable"})
     if not allowed:
         return None, (429, {"error": "daily_limit"})
+    if gate_box is not None:
+        params["_gate_box"] = gate_box
     return params, None
 
 
@@ -594,17 +627,21 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
     should_gate = gate_fn is not None or run_agent is None
     if should_gate:
         try:
-            if gate_fn is None:
-                import decision_engine
-                gate = decision_engine.gate_mobile_request(
+            gate_box = params.pop("_gate_box", None)
+            if gate_fn is not None:
+                gate = gate_fn(
                     text=params["text"],
                     history=params["history"],
                     image_bytes=params["image"],
                     image_mime=params["mime"],
                     want_icon=bool(want_title),
                 )
+            elif gate_box is not None:
+                gate_box["done"].wait(timeout=4.5)
+                gate = gate_box["val"]
             else:
-                gate = gate_fn(
+                import decision_engine
+                gate = decision_engine.gate_mobile_request(
                     text=params["text"],
                     history=params["history"],
                     image_bytes=params["image"],
@@ -621,6 +658,9 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         on_topic=round(float(gate.get("is_on_topic_prob") or 0.0), 3),
                         fatwa=bool(gate.get("allow_fatwa")),
                         route=gate.get("route") or "",
+                        cat=gate.get("food_category") or "",
+                        broad=bool(gate.get("is_broad_category")),
+                        complexity=gate.get("complexity") or "",
                         icon=gate.get("chat_icon") or "",
                     )
                 if not gate.get("allowed", True):
@@ -636,6 +676,10 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["route"] = gate["route"]
                 if gate.get("food_category") and gate.get("food_category") != "none":
                     gate_extra["food_category"] = gate["food_category"]
+                if gate.get("is_broad_category"):
+                    gate_extra["is_broad_category"] = True
+                if gate.get("complexity"):
+                    gate_extra["complexity"] = gate["complexity"]
                 if gate.get("chat_icon"):
                     gate_icon = str(gate["chat_icon"])
         except Exception as e:
@@ -688,13 +732,13 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
             str(x.get("status") or "").lower() in _RISK_AUDIT_STATUSES
             for x in (pub_items + prods)
         )
+        raw_html = res.rich_html or res.fallback_html or ""
+        # Тек нақты тәуекелді мәртебе болғанда немесе жауап ішінде '?' сұрақ болғанда ғана аудит істейді
+        # (таза анықтамалық/пәтуа жауаптарында +150 мс артық кідіріс болмайды).
         might_ask_loc_or_city = (
-            (not pub_items and not prods)
-            or (
-                not getattr(res, "needs_city_clarification", False)
-                and not getattr(res, "needs_location_button", False)
-                and "?" in (res.rich_html or res.fallback_html or "")
-            )
+            "?" in raw_html
+            and not getattr(res, "needs_city_clarification", False)
+            and not getattr(res, "needs_location_button", False)
         )
         if not has_risk and not might_ask_loc_or_city:
             return None
@@ -724,7 +768,10 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
 
 def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None):
     """-> (status, payload)."""
-    params, refused = _admit(db, data, install_id, ip, today, auth_user_id=auth_user_id)
+    params, refused = _admit(
+        db, data, install_id, ip, today, auth_user_id=auth_user_id,
+        preload_gate=(run_agent is None and gate_fn is None),
+    )
     if refused:
         return refused
     res = _run(params, run_agent, gate_fn=gate_fn)
@@ -740,7 +787,12 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
     {"type":"status","step":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
     """
-    params, refused = _admit(db, data, install_id, ip, today, trace, auth_user_id=auth_user_id)
+    want_title = bool(isinstance(data, dict) and data.get("want_title"))
+    params, refused = _admit(
+        db, data, install_id, ip, today, trace, auth_user_id=auth_user_id,
+        preload_gate=(run_agent is None and gate_fn is None),
+        want_icon=want_title,
+    )
     if refused:
         return refused
     events = queue.Queue()
@@ -788,8 +840,20 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         events.put(ev)
 
     def work():
+        # Өндірісте WSGI/Cloud Run HTTP заголовкаларын бірден жіберу үшін алғашқы күйді дереу шығарамыз
+        # (жалпы сұрақтарда 2.6с бойы бос экран күтуді жояды).
+        if run_agent is None and gate_fn is None and not stop_event.is_set():
+            events.put({
+                "type": "status",
+                "step": "photo" if params.get("image") else "think",
+                "label": (
+                    "Анализирую фото…" if params.get("image") else "Анализирую запрос…"
+                ) if params["lang"] == "ru" else (
+                    "Сурет талдануда…" if params.get("image") else "Сұрақ талдануда…"
+                ),
+            })
         res = _run(
-            params, run_agent, gate_fn=gate_fn, want_title=bool(data.get("want_title")),
+            params, run_agent, gate_fn=gate_fn, want_title=want_title,
             stream_callback=on_delta, items_callback=on_items,
             stop_check=stop_event.is_set,
             products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
@@ -803,7 +867,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         audit = _maybe_audit(res, params, run_agent, audit_fn=audit_fn, trace=trace)
         payload = build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
-        want = bool(data.get("want_title")) and getattr(res, "model_used", "") not in ("base", "decision-gate")  # модельдер үндемей тұр не бөтен сұрақ: атау жасалмайды
+        want = want_title and getattr(res, "model_used", "") not in ("base", "decision-gate")  # модельдер үндемей тұр не бөтен сұрақ: атау жасалмайды
         if trace:
             trace("final", chars=len(payload["text"]))
             payload["trace"] = trace.dump()

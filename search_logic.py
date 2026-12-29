@@ -376,10 +376,22 @@ def _title_parts(title):
 
 @functools.lru_cache(maxsize=512)
 def _query_parts(query):
-    """-> (сұраудың жазылу нұсқалары, оның сөздерінің нұсқалары); әрқайсысы (қалпы, тазасы)."""
-    pairs = lambda s: tuple((v, clean_text(v)) for v in get_variants(s))
-    words = [w for w in query.lower().replace('-', ' ').split() if len(w) > 3 and w not in _STOP_WORDS]
-    return pairs(query), tuple(p for w in words for p in pairs(w))
+    """-> (сұраудың бірегей нұсқалары, оның сөздерінің бірегей нұсқалары); әрқайсысы (қалпы, тазасы)."""
+    seen = set()
+    def uniq_pairs(s):
+        out = []
+        for v in get_variants(s):
+            pair = (v, clean_text(v))
+            if pair not in seen:
+                seen.add(pair)
+                out.append(pair)
+        return tuple(out)
+    variants = uniq_pairs(query)
+    words_out = []
+    for w in query.lower().replace('-', ' ').split():
+        if len(w) > 3 and w not in _STOP_WORDS:
+            words_out.extend(uniq_pairs(w))
+    return variants, tuple(words_out)
 
 
 def _is_match(query_text, title):
@@ -394,25 +406,32 @@ def _is_match(query_text, title):
     variants, words = _query_parts(query_text)
 
     # 1. Бүтін сұрау, сосын сөз бойынша; ұқсастық тек 4+ таңбада (қысқасы жалған сәйкестік береді).
-    for n, (var, v) in enumerate(variants + words):
+    all_pairs = variants + words
+    n_var = len(variants)
+    for n, (var, v) in enumerate(all_pairs):
+        lv = len(v)
         # 2-3 әріптік брендтер (KFC, Айс) — тек нақты атау немесе толық сөз сәйкестігі.
-        if n < len(variants) and 2 <= len(v) <= 3 and (v == clean or v in title_words):
+        if n < n_var and 2 <= lv <= 3 and (v == clean or v in title_words):
             return 'exact'
-        if len(v) > 3:
+        if lv > 3:
             result = _is_substring_match(v, clean)
             if result != 'none':
                 return result
-            if round(fuzz.partial_ratio(var, low)) > 80:
+            pr = fuzz.partial_ratio(var, low, score_cutoff=80.0)
+            if pr and round(pr) > 80:
                 return 'exact'
-    # 2. Жалпы ұқсастық
+    # 2. Жалпы ұқсастық (score_cutoff C++ деңгейінде сәйкес емес 95% жолды бірден өткізеді)
     for group, exact, near in ((variants, 85, 72), (words, 83, 70)):
+        cutoff = near - 0.6
         for _, v in group:
             if len(v) >= 4:
-                r = round(fuzz.ratio(v, clean))
-                if r >= exact:
-                    return 'exact'
-                if r >= near:
-                    return 'fuzzy'
+                r = fuzz.ratio(v, clean, score_cutoff=cutoff)
+                if r:
+                    rr = round(r)
+                    if rr >= exact:
+                        return 'exact'
+                    if rr >= near:
+                        return 'fuzzy'
     return 'none'
 
 
@@ -516,6 +535,12 @@ _CATEGORY_KEYWORDS = {
     "bakery": ["хлебобулоч", "нан", "тоқаш", "пекарн", "наубайхана", "хлеб", "батон", "лаваш"],
     "semifinished": ["полуфабрикат", "жартылай фабрикат", "пельмен", "манты", "тұшпара", "котлет", "вареник", "хинкал"],
     "drinks": ["напитк", "сусын", "сок", "шырын", "чай", "шай", "вода", "лимонад", "компот"],
+    "store": ["дүкен", "дукен", "маркет", "магазин", "сауда", "лавк", "супермаркет", "минимаркет", "базар", "shop", "store", "market"],
+}
+
+_CATEGORY_TYPE_MAP = {
+    "store": "store",
+    "catering": "restaurant",
 }
 
 _CATEGORY_LABELS = {
@@ -528,6 +553,8 @@ _CATEGORY_LABELS = {
     "bakery": ("Халал нан-тоқаш өнімдері", "Халяль хлебобулочные изделия"),
     "semifinished": ("Халал жартылай фабрикаттар", "Халяль полуфабрикаты"),
     "drinks": ("Халал сусындар", "Халяль напитки"),
+    "store": ("Халал дүкендер мен сауда орындары", "Халяль магазины и торговые точки"),
+    "all_places": ("Халал мекемелер мен орындар", "Халяль заведения и места"),
 }
 
 _CITY_PATTERNS = [
@@ -572,15 +599,47 @@ def get_category_display_title(category_key, lang="kz"):
     return ru if lang == "ru" else kz
 
 
+def _company_city_blob(c):
+    """Мекеменің мекенжайы, аймағы, қалалары мен филиалдарынан біртұтас қала іздеу жолын жинайды."""
+    parts = [
+        c.get("address") or "",
+        c.get("title") or "",
+        c.get("region") or "",
+        c.get("region_name") or "",
+    ]
+    cities = c.get("cities")
+    if isinstance(cities, list):
+        parts.extend(str(x) for x in cities if x)
+    branches = c.get("branches")
+    if isinstance(branches, list):
+        for b in branches:
+            if isinstance(b, dict):
+                if b.get("city"):
+                    parts.append(str(b["city"]))
+                if b.get("address"):
+                    parts.append(str(b["address"]))
+    return " ".join(parts).lower()
+
+
 def search_by_category(category_key, city_stems=None, active_only=True, limit=30):
     """
     ҚМДБ базасынан берілген санат бойынша (және қала бойынша, егер көрсетілсе)
     белсенді халал мекемелер мен өндірушілер тізімін қайтарады.
+    `category_type` ('store', 'restaurant'), `categories`, `region` және `branches` өрістерін ескереді.
     """
     load_cache()
-    keywords = _CATEGORY_KEYWORDS.get(category_key)
-    if not keywords:
+    raw_key = str(category_key or "").strip().lower()
+    if not raw_key:
         return []
+    if raw_key not in _CATEGORY_KEYWORDS and raw_key != "all_places":
+        raw_key = detect_category_key_for_item(raw_key) or raw_key
+    is_all_places = raw_key == "all_places"
+    keywords = _CATEGORY_KEYWORDS.get(raw_key)
+    if not is_all_places and not keywords:
+        if len(raw_key) < 2:
+            return []
+        keywords = [raw_key]
+    want_type = _CATEGORY_TYPE_MAP.get(raw_key)
 
     from formatters import clean_display_title
     seen = {}
@@ -590,23 +649,30 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
             if st != "active":
                 continue
 
-        # Қала сүзгісі (егер пайдаланушы қаланы атаса)
-        addr_raw = (c.get("address") or "").lower()
-        title_raw = (c.get("title") or "").lower()
-        if city_stems and not any(st in addr_raw or st in title_raw for st in city_stems):
-            continue
+        # Қала сүзгісі (мекенжай, аймақ, қалалар және филиалдар бойынша)
+        if city_stems:
+            city_blob = _company_city_blob(c)
+            if not any(st in city_blob for st in city_stems):
+                continue
 
-        # Санат + атау + сипаттама бойынша тексеру
-        cat_names = []
-        for cat in (c.get("categories") or []):
-            cat_names.append((cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower())
-        cat_blob = " ".join(cat_names)
-        desc_blob = f"{title_raw} {(c.get('legal_name') or '').lower()} {(c.get('products') or '').lower()}"
+        cat_type = str(c.get("category_type") or "").strip().lower()
+        if is_all_places:
+            in_cat = cat_type in ("store", "restaurant", "other", "")
+            in_desc = not in_cat
+        else:
+            # category_type + санат + атау + сипаттама бойынша тексеру
+            type_match = bool(want_type and cat_type == want_type)
+            cat_names = []
+            for cat in (c.get("categories") or []):
+                cat_names.append((cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower())
+            cat_blob = " ".join(cat_names)
+            title_raw = (c.get("title") or "").lower()
+            desc_blob = f"{title_raw} {(c.get('legal_name') or '').lower()} {(c.get('products') or '').lower()}"
 
-        in_cat = any(kw in cat_blob for kw in keywords)
-        in_desc = any(kw in desc_blob for kw in keywords)
-        if not (in_cat or in_desc):
-            continue
+            in_cat = type_match or any(kw in cat_blob for kw in keywords)
+            in_desc = any(kw in desc_blob for kw in keywords)
+            if not (in_cat or in_desc):
+                continue
 
         item = format_item_dict(c, "Мекеме")
         item["confidence"] = "exact" if in_cat else "fuzzy"
@@ -623,8 +689,11 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
 
 
 def detect_category_key_for_item(item_or_text):
-    """Мекеме/өнім dict-інен немесе мәтіннен ең жақын санат кілтін (sausage, catering, т.б.) анықтайды."""
+    """Мекеме/өнім dict-інен немесе мәтіннен ең жақын санат кілтін (sausage, catering, store, т.б.) анықтайды."""
     if isinstance(item_or_text, dict):
+        cat_type = str(item_or_text.get("category_type") or "").strip().lower()
+        if cat_type == "store":
+            return "store"
         cat_str = ""
         if isinstance(item_or_text.get("categories"), list):
             cat_str = " ".join(
@@ -642,12 +711,13 @@ def detect_category_key_for_item(item_or_text):
 
 def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_dist_km=50, lang="kz"):
     """
-    Локация + Санат комбинациясы: берілген санаттағы (мыс. catering/meat/dairy)
+    Локация + Санат комбинациясы: берілген санаттағы (мыс. catering/store/meat/dairy)
     жақын маңдағы белсенді халал мекемелерді табады.
     """
     load_cache()
     false_spots = _false_spots()
     keywords = _CATEGORY_KEYWORDS.get(category_key) if category_key else None
+    want_type = _CATEGORY_TYPE_MAP.get(category_key) if category_key else None
     nearby = []
     seen = set()
     from formatters import clean_display_title
@@ -663,14 +733,17 @@ def get_nearby_companies_by_category(user_lat, user_lon, category_key=None, max_
         if dist > max_dist_km:
             continue
 
-        if keywords:
-            cat_names = [
-                (cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower()
-                for cat in (c.get("categories") or [])
-            ]
-            blob = f"{' '.join(cat_names)} {(c.get('title') or '').lower()} {(c.get('legal_name') or '').lower()}"
-            if not any(kw in blob for kw in keywords):
-                continue
+        if keywords or want_type:
+            cat_type = str(c.get("category_type") or "").strip().lower()
+            type_match = bool(want_type and cat_type == want_type)
+            if not type_match:
+                cat_names = [
+                    (cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower()
+                    for cat in (c.get("categories") or [])
+                ]
+                blob = f"{' '.join(cat_names)} {(c.get('title') or '').lower()} {(c.get('legal_name') or '').lower()}"
+                if not keywords or not any(kw in blob for kw in keywords):
+                    continue
 
         item = format_item_dict(c, "Мекеме")
         dedup_key = clean_text(clean_display_title(item["title"]))
