@@ -1,5 +1,5 @@
-import React, { ComponentRef, useEffect, useRef } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { font } from '../theme/fonts';
 import { useHue } from '../theme/hue';
@@ -7,6 +7,7 @@ import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
 import { dimmed, EASE } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
+import { STATUS } from '../theme/status';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { CATEGORIES, Category } from './filter';
@@ -41,63 +42,68 @@ export function ZoomButtons({ onZoom }: { onZoom: (by: number) => void }) {
   );
 }
 
-export function SearchBar({ value, onChange, onFocus, onBack }: { value: string; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
-  const { c } = useTheme();
+export function SearchBar({ value, badge, onChange, onFocus, onBack }: { value: string; badge?: string; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
+  const { c, scheme } = useTheme();
+  const green = STATUS[scheme].active;
   return (
-    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', ...lift }}>
+    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingRight: value ? 0 : 12, gap: 4, ...lift }}>
       <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel={t('map.back')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="chevL" color={c.textPrimary} size={22} />
       </Pressable>
-      <TextInput selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
+      <TextInput selectionColor={c.select} cursorColor={green.fg} selectionHandleColor={green.fg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
-        style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, fontFamily: type.chat.fontFamily, fontSize: 16, color: c.textPrimary, outlineStyle: 'none' } as object} />
+        style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, fontFamily: type.chat.fontFamily, fontSize: 15, color: c.textPrimary, outlineStyle: 'none' } as object} />
       {value ? (
         <Pressable onPress={() => onChange('')} accessibilityRole="button" accessibilityLabel={t('map.clear')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="close" color={c.textSecondary} size={20} />
         </Pressable>
-      ) : <View style={{ width: 46, alignItems: 'center' }}><Icon name="search18" color={c.textTertiary} size={20} /></View>}
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {badge ? (
+            <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, justifyContent: 'center', maxWidth: 132 }}>
+              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{badge}</Text>
+            </View>
+          ) : null}
+          <Icon name="search18" color={green.fg} size={19} />
+        </View>
+      )}
     </View>
   );
 }
 
-// Санаттар жолағы Додо қосымшасының скриншотынан өлшенді (Патша, 2026-12-28; iPhone, 402 нүкте): батырма 32, ішкі шеті 12,
-// батырмалар арасы 0, жазуы 13; таңдалғаны қара таблетка, қалғаны фонсыз. Карта үстінде жазу оқылуы үшін асты — тұтас ақ жолақ.
-const TAB = { h: 32, side: 12, inset: 4 } as const;
-const INK = { light: { on: '#171717', text: '#171717', onText: '#ffffff' }, dark: { on: '#f2f4f3', text: '#f2f4f3', onText: '#111111' } } as const;
+// 1-нұсқа «Халал жасыл (Тоналды)» (Патша таңдады, 2026-12-29): қысқа атаулардың бәрі 1 экранға сыяды,
+// белсенді таблетка — «Белсенді» мәртебесінің жасыл түсі, ауысқанда сырғып өтеді.
+const TAB = { h: 32, inset: 4 } as const;
 
 export function CategoryBar({ value, onChange }: { value: Category; onChange: (v: Category) => void }) {
   const { c, scheme } = useTheme();
-  const ink = INK[scheme];
-  const spots = useRef<Partial<Record<Category, { x: number; w: number }>>>({});
-  const list = useRef<ComponentRef<typeof ScrollView>>(null);
-  const x = useSharedValue(0), w = useSharedValue(0);
-  // Қара таблетка таңдалған санатқа сырғып барады; ол шетте тұрса, жолақ та соған қарай жылжиды.
-  const go = (k: Category, slide: boolean) => {
-    const at = spots.current[k];
-    if (!at) return;
-    x.set(slide ? withTiming(at.x, { duration: 200, easing: EASE }) : at.x);
-    w.set(slide ? withTiming(at.w, { duration: 200, easing: EASE }) : at.w);
-    list.current?.scrollTo({ x: Math.max(0, at.x - 56), animated: slide });
-  };
-  useEffect(() => { go(value, true); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pill = useAnimatedStyle(() => ({ width: w.get(), transform: [{ translateX: x.get() }] }));
+  const green = STATUS[scheme].active;
+  const [w, setW] = useState(0);
+  const cell = Math.max(0, (w - 2 * TAB.inset) / CATEGORIES.length);
+  const idx = Math.max(0, CATEGORIES.indexOf(value));
+  const x = useSharedValue(-1);
+  useEffect(() => {
+    if (!cell) return;
+    x.set(x.get() < 0 ? idx * cell : withTiming(idx * cell, { duration: 200, easing: EASE }));
+  }, [cell, idx, x]);
+  const pill = useAnimatedStyle(() => ({ width: cell, transform: [{ translateX: Math.max(0, x.get()) }] }));
   return (
-    <View style={{ marginHorizontal: 16, height: TAB.h + 2 * TAB.inset, borderRadius: TAB.h / 2 + TAB.inset, backgroundColor: c.bgBase, ...lift }}>
-      <View style={{ flex: 1, borderRadius: TAB.h / 2 + TAB.inset, overflow: 'hidden' }}>
-        <ScrollView ref={list} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" overScrollMode="never" contentContainerStyle={{ padding: TAB.inset }}>
-          <Animated.View style={[{ position: 'absolute', left: 0, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: ink.on }, pill]} />
-          {CATEGORIES.map((k) => {
-            const on = k === value;
-            return (
-              <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }} hitSlop={{ top: 6, bottom: 6 }}
-                onLayout={(e) => { const at = e.nativeEvent.layout; spots.current[k] = { x: at.x, w: at.width }; if (on) go(k, false); }}
-                style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: TAB.side, justifyContent: 'center', opacity: dimmed(pressed) })}>
-                <Text style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 18, letterSpacing: 0.25, color: on ? ink.onText : ink.text }}>{t(`cat.${k}` as const)}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+    <View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      style={{ marginHorizontal: 16, height: TAB.h + 2 * TAB.inset, borderRadius: TAB.h / 2 + TAB.inset, backgroundColor: c.bgBase, padding: TAB.inset, flexDirection: 'row', ...lift }}
+    >
+      {cell > 0 ? (
+        <Animated.View style={[{ position: 'absolute', left: TAB.inset, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
+      ) : null}
+      {CATEGORIES.map((k) => {
+        const on = k === value;
+        return (
+          <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }} hitSlop={{ top: 6, bottom: 6 }}
+            style={({ pressed }) => ({ flex: 1, height: TAB.h, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }

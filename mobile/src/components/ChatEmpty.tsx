@@ -3,7 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { nextTips } from '../chat/tips';
 import { AppState, PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useDerivedValue } from 'react-native-reanimated';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Path, Rect } from 'react-native-svg';
 import { dimmed } from '../theme/motion';
 import { Appear } from './FadeIn';
 import { type } from '../theme/type';
@@ -16,17 +16,34 @@ import { WavingHand } from './WavingHand';
 // Сұрғылт жазу, ішімен жасыл түс жүреді; әріптен тыс жарық жоқ (Патша, 2026-12-26).
 const TONE: Record<'light' | 'dark', Tone> = { light: { text: '#85858c', light: '#12a150' }, dark: { text: '#7d8380', light: '#5fe39a' } };
 const HAND = 1.35, GAP = 0.32; // қол белгісі мен арасы, em
-const ROW = 44, STEM = 9, TURN = 16, TIP = 36;
+const ROW = 44, STEM_X = 19, TURN = 6, NODE_X = 27;
 
-// Сұрақтың астынан төмен түсіп, әр ұсынысқа жұмсақ бұрылатын стрелка.
+// Iconsax programming/data-2 (Bulk) стиліне бейімделген тармақ: сол жақта негізгі түйін,
+// одан жұмсақ (0.37) діңгек пен бұтақтар тарап, әр үлгі мәтін жолының тұсына бір түйін (тамыр) қойылады.
 function Arrows({ n, color }: { n: number; color: string }) {
+  if (n <= 0) return null;
   const y = (i: number) => ROW * i + ROW / 2;
-  const line = { stroke: color, strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
+  const stem = { stroke: color, strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none', opacity: 0.37 } as const;
   return (
-    <Svg width={TIP + 2} height={ROW * n}>
-      <Path {...line} d={`M${STEM} 2V${y(n - 1) - TURN}`} />
+    <Svg width={NODE_X + 12} height={ROW * n}>
+      {/* Жоғарғы негізгі түйін (data-2 origin box) */}
+      <Rect x={2} y={y(0) - 5} width={11} height={10} rx={3} fill={color} />
+      {/* Негізгі көлденең көпір: origin → 1-ші тамыр */}
+      <Path {...stem} d={`M13 ${y(0)}H${NODE_X}`} />
+      {/* Тік діңгек пен соңғы жолға жұмсақ бұрылыс */}
+      {n > 1 ? (
+        <Path
+          {...stem}
+          d={`M${STEM_X} ${y(0)}V${y(n - 1) - TURN}Q${STEM_X} ${y(n - 1)} ${STEM_X + TURN} ${y(n - 1)}H${NODE_X}`}
+        />
+      ) : null}
+      {/* Ортаңғы жолдардың көлденең бұтақтары */}
+      {Array.from({ length: Math.max(0, n - 2) }, (_, idx) => (
+        <Path key={`b-${idx}`} {...stem} d={`M${STEM_X} ${y(idx + 1)}H${NODE_X}`} />
+      ))}
+      {/* Әр үлгі мәтін жолының дәл тұсындағы бір тамыр (node) */}
       {Array.from({ length: n }, (_, i) => (
-        <Path key={i} {...line} d={`M${STEM} ${y(i) - TURN}Q${STEM} ${y(i)} ${STEM + TURN} ${y(i)}H${TIP}M${TIP - 5} ${y(i) - 4.5}L${TIP} ${y(i)}L${TIP - 5} ${y(i) + 4.5}`} />
+        <Rect key={`n-${i}`} x={NODE_X} y={y(i) - 4.5} width={10} height={9} rx={2.5} fill={color} />
       ))}
     </Svg>
   );

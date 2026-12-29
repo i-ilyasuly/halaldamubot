@@ -187,6 +187,9 @@ export default function Places() {
   const [headH, setHeadH] = useState(110);
   const kb = useKeyboardHeight();
   const head = top + 8;
+  const city = usePrefs().city;
+  const cityLabel = area === ALL_KZ ? t('map.allKzShort') : area || city || '';
+  const searchBadge = shown.length > 0 || status !== 'loading' ? (cityLabel ? `${cityLabel} · ${shown.length}` : `${shown.length}`) : undefined;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
@@ -203,7 +206,7 @@ export default function Places() {
         </View>
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 8 }}>
-        <SearchBar value={query} onChange={(v) => { setCam(null); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
+        <SearchBar value={query} badge={searchBadge} onChange={(v) => { setCam(null); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
         <CategoryBar value={chip} onChange={(v) => { setCam(null); setCategory(v); }} />
       </View>
       {!asList || !kb ? (
