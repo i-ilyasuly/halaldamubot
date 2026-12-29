@@ -32,7 +32,8 @@ function useBahandi(): Company {
     api.search('Bahandi').then((r) => {
       const all = (r.items ?? []).filter((x): x is Company => x.kind === 'company' && /bahandi/i.test(x.title));
       const best = all.find((x) => x.status === 'active') ?? all.find((x) => x.status !== 'unknown');
-      if (best) known = { ...known, ...best, image_url: best.image_url || known.image_url };
+      // Мекенжайы алынбайды: желінің жазбасында барлық қаладағы филиалы бір мәтінде тұр.
+      if (best) known = { ...known, status: best.status, date_end: best.date_end, image_url: best.image_url || known.image_url };
       if (best && !gone) setIt(known);
     }).catch(() => {});
     return () => { gone = true; };
