@@ -47,12 +47,14 @@
   "snow": "christmas/snow:bulk",
   "snowoff": "christmas/snow:linear",
   "additive": "weather/drop:bulk",
-  "update": "computers-devices-electronics/cloud-change:linear"
+  "update": "computers-devices-electronics/cloud-change:linear",
+  "zoomin": "essential/add:bulk",
+  "zoomout": "essential/minus:bulk"
  },
  "think": {
   "think": "notifications/lamp-charge:bulk",
   "base": "programming/data-2:bulk",
-  "web": "location/global-search:bulk",
+  "web": "computers-devices-electronics/telescope:bulk",
   "places": "location/routing-2:bulk",
   "photo": "security/eye:bulk",
   "barcode": "security/scan-barcode:bulk"
@@ -72,6 +74,7 @@
   "bookmark": "archive/archive-tick:bulk",
   "scan-line": "security/scan-barcode:bulk",
   "refresh-cw": "arrow/refresh-circle:bulk",
+  "guide": "school-learning/book-open:bulk",
   "trash-2": "essential/trash:bulk",
   "clock": "time/clock:bulk"
  },
@@ -129,6 +132,9 @@
   "allowed": "essential/tick-circle:bold",
   "doubt": "essential/danger:bold",
   "haram": "essential/close-circle:bold"
+ },
+ "mark": {
+  "source": "computers-devices-electronics/telescope:bold"
  },
  "bulk": {
   "pushpin": {"paths": ["M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V5H9Z", "M12 17v5", "M8 3.6h8"], "b": [0], "l": [1, 2]},

@@ -17,7 +17,6 @@ import { t } from '../i18n';
 export type PlaceTone = 'halal' | 'warn' | 'expired' | 'haram'; // haram — сертификаты тоқтатылған
 export type PlaceItem = { id: string; title: string; sub: string; tone: PlaceTone; lat?: number; lon?: number };
 /** Карта бетіндегі тізімнің қатары (чатта — ListCard). */
-export type RowItem = { title: string; sub: string; tone: Tone; kind?: StatusKind };
 
 /** blue — чаттағы «картадан көру»: сайттағы «Белсенді» белгісінің көгі (Патша, 2026-12-28). */
 export function PrimaryButton({ label, onPress, flex, small, blue }: { label: string; onPress?: () => void; flex?: number; small?: boolean; blue?: boolean }) {
@@ -100,23 +99,6 @@ export function MapCanvas({ spec, width, height, radius = 0 }: { spec: MapSpec; 
       })}
       <View style={{ position: 'absolute', left: spec.me.x, top: spec.me.y, width: 18, height: 18, borderRadius: 999, borderWidth: 3, borderColor: c.bgBase, backgroundColor: c.brandPrimary }} />
     </View>
-  );
-}
-
-export function PlaceRow({ n, item, onPress }: { n: number; item: RowItem; onPress?: () => void }) {
-  const { c } = useTheme();
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button"
-      style={({ pressed }) => ({ minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
-      <View style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: c.brandPrimary, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ ...type.labelStrong, color: c.textOnBrand }}>{n}</Text>
-      </View>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ ...type.bodyStrong, color: c.textPrimary }}>{item.title}</Text>
-        {item.sub ? <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text> : null}
-      </View>
-      <View><Status kind={item.kind ?? kindOf(item.tone)} /></View>
-    </Pressable>
   );
 }
 

@@ -83,6 +83,7 @@ export default function Profile() {
           <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
         </Group>
         <Group title={t('prof.gHelp')}>
+          <Row icon="guide" tint="green" label={t('prof.guide')} chevron onPress={() => router.navigate('/guide')} />
           <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.navigate('/info?page=faq')} />
           <Row icon="send" tint="blue" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
           <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.navigate('/info?page=privacy')} />

@@ -5,7 +5,7 @@ import { STATUS_GLYPH, StatusKind } from '../theme/glyphs';
 import { STATUS } from '../theme/status';
 import { ColorScheme } from '../theme/tokens';
 import { font } from '../theme/fonts';
-import { Side, TAG, TAG_ON, tagOf } from './tags';
+import { TAG, TAG_ON, tagOf } from './tags';
 
 /** Атауы жазылатын мәртебелер. Мерзімі өткені мен тоқтатылғаны иконка күйінде тұрады (Патша, 2026-12-28). */
 export const NAMED: ReadonlySet<StatusKind> = new Set<StatusKind>(['active', 'soon']);
@@ -16,13 +16,13 @@ const SOLID: Record<ColorScheme, Partial<Record<StatusKind, string>>> = { light:
  * Картадағы мәртебе белгісі: «Белсенді» сөзінің орнында мекеменің аты. Өлшемі алдын ала есептелген (tags.ts):
  * иконкасының ортасы дәл мекеменің орнына түседі. Телефон оны сурет қылып бір рет салады, сондықтан көлеңкесі жоқ. Жиегінде сызық та жоқ (Патша, 2026-12-29).
  */
-export const Tag = React.memo(function Tag({ title, kind, side, scheme, on }: { title: string; kind: StatusKind; side: Side; scheme: ColorScheme; on?: boolean }) {
+export const Tag = React.memo(function Tag({ title, kind, scheme, on }: { title: string; kind: StatusKind; scheme: ColorScheme; on?: boolean }) {
   const size = on ? TAG_ON : TAG, { text, w } = tagOf(title, on), look = STATUS[scheme][kind];
   const paper = scheme === 'dark' ? '#0e1110' : '#ffffff';
   const [bg, icon, fg] = on ? [SOLID[scheme][kind] ?? look.icon, paper, paper] : [look.bg, look.icon, look.fg];
   const lead = size.at - size.icon / 2;
   return (
-    <View style={{ width: w, height: size.h, flexDirection: side === 'left' ? 'row-reverse' : 'row', alignItems: 'center', gap: size.gap, borderRadius: size.h / 2, backgroundColor: bg, ...(side === 'left' ? { paddingRight: lead } : { paddingLeft: lead }) }}>
+    <View style={{ width: w, height: size.h, flexDirection: 'row', alignItems: 'center', gap: size.gap, borderRadius: size.h / 2, backgroundColor: bg, ...{ paddingLeft: lead } }}>
       <Glyph name={STATUS_GLYPH[kind]} color={icon} size={size.icon} />
       <Text numberOfLines={1} allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize: size.font, lineHeight: size.font + 5, color: fg }}>{text}</Text>
     </View>

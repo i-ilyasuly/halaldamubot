@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, askAgent, AgentItem, ApiProduct, AgentUnavailable, DailyLimit } from '../api/client';
 import { toCardModel } from '../components/cardModel';
-import { fmtDist, toPlaceDetail, toPlaceItem, walkMin } from '../places/mapPlaces';
+import { aboutDist, toPlaceDetail, toPlaceItem, walkSpan } from '../places/mapPlaces';
 import { placesStore } from '../places/store';
 import { getLang, t } from '../i18n';
 import { chatStore, uid } from './store';
@@ -169,8 +169,9 @@ export async function nearestFirst(chatId: string, m: Message): Promise<boolean>
   if (!best) return true;
   const branch = sameBrand(m.choices);
   const title = best.title.replace(/[«»"]/g, '').trim();
-  const say = [t('place.nearestSay', { b: title, a: branchParts(best.address || best.region).street, d: fmtDist(best.distance_m, best.approx) }),
-    best.distance_m <= 5000 ? t('place.nearestWalk', { n: walkMin(best.distance_m) }) : '',
+  const walk = walkSpan(best.distance_m);
+  const say = [t('place.nearestSay', { b: title, a: branchParts(best.address || best.region).street, d: aboutDist(best.distance_m) }),
+    walk === 'few' ? t('place.nearestFew') : walk === 'far' ? t('place.nearestFar') : t('place.nearestWalk', { n: `${walk.from}–${walk.to}` }),
     best.status === 'expired' ? t('place.nearestExpired') : best.date_end ? t('place.nearestCert', { d: best.date_end }) : ''].filter(Boolean).join(' ');
   chatStore.add(chatId, { id: uid(), role: 'user', text: t('place.toMe') }, bot({
     placeDetails: placed.map((p) => toPlaceDetail(p)),

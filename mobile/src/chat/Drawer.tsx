@@ -47,7 +47,7 @@ export function Drawer() {
       <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: w, backgroundColor: c.bgSurface, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14, paddingHorizontal: 12,
         transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [-w, 0] }) }] }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingBottom: 18 }}>
-          <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 24, lineHeight: 30, color: c.textPrimary }}>Halal Damu</Text>
+          <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 24, lineHeight: 30, color: c.textPrimary }}>Halal ma?</Text>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.setView('history'); })} accessibilityRole="button" accessibilityLabel={t('hist.search')}
             style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
             <Icon name="search18" color={c.textPrimary} size={22} />

@@ -25,6 +25,22 @@ export function RoundButton({ icon, label, onPress, busy }: { icon: IconName; la
   );
 }
 
+/** Картаны жақындататын және алыстататын батырмалар (Патша, 2026-12-29). */
+export function ZoomButtons({ onZoom }: { onZoom: (by: number) => void }) {
+  const { c } = useTheme();
+  const hue = useHue();
+  return (
+    <View style={{ width: 48, borderRadius: 24, backgroundColor: c.bgBase, overflow: 'visible', ...lift }}>
+      {([['zoomin', 1, 'map.in'], ['zoomout', -1, 'map.out']] as const).map(([icon, by, label]) => (
+        <Pressable key={icon} onPress={() => onZoom(by)} accessibilityRole="button" accessibilityLabel={t(label)}
+          style={({ pressed }) => ({ height: 46, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
+          <Icon name={icon} color={hue(icon, c.textPrimary)} size={24} />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export function SearchBar({ value, onChange, onFocus, onBack }: { value: string; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
   const { c } = useTheme();
   return (

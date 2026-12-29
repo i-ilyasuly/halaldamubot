@@ -6,7 +6,7 @@ import { useTheme } from './useTheme';
 // менің орным; қызыл — орын белгісі, өшіру; қызғылт сары — өзгерту, ескерту; сары — сақтау, кеңес, жарық; көгілдір — камера;
 // күлгін — галерея, бекіту. Мұнда жоғы (жебелер, іздеу, жабу) мәтіннің түсімен қалады.
 const HUE: Partial<Record<IconName, Tint>> = {
-  share: 'green', newchat: 'green', up: 'green', ok: 'green', map: 'green', list: 'green',
+  share: 'green', newchat: 'green', up: 'green', ok: 'green', map: 'green', list: 'green', zoomin: 'green', zoomout: 'green',
   copy: 'blue', file24: 'blue', locate: 'blue',
   pin: 'red', trash: 'red', flag: 'red',
   pencil: 'orange', down: 'orange', alert: 'orange', wifioff: 'orange',

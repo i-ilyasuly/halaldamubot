@@ -25,14 +25,26 @@ export function useFinger() {
   const finger = useSharedValue<Finger>(NOWHERE);
   return useMemo(() => {
     let last = 0;
-    const move = (e: GestureResponderEvent) => {
-      const p = e.nativeEvent.touches?.[0] ?? e.nativeEvent, now = Date.now(), was = finger.get(), dt = Math.max(8, now - last) / 1000;
-      const go = was.on && now - last < 120;
-      finger.set({ on: true, x: p.pageX, y: p.pageY, vx: go ? was.vx * 0.4 + ((p.pageX - was.x) / dt) * 0.6 : 0, vy: go ? was.vy * 0.4 + ((p.pageY - was.y) / dt) * 0.6 : 0 });
+    const go = (x: number, y: number) => {
+      const now = Date.now(), was = finger.get(), dt = Math.max(8, now - last) / 1000, same = was.on && now - last < 120;
+      finger.set({ on: true, x, y, vx: same ? was.vx * 0.4 + ((x - was.x) / dt) * 0.6 : 0, vy: same ? was.vy * 0.4 + ((y - was.y) / dt) * 0.6 : 0 });
       last = now;
     };
     const lift = () => finger.set(NOWHERE);
-    return { finger, touch: { onTouchStart: move, onTouchMove: move, onTouchEnd: lift, onTouchCancel: lift } };
+    const spot = { x: 0, y: 0, at: 0 };          // саусақтың соңғы белгілі орны
+    let drag: { x: number; y: number; from: number } | null = null;
+    const onMove = (e: GestureResponderEvent) => { const p = e.nativeEvent.touches?.[0] ?? e.nativeEvent; spot.x = p.pageX; spot.y = p.pageY; spot.at = Date.now(); drag = null; go(p.pageX, p.pageY); };
+    return {
+      finger,
+      touch: { onTouchStart: onMove, onTouchMove: onMove, onTouchEnd: lift, onTouchCancel: lift },
+      // Чат сырғи бастағанда Android саусақты беттен тартып алады (onTouchCancel). Бірақ мәтін саусақпен бірге жүреді,
+      // сондықтан саусақтың орны сырғу мөлшерінен белгілі: қар одан бәрібір қашады (Патша, 2026-12-29).
+      scroll: {
+        begin: (offset: number) => { drag = Date.now() - spot.at < 600 ? { x: spot.x, y: spot.y, from: offset } : null; },
+        move: (offset: number) => { if (drag) go(drag.x, drag.y - (offset - drag.from)); },
+        end: () => { drag = null; lift(); },
+      },
+    };
   }, [finger]);
 }
 
@@ -57,7 +69,7 @@ export function Snow({ env, finger, run }: { env: Env; finger: SharedValue<Finge
     if (!w) { w = createWorld(e, seed); world.set(w); }
     const moved: number[] = [];
     step(w, Math.min(dt, 0.05), e, finger.get(), moved);
-    for (let k = 0; k < moved.length; k++) { const c = w.flakes[moved[k]]; cells[moved[k]].set({ x: c.x, y: c.y, r: c.r, o: c.o }); }
+    for (let k = 0; k < moved.length; k++) { const c = w.flakes[moved[k]]; cells[moved[k]].set({ x: c.x, y: c.y + c.b, r: c.r, o: c.o }); }
   }, [cells, finger, place, rest, seed, world]);
   const loop = useFrameCallback(tick, false);
   useEffect(() => { loop.setActive(run); return () => loop.setActive(false); }, [loop, run]);

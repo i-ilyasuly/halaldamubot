@@ -62,33 +62,28 @@ class Grid {
 }
 
 export type Spot = { id: string; x: number; y: number; w: number }; // w — атауымен белгінің ені; 0 — атауы жазылмайды
-export type Side = 'right' | 'left'; // жазу иконканың қай жағында
-
 /**
  * Атаулар бірін-бірі және көрші жарамды мекеменің иконкасын жаппайды; сыймағаны иконка күйінде қалып, карта үлкейгенде шығады.
  * spots — маңыздысынан бастап (жақыннан алысқа). keep — бос қалуы тиіс жерлер (өз орны, таңдалған мекеме). edge — шағын картаның шеті.
  */
-export function layTags(spots: Spot[], keep: Box[] = [], edge?: Box): Map<string, Side> {
-  const icons = new Grid(), taken = new Grid(), out = new Map<string, Side>();
+export function layTags(spots: Spot[], keep: Box[] = [], edge?: Box): Set<string> {
+  const icons = new Grid(), taken = new Grid(), out = new Set<string>();
   keep.forEach((b) => taken.add(b));
   spots.forEach((s) => { if (s.w) icons.add([s.x - DOT, s.y - DOT, s.x + DOT, s.y + DOT]); });
   spots.forEach((s) => {
     if (!s.w) return;
-    for (const side of ['right', 'left'] as const) {
-      const box = boxOf(s, side);
-      if (edge && (box[0] < edge[0] || box[2] > edge[2])) continue;
-      // Белгінің иконкасы тұрған шеті онсыз да орнында: көршіні жауып қалмауы тек жазуынан талап етіледі.
-      const words: Box = side === 'right' ? [s.x + TAG.icon / 2, box[1], box[2], box[3]] : [box[0], box[1], s.x - TAG.icon / 2, box[3]];
-      if (taken.busy(box) || icons.busy(words, s)) continue;
-      taken.add([box[0] - APART, box[1] - APART, box[2] + APART, box[3] + APART]);
-      out.set(s.id, side);
-      return;
-    }
+    const box = boxOf(s);
+    if (edge && (box[0] < edge[0] || box[2] > edge[2])) return;
+    // Белгінің иконкасы тұрған шеті онсыз да орнында: көршіні жауып қалмауы тек жазуынан талап етіледі.
+    if (taken.busy(box) || icons.busy([s.x + TAG.icon / 2, box[1], box[2], box[3]], s)) return;
+    taken.add([box[0] - APART, box[1] - APART, box[2] + APART, box[3] + APART]);
+    out.add(s.id);
   });
   return out;
 }
 
-export function boxOf(s: Spot, side: Side, size: { h: number; at: number } = TAG): Box {
-  const left = side === 'right' ? s.x - size.at : s.x + size.at - s.w;
+/** Иконкасы мекеменің дәл орнында, атауы әрқашан оның оң жағында тұрады (Патша, 2026-12-29). */
+export function boxOf(s: Spot, size: { h: number; at: number } = TAG): Box {
+  const left = s.x - size.at;
   return [left, s.y - size.h / 2, left + s.w, s.y + size.h / 2];
 }

@@ -36,7 +36,7 @@ export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; 
         <View style={{ width: 40 * s, height: 40 * s, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="shield22" color="#1F9D55" size={22 * s} />
         </View>
-        <Text style={{ fontFamily: font.semibold, fontSize: 20 * s, color: '#fff' }}>Halal Damu</Text>
+        <Text style={{ fontFamily: font.semibold, fontSize: 20 * s, color: '#fff' }}>Halal ma?</Text>
       </View>
       <Text style={{ position: 'absolute', right: 36 * s, top: 44 * s, fontFamily: font.regular, fontSize: 15 * s, lineHeight: 18 * s, color: '#fff', opacity: 0.85 }}>{d.date}</Text>
       {/* Статус */}

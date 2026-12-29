@@ -8,8 +8,8 @@ import { EASE } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
 import { useTheme } from '../theme/useTheme';
 import { openRoute, sharePlace } from './actions';
-import { rowAddress } from './address';
 import { GisButton } from './GisButton';
+import { placeSub } from './ListCard';
 import { PagerDots } from './PagerDots';
 import { PlaceHead } from './PlaceHead';
 import { OutlineButton } from './PlacesParts';
@@ -21,10 +21,9 @@ const BUTTON = 32;
 
 const Card = React.memo(function Card({ p, w, onPress }: { p: PlaceDetail; w: number; onPress: (p: PlaceDetail) => void }) {
   const { c } = useTheme();
-  const sub = p.dist ? [p.dist, rowAddress(p.address ?? '')].filter(Boolean).join(' · ') : p.address || p.subtitle;
   return (
     <Pressable onPress={() => onPress(p)} style={{ width: w, padding: 10, gap: 8, borderRadius: 18, backgroundColor: c.bgBase, boxShadow: SHADOW.lift }}>
-      <PlaceHead title={p.title} sub={sub} kind={kindOf(p.tone)} until={p.until} image={p.image} />
+      <PlaceHead title={p.title} sub={placeSub(p)} kind={kindOf(p.tone)} until={p.until} image={p.image} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <GisButton height={BUTTON} onPress={async () => { if (!(await openRoute(p))) Alert.alert(t('place.routeFail')); }} />
         <OutlineButton height={BUTTON} label={t('place.shareBtn')} flex={1} onPress={async () => {

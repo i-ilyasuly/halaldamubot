@@ -10,15 +10,16 @@ import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
 import { REF } from '../../src/theme/tokens';
-import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControls';
+import { CategoryBar, RoundButton, SearchBar, ZoomButtons } from '../../src/places/MapControls';
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
 import { cityCenter } from '../../src/places/cities';
 import { ALL_KZ, prefsStore, usePrefs } from '../../src/prefs';
-import { metres, rowAddress } from '../../src/places/address';
+import { metres } from '../../src/places/address';
 import { CardDeck } from '../../src/places/CardDeck';
+import { ListCard, placeItem } from '../../src/places/ListCard';
 import { toPoints } from '../../src/places/points';
-import { MAP_FULL, PlaceRow, PrimaryButton } from '../../src/places/PlacesParts';
+import { MAP_FULL, PrimaryButton } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { type } from '../../src/theme/type';
@@ -50,6 +51,7 @@ export default function Places() {
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
   // Камера баратын мекеме: картадан, тізімнен не чаттан басылғаны. Карточканы сырғыту камераны үлкейтпейді, тек көрінбей тұрғанына жылжытады.
   const [goal, setGoal] = useState<{ p: PlaceDetail; n: number } | null>(() => (pick ? { p: pick, n: 0 } : null));
+  const [zoom, setZoom] = useState<{ by: number; n: number } | undefined>(); // «+» мен «−» батырмалары
   const [reveal, setReveal] = useState<{ lat: number; lon: number; n: number } | undefined>();
   const target = React.useCallback((p: PlaceDetail | null) => { setPick(p); setGoal((v) => (p ? { p, n: (v?.n ?? 0) + 1 } : null)); }, []);
   const base = React.useRef<{ lat: number; lon: number } | null>(null); // тізімнің қашықтықтары осы жерден есептелген
@@ -188,7 +190,7 @@ export default function Places() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
       <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, overflow: 'hidden' }} onLayout={(e) => setBoxH(e.nativeEvent.layout.height)}>
-        {start || demo ? <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} reveal={reveal} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); target(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} /> : null}
+        {start || demo ? <PlaceMap spec={spec} points={demo ? [] : points} only={only} me={me ?? undefined} selected={sel?.id} focus={center} reveal={reveal} zoom={zoom} onTouch={() => { touched.current = true; }} onSelect={(id) => { setCam(null); target(shown.find((p) => p.id === id) ?? null); }} topPadding={head + headH} bottomPadding={sheetH} width="100%" height={boxH} /> : null}
       </View>
       {asList ? (
         <View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgBase }}>
@@ -197,7 +199,7 @@ export default function Places() {
             onScrollBeginDrag={() => Keyboard.dismiss()}
             ListHeaderComponent={!near.length && far.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary, paddingVertical: 4 }}>{t('map.far')}</Text> : undefined}
             ListEmptyComponent={<Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(status === 'loading' ? 'map.loading' : all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>}
-            renderItem={({ item, index }) => <PlaceRow n={index + 1} item={{ ...item, sub: item.dist ? `${item.dist} · ${rowAddress(item.address ?? '')}` : item.address || item.subtitle }} onPress={() => choose(item)} />} />
+            renderItem={({ item, index }) => <ListCard n={index + 1} item={placeItem(item)} onPress={() => choose(item)} />} />
         </View>
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 8 }}>
@@ -205,9 +207,14 @@ export default function Places() {
         <CategoryBar value={chip} onChange={(v) => { setCam(null); setCategory(v); }} />
       </View>
       {!asList || !kb ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
           <RoundButton icon={asList ? 'map' : 'list'} label={t(asList ? 'map.map' : 'map.list')} onPress={() => { Keyboard.dismiss(); setAsList((v) => !v); }} />
-          {asList ? null : <RoundButton icon="locate" label={t('map.me')} busy={status === 'loading'} onPress={() => locate(true)} />}
+          {asList ? null : (
+            <View pointerEvents="box-none" style={{ gap: 10 }}>
+              <ZoomButtons onZoom={(by) => { touched.current = true; setZoom((v) => ({ by, n: (v?.n ?? 0) + 1 })); }} />
+              <RoundButton icon="locate" label={t('map.me')} busy={status === 'loading'} onPress={() => locate(true)} />
+            </View>
+          )}
         </View>
       ) : null}
       {asList ? null : sel ? (

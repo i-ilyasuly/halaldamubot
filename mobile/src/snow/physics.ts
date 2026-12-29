@@ -7,8 +7,11 @@ const LIFE = 75, MELT = 2.2;           // жатқан ұшқын осынша �
 const FLEE = 66, SWEEP = 24;           // саусақтан қашатын және саусақ сыпыратын аралық
 const GRAVITY = 560;
 
+const LAG = 90;                         // пернетақта ашылғандай үлкен жылжуда серіппе осыдан артық созылмайды
+
 const IDLE = 0, FALLING = 1, RESTING = 2, THROWN = 3, MELTING = 4;
-export type Flake = { on: number; x: number; y: number; vx: number; vy: number; r: number; vr: number; s: number; v: number; p: number; o: number; age: number };
+export type Flake = { on: number; x: number; y: number; vx: number; vy: number; r: number; vr: number; s: number; v: number; p: number; o: number; age: number; b: number; bv: number };
+// b — жатқан ұшқынның өз орнынан ауытқуы: жолақ биіктесе не аласарса, қар оған серіппемен ілеседі; bv — сол ауытқудың жылдамдығы.
 export type World = { flakes: Flake[]; floor: number; loose: number; seed: number };
 /** floor — жолақтың үстіңгі шеті, left/right/round — оның шеттері мен бұрышының радиусы, dim — жауып тұрғанының күші. */
 export type Env = { w: number; h: number; floor: number; left: number; right: number; round: number; dim: number };
@@ -30,14 +33,14 @@ function spawn(w: World, f: Flake, env: Env, y: number) {
   'worklet';
   f.on = FALLING; f.x = rnd(w, 0, env.w); f.y = y; f.vx = 0; f.vy = 0;
   f.v = 20 + (f.s - 7) * 3.4 + rnd(w, 0, 12); // ірісі жақын: тезірек түседі
-  f.p = rnd(w, 0, 6.28); f.r = rnd(w, 0, 6.28); f.vr = rnd(w, -0.8, 0.8); f.o = 0; f.age = 0;
+  f.p = rnd(w, 0, 6.28); f.r = rnd(w, 0, 6.28); f.vr = rnd(w, -0.8, 0.8); f.o = 0; f.age = 0; f.b = 0; f.bv = 0;
 }
 
 export function createWorld(env: Env, seed: number): World {
   'worklet';
   const w: World = { flakes: [], floor: env.floor, loose: 0, seed: (Math.floor(seed) % 2147483646) + 1 };
   for (let i = 0; i < COUNT; i++) {
-    const f: Flake = { on: IDLE, x: 0, y: -99, vx: 0, vy: 0, r: 0, vr: 0, s: sizeOf(i), v: 0, p: 0, o: 0, age: 0 };
+    const f: Flake = { on: IDLE, x: 0, y: -99, vx: 0, vy: 0, r: 0, vr: 0, s: sizeOf(i), v: 0, p: 0, o: 0, age: 0, b: 0, bv: 0 };
     w.flakes.push(f);
   }
   // Жиыла шықпайды: алғашқысы бірден, қалғаны біртіндеп келеді. Өлшемі араласуы үшін нөмірлері шашыраңқы алынады.
@@ -84,7 +87,8 @@ function touchDown(w: World, env: Env, f: Flake, dt: number) {
   const drop = Math.max(l, r) - top;
   if (f.on === THROWN && Math.abs(f.vx) > 45) { f.y = top; f.vy = -Math.abs(f.vy) * 0.22; f.vx *= Math.exp(-0.9 * dt); f.vr = f.vx / 14; return; } // сырғиды
   if (drop > f.s * 0.3) { f.x += (l > r ? -1 : 1) * 46 * dt; f.y = top; f.r += (l > r ? -1 : 1) * 5 * dt; return; }                            // үйіндіден домалайды
-  f.on = RESTING; f.y = top; f.vx = 0; f.vy = 0; f.age = 0;
+  // Сәл шөгіп барып жатады: қатты зат емес, қар.
+  f.on = RESTING; f.b = 0; f.bv = Math.min(60, Math.max(0, f.vy + f.v)); f.y = top; f.vx = 0; f.vy = 0; f.age = 0;
 }
 
 /** Бір қадам. Орны өзгерген ұшқындардың нөмірін moved-қа жазады. */
@@ -92,17 +96,31 @@ export function step(w: World, dt: number, env: Env, finger: Finger, moved: numb
   'worklet';
   const F = w.flakes, shift = env.floor - w.floor;
   let falling = 0, resting = 0, oldest = -1, spare = -1;
-  // Пернетақта ашылса не мәтін көбейсе, жолақпен бірге жылжиды.
-  if (shift) { w.floor = env.floor; for (let i = 0; i < F.length; i++) if (F[i].on === RESTING || F[i].on === MELTING) { F[i].y += shift; moved.push(i); } }
+  // Мәтін көбейіп, жолақ биіктесе не пернетақта ашылса, қардың жаңа орны бірден белгілі, ал өзі оған серіппемен жетеді:
+  // әр ұшқынның серпімі өзінше, сондықтан үйінді толқып барып басылады (Патша, 2026-12-29).
+  if (shift) {
+    w.floor = env.floor;
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i];
+      if (f.on === RESTING || f.on === MELTING) { f.y += shift; f.b = Math.max(-LAG, Math.min(LAG, f.b - shift)); }
+      else if (f.on !== IDLE && shift < 0 && over(env, f.x) && f.y > env.floor && f.y < env.floor - shift + 6) f.y = env.floor - f.s * 0.34; // жолақ астына түсіп қалмайды
+    }
+  }
 
   for (let i = 0; i < F.length; i++) {
     const f = F[i];
     if (f.on === IDLE) { spare = i; continue; }
-    const dx = f.x - finger.x, dy = f.y - finger.y, d = finger.on ? Math.max(1, Math.sqrt(dx * dx + dy * dy)) : 1e9;
+    if (f.b || f.bv) {
+      const k = 210 + ((i * 53) % 100) * 2.2;
+      f.bv -= (k * f.b + 0.92 * Math.sqrt(k) * f.bv) * dt; f.b += f.bv * dt; f.r += f.bv * dt * 0.02;
+      if (Math.abs(f.b) < 0.15 && Math.abs(f.bv) < 3) { f.b = 0; f.bv = 0; }
+      moved.push(i);
+    }
+    const dx = f.x - finger.x, dy = f.y + f.b - finger.y, d = finger.on ? Math.max(1, Math.sqrt(dx * dx + dy * dy)) : 1e9;
     if (f.on === RESTING || f.on === MELTING) {
       if (d < SWEEP + f.s) { // сыпырылды: саусақтың бағытымен ұшады
         const push = 1 - d / (SWEEP + f.s);
-        f.on = THROWN; f.o = 1; w.loose = 1;
+        f.on = THROWN; f.o = 1; w.loose = 1; f.y += f.b; f.b = 0; f.bv = 0;
         f.vx = finger.vx * rnd(w, 0.7, 1.05) + (dx / d) * (50 + 90 * push);
         f.vy = Math.min(-50, finger.vy * 0.5 - rnd(w, 60, 190)); f.vr = rnd(w, -9, 9);
       } else if (f.on === RESTING) {
@@ -145,7 +163,7 @@ export function step(w: World, dt: number, env: Env, finger: Finger, moved: numb
     w.loose = 0;
     for (let i = 0; i < F.length; i++) {
       const f = F[i];
-      if (f.on === RESTING && support(w, env, f.x, f.s, f, f.y + 0.01) > f.y + 1.2) { f.on = THROWN; f.vx = 0; f.vy = 0; f.vr = 0; w.loose = 1; }
+      if (f.on === RESTING && support(w, env, f.x, f.s, f, f.y + 0.01) > f.y + 1.2) { f.on = THROWN; f.y += f.b; f.b = 0; f.bv = 0; f.vx = 0; f.vy = 0; f.vr = 0; w.loose = 1; }
     }
   }
 }

@@ -129,13 +129,13 @@ tabs = "export const TAB_GLYPH = {\n" + "\n".join(f"  {k}: {{ " + ", ".join(f"{s
 
 # Мәтін ішіндегі белгі: смайликтің өз кодында біздің иконка тұрады, сондықтан мәтін белгіленіп, көшірілгенде «✅» болып қала береді.
 BOX, MID = 1120 / 24, 350  # 16 dp мәтінде 18 dp; ортасы бас әріптің ортасында
-FONTS = {"MarksCert": {0x2705: "active", 0x26A0: "expired", 0x274C: "stopped"}, "MarksFood": {0x2705: "allowed", 0x26A0: "doubt", 0x274C: "haram"}}
+FONTS = {"MarksCert": {0x2705: "active", 0x26A0: "expired", 0x274C: "stopped", 0x1F52D: "source"}, "MarksFood": {0x2705: "allowed", 0x26A0: "doubt", 0x274C: "haram"}}
 for family, chars in FONTS.items():
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
     for code, kind in chars.items():
         pen = TTGlyphPen(None)
         # SVG-де y төмен қарайды: айналдырғанда бағыты да ауысады, TrueType-қа керегі сол.
-        for _, p, *_rest in layers_of(SPEC["status"][kind]):
+        for _, p, *_rest in layers_of(SPEC["status"].get(kind) or SPEC["mark"][kind]):
             pathops.simplify(p, fix_winding=True).draw(TransformPen(Cu2QuPen(pen, 1.0), (BOX, 0, 0, -BOX, 20, MID + 12 * BOX)))
         glyphs[f"u{code:04X}"] = pen.glyph()
     fb = FontBuilder(1000, isTTF=True)

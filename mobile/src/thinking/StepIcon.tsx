@@ -10,10 +10,10 @@ import { COLOR } from './model';
 // Әр қадамның өз иконкасы мен қимылы (Патша таңдаған, 2026-12-29). Үш түс кезектеседі, сондықтан бірінен кейін бірі келетін
 // екі қадам ешқашан бір түсті болмайды: ойлану сары, база жасыл, сайттар көк, орындар жасыл, сурет көк, штрихкод сары.
 const BLUE = 0, GREEN = 1, YELLOW = 2;
-const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'orbit' | 'blink' }> = {
+const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' }> = {
   think: { hue: YELLOW, move: 'glow' },
   base: { hue: GREEN, move: 'wave' },
-  web: { hue: BLUE, move: 'orbit' },
+  web: { hue: BLUE, move: 'scan' },
   places: { hue: GREEN, move: 'wave' },
   photo: { hue: BLUE, move: 'blink' },
   barcode: { hue: YELLOW, move: 'wave' },
@@ -53,16 +53,13 @@ function Glow({ size, clock, still }: Part) {
   );
 }
 
-// Ұлғайтқыш шеңбер бойымен іздейді; көз екі секундта бір жыпылықтайды.
-function Moving({ kind, size, clock, still, children }: Part & { kind: 'orbit' | 'blink'; children: React.ReactNode }) {
+// Телескоптың дүрбісі аяғында тұрып аспанды шолады (қабаттары: дүрбісі толық, аяғы ашық); көз екі секундта бір жыпылықтайды.
+function Moving({ kind, size, clock, still, children }: Part & { kind: 'scan' | 'blink'; children: React.ReactNode }) {
   const style = useAnimatedStyle(() => {
-    if (still) return { transform: [{ translateX: 0 }, { translateY: 0 }, { scaleY: 1 }] };
-    if (kind === 'orbit') {
-      const a = (clock.get() / 1800) * 2 * Math.PI;
-      return { transform: [{ translateX: Math.cos(a) * size * 0.09 }, { translateY: Math.sin(a) * size * 0.09 }, { scaleY: 1 }] };
-    }
+    if (still) return { transform: [{ rotate: '0deg' }, { scaleY: 1 }] };
+    if (kind === 'scan') return { transform: [{ rotate: `${Math.sin((clock.get() / 2600) * 2 * Math.PI) * 13}deg` }, { scaleY: 1 }] };
     const t = (clock.get() % 2200) / 2200;
-    return { transform: [{ translateX: 0 }, { translateY: 0 }, { scaleY: 1 - 0.9 * Math.max(0, 1 - Math.abs(t - 0.5) / 0.08) }] };
+    return { transform: [{ rotate: '0deg' }, { scaleY: 1 - 0.9 * Math.max(0, 1 - Math.abs(t - 0.5) / 0.08) }] };
   });
   return <Animated.View style={style}>{children}</Animated.View>;
 }
@@ -75,7 +72,13 @@ export const StepIcon = React.memo(function StepIcon({ kind, scheme, size, clock
     <Animated.View key={kind} entering={show} style={{ width: size, height: size }}>
       {move === 'glow' ? <><Glow {...part} /><View style={fill}><Art layers={layers} size={size} color={color} /></View></> : null}
       {move === 'wave' ? layers.map((l, i) => <Wave key={i} layer={l} i={i} color={color} {...part} />) : null}
-      {move === 'orbit' || move === 'blink' ? <Moving kind={move} {...part}><Art layers={layers} size={size} color={color} /></Moving> : null}
+      {move === 'blink' ? <Moving kind={move} {...part}><Art layers={layers} size={size} color={color} /></Moving> : null}
+      {move === 'scan' ? (
+        <>
+          <Art layers={layers.filter(([, o]) => o !== undefined)} size={size} color={color} />
+          <View style={fill}><Moving kind={move} {...part}><Art layers={layers.filter(([, o]) => o === undefined)} size={size} color={color} /></Moving></View>
+        </>
+      ) : null}
     </Animated.View>
   );
 });

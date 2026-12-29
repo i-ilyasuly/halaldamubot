@@ -4,12 +4,20 @@ import { Status, StatusKind } from '../components/Status';
 import { font } from '../theme/fonts';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
+import { kindOf } from '../components/AnswerCard';
+import { rowAddress } from './address';
 import { PlaceHead } from './PlaceHead';
+import type { PlaceDetail } from './store';
 
 /** place — мекеме (суреті мен мерзімі бар биік карточка); болмаса, қоспа: аты, түсіндірмесі, мәртебесі. */
 export type ListItem = { title: string; sub: string; kind: StatusKind; place?: { image?: string; until?: string } };
 
-/** Чаттағы тізімнің карточкасы. Нөмірі карточканың сыртында, сол жағында, ортасында, фонсыз (Патша, 2026-12-28). */
+/** Мекеменің карточкадағы екінші жолы: қашықтығы, сосын көшесі. */
+export const placeSub = (p: PlaceDetail) => (p.dist ? [p.dist, rowAddress(p.address ?? '')].filter(Boolean).join(' · ') : p.address || p.subtitle);
+export const placeItem = (p: PlaceDetail): ListItem => ({ title: p.title, sub: placeSub(p), kind: kindOf(p.tone), place: { image: p.image, until: p.until } });
+
+/** Мекемелер тізімінің карточкасы: чатта да, карта бетінің тізімінде де осы, сондықтан дизайны қашан да бірдей (Патша, 2026-12-29).
+ *  Нөмірі карточканың сыртында, сол жағында, ортасында, фонсыз (Патша, 2026-12-28). */
 export function ListCard({ n, item, onPress }: { n: number; item: ListItem; onPress?: () => void }) {
   const { c } = useTheme();
   return (

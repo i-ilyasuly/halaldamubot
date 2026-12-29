@@ -34,6 +34,8 @@ export function wholeStatus(text: string): { kind: StatusKind; text: string } | 
 }
 
 /** Белгінің қарпі мен таңбасы. Таңба смайликтің өзі: мәтін белгіленіп көшірілгенде мағынасы жоғалмайды. */
+/** «Дереккөз:» сөзінің орнындағы телескоп (Патша, 2026-12-29): MarksCert қарпінде 🔭 орнында Iconsax иконкасы тұрады. */
+export const SOURCE_MARK = '🔭';
 export const MARK_CHAR: Record<StatusKind, readonly [font: 'MarksCert' | 'MarksFood', char: string]> = {
   active: ['MarksCert', '✅'], expired: ['MarksCert', '⚠'], soon: ['MarksCert', '⚠'], stopped: ['MarksCert', '❌'],
   allowed: ['MarksFood', '✅'], doubt: ['MarksFood', '⚠'], none: ['MarksFood', '⚠'], haram: ['MarksFood', '❌'],

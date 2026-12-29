@@ -112,7 +112,7 @@ export default function ChatScreen() {
   const still = useReducedMotion();
   const { width, fontScale } = useWindowDimensions();
   const snowing = usePrefs().snow ?? !still;
-  const { finger, touch } = useFinger();
+  const { finger, touch, scroll: trail } = useFinger();
   const focused = useIsFocused();
   const [awake, setAwake] = useState(true);
   useEffect(() => { const sub = AppState.addEventListener('change', (s) => setAwake(s !== 'background')); return () => sub.remove(); }, []);
@@ -285,12 +285,14 @@ export default function ChatScreen() {
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)} {...(snowing ? touch : null)}>
       <Animated.ScrollView
         ref={scroll.ref}
-        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: pad }}
+        // Тарих беті толық жапқанда чаттың өзі де жасырылады: Патшаның телефонында мәртебе белгілері оның үстіне шығып кеткен (2026-12-29).
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: pad, opacity: covered ? 0 : 1 }}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
-        onScroll={scroll.onScroll}
+        onScroll={(e) => { scroll.onScroll(e); trail.move(e.nativeEvent.contentOffset.y); }}
+        onScrollEndDrag={trail.end}
         onLayout={scroll.onView}
-        onScrollBeginDrag={() => { scroll.stop(); land(); }}
+        onScrollBeginDrag={(e) => { scroll.stop(); land(); trail.begin(e.nativeEvent.contentOffset.y); }}
         contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: head, paddingBottom: inputH } : { paddingHorizontal: BUBBLE.edge, paddingTop: head, paddingBottom: TAIL + inputH, opacity: scroll.hidden ? 0 : 1 }}
         keyboardShouldPersistTaps="handled"
       >
@@ -309,7 +311,7 @@ export default function ChatScreen() {
         </View>
       </View>
 
-      {!empty ? <BarFade height={inputH} bottom={pad} /> : null}
+      {!empty && !covered ? <BarFade height={inputH} bottom={pad} /> : null}
       <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6, opacity: covered ? 0 : 1 }}>
         {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} onOpen={openPhoto} /> : null}
@@ -324,6 +326,8 @@ export default function ChatScreen() {
       </View>
 
       {snowing && areaH > 0 && !covered ? <Snow env={snowEnv} finger={finger} run={focused && awake} /> : null}
+      {/* Жазып отырғанда жиналған қарға тисе, пернетақта жабылмайды: бұл жолақ басуды чаттың мәтініне жеткізбейді, саусақты қар ғана көреді. */}
+      {snowing && kb && !covered ? <View onStartShouldSetResponder={() => true} style={{ position: 'absolute', left: 16, right: 16, top: snowEnv.floor - 32, height: 36 }} /> : null}
 
       {launch ? <SendFlight key={launch.id} launch={launch} onLand={land} /> : null}
 

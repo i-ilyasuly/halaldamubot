@@ -10,7 +10,7 @@ import { useHue } from '../theme/hue';
 import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
-import { kindAfter, MARK, MARK_CHAR, wholeStatus } from './marks';
+import { kindAfter, MARK, MARK_CHAR, SOURCE_MARK, wholeStatus } from './marks';
 import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, SOURCE, statusWidth, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
@@ -139,14 +139,29 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
     }
     if (typeof n === 'string' || !BLOCK.has(n.tag)) { run.push(n); continue; }
     flushRun();
-    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (isSource(n) ? [SOURCE, { color: c.textSecondary }] : undefined) : HEAD[n.tag]}>{trim(isSource(n) ? n.children.map(noSite) : n.children).map((k, i) => <Inline key={i} n={k} />)}</Text>, n);
+    const src = isSource(n);
+    const words = trim(src ? unlabel(n.children.map(noSite)) : n.children).map((k, i) => <Inline key={i} n={k} />);
+    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (src ? [SOURCE, { color: c.textSecondary }] : undefined) : HEAD[n.tag]}>{src ? <Text style={{ fontFamily: 'MarksCert', fontSize: 14 }}>{SOURCE_MARK}</Text> : null}{src ? '\u00a0' : null}{words}</Text>, n);
   }
   flush();
   return <View>{out}</View>;
 }
 const P: Node = { tag: 'p', attrs: {}, children: [] };
 /** «Дереккөз: …» жолы: жауаптың өзі емес, анықтама, сондықтан кіші әрі бозғылт (Патша, 2026-12-27). */
-const isSource = (n: Node) => /^\s*(дереккөз|источник)[а-яәіңғүұқөһ]*\s*:/i.test(plainOf(n));
+const LABEL = /^\s*(дереккөз|источник)[а-яәіңғүұқөһ]*\s*:\s*/i;
+const isSource = (n: Node) => LABEL.test(plainOf(n));
+/** «Дереккөз:» сөзі жазылмайды, орнында телескоп тұрады; сілтемелері қалады. */
+function unlabel(nodes: (Node | string)[]): (Node | string)[] {
+  let left = LABEL.exec(nodes.map((k) => (typeof k === 'string' ? k : plainOf(k))).join(''))?.[0].length ?? 0;
+  const cut = (k: Node | string): Node | string => {
+    if (!left) return k;
+    if (typeof k !== 'string') return { ...k, children: k.children.map(cut) };
+    const n = Math.min(left, k.length);
+    left -= n;
+    return k.slice(n);
+  };
+  return nodes.map(cut);
+}
 
 /** Сілтеменің артындағы «(fatua.kz)» керек емес: сайты сілтеменің өзінде тұр (Патша, 2026-12-28). Бұрынғы чаттарда да жасырылады. */
 const noSite = (k: Node | string) => (typeof k === 'string' ? k.replace(/\s*\((?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\/?\)/g, '') : k);

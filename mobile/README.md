@@ -1,4 +1,4 @@
-# Halal Damu · мобильді қосымша (Expo / React Native)
+# Halal ma? · мобильді қосымша (Expo / React Native)
 
 Android бірінші. Дизайн дерегі — Figma `HD Tokens` (түстер, радиус); эталон экран 393×852.
 

@@ -11,7 +11,7 @@ import { metres } from './address';
 import { Aim, aimAt, strayed, zoomFor } from './camera';
 import { ME, pinOf } from './pins';
 import { NAMED, Tag } from './Tag';
-import { project, Side, TAG, TAG_ON, tagOf } from './tags';
+import { project, TAG, TAG_ON, tagOf } from './tags';
 import { TagAt, useTags } from './useTags';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
@@ -52,13 +52,13 @@ const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress 
  * өзгереді: әр өзгеріс — ішіндегісі дайын тұрған жаңа сурет. Біріншісіне дейін белгі көрінбейді, орнында иконкасы тұрады.
  */
 const REDRAW = [90, 600];
-const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: MapPoint; side: Side; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
+const Named = React.memo(function Named({ p, on, scheme, onPress }: { p: MapPoint; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
   const [step, setStep] = useState(0);
   useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
   const { w } = tagOf(p.title, on), { at, h } = on ? TAG_ON : TAG, box = w + 1 + (step % 2); // шеттегі бос 1–2 dp
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: (side === 'left' ? w - at : at) / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
-      <View collapsable={false} style={{ width: box, height: h, alignItems: 'flex-start' }}><Tag title={p.title} kind={p.kind} side={side} scheme={scheme} on={on} /></View>
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: at / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
+      <View collapsable={false} style={{ width: box, height: h, alignItems: 'flex-start' }}><Tag title={p.title} kind={p.kind} scheme={scheme} on={on} /></View>
     </Marker>
   );
 });
@@ -66,7 +66,7 @@ const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: M
 /** Атаулардың саны көп, бәрін бір сәтте салса, карта сол кезде селт етіп қатады. Сондықтан тұрғандары орнында қалып, жаңалары
  *  аз-аздан, саусақ картада жоқ кезде ғана қосылады (Патша, 2026-12-29). */
 const BATCH = 3, EVERY = 48;
-const keyOf = (v: TagAt) => `${v.p.id}-${v.side}`;
+const keyOf = (v: TagAt) => v.p.id;
 function useSteady(want: TagAt[], held: React.RefObject<boolean>): TagAt[] {
   const [live, setLive] = useState<TagAt[]>([]);
   const has = useRef(live);
@@ -99,7 +99,7 @@ function useChunks<T>(all: T[]): T[] {
   return useMemo(() => (n >= all.length ? all : all.slice(0, n)), [all, n]);
 }
 
-export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, reveal, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, reveal, zoom, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
   const { scheme } = useTheme();
   const ref = useRef<MapView>(null);
   const { width: screen } = useWindowDimensions();
@@ -154,6 +154,17 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
     goal.current = null;
     ref.current?.animateCamera({ center: { latitude: reveal.lat, longitude: reveal.lon }, zoom: at.zoom, heading: at.heading, pitch: at.pitch, altitude: 0 }, { duration: 350 });
   }, [reveal?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // «+» мен «−»: қатарынан жылдам басылса, әр басу алдыңғысының үстіне қосылады.
+  const next = useRef<{ zoom: number; until: number } | null>(null);
+  useEffect(() => {
+    const at = now.current;
+    if (!zoom || !at || lite) return;
+    const from = next.current && Date.now() < next.current.until ? next.current.zoom : at.zoom;
+    const to = Math.min(20, Math.max(4, from + zoom.by));
+    next.current = { zoom: to, until: Date.now() + 600 };
+    goal.current = null;
+    ref.current?.animateCamera({ zoom: to }, { duration: 260 });
+  }, [zoom?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Төменгі карточка шығып, картаның ашық бөлігі өзгерсе, кітапхана жүріп бара жатқан камераны тоқтатып тастайды: нысанаға қайта қоямыз.
   useEffect(() => { if (up && goal.current && Date.now() < goal.current.until) put(); }, [topPadding, bottomPadding, height]); // eslint-disable-line react-hooks/exhaustive-deps
   // Өз орнының айналасы: көк нүктенің өзін Google жылжытады, шеңбері он метрден көп жүргенде соңынан барады.
@@ -198,9 +209,9 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
         mapPadding={{ top: topPadding, left: 0, right: 0, bottom: bottomPadding }}
       >
         {dots}
-        {tags.map(({ p, side }) => <Named key={`${p.id}-${side}-${scheme}`} p={p} side={side} scheme={scheme} onPress={press} />)}
+        {tags.map(({ p }) => <Named key={`${p.id}-${scheme}`} p={p} scheme={scheme} onPress={press} />)}
         {!chosen ? null : NAMED.has(chosen.kind)
-          ? <Named key={`${chosen.id}-on-${scheme}`} p={chosen} side="right" on scheme={scheme} onPress={press} />
+          ? <Named key={`${chosen.id}-on-${scheme}`} p={chosen} on scheme={scheme} onPress={press} />
           : <Marker key={`${chosen.id}-on-${scheme}`} coordinate={{ latitude: chosen.lat, longitude: chosen.lon }} image={pinOf(scheme, chosen.kind).on} anchor={MID} tracksViewChanges={false} zIndex={10} onPress={() => press(chosen.id)} />}
         {here && !lite ? <Marker coordinate={{ latitude: here.lat, longitude: here.lon }} image={ME} anchor={MID} tracksViewChanges={false} zIndex={1} tappable={false} /> : null}
       </MapView>
