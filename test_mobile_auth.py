@@ -126,7 +126,10 @@ class MobileAuthTest(unittest.TestCase):
         self.assertEqual(cfg["googleClientId"], mobile_auth.DEFAULT_GOOGLE_WEB_CLIENT_ID)
         self.assertTrue(cfg["telegram"])
         self.assertEqual(cfg["telegramBot"], "halaldamu_bot")
-        self.assertIsNone(cfg["telegramLogin"])
+        self.assertEqual(cfg["telegramLogin"], {
+            "clientId": mobile_auth.DEFAULT_TELEGRAM_LOGIN_CLIENT_ID,
+            "redirectUri": mobile_auth.DEFAULT_TELEGRAM_LOGIN_REDIRECT,
+        })
         self.assertFalse(cfg["apple"])
 
     def test_verify_id_token_crypto_and_stdlib(self):

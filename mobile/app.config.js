@@ -2,7 +2,8 @@
 // ол GOOGLE_MAPS_ANDROID_KEY орта айнымалысынан оқылады (Cloud Build оны Secret Manager-ден береді).
 module.exports = ({ config }) => {
   const key = process.env.GOOGLE_MAPS_ANDROID_KEY || '';
-  const tgHost = (process.env.TELEGRAM_LOGIN_HOST || '').trim();
+  // BotFather → @halaldamu_bot → Login Widget берген App Link домені (құпия емес).
+  const tgHost = (process.env.TELEGRAM_LOGIN_HOST || 'app694630658-login.tg.dev').trim();
   const tgFilters = tgHost
     ? [{
         action: 'VIEW',

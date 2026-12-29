@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 
 DEFAULT_GOOGLE_WEB_CLIENT_ID = "574858688456-ls5c8i7064896durk6gh6l4jje40k42e.apps.googleusercontent.com"
 DEFAULT_TG_BOT = "halaldamu_bot"
+DEFAULT_TELEGRAM_LOGIN_CLIENT_ID = "8734616545"
+DEFAULT_TELEGRAM_LOGIN_REDIRECT = "https://app694630658-login.tg.dev/tglogin"
 
 ACCESS_TTL_SEC = 3600
 REFRESH_TTL_SEC = 60 * 86400
@@ -148,8 +150,12 @@ def telegram_bot_username():
 
 
 def telegram_login_config():
-    cid = (os.environ.get("TELEGRAM_LOGIN_CLIENT_ID") or "").strip()
-    redirect = (os.environ.get("TELEGRAM_LOGIN_REDIRECT") or "").strip()
+    raw_cid = os.environ.get("TELEGRAM_LOGIN_CLIENT_ID")
+    raw_redirect = os.environ.get("TELEGRAM_LOGIN_REDIRECT")
+    if raw_cid is not None and raw_cid.strip().lower() == "none":
+        return None
+    cid = raw_cid.strip() if (raw_cid is not None and raw_cid.strip()) else DEFAULT_TELEGRAM_LOGIN_CLIENT_ID
+    redirect = raw_redirect.strip() if (raw_redirect is not None and raw_redirect.strip()) else DEFAULT_TELEGRAM_LOGIN_REDIRECT
     if _NUMERIC_RE.match(cid) and _TG_REDIRECT_RE.match(redirect):
         return {"clientId": cid, "redirectUri": redirect}
     return None

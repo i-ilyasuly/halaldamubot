@@ -60,7 +60,10 @@ const DEFAULT_CFG: AuthConfig = {
   googleClientId: '574858688456-ls5c8i7064896durk6gh6l4jje40k42e.apps.googleusercontent.com',
   telegram: true,
   telegramBot: 'halaldamu_bot',
-  telegramLogin: null,
+  telegramLogin: {
+    clientId: '8734616545',
+    redirectUri: 'https://app694630658-login.tg.dev/tglogin',
+  },
   apple: false,
 };
 
