@@ -12,10 +12,15 @@ import { t } from '../src/i18n';
 import { font } from '../src/theme/fonts';
 import { useTheme } from '../src/theme/useTheme';
 
+const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
+
 export default function TelegramOidcReturn() {
   const { c, scheme } = useTheme();
   const at = AUTH_THEME[scheme];
-  const { code, error, state } = useLocalSearchParams<{ code?: string; error?: string; state?: string }>();
+  const params = useLocalSearchParams<{ code?: string | string[]; error?: string | string[]; state?: string | string[] }>();
+  const code = first(params.code);
+  const error = first(params.error);
+  const state = first(params.state);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const ran = useRef<string | null>(null);
 
@@ -50,10 +55,11 @@ export default function TelegramOidcReturn() {
 
   const key = [code, error, state].filter(Boolean).join('|');
   useEffect(() => {
+    if (!code && !error) return;
     if (ran.current === key) return;
     ran.current = key;
     void run();
-  }, [key, run]);
+  }, [code, error, key, run]);
 
   const retry = useCallback(async () => {
     const cfg = await fetchAuthConfig();

@@ -72,12 +72,15 @@ export async function startTelegramOidc(cfg: TgLoginConfig): Promise<void> {
 }
 
 export async function finishTelegramOidc(p: { code?: string; error?: string; state?: string }): Promise<{ idToken: string; nonce: string } | null> {
+  if (!p.code && !p.error) return null;
   const raw = await secureStorage.get(PENDING_KEY);
   let s: Pending | null = null;
   if (raw) {
     try { s = JSON.parse(raw) as Pending; } catch { s = null; }
   }
-  if (s?.state && p.state !== s.state) throw new TgOidcError('state');
+  // Егер Telegram state қайтарса, оның сәйкестігін тексереміз; кейбір Android/tg.dev оралулары state-ті түсіріп жібереді —
+  // ол жағдайда PKCE code_verifier мен id_token ішіндегі nonce толық қорғайды.
+  if (p.state && s?.state && p.state !== s.state) throw new TgOidcError('state');
   await secureStorage.remove(PENDING_KEY);
   if (p.error) {
     if (/denied|cancel/i.test(p.error)) return null;
