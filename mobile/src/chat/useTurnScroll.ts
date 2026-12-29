@@ -13,20 +13,24 @@ type Opts = {
   opened: number;    // чат тарихтан ашылған сайын өседі
   head: number;      // бірінші хабарламаның үстіндегі бос орын (жоғарғы түймелер)
   room: number;      // түймелер мен жазу жолағының арасындағы биіктік (пернетақтасыз)
+  under: number;     // мәтін жазу жолағының астына да кіреді: төменгі жағындағы жабылған биіктік
   wait: () => number; // жаңа сұрақ көтерілгенше кідіріс, мс (көпіршікпен бірге қозғалуы үшін)
 };
+
+/** Жауаптың соңы мен жазу жолағының арасы, dp: соңғы түймелер солатын аймаққа түспейді. */
+export const TAIL = 26;
 
 /** Экранның жартысынан ұзын сұрақтың басы кесіледі: жауаптың басы да көрінуі керек. */
 export const overlong = (height: number, room: number) => Math.max(0, Math.round(height - room * 0.45));
 
-export function useTurnScroll({ chatId, turn, busy, opened, head, room, wait }: Opts) {
+export function useTurnScroll({ chatId, turn, busy, opened, head, room, under, wait }: Opts) {
   const ref = useAnimatedRef<ScrollView>();
   const pos = useSharedValue(0);
   const gliding = useSharedValue(false);
   const [away, setAway] = useState(false);
   const [extra, setExtra] = useState<{ id: string; h: number }>({ id: '', h: 0 }); // соңғы сұраққа қосымша биіктік
   const [ready, setReady] = useState(opened);
-  const s = useRef({ y: 0, view: 0, id: '', top: -1, first: -1, end: 0, quiet: 0, goal: null as null | 'jump' | 'glide' }).current;
+  const s = useRef({ y: 0, view: 0, id: '', full: 0, top: -1, first: -1, end: 0, quiet: 0, goal: null as null | 'jump' | 'glide' }).current;
   const id = turn?.id ?? '';
 
   useAnimatedReaction(() => (gliding.get() ? pos.get() : null), (v) => { if (v !== null) scrollTo(ref, 0, v, false); });
@@ -84,21 +88,23 @@ export function useTurnScroll({ chatId, turn, busy, opened, head, room, wait }: 
     onHead: (t, h) => { if (t === s.id) { s.first = h; settle(); } },
     onEnd: (t, y) => { if (t === s.id) { s.end = y; check(); } },
   };
+  const seen = () => {
+    const h = s.full - under, lost = s.view - h;
+    const atEnd = s.top >= 0 && bottom() - (s.y + s.view) <= 48;
+    s.view = h;
+    // Пернетақта шыққанда: ұзын жауаптың соңын оқып отырса, сол соңы көрініп қалады. Сұрағы көрініп тұрса, ештеңе қозғалмайды.
+    if (lost > 100 && atEnd && s.y > s.top + s.first) ref.current?.scrollTo({ y: Math.max(0, bottom() - h + TAIL), animated: true });
+    check();
+  };
+  useLayoutEffect(() => { if (s.full) seen(); }, [under]); // eslint-disable-line react-hooks/exhaustive-deps
   const stop = useCallback(() => { gliding.set(false); cancelAnimation(pos); s.quiet = 0; }, [gliding, pos, s]);
-  const toEnd = () => { stop(); ref.current?.scrollTo({ y: Math.max(0, bottom() - s.view + 12), animated: true }); };
+  const toEnd = () => { stop(); ref.current?.scrollTo({ y: Math.max(0, bottom() - s.view + TAIL), animated: true }); };
 
   return {
     ref, away, layout, stop, toEnd,
     room: room + (extra.id === id ? Math.max(0, extra.h) : 0),
     hidden: ready !== opened, // ашылған чат орнына келгенше көрінбейді: басы жылт етпейді
-    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => { s.y = e.nativeEvent.contentOffset.y; s.view = e.nativeEvent.layoutMeasurement.height; check(); },
-    onView: (e: LayoutChangeEvent) => {
-      const h = e.nativeEvent.layout.height, lost = s.view - h;
-      const atEnd = s.top >= 0 && bottom() - (s.y + s.view) <= 48;
-      s.view = h;
-      // Пернетақта шыққанда: ұзын жауаптың соңын оқып отырса, сол соңы көрініп қалады. Сұрағы көрініп тұрса, ештеңе қозғалмайды.
-      if (lost > 100 && atEnd && s.y > s.top + s.first) ref.current?.scrollTo({ y: Math.max(0, bottom() - h + 12), animated: true });
-      check();
-    },
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => { s.y = e.nativeEvent.contentOffset.y; s.full = e.nativeEvent.layoutMeasurement.height; s.view = s.full - under; check(); },
+    onView: (e: LayoutChangeEvent) => { s.full = e.nativeEvent.layout.height; seen(); },
   };
 }

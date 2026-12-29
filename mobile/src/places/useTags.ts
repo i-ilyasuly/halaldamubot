@@ -18,7 +18,10 @@ export function useTags({ points, only, me, selected, view, w, h, lite }: { poin
     if (me) { const m = at(me); keep.push([m.x - FREE, m.y - FREE, m.x + FREE, m.y + FREE]); }
     if (chosen) keep.push(boxOf({ id: chosen.id, ...at(chosen), w: NAMED.has(chosen.kind) ? tagOf(chosen.title, true).w : TAG_ON.h }, 'right', TAG_ON));
     const laid = layTags(spots, keep, lite ? [4 - w / 2, 0, w / 2 - 4, 0] : undefined);
-    return spots.filter((s) => laid.has(s.id) && Math.abs(s.x) < w / 2 + s.w && Math.abs(s.y) < h / 2 + 100).map((s) => ({ p: s.p, side: laid.get(s.id) as Side, w: s.w }));
+    // Экраннан жан-жағына асыра беріледі: карта аз жылжығанда жаңа белгі салудың керегі болмайды. Ортасындағылар бірінші.
+    const out = lite ? 0.5 : 1.1;
+    return spots.filter((s) => laid.has(s.id) && Math.abs(s.x) < w * out + s.w && Math.abs(s.y) < h * out)
+      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y)).map((s) => ({ p: s.p, side: laid.get(s.id) as Side, w: s.w }));
   }, [points, only, me, chosen, lat, lon, zoom, heading, w, h, lite]);
   return { tags, chosen };
 }

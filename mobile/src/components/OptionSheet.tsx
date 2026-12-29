@@ -24,7 +24,7 @@ function Sheet({ visible, title, onClose, children }: { visible: boolean; title:
 }
 
 export function OptionSheet({ visible, title, options, value, onPick, onClose }: {
-  visible: boolean; title: string; options: { value: string; label: string }[]; value?: string; onPick: (v: string) => void; onClose: () => void;
+  visible: boolean; title: string; options: { value: string; label: string; note?: string }[]; value?: string; onPick: (v: string) => void; onClose: () => void;
 }) {
   const { c } = useTheme();
   const hue = useHue();
@@ -33,8 +33,11 @@ export function OptionSheet({ visible, title, options, value, onPick, onClose }:
       <ScrollView>
         {options.map((o) => (
           <Pressable key={o.value} onPress={() => { onClose(); onPick(o.value); }} accessibilityRole="radio" accessibilityState={{ selected: o.value === value }}
-            style={({ pressed }) => ({ height: 50, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, borderRadius: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-            <Text style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{o.label}</Text>
+            style={({ pressed }) => ({ minHeight: 50, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, borderRadius: 12, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...type.menu, color: c.textPrimary }}>{o.label}</Text>
+              {o.note ? <Text style={{ ...type.label, color: c.textSecondary }}>{o.note}</Text> : null}
+            </View>
             {o.value === value ? <Icon name="ok" color={hue('ok', c.textPrimary)} /> : null}
           </Pressable>
         ))}

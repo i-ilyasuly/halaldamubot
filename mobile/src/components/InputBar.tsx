@@ -1,6 +1,7 @@
 import React, { ComponentRef, Ref, useEffect } from 'react';
 import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../theme/useTheme';
 import { warmUp } from '../api/client';
 import { dimmed, EASE, QUICK } from '../theme/motion';
@@ -40,6 +41,30 @@ export function overflows(text: string, screen: number, fontScale: number): bool
 /** Жазылған мәтіннің жолақтың сол жақ жоғарғы бұрышынан қашықтығы. */
 export const textAt = (stacked: boolean) => (stacked ? { x: 1 + 17, y: 1 + 8 + 7 } : { x: 1 + SIDE.left, y: 1 + 9 + 7 });
 
+// Патша жіберген видеодан кадрлап өлшенді (2026-12-29): жолақтың өзі 10 %-дай ғана мөлдір, артындағы мәтіннің жылжығаны әрең
+// байқалады; ал мәтін жолаққа FADE dp қалғанда бірте-бірте солып, жолақтың астыңғы шетінде мүлде жоғалады. Бұлдырату жоқ.
+/** Мөлдірлігі, түстің соңына жалғанатын он алтылық. */
+export const GLASS = 'e6';
+const FADE = 42, FOOT = 6; // FOOT — жолақтың астындағы бос орын
+/** Мәтінді жолақтың артында солдыратын қабат: бет түсі жоғарыдан төмен қоюланады. height — жолақ тұрған бөліктің биіктігі. */
+export function BarFade({ height, bottom }: { height: number; bottom: number }) {
+  const { c } = useTheme();
+  const { width } = useWindowDimensions();
+  const h = height + FADE;
+  const at = (dp: number) => Math.min(1, Math.max(0, dp / h));
+  return (
+    <Svg pointerEvents="none" width={width} height={h} style={{ position: 'absolute', left: 0, bottom }}>
+      <Defs>
+        <LinearGradient id="barfade" x1="0" y1="0" x2="0" y2="1">
+          {([[0, 0], [8, 0.16], [22, 0.28], [FADE, 0.4], [FADE + (height - FOOT) * 0.5, 0.68], [h - FOOT, 0.97], [h, 1]] as const)
+            .map(([dp, a], i) => <Stop key={i} offset={at(dp)} stopColor={c.bgBase} stopOpacity={a} />)}
+        </LinearGradient>
+      </Defs>
+      <Rect width={width} height={h} fill="url(#barfade)" />
+    </Svg>
+  );
+}
+
 // Жолақтың фоны. Мазмұны бірден жаңа биіктігіне көшеді, ал фонның үстіңгі шеті соңынан жұмсақ түседі.
 function Frame({ from, radius }: { from: number; radius: number }) {
   const { c, scheme } = useTheme();
@@ -47,7 +72,7 @@ function Frame({ from, radius }: { from: number; radius: number }) {
   useEffect(() => { if (from) rest.set(withDelay(63, withTiming(0, { duration: 220, easing: Easing.out(Easing.exp) }))); }, [from, rest]);
   const st = useAnimatedStyle(() => ({ top: -rest.get() }));
   return (
-    <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, backgroundColor: scheme === 'dark' ? c.bgSurface : c.bgBase,
+    <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: radius, backgroundColor: `${scheme === 'dark' ? c.bgSurface : c.bgBase}${GLASS}`,
       boxShadow: SHADOW.bar }, st]} />
   );
 }

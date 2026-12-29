@@ -3332,7 +3332,10 @@ class TestMobilePlaces(unittest.TestCase):
         shy = mobile_search.nearby(bad, 42.32, 69.6, 30, 5, "2026-12-26")[1]
         self.assertEqual((shy["count"], len(shy["unplaced"]), shy["unplaced"][0]["lat"]), (0, 1, None))
         self.assertEqual(mobile_search.nearby(self.ITEMS, "x", 1, 2)[0], 400)
-        self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 999)[0], 400)
+        self.assertEqual(mobile_search.nearby(self.ITEMS, 43, 76, 4000)[0], 400)
+        # «Бүкіл Қазақстан»: елдің ортасынан алғанда ең шеткі қалалар да кіреді.
+        land = [{"k": str(i), "data": {"title": str(i), "lat": a, "lon": o, "certificate_expires_iso": "2027-01-01"}} for i, (a, o) in enumerate(((43.65, 51.17), (49.95, 82.6), (42.3, 69.6), (54.87, 69.15)))]
+        self.assertEqual(mobile_search.nearby(land, 48.2, 67.5, 3000, 5000, "2026-12-26")[1]["count"], 4)
 
 
 

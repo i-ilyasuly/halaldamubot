@@ -53,8 +53,8 @@ export function Drawer() {
             <Icon name="search18" color={c.textPrimary} size={22} />
           </Pressable>
         </View>
-        {nav('bookmark', 'amber', t('hist.saved'), () => router.push('/saved'))}
-        {nav('scan-line', 'teal', t('hist.scans'), () => router.push('/scans'))}
+        {nav('bookmark', 'amber', t('hist.saved'), () => router.navigate('/saved'))}
+        {nav('scan-line', 'teal', t('hist.scans'), () => router.navigate('/scans'))}
         <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
         <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
           {chats.length

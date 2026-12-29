@@ -1,6 +1,6 @@
-import React, { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, BackHandler, Keyboard, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
@@ -16,7 +16,7 @@ import { dimmed, fromAbove, fromBelow, hide, show } from '../../src/theme/motion
 import { MenuButton } from '../../src/components/MenuButton';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
 import { PhotoViewer } from '../../src/components/PhotoViewer';
-import { InputBar, overflows, textAt } from '../../src/components/InputBar';
+import { BarFade, GLASS, InputBar, overflows, textAt } from '../../src/components/InputBar';
 import { Icon } from '../../src/components/Icon';
 import { BUBBLE, ChatThread, Spot, ThreadActions } from '../../src/components/ChatThread';
 import { ContextMenu, Dim, EditStrip, MenuAction, OWN_MENU_H, OwnMenu, PhotoStrip, PlusAction, PlusMenu, ReportSheet } from '../../src/menu/MenuParts';
@@ -31,7 +31,7 @@ import { SlideOver } from '../../src/components/FadeIn';
 import { HistoryView } from '../../src/chat/HistoryView';
 import { FLIGHT, Launch, SendFlight } from '../../src/chat/SendFlight';
 import { toTurns } from '../../src/chat/turns';
-import { overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
+import { TAIL, overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
 import { nearestFirst, ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
 import { openRoute } from '../../src/places/actions';
 import type { Message } from '../../src/chat/types';
@@ -91,7 +91,7 @@ function ownTop(at: Spot, head: number, floor: number): number {
 }
 
 export default function ChatScreen() {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const top = useTopInset();
   const kb = useKeyboardHeight();
   const space = useTabSpace();
@@ -125,9 +125,9 @@ export default function ChatScreen() {
   const empty = !chat || (chat.messages.length === 0 && !loading);
   const pad = kb ? kb + 8 : space + 4;
   const head = top + HEADER;
-  const room = Math.max(0, areaH - space - 4 - restH - head - 12);
+  const room = Math.max(0, areaH - space - 4 - restH - head - TAIL);
   const scroll = useTurnScroll({
-    chatId: id, turn: turns[turns.length - 1], busy: !!loading, opened, head, room,
+    chatId: id, turn: turns[turns.length - 1], busy: !!loading, opened, head, room, under: inputH,
     wait: () => Math.max(0, FLIGHT.start - (Date.now() - sentAt.current)),
   });
   // Басқа чатқа өткенде өзгерту күйі мен мәзір жабылады.
@@ -140,14 +140,15 @@ export default function ChatScreen() {
     overlayStore.set(<ReportSheet onCancel={() => setSheet(false)} onSubmit={() => setSheet(false)} />);
     return () => overlayStore.set(null);
   }, [sheet]);
-  useEffect(() => {
+  // Чат көрініп тұрғанда ғана: әйтпесе үстінен ашылған беттің «артқа» батырмасын ұстап қалады.
+  useFocusEffect(useCallback(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (chatStore.get().view !== 'history') return false;
       chatStore.setView('chat');
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, []));
 
   // at — экрандағы басылған ұсыныстың орны: көпіршік жазу жолағынан емес, сол жерден ұшады.
   const send = (value?: string, at?: { x: number; y: number }) => {
@@ -259,16 +260,16 @@ export default function ChatScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
       <Animated.ScrollView
         ref={scroll.ref}
-        style={{ flex: 1 }}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: pad }}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
         onScroll={scroll.onScroll}
         onLayout={scroll.onView}
         onScrollBeginDrag={() => { scroll.stop(); land(); }}
-        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: head } : { paddingHorizontal: BUBBLE.edge, paddingTop: head, paddingBottom: 12, opacity: scroll.hidden ? 0 : 1 }}
+        contentContainerStyle={empty ? { flexGrow: 1, alignItems: 'stretch', justifyContent: 'center', paddingHorizontal: 16, paddingTop: head, paddingBottom: inputH } : { paddingHorizontal: BUBBLE.edge, paddingTop: head, paddingBottom: TAIL + inputH, opacity: scroll.hidden ? 0 : 1 }}
         keyboardShouldPersistTaps="handled"
       >
         {empty
@@ -283,6 +284,7 @@ export default function ChatScreen() {
         {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
       </View>
 
+      {!empty ? <BarFade height={inputH} bottom={pad} /> : null}
       <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6, opacity: covered ? 0 : 1 }}>
         {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} onOpen={openPhoto} /> : null}
@@ -301,7 +303,7 @@ export default function ChatScreen() {
       {scroll.away && !empty ? (
         <Animated.View entering={show} exiting={hide} style={{ position: 'absolute', alignSelf: 'center', bottom: pad + inputH + 8 }}>
           <Pressable onPress={scroll.toEnd} accessibilityRole="button" accessibilityLabel="down"
-            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault, boxShadow: SHADOW.lift })}>
+            style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : `${scheme === 'dark' ? c.bgSurface : c.bgBase}${GLASS}`, boxShadow: SHADOW.lift })}>
             <Icon name="arrowdown" color={c.textPrimary} size={18} />
           </Pressable>
         </Animated.View>

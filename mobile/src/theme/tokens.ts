@@ -7,7 +7,8 @@ export const colors = {
     textPrimary: '#111111', textSecondary: '#5c5c63', textTertiary: '#707078', textOnBrand: '#ffffff',
     borderDefault: '#e3e3e8', borderStrong: '#c9c9d0',
     brandPrimary: '#111111', brandPrimaryDark: '#000000', brandSoft: '#ececef', brandAccent: '#e3a800',
-    bubbleUser: '#e6f3ff', bubbleHeld: '#cfe5fa', blue: '#5593cd', textOnBlue: '#ffffff', // сайттағы «Белсенді» белгісінің көгі (Патша, 2026-12-28)
+    bubbleUser: '#ddf3e2', bubbleHeld: '#c5e8cd', // «Белсенді» белгісінің жасыл фоны (Патша, 2026-12-29)
+    blue: '#5593cd', textOnBlue: '#ffffff', // «картадан көру» түймесі: сайттағы көк (Патша, 2026-12-28)
     select: '#bfe9cd', halalBg: '#d9f2e1', halalFg: '#0b6b2e', warnBg: '#ffefb0', warnFg: '#6b4a00',
     expiredBg: '#fbd9d5', expiredFg: '#9a1f16', haramBg: '#8e1b16', haramFg: '#ffffff',
     doubtBg: '#ffe2c4', doubtFg: '#8a4300', unknownBg: '#e6e6ea', unknownFg: '#4a4a52',
@@ -26,7 +27,7 @@ export const colors = {
     textPrimary: '#f2f4f3', textSecondary: '#aeb3b0', textTertiary: '#8e9491', textOnBrand: '#111111',
     borderDefault: '#2c3330', borderStrong: '#3e4642',
     brandPrimary: '#f2f4f3', brandPrimaryDark: '#d8dbd9', brandSoft: '#222826', brandAccent: '#f2bc1a',
-    bubbleUser: '#17293a', bubbleHeld: '#21394f', blue: '#6fade6', textOnBlue: '#0e1110',
+    bubbleUser: '#16321f', bubbleHeld: '#20472d', blue: '#6fade6', textOnBlue: '#0e1110',
     select: '#1f5c36', halalBg: '#123a21', halalFg: '#86e6a8', warnBg: '#4a3a08', warnFg: '#f6d365',
     expiredBg: '#4f1a16', expiredFg: '#ffaaa2', haramBg: '#b3261e', haramFg: '#ffffff',
     doubtBg: '#4d2d0e', doubtFg: '#ffc58a', unknownBg: '#2a302d', unknownFg: '#c9cecb',

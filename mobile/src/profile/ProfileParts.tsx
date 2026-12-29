@@ -26,7 +26,8 @@ export function ProfileTopBar({ title, onBack, noBack }: { title: string; onBack
           onPress={onBack ?? goBack}
           accessibilityRole="button"
           accessibilityLabel={t('prof.back')}
-          style={{ width: 40, height: 40, borderRadius: 999, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}
+          hitSlop={8}
+          style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 999, backgroundColor: pressed ? c.borderDefault : c.bgSurface, alignItems: 'center', justifyContent: 'center' })}
         >
           <Icon name="chevL20" color={c.textPrimary} />
         </Pressable>
@@ -36,10 +37,10 @@ export function ProfileTopBar({ title, onBack, noBack }: { title: string; onBack
   );
 }
 
-export function StatCard({ value, label, flex }: { value: string; label: string; flex?: boolean }) {
+export function StatCard({ value, label, flex, pressed }: { value: string; label: string; flex?: boolean; pressed?: boolean }) {
   const { c } = useTheme();
   return (
-    <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: 68, borderRadius: 14, backgroundColor: c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
+    <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: 68, borderRadius: 14, backgroundColor: pressed ? c.borderDefault : c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
       <Text style={{ ...type.title, color: c.textPrimary }}>{value}</Text>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
     </View>
@@ -82,7 +83,10 @@ export function Row({ icon, tint, label, value, chevron, danger, toggle, onPress
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      style={{ minHeight: 50, paddingVertical: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+      disabled={!onPress}
+      // Басқан сәтте қатар қараяды да, саусақтан толқын жайылады: басылғаны сезіледі (Патша, 2026-12-29).
+      android_ripple={{ color: c.borderStrong }}
+      style={({ pressed }) => ({ minHeight: 50, paddingVertical: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.borderDefault : 'transparent' })}
     >
       <RowTile icon={icon} tint={tint} />
       <Text style={{ flex: 1, ...type.body, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>

@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { prefsStore } from '../src/prefs';
 import { offlineStore } from '../src/offline';
 import { api, warmUp } from '../src/api/client';
-import { Slot } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -21,7 +21,7 @@ export default function RootLayout() {
   const [fontsLoaded, fontsFailed] = useFonts(fontAssets);
   const loaded = fontsLoaded || !!fontsFailed; // қаріп жүктелмесе де, қосымша ашыла береді
   useEffect(() => { if (loaded) SplashScreen.hideAsync().catch(() => {}); }, [loaded]);
-  const { scheme } = useTheme();
+  const { c, scheme } = useTheme();
   useEffect(() => {
     warmUp();
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') warmUp(); });
@@ -45,7 +45,11 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      <Slot />
+      {/* Slot емес, Stack: жаңа бет табтардың үстінен ашылады, артқа қайтқанда бұрынғы таб сол күйінде тұрады (Патша, 2026-12-29). */}
+      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 220, contentStyle: { backgroundColor: c.bgBase } }}>
+        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+      </Stack>
       <OverlayHost />
     </SafeAreaProvider>
     </GestureHandlerRootView>

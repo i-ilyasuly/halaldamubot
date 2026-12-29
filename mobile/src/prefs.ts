@@ -3,9 +3,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { detectLang, Lang, setLang } from './i18n';
 
 // Пайдаланушы баптаулары — тек осы телефонда.
-export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; city: string; name: string; autoData: boolean };
+// city — чат жауабына керек қала (орналасудан өзі де анықталады); area — профильде қолмен таңдалғаны: картада соның ғана
+// мекемелері тұрады (Патша, 2026-12-29). '' — телефонның орны бойынша, ALL_KZ — бүкіл Қазақстан.
+export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; city: string; area: string; name: string; autoData: boolean };
+export const ALL_KZ = '*';
 const KEY = 'prefs.v1';
-const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', city: '', name: '', autoData: true });
+const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', city: '', area: '', name: '', autoData: true });
 let prefs: Prefs = initial();
 let loading: Promise<void> | null = null;
 let touched: Partial<Prefs> = {};

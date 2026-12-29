@@ -10,13 +10,14 @@ import { scanStore, useScans } from '../../src/scanner/scanStore';
 import { chatStore, useChats } from '../../src/chat/store';
 import { placesStore } from '../../src/places/store';
 import { offlineStore, useOffline } from '../../src/offline';
-import { prefsStore, Prefs, usePrefs } from '../../src/prefs';
+import { ALL_KZ, prefsStore, Prefs, usePrefs } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
 import { InputSheet, OptionSheet } from '../../src/components/OptionSheet';
 import { type } from '../../src/theme/type';
 import { HoldButton } from '../../src/components/HoldButton';
 import { useTabSpace } from '../../src/components/TabBar';
 
+const cityLabel = (area: string) => (area === ALL_KZ ? t('prof.cityAll') : area || t('prof.cityAuto'));
 const BOT_URL = 'https://t.me/halaldamu_bot';
 
 async function wipe() {
@@ -47,7 +48,7 @@ export default function Profile() {
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <ProfileTopBar title={t('prof.title')} noBack />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: space + 24, gap: 16 }}>
-        <Pressable onPress={() => setSheet('name')} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 64 }}>
+        <Pressable onPress={() => setSheet('name')} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, height: 80, margin: -8, padding: 8, borderRadius: 18, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
           <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ ...type.display, color: c.tonalFg }}>{name.slice(0, 1).toUpperCase()}</Text>
           </View>
@@ -59,32 +60,32 @@ export default function Profile() {
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {([
             [chats.reduce((n, ch) => n + ch.messages.filter((m) => m.role === 'user').length, 0), 'prof.statQ', () => { chatStore.setView('history'); router.navigate('/chat'); }],
-            [saved.length, 'prof.statSaved', () => router.push('/saved')],
-            [scans.length, 'prof.statScan', () => router.push('/scans')],
+            [saved.length, 'prof.statSaved', () => router.navigate('/saved')],
+            [scans.length, 'prof.statScan', () => router.navigate('/scans')],
           ] as const).map(([v, k, go]) => (
-            <Pressable key={k} onPress={go} accessibilityRole="button" style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.6 : 1 })}>
-              <StatCard flex value={String(v)} label={t(k)} />
+            <Pressable key={k} onPress={go} accessibilityRole="button" style={{ flex: 1 }}>
+              {({ pressed }) => <StatCard flex pressed={pressed} value={String(v)} label={t(k)} />}
             </Pressable>
           ))}
         </View>
         <Group title={t('prof.gApp')}>
           <Row icon="languages" tint="blue" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
           <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => setSheet('theme')} />
-          <Row icon="map-pin" tint="red" label={t('prof.city')} value={prefs.city || t('prof.none')} chevron onPress={() => setSheet('city')} />
+          <Row icon="map-pin" tint="red" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
           <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>
         <Group title={t('prof.gData')}>
-          <Row icon="database" tint="violet" label={t('prof.data')} chevron onPress={() => router.push('/data')} />
-          <Row icon="cloud-download" tint="teal" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.push('/data')} />
+          <Row icon="database" tint="violet" label={t('prof.data')} chevron onPress={() => router.navigate('/data')} />
+          <Row icon="cloud-download" tint="teal" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.navigate('/data')} />
         </Group>
         <Group title={t('prof.gAccount')}>
           <Row icon="user" tint="blue" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
           <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
         </Group>
         <Group title={t('prof.gHelp')}>
-          <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.push('/info?page=faq')} />
+          <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.navigate('/info?page=faq')} />
           <Row icon="send" tint="blue" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
-          <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.push('/info?page=privacy')} />
+          <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.navigate('/info?page=privacy')} />
         </Group>
         <View style={{ gap: 6 }}>
           <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('prof.gDanger')}</Text>
@@ -95,7 +96,7 @@ export default function Profile() {
       </ScrollView>
       <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />
       <OptionSheet visible={sheet === 'theme'} title={t('prof.theme')} options={themes} value={prefs.theme} onPick={(v) => prefsStore.set({ theme: v as Prefs['theme'] })} onClose={() => setSheet(null)} />
-      <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: t('prof.none') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.city} onPick={(v) => prefsStore.set({ city: v })} onClose={() => setSheet(null)} />
+      <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: cityLabel('') }, { value: ALL_KZ, label: cityLabel(ALL_KZ), note: t('prof.cityAllNote') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.area} onPick={(v) => prefsStore.set({ area: v, city: v === ALL_KZ ? '' : v })} onClose={() => setSheet(null)} />
       <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name} onSave={(v) => prefsStore.set({ name: v })} onClose={() => setSheet(null)} />
     </View>
   );

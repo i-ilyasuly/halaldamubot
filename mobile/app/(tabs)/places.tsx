@@ -14,7 +14,7 @@ import { CategoryBar, RoundButton, SearchBar } from '../../src/places/MapControl
 import { Category, filterPlaces } from '../../src/places/filter';
 import { PlaceMap } from '../../src/places/PlaceMap';
 import { cityCenter } from '../../src/places/cities';
-import { prefsStore } from '../../src/prefs';
+import { ALL_KZ, prefsStore, usePrefs } from '../../src/prefs';
 import { metres, rowAddress } from '../../src/places/address';
 import { CardDeck } from '../../src/places/CardDeck';
 import { toPoints } from '../../src/places/points';
@@ -23,6 +23,7 @@ import { PlaceDetail, placesStore } from '../../src/places/store';
 import { t } from '../../src/i18n';
 import { type } from '../../src/theme/type';
 
+const KAZAKHSTAN = { lat: 48.2, lon: 67.5, km: 3000 };
 const DEMO: PlaceDetail = { id: '1', title: '«Улан» кафесі', subtitle: 'Кафе · Абай даңғ. 12 · 350 м · жаяу 5 мин', cert: 'Сертификат № 0451-KZ · 31.12.2027 дейін жарамды', tone: 'halal', badge: 'Халал' };
 
 function isDemo(): boolean {
@@ -55,26 +56,38 @@ export default function Places() {
   const loading = React.useRef(false);
   const [cam, setCam] = useState<{ lat: number; lon: number; delta: number; n: number; jump?: boolean } | null>(null); // пайдаланушы өзі сұраған көрініс
   const [start, setStart] = useState<{ lat: number; lon: number; delta: number } | null>(null); // карта салынатын жер: белгілі орын, болмаса қаласы
+  const area = usePrefs().area; // профильде таңдалған қала; '' — телефонның орны бойынша
+  const loaded = React.useRef<string | null>(null); // тізім қай қаланікі
   const locate = React.useCallback(async (mine = false) => {
     if (loading.current) return;
     loading.current = true;
     setStatus('loading');
+    await prefsStore.ready();
+    const want = prefsStore.get().area;
     try {
       const loc = await currentLocation(mine).catch(() => undefined);
-      if (loc === undefined) setStatus('nofix');
-      else if (!loc) setStatus('denied');
-      else {
+      if (loc) {
         setMe(loc);
         if (mine) setCam((v) => ({ ...loc, delta: 0.012, n: (v?.n ?? 0) + 1 }));
+      }
+      // Қала таңдалса, соның ортасынан ізделеді: өз орны белгісіз болса да, мекемелері көрінеді.
+      const from = want === ALL_KZ ? KAZAKHSTAN : want ? { ...cityCenter(want), km: 30 } : loc ? { ...loc, km: 30 } : null;
+      if (!from) setStatus(loc === undefined ? 'nofix' : 'denied');
+      else {
         // 30 км — қала түгел кіреді; қайсысы жақын екенін пайдаланушы картадан өзі көреді.
-        const r = await api.places(loc.lat, loc.lon, 30, 1500, undefined, undefined, true);
-        base.current = loc;
-        setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(p)));
+        const r = await api.places(from.lat, from.lon, from.km, 5000, undefined, undefined, true);
+        const own = (p: ApiPlace): ApiPlace => (want && p.lat !== null && p.lon !== null ? { ...p, distance_m: loc ? metres(loc, { lat: p.lat, lon: p.lon }) : null } : p); // қашықтық қала ортасынан емес, өзінен
+        base.current = loc ?? null;
+        loaded.current = want;
+        setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(own(p))));
         setStatus(r.items.length ? 'idle' : 'empty');
       }
     } catch { setStatus('error'); }
     loading.current = false;
+    // Жүктеліп жатқанда қала тағы ауысса, соңғы таңдалғаны алынады.
+    if (want !== prefsStore.get().area) locate();
   }, []);
+  useEffect(() => { if (loaded.current !== null && loaded.current !== area) { setList([]); setPick(null); setGoal(null); locate(); } }, [area, locate]);
   // Фонда алдын ала жүктеу: рұқсат бұрын берілген болса, бет ашылғанша орындар мен карта дайын тұрады.
   React.useEffect(() => {
     if (demo || Platform.OS === 'web') return;
@@ -91,12 +104,14 @@ export default function Places() {
   // Карта қай кезде ашылса да, пайдаланушының өз орны көрінеді (Патша, 2026-12-27). Чаттан ашылса, сол көрініс бір рет көрсетіледі.
   // Камера бет ашылған сәтте ғана жылжиды: фонда тұрған карта жылжу бұйрығын елемейтін, содан бөтен жерде қалып қоятын.
   const touched = React.useRef(false);
+  const [guests, setGuests] = useState(() => !!placesStore.view()); // чаттан ашылса, сол жауаптың орындары да көрінеді; өзі ашқанда тек тізімнікі
   const goHome = React.useCallback((loc: { lat: number; lon: number }) => { setMe(loc); setCam((v) => ({ ...loc, delta: 0.03, jump: true, n: (v?.n ?? 0) + 1 })); }, []);
   useEffect(() => { knownLocation().then((loc) => setStart(loc ? { ...loc, delta: 0.03 } : { ...cityCenter(prefsStore.get().city), delta: 0.12 })); }, []);
   useFocusEffect(React.useCallback(() => {
     if (demo || placesStore.takeAsked()) return;
     let gone = false;
     touched.current = false;
+    setGuests(false);
     setQuery(''); setCategory('all'); target(null); setAsList(false);
     (async () => {
       const known = await knownLocation();
@@ -117,11 +132,12 @@ export default function Places() {
     setQuery(v?.query ?? ''); setCategory(v?.category ?? 'all');
   };
   useEffect(() => { if (placesStore.view()) showView(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => placesStore.subscribe(() => { if (!placesStore.view()) return; showView(); setAsList(false); target(placesStore.get()[placesStore.selected()] ?? null); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => placesStore.subscribe(() => { if (!placesStore.view()) return; setGuests(true); showView(); setAsList(false); target(placesStore.get()[placesStore.selected()] ?? null); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const all = useMemo(() => {
-    const extra = placesStore.get().filter((p) => !list.some((x) => x.id === p.id));
-    return list.length ? [...list, ...extra] : placesStore.get();
-  }, [list, pick]);
+    if (!guests) return list;
+    const have = new Set(list.map((p) => p.id));
+    return [...list, ...placesStore.get().filter((p) => !have.has(p.id))];
+  }, [list, pick, guests]);
   const [far, setFar] = useState<PlaceDetail[]>([]); // осы маңнан табылмаса, бүкіл Қазақстаннан
   const near = useMemo(() => filterPlaces(all, category, query), [all, category, query]);
   useEffect(() => {

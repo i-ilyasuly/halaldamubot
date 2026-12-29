@@ -12,7 +12,7 @@ import { Aim, aimAt, strayed, zoomFor } from './camera';
 import { ME, pinOf } from './pins';
 import { NAMED, Tag } from './Tag';
 import { project, Side, TAG, TAG_ON, tagOf } from './tags';
-import { useTags } from './useTags';
+import { TagAt, useTags } from './useTags';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
 
@@ -36,6 +36,7 @@ const CLEAN = [
 ];
 
 const MID = { x: 0.5, y: 0.5 };
+type Look = { lat: number; lon: number; zoom: number; heading: number; pitch: number };
 const KAZAKHSTAN = { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 };
 
 /** Бірінің үстіне бірі түссе, жарамдысы жоғарыда тұрады. */
@@ -50,7 +51,7 @@ const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress 
  * (Патшаның телефоны, 2026-12-28). Сондықтан кітапхананың өз бақылауы өшірулі, ал қораптың ені REDRAW уақыттарында 1 dp
  * өзгереді: әр өзгеріс — ішіндегісі дайын тұрған жаңа сурет. Біріншісіне дейін белгі көрінбейді, орнында иконкасы тұрады.
  */
-const REDRAW = [90, 500, 1600];
+const REDRAW = [90, 600];
 const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: MapPoint; side: Side; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
   const [step, setStep] = useState(0);
   useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
@@ -62,6 +63,42 @@ const Named = React.memo(function Named({ p, side, on, scheme, onPress }: { p: M
   );
 });
 
+/** Атаулардың саны көп, бәрін бір сәтте салса, карта сол кезде селт етіп қатады. Сондықтан тұрғандары орнында қалып, жаңалары
+ *  аз-аздан, саусақ картада жоқ кезде ғана қосылады (Патша, 2026-12-29). */
+const BATCH = 3, EVERY = 48;
+const keyOf = (v: TagAt) => `${v.p.id}-${v.side}`;
+function useSteady(want: TagAt[], held: React.RefObject<boolean>): TagAt[] {
+  const [live, setLive] = useState<TagAt[]>([]);
+  const has = useRef(live);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const keys = new Set(want.map(keyOf));
+    const step = () => {
+      if (held.current) { timer = setTimeout(step, EVERY); return; }
+      const kept = has.current.filter((v) => keys.has(keyOf(v))), have = new Set(kept.map(keyOf));
+      const fresh = want.filter((v) => !have.has(keyOf(v)));
+      if (!fresh.length && kept.length === has.current.length) return;
+      has.current = [...kept, ...fresh.slice(0, BATCH)];
+      setLive(has.current);
+      if (fresh.length > BATCH) timer = setTimeout(step, EVERY);
+    };
+    step();
+    return () => clearTimeout(timer);
+  }, [want, held]);
+  return live;
+}
+/** Бүкіл Қазақстан таңдалса, екі мыңнан аса белгі бөліп-бөліп қойылады: экран қатып тұрмайды. */
+const CHUNK = 250;
+function useChunks<T>(all: T[]): T[] {
+  const [n, setN] = useState(CHUNK);
+  useEffect(() => {
+    if (n >= all.length) return;
+    const timer = setTimeout(() => setN((v) => v + CHUNK), 60);
+    return () => clearTimeout(timer);
+  }, [n, all]);
+  return useMemo(() => (n >= all.length ? all : all.slice(0, n)), [all, n]);
+}
+
 export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, width, height, radius = 0, lite, focus: center, reveal, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
   const { scheme } = useTheme();
   const ref = useRef<MapView>(null);
@@ -71,8 +108,21 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
   const key = center ? `${center.lat},${center.lon},${center.delta},${center.n ?? 0}` : focus.map((p) => `${p.lat},${p.lon}`).join(';');
   const known = !!center || focus.length > 0;
   const aimOf = (): Aim => (center ? { lat: center.lat, lon: center.lon, dLat: center.delta, dLon: center.delta } : aimAt(focus));
-  const [look, setLook] = useState<{ lat: number; lon: number; zoom: number; heading: number; pitch: number } | null>(null); // карта қазір қарап тұрған жер
-  const looked = () => ref.current?.getCamera().then((v) => { if (typeof v?.zoom === 'number') setLook({ lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 }); }).catch(() => {});
+  const [look, setLook] = useState<Look | null>(null); // атаулар осы көрініске есептелген
+  const now = useRef<Look | null>(null);                // карта қазір қарап тұрған жер
+  const held = useRef(false);                           // саусақ картада тұр
+  const looked = () => ref.current?.getCamera().then((v) => { 
+    if (typeof v?.zoom !== 'number') return;
+    const at: Look = { lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 };
+    now.current = at;
+    held.current = false;
+    // Атаулар экраннан асыра салынған: карта жарты экрандай ғана жылжыса, ештеңе қайта есептелмейді.
+    setLook((was) => {
+      if (!was || Math.abs(was.zoom - at.zoom) > 0.05 || Math.abs(was.heading - at.heading) > 2) return at;
+      const { x, y } = project(was)(at);
+      return Math.abs(x) < screen * 0.5 && Math.abs(y) < height * 0.4 ? was : at;
+    });
+  }).catch(() => {});
   const cameraOf = (a: Aim) => ({ center: { latitude: a.lat, longitude: a.lon }, zoom: zoomFor(a, screen, height - topPadding - bottomPadding), heading: 0, pitch: 0, altitude: 0 });
   const [up, setUp] = useState(false); // карта салынып бітпей берілген бұйрық орындалмайды: дайын болған соң қайталанады
   // Нысана: камера шынымен сонда барғанша тексеріліп, жолда қалса қайта қойылады. Пайдаланушы картаға тисе, бірден босатылады.
@@ -82,7 +132,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
     if (lite || !up || !known) return;
     const a = aimOf();
     // Белгіні басу үшін картаны өзі үлкейтіп алған болса, қайта кішірейтілмейді.
-    const closer = center?.near && look ? 2 ** Math.min(0, cameraOf(a).zoom - look.zoom) : 1;
+    const closer = center?.near && now.current ? 2 ** Math.min(0, cameraOf(a).zoom - now.current.zoom) : 1;
     a.dLat *= closer; a.dLon *= closer;
     goal.current = { a, until: Date.now() + 2600 };
     if (center?.jump) put(); else ref.current?.animateCamera(cameraOf(a), { duration: 350 });
@@ -97,11 +147,12 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
   }, [key, up]); // eslint-disable-line react-hooks/exhaustive-deps
   // Карточка сырғытылғанда таңдалған мекеме көрініп тұрса, карта қозғалмайды; көрінбесе, үлкейтуі сақталып, соған жылжиды.
   useEffect(() => {
-    if (!reveal || !look || lite) return;
-    const { x, y } = project(look)(reveal);
+    const at = now.current;
+    if (!reveal || !at || lite) return;
+    const { x, y } = project(at)(reveal);
     if (x > 40 - screen / 2 && x < screen / 2 - 90 && Math.abs(y) < (height - topPadding - bottomPadding) / 2 - 24) return;
     goal.current = null;
-    ref.current?.animateCamera({ center: { latitude: reveal.lat, longitude: reveal.lon }, zoom: look.zoom, heading: look.heading, pitch: look.pitch, altitude: 0 }, { duration: 350 });
+    ref.current?.animateCamera({ center: { latitude: reveal.lat, longitude: reveal.lon }, zoom: at.zoom, heading: at.heading, pitch: at.pitch, altitude: 0 }, { duration: 350 });
   }, [reveal?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Төменгі карточка шығып, картаның ашық бөлігі өзгерсе, кітапхана жүріп бара жатқан камераны тоқтатып тастайды: нысанаға қайта қоямыз.
   useEffect(() => { if (up && goal.current && Date.now() < goal.current.until) put(); }, [topPadding, bottomPadding, height]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -116,12 +167,14 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
   const press = useCallback((id: string) => pick.current?.(id), []);
   // Шағын карта жылжымайды, сондықтан қайда қарап тұрғаны есептен белгілі.
   const still = lite && known ? aimOf() : null;
-  const { tags, chosen } = useTags({ points, only, me, selected: lite ? undefined : selected, view: still ? { lat: still.lat, lon: still.lon, zoom: zoomFor(still, screen - 32, height) } : look, w: lite ? screen - 32 : screen, h: height, lite });
+  const { tags: want, chosen } = useTags({ points, only, me, selected: lite ? undefined : selected, view: still ? { lat: still.lat, lon: still.lon, zoom: zoomFor(still, screen - 32, height) } : look, w: lite ? screen - 32 : screen, h: height, lite });
   // Камера әр тоқтаған сайын жүздеген иконка қайта салыстырылмауы үшін.
-  const dots = useMemo(() => points.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={!only || only.has(p.id)} onPress={press} />), [points, only, scheme, press]);
+  const tags = useSteady(want, held);
+  const placed = useChunks(points);
+  const dots = useMemo(() => placed.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={!only || only.has(p.id)} onPress={press} />), [placed, only, scheme, press]);
   if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
   return (
-    <View onTouchStart={lite ? undefined : release} style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
+    <View onTouchStart={lite ? undefined : () => { held.current = true; release(); }} onTouchEnd={lite ? undefined : (e) => { held.current = e.nativeEvent.touches.length > 0; }} onTouchCancel={() => { held.current = false; }} style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
       <MapView
         ref={ref}
         // lite режимі аймақ өзгерісін елемейді, сондықтан жаңа нәтижеде қайта құрылады.

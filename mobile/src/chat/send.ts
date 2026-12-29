@@ -251,8 +251,9 @@ export async function knownLocation(): Promise<Loc | null> {
   try { const s = await AsyncStorage.getItem(LOC_KEY); return s ? (JSON.parse(s) as Loc) : null; } catch { return null; }
 }
 
-// Қала орналасу бойынша бір рет анықталып, сақталады.
+// Қала орналасу бойынша бір рет анықталып, сақталады. Профильде қолмен таңдалған қала ауыстырылмайды.
 function rememberCity(loc: { lat: number; lon: number }) {
+  if (prefsStore.get().area) return;
   Location.reverseGeocodeAsync({ latitude: loc.lat, longitude: loc.lon })
     .then((r) => { const city = matchCity(r[0]?.city ?? '') ?? matchCity(r[0]?.region ?? '') ?? r[0]?.city; if (city) prefsStore.set({ city }); })
     .catch(() => {});
