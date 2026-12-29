@@ -3551,6 +3551,137 @@ class TestMobileChat(unittest.TestCase):
         self.assertTrue(any("Ищу «Bahandi»" in s for s in seen_ru), seen_ru)
         self.assertTrue(any("добавку «E120»" in s for s in seen_ru), seen_ru)
 
+    def test_mobile_decision_gate_and_refusals(self):
+        import agent_core
+        import decision_engine
+        import mobile_chat
+        from types import SimpleNamespace
+
+        decision_engine._CIRCUIT_OPEN_UNTIL = 0.0
+
+        # 1) is_mobile_gate_enabled: GEMINI_API_KEY бар болса әдепкіде қосулы, MOBILE_DECISION_GATE=0 өшіреді
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=True):
+            self.assertTrue(decision_engine.is_mobile_gate_enabled())
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "0"}, clear=True):
+            self.assertFalse(decision_engine.is_mobile_gate_enabled())
+
+        # 2) gate_mobile_request: non_food_fiqh, offtopic_general, borderline fail-open, multimodal photo + history
+        calls = []
+
+        def make_client(answers):
+            class _Decisions:
+                def create(self, **kw):
+                    calls.append(kw)
+                    return SimpleNamespace(answers=answers)
+            return SimpleNamespace(decisions=_Decisions())
+
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=False):
+            # Жаңа жыл халал ма? -> non_food_fiqh, бұғатталады
+            fake = make_client({
+                "scope": SimpleNamespace(choice="non_food_fiqh", confidence=0.95, probabilities={"non_food_fiqh": 0.95}),
+                "is_on_topic": SimpleNamespace(noul=0.04, confidence=0.96),
+                "allow_fatwa": SimpleNamespace(noul=0.03, confidence=0.97),
+                "user_frustration": SimpleNamespace(score=0.1, confidence=0.95),
+            })
+            with mock.patch.object(decision_engine, "_get_client", return_value=fake):
+                g = decision_engine.gate_mobile_request("Жаңа жыл халал ма?")
+            self.assertTrue(g["ok"])
+            self.assertFalse(g["allowed"])
+            self.assertEqual(g["reason"], "non_food_fiqh")
+            self.assertFalse(g["allow_fatwa"])
+            self.assertEqual(calls[-1]["model"], "gemini-decision-2")
+
+            # Шекаралық күмәнді жағдай (is_on_topic=0.45 >= 0.35) -> жалған бұғаттаусыз өтеді
+            fake_border = make_client({
+                "scope": SimpleNamespace(choice="offtopic_general", confidence=0.82, probabilities={"offtopic_general": 0.82}),
+                "is_on_topic": SimpleNamespace(noul=0.45, confidence=0.55),
+                "allow_fatwa": SimpleNamespace(noul=0.1, confidence=0.9),
+                "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+            })
+            with mock.patch.object(decision_engine, "_get_client", return_value=fake_border):
+                gb = decision_engine.gate_mobile_request("Жаңа жылға торт қайдан алуға болады?")
+            self.assertTrue(gb["allowed"])
+
+            # Тарих + өнім құрамындағы сөз аудармасы -> halal_domain, өтеді, тарих input-қа беріледі
+            fake_hist = make_client({
+                "scope": SimpleNamespace(choice="halal_domain", confidence=0.94, probabilities={"halal_domain": 0.94}),
+                "is_on_topic": SimpleNamespace(noul=0.96, confidence=0.96),
+                "allow_fatwa": SimpleNamespace(noul=0.78, confidence=0.78),
+                "user_frustration": SimpleNamespace(score=0.2, confidence=0.9),
+            })
+            with mock.patch.object(decision_engine, "_get_client", return_value=fake_hist):
+                gh = decision_engine.gate_mobile_request(
+                    "carmine аудармасы не?",
+                    history=[{"role": "user", "parts": ["E120 халал ма?"]}],
+                )
+            self.assertTrue(gh["allowed"])
+            self.assertTrue(gh["allow_fatwa"])
+            self.assertTrue(any("E120 халал ма?" in b.get("text", "") for b in calls[-1]["input"]))
+
+            # Қатыссыз сурет (үй тапсырмасы) -> unrelated_photo, resolution="low" жіберіледі
+            fake_photo = make_client({
+                "scope": SimpleNamespace(choice="offtopic_general", confidence=0.65, probabilities={"offtopic_general": 0.65}),
+                "is_on_topic": SimpleNamespace(noul=0.12, confidence=0.88),
+                "allow_fatwa": SimpleNamespace(noul=0.01, confidence=0.99),
+                "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+                "photo_relevance": SimpleNamespace(choice="unrelated_photo", confidence=0.93, probabilities={"unrelated_photo": 0.93}),
+            })
+            with mock.patch.object(decision_engine, "_get_client", return_value=fake_photo):
+                gp = decision_engine.gate_mobile_request("Мынаны аударып бер", image_bytes=b"\xff\xd8\xff\xe0", image_mime="image/jpeg")
+            self.assertFalse(gp["allowed"])
+            self.assertEqual(gp["reason"], "unrelated_photo")
+            img_blocks = [b for b in calls[-1]["input"] if b.get("type") == "image"]
+            self.assertEqual(len(img_blocks), 1)
+            self.assertEqual(img_blocks[0]["resolution"], "low")
+
+        # 3) mobile_chat.handle & handle_stream: бөтен сұрақта негізгі агент шақырылмайды, квота саналады, fatua.kz + 1511 қайтады
+        called_agent = []
+        db = self._db()
+        block_fiqh = lambda **kw: {"ok": True, "allowed": False, "reason": "non_food_fiqh", "scope": "non_food_fiqh", "is_on_topic_prob": 0.03, "allow_fatwa": False}
+        with mock.patch.object(mobile_chat, "check_quota", wraps=mobile_chat.check_quota) as q_spy:
+            st, body = mobile_chat.handle(
+                db, {"text": "Жаңа жыл халал ма?"}, "inst1", "1.1.1.1",
+                run_agent=lambda **kw: called_agent.append(kw) or self._result(),
+                gate_fn=block_fiqh,
+            )
+            self.assertEqual(q_spy.call_count, 1)  # бөтен сұрақ та күндік квотаға саналды
+        self.assertEqual(st, 200)
+        self.assertEqual(called_agent, [])  # негізгі LLM мүлде шақырылмады!
+        self.assertIn("fatua.kz", body["html"])
+        self.assertIn("<code>1511</code>", body["html"])
+        # Лимит бітсе — бөтен сұраққа да 429 қайтады
+        self.assertEqual(mobile_chat.handle(self._db(10 ** 6), {"text": "Жаңа жыл халал ма?"}, "inst1", "1.1.1.1", gate_fn=block_fiqh)[0], 429)
+
+        # Стримингте де delta + final келеді, title LLM шақырылмайды (more=False)
+        st_s, lines = mobile_chat.handle_stream(
+            self._db(), {"text": "Алма ағылшынша қалай?", "want_title": True}, "inst2", "1.1.1.2",
+            run_agent=lambda **kw: called_agent.append(kw) or self._result(),
+            title_fn=lambda *a: self.fail("off-topic жауапта title жасалмауы керек"),
+            gate_fn=lambda **kw: {"ok": True, "allowed": False, "reason": "offtopic_general", "scope": "offtopic_general", "is_on_topic_prob": 0.05, "allow_fatwa": False},
+        )
+        self.assertEqual(st_s, 200)
+        evs = [json.loads(x) for x in lines]
+        self.assertEqual([e["type"] for e in evs], ["delta", "final"])
+        self.assertFalse(evs[1]["more"])
+        self.assertIn("<code>E120</code>", evs[1]["html"])
+
+        # 4) Рұқсат етілгенде allow_fatwa=False _run -> run_agent-ке беріледі, ал _look_in_base fatwas.find шақырмайды
+        seen_kw = {}
+        st_ok, _ = mobile_chat.handle(
+            self._db(), {"text": "Bahandi халал ма?"}, "inst3", "1.1.1.3",
+            run_agent=lambda **kw: seen_kw.update(kw) or self._result(),
+            gate_fn=lambda **kw: {"ok": True, "allowed": True, "reason": "ok", "scope": "halal_domain", "is_on_topic_prob": 0.98, "allow_fatwa": False, "suppress_promo": True},
+        )
+        self.assertEqual(st_ok, 200)
+        self.assertFalse(seen_kw["allow_fatwa"])
+        self.assertTrue(seen_kw["suppress_promo"])
+
+        # _look_in_base allow_fatwa=False болса fatwas.find шақырылмайды
+        with mock.patch("agent_core.fatwas.find", side_effect=AssertionError("allow_fatwa=False кезінде шақырылмауы керек")):
+            ctx = SimpleNamespace(user_location=None, user_city="", extra_tools={})
+            res_base = agent_core._look_in_base(ctx, {}, "Жаңа жыл халал ма?", [], lambda x: None, lambda x: ("", []), lambda x: [], allow_fatwa=False)
+        self.assertEqual(res_base, [])
+
     def test_new_chat_gets_a_model_title_after_the_answer(self):
         import mobile_chat
 

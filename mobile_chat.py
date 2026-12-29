@@ -475,6 +475,7 @@ FORMAT_NOTE = """═════════════════════
 - Хабарлама ақпарат сұрау емес, пікір, ұсыныс, алғыс, шағым, қосымшаның қатесі туралы хабар не әңгіме болса, құрал ШАҚЫРМА, мекеме мен сертификат туралы айтпа. Не айтқанын түсінгеніңді нақты көрсетіп, мәніне қарай адамша, қысқа жауап бер. Ішінде кездейсоқ аталған мекеме (мысалы, «сол Bahandi нүктесі шықпады») сертификат сұрағаны емес. Сен чаттағы көмекшісің, қосымшаның кодын өзгерте алмайсың және айтқанын ешкімге жеткізе алмайсың: «енгіземін», «реттеймін», «қарастырамын», «ескеремін», «түзетемін», «жеткіземін» деп ЕШҚАШАН жазба. Орнына ойдың несі орынды екенін айтып, «мұны қосымшаны жасаушылар ғана өзгерте алады» де, содан кейін өзің қазір-ақ көмектесе алатын нәрсені ұсын (мысалы, ең жақын филиалды тауып беру).
 - Хабарламада бірнеше мәселе болса, әрқайсысына ретімен бір сөйлемнен жауап бер.
 - Діни үкім мен пәтуаны тек `search_qmdb_official_sites` тапқан дерекпен айт. Құрал шақырмай не ол таппаса, үкім айтпа: ресми пәтуаны таба алмағаныңды айтып, fatua.kz пен `<code>1511</code>`-ді ұсын.
+- Тақырып шегі (ҚАТАҢ): тек халал тағамдар, сусындар, мекемелер, Е-қоспалар, штрих-кодтар, дәрі-дәрмек пен косметика құрамы, өнім құрамындағы шетелдік сөздердің мағынасы және ҚМДБ Halal Damu қызметі бойынша ғана жауап бер. Жалпы аударма, математика, код, өлең, рецепт сияқты бөтен сұрақтардан және тағам/дәрі/косметикаға қатыссыз жалпы діни сұрақтардан (Жаңа жыл, шырша, намаз, зекет, несие, неке т.б.) сыпайы бас тарт (жалпы діни сұрақта fatua.kz пен `<code>1511</code>`-ді ұсын).
 - Білмейтін деректі ойдан шығарма, сілтемені тек құрал қайтарған болса ғана бер."""
 FORMAT_NOTE_RU = """═══════════════════════════════════════════
 ФОРМАТ ОТВЕТА В ПРИЛОЖЕНИИ (вместо раздела 3 и его примеров)
@@ -502,10 +503,101 @@ FORMAT_NOTE_RU = """════════════════════
 - Если сообщение не запрос информации, а мнение, предложение, благодарность, жалоба, сообщение об ошибке приложения или просто разговор, НЕ вызывай инструменты и не говори о заведениях и сертификатах. Покажи, что понял сказанное, и ответь по сути, по-человечески и коротко. Случайно упомянутое заведение не означает вопрос о сертификате. Ты помощник в чате: код приложения не меняешь и передать слова разработчикам не можешь, поэтому НИКОГДА не пиши «внедрю», «настрою», «рассмотрим», «учту», «исправлю», «передам». Вместо этого скажи, что именно в замечании верно, что изменить это могут только разработчики приложения, и предложи то, чем можешь помочь прямо сейчас (например, найти ближайший филиал).
 - Если в сообщении несколько вопросов, ответь на каждый по порядку одним предложением.
 - Религиозное решение (фетву) называй только по данным, которые нашёл `search_qmdb_official_sites`. Если инструмент не вызван или ничего не нашёл, решения не называй: скажи, что официальную фетву найти не удалось, и предложи fatua.kz и номер `<code>1511</code>`.
+- Границы темы (СТРОГО): отвечай только по вопросам халяль-продуктов, напитков, заведений, Е-добавок, штрих-кодов, состава лекарств и косметики, перевода/значения иностранных ингредиентов на упаковке и сервисов ДУМК «Халал Даму». На посторонние задачи (обычный перевод слов/текстов, математика, код, стихи, рецепты) и общие религиозные вопросы, не связанные с едой/лекарствами/косметикой (Новый год, ёлка, намаз, закят, кредиты, брак и т.д.), вежливо отказывай (в религиозных вопросах направляй на fatua.kz и `<code>1511</code>`).
 - Не выдумывай данные; ссылку давай, только если её вернул инструмент."""
 
 
-def _run(params, run_agent, **callbacks):
+def _offtopic_result(reason, lang="kz"):
+    """gemini-decision-2 бөтен сұрақты тоқтатқанда негізгі LLM-сіз таза, сыпайы бағыттау жауабы."""
+    from types import SimpleNamespace
+
+    ru = lang == "ru"
+    if reason == "non_food_fiqh":
+        rich = (
+            "<p>Я помогаю только по вопросам халяль-продуктов, напитков, заведений, состава лекарств и косметики, а также сертификатов ДУМК.</p>"
+            "<p>По этому религиозному вопросу лучше обратиться на официальный сайт фетв ДУМК или в колл-центр <code>1511</code>.</p>"
+            '<p>Источник: <a href="https://fatua.kz">fatua.kz</a></p>'
+            if ru
+            else "<p>Мен тек халал тағамдар, сусындар, мекемелер, дәрі-дәрмек пен косметика құрамы және ҚМДБ сертификаттары бойынша көмектесемін.</p>"
+            "<p>Бұл діни сұрақ бойынша ҚМДБ-ның ресми пәтуа сайтынан немесе <code>1511</code> байланыс орталығынан нақтылай аласыз.</p>"
+            '<p>Дереккөз: <a href="https://fatua.kz">fatua.kz</a></p>'
+        )
+    elif reason == "unrelated_photo":
+        rich = (
+            "<p>Это фото не похоже на упаковку продукта, состав, заведение или сертификат.</p>"
+            "<p>Для проверки отправьте фото упаковки, состава или штрих-кода продукта, напитка, лекарства или косметики.</p>"
+            if ru
+            else "<p>Бұл сурет өнім қаптамасына, құрамына, мекемеге немесе сертификатқа ұқсамайды.</p>"
+            "<p>Тексеру үшін тағам, сусын, дәрі немесе косметика қаптамасын, құрамын не штрих-кодын түсіріп жіберіңізші.</p>"
+        )
+    else:
+        rich = (
+            "<p>Я помогаю только по вопросам халяль-продуктов, заведений, Е-добавок, состава лекарств и косметики, а также сертификатов ДУМК.</p>"
+            "<p>Напишите название бренда, код вроде <code>E120</code>, штрих-код или отправьте фото упаковки.</p>"
+            if ru
+            else "<p>Мен тек халал өнімдер, мекемелер, Е-қоспалар, дәрі мен косметика құрамы және ҚМДБ сертификаттары бойынша көмектесемін.</p>"
+            "<p>Тексергіңіз келетін брендті, <code>E120</code> сияқты қоспаны, штрих-кодты немесе өнім суретін жіберіңізші.</p>"
+        )
+    plain, _ = html_to_text(rich)
+    return SimpleNamespace(
+        rich_html=rich,
+        fallback_html=rich,
+        plain_summary=plain,
+        items=[],
+        products=[],
+        sources=[],
+        needs_location_button=False,
+        needs_city_clarification=False,
+        saved_city="",
+        available_cities=[],
+        tools_called=["decision_gate"],
+        stopped=False,
+        model_used="decision-gate",
+    )
+
+
+def _run(params, run_agent, gate_fn=None, **callbacks):
+    gate_extra = {}
+    should_gate = gate_fn is not None or run_agent is None
+    if should_gate:
+        try:
+            if gate_fn is None:
+                import decision_engine
+                gate = decision_engine.gate_mobile_request(
+                    text=params["text"],
+                    history=params["history"],
+                    image_bytes=params["image"],
+                    image_mime=params["mime"],
+                )
+            else:
+                gate = gate_fn(
+                    text=params["text"],
+                    history=params["history"],
+                    image_bytes=params["image"],
+                    image_mime=params["mime"],
+                )
+            if isinstance(gate, dict) and gate.get("ok"):
+                tr = callbacks.get("trace")
+                if tr:
+                    tr(
+                        "decision_gate",
+                        scope=gate.get("scope"),
+                        allowed=gate.get("allowed"),
+                        on_topic=round(float(gate.get("is_on_topic_prob") or 0.0), 3),
+                        fatwa=bool(gate.get("allow_fatwa")),
+                    )
+                if not gate.get("allowed", True):
+                    res = _offtopic_result(gate.get("reason") or "offtopic_general", params["lang"])
+                    sc = callbacks.get("stream_callback")
+                    if sc:
+                        sc(res.rich_html)
+                    return res
+                gate_extra["allow_fatwa"] = bool(gate.get("allow_fatwa", True))
+                if gate.get("suppress_promo"):
+                    gate_extra["suppress_promo"] = True
+        except Exception as e:
+            print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
+
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent
     try:
@@ -514,7 +606,8 @@ def _run(params, run_agent, **callbacks):
                 user_id=0, text=params["text"], lang=params["lang"], user_location=params["location"],
                 preloaded_history=params["history"], user_city=params["city"],
                 image_bytes=params["image"], image_mime=params["mime"],
-                format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, look_first=True, **callbacks,
+                format_note=FORMAT_NOTE_RU if params["lang"] == "ru" else FORMAT_NOTE, look_first=True,
+                **gate_extra, **callbacks,
             )
             if res is None or res.stopped or not res.rich_html or clean_rich(res.rich_html):
                 break
@@ -529,18 +622,18 @@ def _run(params, run_agent, **callbacks):
     return res
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id=""):
+def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None):
     """-> (status, payload)."""
     params, refused = _admit(db, data, install_id, ip, today, auth_user_id=auth_user_id)
     if refused:
         return refused
-    res = _run(params, run_agent)
+    res = _run(params, run_agent, gate_fn=gate_fn)
     if res is None:
         return 503, {"error": "agent_unavailable"}
     return 200, build_response(res, params["text"], params["location"])
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id=""):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
@@ -594,7 +687,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         events.put(ev)
 
     def work():
-        res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
+        res = _run(params, run_agent, gate_fn=gate_fn, stream_callback=on_delta, items_callback=on_items,
                    stop_check=stop_event.is_set,
                    products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
                    status_callback=on_status, **timed)
@@ -605,7 +698,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             return
         payload = build_response(res, params["text"], params["location"])
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
-        want = bool(data.get("want_title")) and getattr(res, "model_used", "") != "base"  # модельдер үндемей тұр: атауды да жасай алмайды
+        want = bool(data.get("want_title")) and getattr(res, "model_used", "") not in ("base", "decision-gate")  # модельдер үндемей тұр не бөтен сұрақ: атау жасалмайды
         if trace:
             trace("final", chars=len(payload["text"]))
             payload["trace"] = trace.dump()

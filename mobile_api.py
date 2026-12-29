@@ -35,6 +35,7 @@ def _modules():
     """Ауыр модульдер бір құлыппен, бір ретпен жүктеледі: екі ағын қатар жүктесе, жартылай жүктелген модуль көрінуі мүмкін."""
     with _IMPORTS:
         import base_pack  # noqa: F401  базаны дайын көшірмеден ашады
+        import decision_engine  # noqa: F401
         import agent_core  # noqa: F401
         import mobile_chat  # noqa: F401
         import mobile_identify  # noqa: F401
