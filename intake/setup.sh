@@ -10,7 +10,9 @@
 #   ignore                     қосымша серверінің триггері intake/ өзгерісін елемейтін болады
 #   health                     қызмет тірі ме, есігі жабық па
 #   load <json> <zip>          паспорттарды жіберу: json қалтасы, сурет zip-терінің қалтасы
-#   approve <кілт> [кілт...]   жариялау (тек Claude Code «Бекітуге болады» деген кілттер)
+#   tekseru <қадам> <толық жол> ...   паспортты тексеру құралы (intake/tekseru.py): салыстыр, сурет, парақ, дайында
+#   send <жұмыс қалтасы> <кілт> ...   тексеріліп, «дайында»-дан өткен паспорттарды жіберу
+#   approve <кілт> [кілт...]   жариялау (тек тексерістен өткен кілттер)
 #   audit [кілт...]            жарияланғанын тексеру, тек оқиды
 #   backup                     Firestore-дың күнделікті сақтық көшірмесі
 set -euo pipefail
@@ -83,6 +85,15 @@ case "$step" in
       "$PY" pasport.py --жіберу "$j" "$d" | grep -v '^ЕСКЕРТУ' || true
     done ;;
 
+  tekseru)
+    venv; "$PY" tekseru.py "$@" ;;
+
+  send)
+    [ $# -ge 2 ] || { echo "send <жұмыс қалтасы> <кілт> [кілт...]"; exit 2; }
+    w="$(cd "$OLDPWD" && cd "$1" && pwd)"; shift; venv
+    INTAKE_URL="$(url)"; INTAKE_KEY="$(secret INTAKE_KEY)"; export INTAKE_URL INTAKE_KEY
+    for k in "$@"; do "$PY" pasport.py --жіберу "$w/дайын/$k.json" "$w/ph/$k" | grep -v '^ЕСКЕРТУ' || true; done ;;
+
   approve)
     [ $# -gt 0 ] || { echo "approve <кілт> [кілт...]"; exit 2; }
     u="$(url)"; admin="$(secret INTAKE_ADMIN_KEY)"
@@ -95,5 +106,5 @@ case "$step" in
     got="$(gcloud firestore backups schedules list --project=$P --database='(default)' --format='value(name)')"
     if [ -n "$got" ]; then say "кесте бұрыннан бар: $got"; else gcloud firestore backups schedules create --project=$P --database='(default)' --recurrence=daily --retention=7d; fi ;;
 
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,17p' "$(basename "$0")"; exit 2 ;;
 esac
