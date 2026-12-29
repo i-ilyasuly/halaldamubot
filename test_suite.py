@@ -4303,6 +4303,140 @@ class TestSwappedCoordinates(unittest.TestCase):
         self.assertEqual(_get_company_coords({"lat": 43.24, "lon": 76.91, "map_link": self.ATYRAU}), (43.24, 76.91))
 
 
+class TestAppVersion(unittest.TestCase):
+    """«Halal ma?» міндетті және ұсынылатын жаңарту тексерісі (/v1/app/version)."""
+
+    def setUp(self):
+        import app_version
+        app_version.clear_cache()
+
+    def _sample_cfg(self, effective_at=None):
+        return {
+            "android": {
+                "min_build": 3,
+                "prev_min_build": 1,
+                "latest_build": 4,
+                "latest_version": "1.4.0",
+                "size_mb": 19,
+                "update_url": "https://play.google.com/store/apps/details?id=kz.halaldamu.app",
+                **({"effective_at": effective_at} if effective_at else {}),
+            },
+            "ios": {
+                "min_build": 2,
+                "latest_build": 3,
+                "latest_version": "1.3.0",
+                "size_mb": 21,
+                "update_url": "https://apps.apple.com/app/id123456789",
+            },
+            "releases": [
+                {
+                    "build": 2,
+                    "version": "1.2.0",
+                    "title_kz": "Жаңа сканер",
+                    "title_ru": "Новый сканер",
+                    "items": [
+                        {"icon": "scanner", "tint": "green", "title_kz": "Сканер 2 есе жылдам", "desc_kz": "Алыстан оқиды", "title_ru": "Сканер в 2 раза быстрее", "desc_ru": "Читает издалека"},
+                        {"icon": "map", "tint": "blue", "title_kz": "97 паспорт", "desc_kz": "Әр тауар бөлек", "title_ru": "97 паспортов", "desc_ru": "Каждый товар отдельно"},
+                    ],
+                },
+                {
+                    "build": 4,
+                    "version": "1.4.0",
+                    "title_kz": "Жаңа нұсқа дайын",
+                    "title_ru": "Доступно обновление",
+                    "subtitle_kz": "Жаңартып алыңыз",
+                    "subtitle_ru": "Пожалуйста, обновитесь",
+                    "items": [
+                        {"icon": "shield", "tint": "orange", "title_kz": "Қауіпсіздік күшейді", "desc_kz": "Түзетулер", "title_ru": "Усилена защита", "desc_ru": "Исправления"},
+                        {"icon": "unknown_icon", "tint": "unknown_tint", "title_kz": "Қосымша ыңғайлы", "desc_kz": "Жаңа көрініс", "title_ru": "Удобнее интерфейс", "desc_ru": "Новый вид"},
+                    ],
+                },
+            ],
+        }
+
+    def test_force_soft_ok_modes_and_accumulated_notes(self):
+        import app_version
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        cfg = self._sample_cfg()
+
+        # build=1 < min_build=3 -> force, merges v1.4 (newest) + v1.2 items
+        res_force = app_version.evaluate_release(cfg, "android", 1, "1.0.0", lang="kz", now=now)
+        self.assertEqual(res_force["mode"], "force")
+        self.assertEqual(res_force["latest_version"], "1.4.0")
+        self.assertEqual(res_force["title"], "Жаңа нұсқа дайын")
+        self.assertEqual(len(res_force["items"]), 4)
+        self.assertEqual(res_force["items"][0]["icon"], "shield")
+        # Unknown icon/tint safely sanitized
+        self.assertEqual(res_force["items"][1]["icon"], "spark")
+        self.assertEqual(res_force["items"][1]["tint"], "green")
+
+        # build=3 == min_build=3, < latest_build=4 -> soft, RU language
+        res_soft = app_version.evaluate_release(cfg, "android", 3, "1.3.0", lang="ru", now=now)
+        self.assertEqual(res_soft["mode"], "soft")
+        self.assertEqual(res_soft["title"], "Доступно обновление")
+        self.assertEqual(len(res_soft["items"]), 2)
+        self.assertEqual(res_soft["items"][0]["title"], "Усилена защита")
+
+        # build=4 >= latest_build=4 -> ok, empty items
+        res_ok = app_version.evaluate_release(cfg, "android", 4, "1.4.0", lang="kz", now=now)
+        self.assertEqual(res_ok["mode"], "ok")
+        self.assertEqual(res_ok["items"], [])
+
+    def test_effective_at_rollout_guard(self):
+        import app_version
+        from datetime import datetime, timezone
+        cfg = self._sample_cfg(effective_at="2026-12-31T00:00:00Z")
+        before = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        after = datetime(2026, 12, 31, 1, 0, tzinfo=timezone.utc)
+
+        # Before rollout time: min_build falls back to prev_min_build (1), so build=2 is soft, not force
+        r1 = app_version.evaluate_release(cfg, "android", 2, "1.1.0", lang="kz", now=before)
+        self.assertEqual(r1["mode"], "soft")
+        self.assertEqual(r1["min_build"], 1)
+
+        # After rollout time: min_build=3 becomes active, build=2 is force
+        r2 = app_version.evaluate_release(cfg, "android", 2, "1.1.0", lang="kz", now=after)
+        self.assertEqual(r2["mode"], "force")
+        self.assertEqual(r2["min_build"], 3)
+
+    def test_missing_config_and_route_caching(self):
+        import app_version, mobile_api
+        # Missing doc -> safe ok
+        empty_snap = mock.MagicMock(exists=False)
+        empty_db = mock.MagicMock()
+        empty_db.collection.return_value.document.return_value.get.return_value = empty_snap
+        status, payload, cache_s = mobile_api.route(empty_db, "GET", "/v1/app/version", {"platform": "android", "build": "1", "lang": "kz"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["mode"], "ok")
+        self.assertEqual(cache_s, 60)
+
+        # Valid doc -> cached across repeated calls
+        app_version.clear_cache()
+        snap = mock.MagicMock(exists=True)
+        snap.to_dict.return_value = self._sample_cfg()
+        db = mock.MagicMock()
+        db.collection.return_value.document.return_value.get.return_value = snap
+        s1, p1, _ = mobile_api.route(db, "GET", "/v1/app/version", {"platform": "ios", "build": "1", "lang": "ru"})
+        s2, p2, _ = mobile_api.route(db, "GET", "/v1/app/version", {"platform": "ios", "build": "3", "lang": "ru"})
+        self.assertEqual((s1, p1["mode"], s2, p2["mode"]), (200, "force", 200, "ok"))
+        self.assertEqual(db.collection.return_value.document.return_value.get.call_count, 1)
+
+    def test_validate_release_config(self):
+        import app_version
+        good = self._sample_cfg()
+        good["releases"][1]["items"][1]["icon"] = "palette"
+        good["releases"][1]["items"][1]["tint"] = "violet"
+        self.assertEqual(app_version.validate_release_config(good), [])
+
+        bad = {"android": {"min_build": 5, "latest_build": 3, "update_url": "ftp://bad"}, "releases": [{"build": 3, "items": [{"icon": "nope", "tint": "nope", "title_kz": "A"}]}]}
+        errs = app_version.validate_release_config(bad)
+        self.assertTrue(any("min_build" in e for e in errs))
+        self.assertTrue(any("update_url" in e for e in errs))
+        self.assertTrue(any("icon" in e for e in errs))
+        self.assertTrue(any("title_ru" in e for e in errs))
+
+
 if __name__ == '__main__':
     unittest.main()
 

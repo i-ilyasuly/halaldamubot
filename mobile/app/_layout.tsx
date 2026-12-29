@@ -14,6 +14,8 @@ import { StatusBar } from 'expo-status-bar';
 import { fontAssets } from '../src/theme/fonts';
 import { useTheme } from '../src/theme/useTheme';
 import { OverlayHost } from '../src/menu/overlayStore';
+import { UpdateGate } from '../src/update/UpdateGate';
+import { updateStore } from '../src/update/updateStore';
 
 // Логотип қаріптер мен баптаулар жүктелгенше тұрады: бос экран жылт етпейді.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -23,7 +25,7 @@ export default function RootLayout() {
   const [bootReady, setBootReady] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.all([prefsStore.ready(), authStore.ready()])
+    Promise.all([prefsStore.ready(), authStore.ready(), updateStore.ready()])
       .catch(() => {})
       .finally(() => { if (alive) setBootReady(true); });
     return () => { alive = false; };
@@ -34,10 +36,12 @@ export default function RootLayout() {
   useEffect(() => {
     warmUp();
     void authStore.refreshIfNeeded();
+    void updateStore.check();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         warmUp();
         void authStore.refreshIfNeeded();
+        void updateStore.check();
       }
     });
     return () => sub.remove();
@@ -69,6 +73,7 @@ export default function RootLayout() {
         <Stack.Screen name="tglogin" options={{ animation: 'fade' }} />
       </Stack>
       <OverlayHost />
+      <UpdateGate />
     </SafeAreaProvider>
     </GestureHandlerRootView>
   );

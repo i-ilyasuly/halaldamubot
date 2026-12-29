@@ -6,10 +6,35 @@ const BASE = process.env.EXPO_PUBLIC_API_BASE ?? 'https://halal-mobile-api-test-
 export const API_BASE = BASE;
 export const APP_SCHEMA = 1;
 
+let onUpdateRequired: (() => void) | null = null;
+export function setUpdateRequiredHandler(fn: (() => void) | null) {
+  onUpdateRequired = fn;
+}
+
+export type ReleaseItem = { icon: string; tint: string; title: string; desc: string };
+export type AppVersionPayload = {
+  mode: 'force' | 'soft' | 'ok';
+  platform: 'android' | 'ios';
+  current_build: number;
+  current_version: string;
+  min_build: number;
+  latest_build: number;
+  latest_version: string;
+  size_mb: number | null;
+  update_url: string;
+  title: string;
+  subtitle: string;
+  items: ReleaseItem[];
+  checked_at: string;
+};
+
 async function get<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
   const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
   const res = await fetch(`${BASE}${path}${qs ? `?${qs}` : ''}`, { headers: { 'X-App-Schema': String(APP_SCHEMA) } });
-  if (res.status === 426) throw new Error('update_required');
+  if (res.status === 426) {
+    onUpdateRequired?.();
+    throw new Error('update_required');
+  }
   if (!res.ok) throw new Error(`api_${res.status}`);
   return res.json() as Promise<T>;
 }
@@ -35,6 +60,8 @@ export type ApiPlace = { image_url?: string; id: string; title: string; address:
   approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
 export const api = {
+  appVersion: (platform: 'android' | 'ios', build: number, version: string, lang: 'kz' | 'ru') =>
+    get<AppVersionPayload>('/v1/app/version', { platform, build, version, lang }),
   // brand — мекеме аталуы мүмкін сұрақ: танылса, тек соның орындары келеді (жауапта brand — танылған атау).
   // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.

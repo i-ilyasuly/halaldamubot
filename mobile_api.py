@@ -107,6 +107,17 @@ def route(db, method, path, args, app_schema=None):
         status, payload = mobile_auth.handle_config()
         return status, payload, 300
 
+    if path == "/v1/app/version":
+        import app_version
+        payload = app_version.check_version(
+            db,
+            platform=args.get("platform", "android"),
+            build=args.get("build", "0"),
+            current_version=args.get("version", ""),
+            lang=args.get("lang", "kz"),
+        )
+        return 200, payload, 60
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 
