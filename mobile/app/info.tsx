@@ -9,6 +9,7 @@ import { type } from '../src/theme/type';
 const PAGES: Record<string, { title: Key; blocks: [Key, Key][] }> = {
   faq: { title: 'prof.faq', blocks: [['faq.q1', 'faq.a1'], ['faq.q2', 'faq.a2'], ['faq.q3', 'faq.a3'], ['faq.q4', 'faq.a4']] },
   privacy: { title: 'prof.privacy', blocks: [['pv.q1', 'pv.a1'], ['pv.q2', 'pv.a2'], ['pv.q3', 'pv.a3'], ['pv.q4', 'pv.a4']] },
+  terms: { title: 'terms.title', blocks: [['terms.q1', 'terms.a1'], ['terms.q2', 'terms.a2'], ['terms.q3', 'terms.a3']] },
 };
 
 export default function Info() {

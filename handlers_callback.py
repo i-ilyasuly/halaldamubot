@@ -31,6 +31,31 @@ def handle_callback(cb):
         message_id = cb["message"]["message_id"]
         inline_msg_id = None
 
+    if data.startswith("tl:") or data.startswith("tx:"):
+        import re as _re
+        if _re.match(r"^t[lx]:[0-9a-f]{48}$", data):
+            from db_core import db as _fs_db
+            import mobile_auth
+            doc_id = data[3:]
+            if data.startswith("tl:"):
+                ok = mobile_auth.confirm_tg_login(_fs_db, doc_id, cb.get("from") or {})
+                msg_txt = (
+                    ("✅ Вход подтверждён! Можете вернуться в приложение." if lang == "ru" else "✅ Кіру расталды! Қосымшаға орала беріңіз.")
+                    if ok
+                    else ("Срок ссылки для входа истёк." if lang == "ru" else "Кіру сілтемесінің мерзімі өтіп кетті.")
+                )
+            else:
+                ok = mobile_auth.reject_tg_login(_fs_db, doc_id)
+                msg_txt = (
+                    ("❌ Вход отменён." if lang == "ru" else "❌ Кіру тоқтатылды.")
+                    if ok
+                    else ("Срок ссылки для входа истёк." if lang == "ru" else "Кіру сілтемесінің мерзімі өтіп кетті.")
+                )
+            answer_callback(cb["id"])
+            if chat_id and message_id:
+                edit_message(chat_id, message_id, msg_txt)
+            return
+
     # --- ТІЛ ТАҢДАУ ---
     if data.startswith("lang:"):
         chosen_lang = data.split(":")[1]

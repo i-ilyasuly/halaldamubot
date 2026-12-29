@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { prefsStore } from '../src/prefs';
+import { authStore } from '../src/auth/authStore';
 import { offlineStore } from '../src/offline';
 import { api, warmUp } from '../src/api/client';
 import { Stack } from 'expo-router';
@@ -14,17 +15,31 @@ import { fontAssets } from '../src/theme/fonts';
 import { useTheme } from '../src/theme/useTheme';
 import { OverlayHost } from '../src/menu/overlayStore';
 
-// Логотип қаріптер жүктелгенше тұрады: бос экран жылт етпейді.
+// Логотип қаріптер мен баптаулар жүктелгенше тұрады: бос экран жылт етпейді.
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [fontsLoaded, fontsFailed] = useFonts(fontAssets);
-  const loaded = fontsLoaded || !!fontsFailed; // қаріп жүктелмесе де, қосымша ашыла береді
+  const [bootReady, setBootReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([prefsStore.ready(), authStore.ready()])
+      .catch(() => {})
+      .finally(() => { if (alive) setBootReady(true); });
+    return () => { alive = false; };
+  }, []);
+  const loaded = (fontsLoaded || !!fontsFailed) && bootReady;
   useEffect(() => { if (loaded) SplashScreen.hideAsync().catch(() => {}); }, [loaded]);
   const { c, scheme } = useTheme();
   useEffect(() => {
     warmUp();
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') warmUp(); });
+    void authStore.refreshIfNeeded();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') {
+        warmUp();
+        void authStore.refreshIfNeeded();
+      }
+    });
     return () => sub.remove();
   }, []);
   // Офлайн база жүктелген болса, жаңа нұсқа шыққанда өзі жаңарады.
@@ -49,6 +64,9 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 220, contentStyle: { backgroundColor: c.bgBase } }}>
         <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
         <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="login" options={{ animation: 'fade' }} />
+        <Stack.Screen name="telegram" />
+        <Stack.Screen name="tglogin" options={{ animation: 'fade' }} />
       </Stack>
       <OverlayHost />
     </SafeAreaProvider>

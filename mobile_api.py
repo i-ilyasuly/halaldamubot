@@ -102,6 +102,11 @@ def route(db, method, path, args, app_schema=None):
             args.get("radius_km", "2"), args.get("limit", "3"), today, args.get("kind", ""), args.get("brand", "")[:400], args.get("stopped") == "1")
         return status, payload, 0
 
+    if path == "/v1/auth/config":
+        import mobile_auth
+        status, payload = mobile_auth.handle_config()
+        return status, payload, 300
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 
@@ -140,21 +145,22 @@ def _parse_schema(request):
 @functions_framework.http
 def mobile_api(request):
     _warm_once()
-    if request.method == "GET" and (request.path or "").rstrip("/") == "/v1/health":
+    req_path = (request.path or "/").rstrip("/") or "/"
+    if request.method == "GET" and req_path == "/v1/health":
         return json.dumps({"ok": True}), 200, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
     _modules()
     from db_core import db  # кеш жүктелмейді, тек клиент
     perf.SERVED[0] += 1
-    if request.method == "GET" and (request.path or "").rstrip("/") == "/v1/warm":
+    ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+    if request.method == "GET" and req_path == "/v1/warm":
         _warm(places=True)
         status, payload, cache_s = 200, {"ok": True}, 0
-    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/sync/refresh":
+    elif request.method == "POST" and req_path == "/v1/sync/refresh":
         # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
-    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/chat":
+    elif request.method == "POST" and req_path == "/v1/chat":
         import mobile_chat
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
-        ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
         data = request.get_json(silent=True)
         install_id = request.headers.get("X-App-Install", "")
         if isinstance(data, dict) and data.get("stream"):
@@ -166,10 +172,41 @@ def mobile_api(request):
         else:
             status, payload = mobile_chat.handle(db, data, install_id, ip)
         cache_s = 0
-    elif request.method == "POST" and (request.path or "").rstrip("/") == "/v1/identify":
+    elif request.method == "POST" and req_path == "/v1/identify":
         import mobile_identify
-        ip = (request.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
         status, payload = mobile_identify.handle(db, request.get_json(silent=True), request.headers.get("X-App-Install", ""), ip)
+        cache_s = 0
+    elif req_path == "/v1/auth/google" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_google(db, request.get_json(silent=True), ip)
+        cache_s = 0
+    elif req_path == "/v1/auth/telegram/oidc" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_telegram_oidc(db, request.get_json(silent=True), ip)
+        cache_s = 0
+    elif req_path == "/v1/auth/telegram/link" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_telegram_link_start(db, ip)
+        cache_s = 0
+    elif req_path == "/v1/auth/telegram/link/poll" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_telegram_link_poll(db, request.get_json(silent=True), ip)
+        cache_s = 0
+    elif req_path == "/v1/auth/refresh" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_refresh(db, request.get_json(silent=True))
+        cache_s = 0
+    elif req_path == "/v1/auth/logout" and request.method == "POST":
+        import mobile_auth
+        status, payload = mobile_auth.handle_logout(db, request.get_json(silent=True))
+        cache_s = 0
+    elif req_path == "/v1/auth/me" and request.method == "GET":
+        import mobile_auth
+        status, payload = mobile_auth.handle_me_get(db, request.headers.get("Authorization", ""))
+        cache_s = 0
+    elif req_path == "/v1/auth/me" and request.method == "PATCH":
+        import mobile_auth
+        status, payload = mobile_auth.handle_me_patch(db, request.headers.get("Authorization", ""), request.get_json(silent=True))
         cache_s = 0
     else:
         status, payload, cache_s = route(

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Image, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../../src/theme/useTheme';
 import { t } from '../../src/i18n';
+import { authStore, useAuth } from '../../src/auth/authStore';
 import { Group, ProfileTopBar, Row, StatCard } from '../../src/profile/ProfileParts';
 import { savedStore, useSaved } from '../../src/saved/savedStore';
 import { scanStore, useScans } from '../../src/scanner/scanStore';
@@ -22,6 +23,7 @@ const BOT_URL = 'https://t.me/halaldamu_bot';
 
 async function wipe() {
   await offlineStore.remove().catch(() => {});
+  await authStore.resetAll().catch(() => {});
   // Орнату нөмірі (install.v1) қалады: ол жеке дерек емес, тек күндік шекті санайды.
   await AsyncStorage.multiRemove(['chats.v1', 'saved.v1', 'scans.v1', 'prefs.v1']).catch(() => {});
   chatStore.clear();
@@ -35,26 +37,56 @@ export default function Profile() {
   const { c } = useTheme();
   const space = useTabSpace();
   const prefs = usePrefs();
+  const auth = useAuth();
   const saved = useSaved();
   const scans = useScans();
   const off = useOffline();
   const { chats } = useChats();
   const [sheet, setSheet] = useState<'lang' | 'city' | 'name' | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [auth.user?.photoUrl]);
+
   const themes = [{ value: 'system', label: t('prof.themeVal') }, { value: 'light', label: t('prof.light') }, { value: 'dark', label: t('prof.dark') }];
   const langs = [{ value: 'kk', label: 'Қазақша' }, { value: 'ru', label: 'Русский' }];
-  const name = prefs.name || t('prof.guest');
+  const name = prefs.name || auth.user?.name || t('prof.guest');
+  const providerLabel = auth.user
+    ? auth.user.provider === 'google'
+      ? 'Google'
+      : auth.user.provider === 'apple'
+        ? 'Apple'
+        : 'Telegram'
+    : '';
+  const sub = auth.user
+    ? [
+        providerLabel,
+        auth.user.username ? `@${auth.user.username}` : auth.user.email || '',
+      ].filter(Boolean).join(' · ')
+    : t('prof.sub');
   const doWipe = () => { wipe().then(() => Alert.alert(t('prof.deleted'))); };
+  const onLogout = () => {
+    Alert.alert(t('prof.logoutTitle'), t('prof.logoutAsk'), [
+      { text: t('hist.cancel'), style: 'cancel' },
+      { text: t('prof.logout'), style: 'destructive', onPress: () => { void authStore.logout(); } },
+    ]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <ProfileTopBar title={t('prof.title')} noBack />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 20, paddingBottom: space + 24, gap: 16 }}>
         <Pressable onPress={() => setSheet('name')} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, height: 80, margin: -8, padding: 8, borderRadius: 18, backgroundColor: pressed ? c.bgSurface2 : 'transparent' })}>
-          <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ ...type.display, color: c.tonalFg }}>{name.slice(0, 1).toUpperCase()}</Text>
+          <View style={{ width: 64, height: 64, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            {auth.user?.photoUrl && !imgFailed ? (
+              <Image source={{ uri: auth.user.photoUrl }} style={{ width: 64, height: 64 }} onError={() => setImgFailed(true)} />
+            ) : (
+              <Text style={{ ...type.display, color: c.tonalFg }}>{name.slice(0, 1).toUpperCase()}</Text>
+            )}
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ ...type.title, color: c.textPrimary }}>{name}</Text>
-            <Text style={{ ...type.label, color: c.textSecondary }}>{t('prof.sub')}</Text>
+            <Text numberOfLines={1} style={{ ...type.title, color: c.textPrimary }}>{name}</Text>
+            <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{sub}</Text>
           </View>
         </Pressable>
         <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -80,7 +112,14 @@ export default function Profile() {
         </Group>
         <Group title={t('prof.gAccount')}>
           <Row icon="user" tint="blue" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
-          <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginVal')} chevron onPress={() => Alert.alert(t('prof.loginVal'), t('prof.loginInfo'))} />
+          {auth.user ? (
+            <>
+              <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={providerLabel} />
+              <Row icon="key-round" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
+            </>
+          ) : (
+            <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginNow')} chevron onPress={() => router.push('/login?from=profile')} />
+          )}
         </Group>
         <Group title={t('prof.gHelp')}>
           <Row icon="guide" tint="green" label={t('prof.guide')} chevron onPress={() => router.navigate('/guide')} />
@@ -97,7 +136,7 @@ export default function Profile() {
       </ScrollView>
       <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />
       <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: cityLabel('') }, { value: ALL_KZ, label: cityLabel(ALL_KZ), note: t('prof.cityAllNote') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.area} onPick={(v) => prefsStore.set({ area: v, city: v === ALL_KZ ? '' : v })} onClose={() => setSheet(null)} />
-      <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name} onSave={(v) => prefsStore.set({ name: v })} onClose={() => setSheet(null)} />
+      <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name || auth.user?.name || ''} onSave={(v) => { prefsStore.set({ name: v }); void authStore.updateName(v); }} onClose={() => setSheet(null)} />
     </View>
   );
 }

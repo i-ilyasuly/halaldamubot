@@ -767,6 +767,31 @@ def handle_message(msg):
             return
 
         elif text.startswith("/start"):
+            parts = text.split(None, 1)
+            start_arg = parts[1].strip() if len(parts) > 1 else ""
+            if start_arg.startswith("login_"):
+                from db_core import db as _fs_db
+                import mobile_auth
+                doc_id = mobile_auth.lookup_tg_login(_fs_db, start_arg[6:])
+                if doc_id:
+                    ask_txt = (
+                        "Подтвердить вход в приложение <b>Halal ma?</b>?"
+                        if lang == "ru"
+                        else "<b>Halal ma?</b> қосымшасына кіруді растайсыз ба?"
+                    )
+                    markup = {"inline_keyboard": [
+                        [{"text": "✅ Подтвердить вход" if lang == "ru" else "✅ Кіруді растау", "callback_data": f"tl:{doc_id}"}],
+                        [{"text": "❌ Это не я" if lang == "ru" else "❌ Бұл мен емес", "callback_data": f"tx:{doc_id}"}],
+                    ]}
+                    send_message(chat_id, ask_txt, reply_markup=markup, reply_to_message_id=user_msg_id)
+                else:
+                    exp_txt = (
+                        "Срок ссылки для входа истёк. Попробуйте снова в приложении."
+                        if lang == "ru"
+                        else "Кіру сілтемесінің мерзімі өтіп кетті. Қосымшада қайта көріңізші."
+                    )
+                    send_message(chat_id, exp_txt, reply_to_message_id=user_msg_id)
+                return
             send_chat_action(chat_id, "typing")
             if is_symbat:
                 welcome_text = ("Сәлем, Ботам! ❤️\n\nБұл сенің сүйікті жігітің жасаған ҚМДБ Халал боты ғой. "
