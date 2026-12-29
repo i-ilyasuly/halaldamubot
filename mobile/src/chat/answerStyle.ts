@@ -1,6 +1,7 @@
 import type { TextStyle } from 'react-native';
 import { advance } from '../thinking/metrics';
 import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 
 // Жауаптың көрінісі. Барлық сан Патша 2026-12-26 жіберген Gemini скриншоттарынан өлшенген (1080 px = 360 dp).
 export const LINE: TextStyle = { fontFamily: font.regular, fontSize: 16, lineHeight: 26 };
@@ -15,6 +16,23 @@ export const HEAD: Record<string, TextStyle> = {
   h5: { fontFamily: font.medium, fontSize: 16, lineHeight: 26 },
   h6: { fontFamily: font.medium, fontSize: 14, lineHeight: 22 },
 };
+
+export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 14, lineHeight: 19 };
+
+/** Чаттағы мәтіннің баптаудан таңдалатын өлшемі, пайызбен. */
+export const SIZES = { min: 85, max: 135, step: 5 } as const;
+const grow = (s: TextStyle, z: number): TextStyle => (z === 1 ? s : { ...s, fontSize: Math.round((s.fontSize ?? 16) * z * 2) / 2, lineHeight: Math.round((s.lineHeight ?? 24) * z) });
+const make = (z: number) => ({
+  z, LINE: grow(LINE, z), SOURCE: grow(SOURCE, z), TABLE_LINE: grow(TABLE_LINE, z), TABLE_TIGHT: grow(TABLE_TIGHT, z), CODE: grow(CODE, z), BUBBLE: grow(type.chat, z),
+  HEAD: Object.fromEntries(Object.entries(HEAD).map(([k, s]) => [k, grow(s, z)])) as Record<string, TextStyle>,
+});
+const made = new Map<number, ReturnType<typeof make>>();
+/** Чат мәтінінің барлық стилі берілген өлшемде. Бірдей өлшемге бірдей нысан қайтады: қайта салу артық болмайды. */
+export function sizesAt(percent: number) {
+  let s = made.get(percent);
+  if (!s) made.set(percent, (s = make(percent / 100)));
+  return s;
+}
 
 /** Тізім, dp: мәтіннің шегінісі, нөмірдің оң шеті мен мәтіннің арасы, нүкте, ішкі тізім. */
 export const LIST = { indent: 16, number: 6, dot: 5, dotX: 6, dotY: 13.6, nested: 8, deeper: 40 } as const;

@@ -20,7 +20,7 @@ import type { AgentItem } from '../api/client';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
-import { LINE } from '../chat/answerStyle';
+import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
 
 /** Жауап мәтіні экран шетінен 24 dp, карточкалар мен кесте 16 dp (Gemini скриншотындағыдай). */
@@ -33,17 +33,18 @@ const PIN = '📍';
 
 export function BubbleText({ text }: { text: string }) {
   const { c } = useTheme();
+  const S = useTextSize();
   const hue = useHue();
   // «Менің орным» хабарламасы: белгісі смайлик емес, иконка.
   if (text.startsWith(PIN)) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>
         <Icon name="pin" color={hue('pin', c.halalFg)} size={18} />
-        <Text style={{ ...type.chat, color: c.textPrimary, flexShrink: 1 }}>{text.slice(PIN.length).trim()}</Text>
+        <Text style={{ ...S.BUBBLE, color: c.textPrimary, flexShrink: 1 }}>{text.slice(PIN.length).trim()}</Text>
       </View>
     );
   }
-  return <Text style={{ ...type.chat, color: c.textPrimary, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>{text}</Text>;
+  return <Text style={{ ...S.BUBBLE, color: c.textPrimary, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>{text}</Text>;
 }
 
 /** Басып тұрған көпіршіктің экрандағы орны. */
@@ -76,7 +77,8 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
 
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
-  return <Text selectable selectionColor={c.select} style={{ ...LINE, color: c.textPrimary }}>{text}</Text>;
+  const S = useTextSize();
+  return <Text selectable selectionColor={c.select} style={{ ...S.LINE, color: c.textPrimary }}>{text}</Text>;
 }
 
 const FIRST = 6; // одан көбі «Тағы N» арқылы ашылады

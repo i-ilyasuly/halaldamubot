@@ -13,8 +13,8 @@ const IDLE = 0, FALLING = 1, RESTING = 2, THROWN = 3, MELTING = 4;
 export type Flake = { on: number; x: number; y: number; vx: number; vy: number; r: number; vr: number; s: number; v: number; p: number; o: number; age: number; b: number; bv: number };
 // b — жатқан ұшқынның өз орнынан ауытқуы: жолақ биіктесе не аласарса, қар оған серіппемен ілеседі; bv — сол ауытқудың жылдамдығы.
 export type World = { flakes: Flake[]; floor: number; loose: number; seed: number };
-/** floor — жолақтың үстіңгі шеті, left/right/round — оның шеттері мен бұрышының радиусы, dim — жауып тұрғанының күші. */
-export type Env = { w: number; h: number; floor: number; left: number; right: number; round: number; dim: number };
+/** floor — жолақтың үстіңгі шеті, left/right/round — оның шеттері мен бұрышының радиусы, dim — жауып тұрғанының күші, fall — қатар жауып тұратынының саны. */
+export type Env = { w: number; h: number; floor: number; left: number; right: number; round: number; dim: number; fall?: number };
 export type Finger = { on: boolean; x: number; y: number; vx: number; vy: number };
 
 /** Ұшқынның көлденеңі: көрінісі тұрақты, сондықтан нөмірінен шығады. 7–12 dp. */
@@ -44,7 +44,7 @@ export function createWorld(env: Env, seed: number): World {
     w.flakes.push(f);
   }
   // Жиыла шықпайды: алғашқысы бірден, қалғаны біртіндеп келеді. Өлшемі араласуы үшін нөмірлері шашыраңқы алынады.
-  for (let i = 0; i < FALL; i++) { const f = w.flakes[(i * 41) % COUNT]; spawn(w, f, env, rnd(w, -env.floor * 0.45, env.floor * 0.7)); }
+  for (let i = 0; i < (env.fall ?? FALL); i++) { const f = w.flakes[(i * 41) % COUNT]; spawn(w, f, env, rnd(w, -env.floor * 0.45, env.floor * 0.7)); }
   return w;
 }
 
@@ -156,7 +156,7 @@ export function step(w: World, dt: number, env: Env, finger: Finger, moved: numb
 
   // Орын толса, ең ескісі ериді: қар әрқашан жауып тұрады.
   if (resting >= REST && oldest >= 0) F[oldest].on = MELTING;
-  if (falling < FALL && spare >= 0) spawn(w, F[spare], env, rnd(w, -70, -12));
+  if (falling < (env.fall ?? FALL) && spare >= 0) spawn(w, F[spare], env, rnd(w, -70, -12));
 
   // Астындағысы кеткендер төмен түседі.
   if (w.loose) {

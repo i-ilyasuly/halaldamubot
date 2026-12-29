@@ -7,6 +7,7 @@ import { ListCard } from './ListCard';
 import { PlaceMap } from './PlaceMap';
 import { toPoints } from './points';
 import type { PlaceDetail } from './store';
+import { useTextSize } from '../chat/textSize';
 import { type } from '../theme/type';
 import { kindOf, Tone } from '../components/AnswerCard';
 import { Status, StatusKind } from '../components/Status';
@@ -117,6 +118,7 @@ export type PlacesData = { title: string; say?: string; radii: string[]; active:
 /** details — сол орындардың толық дерегі (суреті, мерзімі); ескі чаттарда да бар, сондықтан олар да осылай көрінеді. */
 export function PlacesResult({ d, details, onRadius, onOpen }: { d: PlacesData; details?: PlaceDetail[]; onRadius?: (i: number) => void; onOpen?: (i?: number) => void }) {
   const { c } = useTheme();
+  const S = useTextSize();
   const items = d.items.map((it) => {
     const p = details?.find((x) => x.id === it.id);
     const at = p?.address ?? '';
@@ -124,7 +126,7 @@ export function PlacesResult({ d, details, onRadius, onOpen }: { d: PlacesData; 
   });
   return (
     <View style={{ gap: 12 }}>
-      {d.say ? <Text selectable selectionColor={c.select} style={{ ...type.chat, color: c.textPrimary }}>{d.say}</Text> : <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>}
+      {d.say ? <Text selectable selectionColor={c.select} style={{ ...S.BUBBLE, color: c.textPrimary }}>{d.say}</Text> : <Text style={{ ...type.heading, color: c.textPrimary }}>{d.title}</Text>}
       {d.radii.length ? (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
           {d.radii.map((r, i) => <RadiusChip key={r} label={r} active={i === d.active} onPress={() => onRadius?.(i)} />)}

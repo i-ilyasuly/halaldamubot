@@ -39,7 +39,7 @@ export default function Profile() {
   const scans = useScans();
   const off = useOffline();
   const { chats } = useChats();
-  const [sheet, setSheet] = useState<'lang' | 'theme' | 'city' | 'name' | null>(null);
+  const [sheet, setSheet] = useState<'lang' | 'city' | 'name' | null>(null);
   const themes = [{ value: 'system', label: t('prof.themeVal') }, { value: 'light', label: t('prof.light') }, { value: 'dark', label: t('prof.dark') }];
   const langs = [{ value: 'kk', label: 'Қазақша' }, { value: 'ru', label: 'Русский' }];
   const name = prefs.name || t('prof.guest');
@@ -70,7 +70,7 @@ export default function Profile() {
         </View>
         <Group title={t('prof.gApp')}>
           <Row icon="languages" tint="blue" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
-          <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => setSheet('theme')} />
+          <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => router.navigate('/look')} />
           <Row icon="map-pin" tint="red" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
           <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>
@@ -96,7 +96,6 @@ export default function Profile() {
         <Text style={{ textAlign: 'center', ...type.label, color: c.textTertiary }}>{t('prof.version')}</Text>
       </ScrollView>
       <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />
-      <OptionSheet visible={sheet === 'theme'} title={t('prof.theme')} options={themes} value={prefs.theme} onPick={(v) => prefsStore.set({ theme: v as Prefs['theme'] })} onClose={() => setSheet(null)} />
       <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: cityLabel('') }, { value: ALL_KZ, label: cityLabel(ALL_KZ), note: t('prof.cityAllNote') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.area} onPick={(v) => prefsStore.set({ area: v, city: v === ALL_KZ ? '' : v })} onClose={() => setSheet(null)} />
       <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name} onSave={(v) => prefsStore.set({ name: v })} onClose={() => setSheet(null)} />
     </View>

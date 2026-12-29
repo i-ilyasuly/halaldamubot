@@ -11,7 +11,8 @@ import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { kindAfter, MARK, MARK_CHAR, SOURCE_MARK, wholeStatus } from './marks';
-import { CELL, gapBetween, gridOf, HEAD, LINE, LIST, SOURCE, statusWidth, TABLE_LINE, TABLE_TIGHT } from './answerStyle';
+import { CELL, gapBetween, gridOf, HEAD, LIST, statusWidth } from './answerStyle';
+import { useTextSize } from './textSize';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
 export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
@@ -83,7 +84,12 @@ function cut(n: Node, budget: { left: number }): Node {
     if (typeof k === 'string') { children.push(k.slice(0, budget.left)); budget.left -= k.length; }
     else if (k.tag === 'br' || k.tag === 'hr') { children.push(k); budget.left -= 1; }
     else if (k.tag === 'table') children.push(cutTable(k, budget));
-    else children.push(cut(k, budget));
+    else {
+      const part = cut(k, budget);
+      // «Дереккөз:» сөзі жартылай жазылған сәтте көрсетілмейді: ол сөз емес, телескоп болып шығады.
+      if (budget.left <= 0 && k.tag === 'p' && !isSource(part) && (isSource(k) || LABELS.some((w) => w.startsWith(plainOf(k).trim().toLowerCase())))) break;
+      children.push(part);
+    }
   }
   return { ...n, children };
 }
@@ -107,6 +113,7 @@ const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) |
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте мәтіннен екі жағына 8 dp шығып тұрады). */
 function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
   const { c } = useTheme();
+  const S = useTextSize();
   const out: React.ReactNode[] = [];
   let parts: React.ReactNode[] = [];
   let run: (Node | string)[] = [];
@@ -126,7 +133,7 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
   };
   const flush = () => {
     flushRun();
-    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[LINE, { color: c.textPrimary, marginTop: top }, style]}>{parts}</Text>);
+    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[S.LINE, { color: c.textPrimary, marginTop: top }, style]}>{parts}</Text>);
     parts = [];
   };
   for (const n of nodes) {
@@ -141,13 +148,14 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
     flushRun();
     const src = isSource(n);
     const words = trim(src ? unlabel(n.children.map(noSite)) : n.children).map((k, i) => <Inline key={i} n={k} />);
-    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (src ? [SOURCE, { color: c.textSecondary }] : undefined) : HEAD[n.tag]}>{src ? <Text style={{ fontFamily: 'MarksCert', fontSize: 14 }}>{SOURCE_MARK}</Text> : null}{src ? '\u00a0' : null}{words}</Text>, n);
+    add(<Text key={`p${parts.length}`} style={n.tag === 'p' ? (src ? [S.SOURCE, { color: c.textSecondary }] : undefined) : S.HEAD[n.tag]}>{src ? <Text style={{ fontFamily: 'MarksCert', fontSize: 14 * S.z }}>{SOURCE_MARK}</Text> : null}{src ? '\u00a0' : null}{words}</Text>, n);
   }
   flush();
   return <View>{out}</View>;
 }
 const P: Node = { tag: 'p', attrs: {}, children: [] };
 /** «Дереккөз: …» жолы: жауаптың өзі емес, анықтама, сондықтан кіші әрі бозғылт (Патша, 2026-12-27). */
+const LABELS = ['дереккөз:', 'дереккөздер:', 'источник:', 'источники:'];
 const LABEL = /^\s*(дереккөз|источник)[а-яәіңғүұқөһ]*\s*:\s*/i;
 const isSource = (n: Node) => LABEL.test(plainOf(n));
 /** «Дереккөз:» сөзі жазылмайды, орнында телескоп тұрады; сілтемелері қалады. */
@@ -193,6 +201,7 @@ function Marks({ s }: { s: string }) {
 
 function Inline({ n }: { n: Node | string }) {
   const { c } = useTheme();
+  const S = useTextSize();
   if (typeof n === 'string') return <Marks s={n} />;
   if (n.tag === 'br') return <>{'\n'}</>;
   const kids = n.children.map((k, i) => <Inline key={i} n={k} />);
@@ -201,7 +210,7 @@ function Inline({ n }: { n: Node | string }) {
     case 'i': case 'em': case 'cite': return <Text style={{ fontStyle: 'italic' }}>{kids}</Text>;
     case 'u': return <Text style={{ textDecorationLine: 'underline' }}>{kids}</Text>;
     case 's': case 'del': return <Text style={{ textDecorationLine: 'line-through' }}>{kids}</Text>;
-    case 'code': return <Text style={{ fontFamily: 'monospace', fontSize: 14, color: c.codeText, backgroundColor: c.bgSurface }}><Text style={{ fontSize: 6 }}>{'\u00a0'}</Text>{kids}<Text style={{ fontSize: 6 }}>{'\u00a0'}</Text></Text>;
+    case 'code': return <Text style={{ fontFamily: 'monospace', fontSize: S.CODE.fontSize, color: c.codeText, backgroundColor: c.bgSurface }}><Text style={{ fontSize: 6 }}>{'\u00a0'}</Text>{kids}<Text style={{ fontSize: 6 }}>{'\u00a0'}</Text></Text>;
     case 'a': {
       const url = n.attrs.href ?? '';
       const ok = /^(https?:|tel:|tg:)/i.test(url);
@@ -215,8 +224,9 @@ const nodesOf = (n: Node, tags: string[]): Node[] => n.children.flatMap((k) => (
 
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c } = useTheme();
+  const S = useTextSize();
   if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
-  if (n.tag in HEAD) return <Blocks nodes={n.children} style={HEAD[n.tag]} />;
+  if (n.tag in HEAD) return <Blocks nodes={n.children} style={S.HEAD[n.tag]} />;
   if (n.tag === 'ul' || n.tag === 'ol') return <List n={n} style={style} />;
   if (n.tag === 'blockquote') {
     return (
@@ -236,6 +246,7 @@ function Block({ n, style }: { n: Node; style?: TextStyle }) {
 function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: number }) {
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
+  const S = useTextSize();
   const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
   const start = parseInt(n.attrs.start ?? '1', 10) || 1;
   const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
@@ -247,8 +258,8 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
         return (
           <View key={i} style={{ paddingLeft: LIST.indent, marginTop: after }}>
             {n.tag === 'ol'
-              ? <Text style={[LINE, style, { position: 'absolute', left: LIST.indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
-              : <View style={{ position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale, width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot, backgroundColor: c.textPrimary }} />}
+              ? <Text style={[S.LINE, style, { position: 'absolute', left: LIST.indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
+              : <View style={{ position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale * S.z, width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot, backgroundColor: c.textPrimary }} />}
             <Blocks nodes={inner} style={style} />
             {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - LIST.indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
           </View>
@@ -262,6 +273,7 @@ const plainOf = (n: Node | string): string => (typeof n === 'string' ? n : n.tag
 
 function Code({ n }: { n: Node }) {
   const { c } = useTheme();
+  const S = useTextSize();
   const hue = useHue();
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1200); return () => clearTimeout(timer); }, [done]);
@@ -277,7 +289,7 @@ function Code({ n }: { n: Node }) {
           <Icon name={done ? 'ok' : 'copy'} color={done ? hue('ok', c.textSecondary) : c.textSecondary} size={16} />
         </Pressable>
       </View>
-      <Text selectable selectionColor={c.select} style={{ fontFamily: 'monospace', fontSize: 14, lineHeight: 19, color: c.textPrimary, padding: 12 }}>{text}</Text>
+      <Text selectable selectionColor={c.select} style={{ ...S.CODE, color: c.textPrimary, padding: 12 }}>{text}</Text>
     </View>
   );
 }
@@ -293,16 +305,17 @@ function Cell({ n, style }: { n: Node; style: TextStyle }) {
 function Table({ n }: { n: Node }) {
   const { c } = useTheme();
   const { width: screen, fontScale } = useWindowDimensions();
+  const S = useTextSize();
   const [box, setBox] = useState(screen - 32);
   const [at, setAt] = useState({ left: false, right: true });
   const full = n.full ?? n;
   const { widths, tight } = useMemo(() => gridOf(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => {
     const status = x.tag === 'td' ? wholeStatus(plainOf(x)) : null;
     return status ? statusWidth(status.text, fontScale) : plainOf(x).trim();
-  })), box, fontScale), [full, box, fontScale]);
+  })), box, fontScale * S.z), [full, box, fontScale, S]);
   const rows = nodesOf(n, ['tr']).map(cellsOf).filter((r) => r.length);
   if (!rows.length) return null;
-  const line = tight ? TABLE_TIGHT : TABLE_LINE;
+  const line = tight ? S.TABLE_TIGHT : S.TABLE_LINE;
   const total = widths.reduce((a, b) => a + b, 0);
   const wide = total > box + 1;
   const table = (
@@ -356,13 +369,14 @@ function Fade({ side, color }: { side: 'left' | 'right'; color: string }) {
 
 function Details({ n }: { n: Node }) {
   const { c } = useTheme();
+  const S = useTextSize();
   const [open, setOpen] = useState(false);
   const summary = n.children.find((k): k is Node => typeof k !== 'string' && k.tag === 'summary');
   return (
     <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.answerLine }}>
       <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: open }}
         style={({ pressed }) => ({ flexDirection: 'row', gap: 8, alignItems: 'center', paddingHorizontal: CELL.x, paddingVertical: 9, opacity: dimmed(pressed) })}>
-        <View style={{ flex: 1 }} pointerEvents="none"><Blocks nodes={summary?.children ?? []} style={{ ...TABLE_LINE, fontFamily: font.medium }} /></View>
+        <View style={{ flex: 1 }} pointerEvents="none"><Blocks nodes={summary?.children ?? []} style={{ ...S.TABLE_LINE, fontFamily: font.medium }} /></View>
         <View style={{ transform: [{ rotate: open ? '-90deg' : '90deg' }] }}><Icon name="chevR" color={c.textSecondary} size={16} /></View>
       </Pressable>
       {open ? <View style={{ paddingHorizontal: CELL.x, paddingBottom: 12 }}><Blocks nodes={n.children.filter((k) => k !== summary)} /></View> : null}

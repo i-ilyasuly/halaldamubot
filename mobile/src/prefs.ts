@@ -5,11 +5,12 @@ import { detectLang, Lang, setLang } from './i18n';
 // Пайдаланушы баптаулары — тек осы телефонда.
 // city — чат жауабына керек қала (орналасудан өзі де анықталады); area — профильде қолмен таңдалғаны: картада соның ғана
 // мекемелері тұрады (Патша, 2026-12-29). '' — телефонның орны бойынша, ALL_KZ — бүкіл Қазақстан.
+// textSize — чаттағы сұрақ пен жауаптың өлшемі, пайызбен (Патша, 2026-12-29).
 // snow — чаттағы қар; null — әлі ешкім баспаған: телефонда қозғалыс азайтылмаған болса, жауып тұрады.
-export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; city: string; area: string; name: string; autoData: boolean; snow: boolean | null };
+export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; city: string; area: string; name: string; autoData: boolean; snow: boolean | null; textSize: number };
 export const ALL_KZ = '*';
 const KEY = 'prefs.v1';
-const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', city: '', area: '', name: '', autoData: true, snow: null });
+const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', city: '', area: '', name: '', autoData: true, snow: null, textSize: 100 });
 let prefs: Prefs = initial();
 let loading: Promise<void> | null = null;
 let touched: Partial<Prefs> = {};
