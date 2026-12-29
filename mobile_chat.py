@@ -110,6 +110,7 @@ def parse_request(data):
         "city": (location and geo_points.city_at(location)) or str(data.get("city") or "").strip()[:60],
         "image": image,
         "mime": mime,
+        "source": "voice" if data.get("source") == "voice" else "",
     }, None
 
 
@@ -480,6 +481,7 @@ def _start_gate_thread(params, want_icon=False):
                 image_bytes=params["image"],
                 image_mime=params["mime"],
                 want_icon=bool(want_icon),
+                source=params.get("source", ""),
             )
         except Exception as e:
             print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
@@ -601,6 +603,14 @@ def _offtopic_result(reason, lang="kz"):
             else "<p>Бұл сурет өнім қаптамасына, құрамына, мекемеге немесе сертификатқа ұқсамайды.</p>"
             "<p>Тексеру үшін тағам, сусын, дәрі немесе косметика қаптамасын, құрамын не штрих-кодын түсіріп жіберіңізші.</p>"
         )
+    elif reason == "voice_noise":
+        rich = (
+            "<p>Кажется, голос записался нечётко или оборвался.</p>"
+            "<p>Повторите, пожалуйста, чуть чётче — назовите продукт, заведение, Е-добавку или ваш вопрос.</p>"
+            if ru
+            else "<p>Дауыс анық жазылмай не үзіліп қалған сияқты.</p>"
+            "<p>Қайтадан анығырақ айтып көріңізші — тексергіңіз келетін өнімді, мекемені, Е-қоспаны не сұрағыңызды атаңыз.</p>"
+        )
     else:
         rich = (
             "<p>Я помогаю только по вопросам халяль-продуктов, заведений, Е-добавок, состава лекарств и косметики, а также сертификатов ДУМК.</p>"
@@ -641,6 +651,7 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     image_bytes=params["image"],
                     image_mime=params["mime"],
                     want_icon=bool(want_title),
+                    source=params.get("source", ""),
                 )
             elif gate_box is not None:
                 gate_box["done"].wait(timeout=4.5)
@@ -653,6 +664,7 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     image_bytes=params["image"],
                     image_mime=params["mime"],
                     want_icon=bool(want_title),
+                    source=params.get("source", ""),
                 )
             if isinstance(gate, dict) and gate.get("ok"):
                 tr = callbacks.get("trace")
@@ -667,6 +679,7 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         cat=gate.get("food_category") or "",
                         broad=bool(gate.get("is_broad_category")),
                         complexity=gate.get("complexity") or "",
+                        followup=bool(gate.get("is_followup_to_previous")),
                         icon=gate.get("chat_icon") or "",
                     )
                 if not gate.get("allowed", True):
@@ -686,6 +699,8 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["is_broad_category"] = True
                 if gate.get("complexity"):
                     gate_extra["complexity"] = gate["complexity"]
+                if gate.get("is_followup_to_previous"):
+                    gate_extra["is_followup"] = True
                 if gate.get("chat_icon"):
                     gate_icon = str(gate["chat_icon"])
         except Exception as e:

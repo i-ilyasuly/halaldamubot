@@ -1094,6 +1094,9 @@ def run_enrichment_pipeline(
     max_embed_per_run: int = 500,
     raw_companies: list = None,
     raw_ingredients: list = None,
+    classify_other: bool = True,
+    max_classify_per_run: int = 120,
+    classify_fn=None,
 ) -> dict:
     """
     Күнделікті инкременталды Silver + Gold + gemini-embedding-2 синхрондау:
@@ -1103,6 +1106,7 @@ def run_enrichment_pipeline(
     4) Өз білімімізді (`company_overrides`) өшірмей Gold қабатына қосады.
     5) ҚМДБ API-інде енді жоқ ескі («елес») жазбаларды `is_archived=True` деп мұрағаттайды.
     6) Тек `content_hash` өзгерген немесе векторы жоқ жазбаларды ғана эмбеддинг жасайды.
+    7) `category_type == "other"` мекемелерін `gemini-decision-2` арқылы инкременталды түрде нақты санатқа жіктейді.
     """
     stats = {
         "raw_companies": 0,
@@ -1117,6 +1121,7 @@ def run_enrichment_pipeline(
         "ingredients_processed": 0,
         "ingredients_embedded": 0,
         "skipped_unchanged": 0,
+        "categories_classified": 0,
     }
     today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -1128,13 +1133,15 @@ def run_enrichment_pipeline(
     except Exception:
         pass
 
-    # 2. Қолданыстағы enriched хэштер мен бұрын геокодталған координаттарды (мекеме + филиалдар!) оқу
+    # 2. Қолданыстағы enriched хэштер, бұрын геокодталған координаттар және бұрын санатталған category_type оқу
     existing_comp_hashes = {}
     existing_comp_coords = {}
     existing_branch_coords = {}
+    existing_cat_types = {}
     try:
         for doc in db.collection("enriched_companies").select(
-            ["content_hash", "has_embedding", "is_archived", "lat", "lon", "geocode_source", "branches"]
+            ["content_hash", "has_embedding", "is_archived", "lat", "lon", "geocode_source", "branches",
+             "category_type", "category_type_source"]
         ).stream():
             d = doc.to_dict() or {}
             existing_comp_hashes[doc.id] = (
@@ -1144,6 +1151,8 @@ def run_enrichment_pipeline(
             )
             if d.get("lat") is not None and d.get("lon") is not None:
                 existing_comp_coords[doc.id] = (d["lat"], d["lon"], d.get("geocode_source") or "saved")
+            if d.get("category_type_source") == "decision-2" and d.get("category_type") in ("restaurant", "store", "manufacturer", "other"):
+                existing_cat_types[doc.id] = d["category_type"]
             prev_brs = d.get("branches") or []
             if isinstance(prev_brs, list) and prev_brs:
                 br_map = {}
@@ -1176,6 +1185,14 @@ def run_enrichment_pipeline(
     need_embed_indices = []
     active_ids = set()
     all_cities_set = set()
+    classified_this_run = 0
+    auto_classify = False
+    if classify_other and classify_fn is None:
+        try:
+            import decision_engine
+            auto_classify = decision_engine.is_mobile_gate_enabled()
+        except Exception:
+            auto_classify = False
 
     for silver in deduped_silver:
         doc_id = silver.get("id")
@@ -1184,6 +1201,45 @@ def run_enrichment_pipeline(
         active_ids.add(doc_id)
         for cty in silver.get("cities") or []:
             all_cities_set.add(cty)
+
+        # `other` санатындағы мекемелерді инкременталды түрде нақты санатқа жіктейміз (бір рет классификация -> кэште сақталады)
+        if silver.get("category_type") == "other":
+            if doc_id in existing_cat_types:
+                silver["category_type"] = existing_cat_types[doc_id]
+                silver["category_type_source"] = "decision-2"
+            elif classify_other and (classify_fn is not None or auto_classify) and classified_this_run < max_classify_per_run:
+                try:
+                    if classify_fn is not None:
+                        cls = classify_fn(
+                            title=silver.get("title", ""),
+                            legal_name=silver.get("legal_name", ""),
+                            categories=silver.get("category_names") or [],
+                            desc=silver.get("desc_clean", ""),
+                            address=silver.get("address", ""),
+                        )
+                    else:
+                        import decision_engine
+                        cls = decision_engine.classify_company_category_type(
+                            title=silver.get("title", ""),
+                            legal_name=silver.get("legal_name", ""),
+                            categories=silver.get("category_names") or [],
+                            desc=silver.get("desc_clean", ""),
+                            address=silver.get("address", ""),
+                        )
+                    if isinstance(cls, dict) and cls.get("ok"):
+                        classified_this_run += 1
+                        new_ct = cls.get("category_type") or "other"
+                        if new_ct in ("restaurant", "store", "manufacturer", "other"):
+                            silver["category_type"] = new_ct
+                            silver["category_type_source"] = "decision-2"
+                            if new_ct != "other":
+                                stats["categories_classified"] += 1
+                        fc = cls.get("food_category") or "none"
+                        if fc not in ("", "none") and not (silver.get("category_names") or []):
+                            from search_logic import get_category_display_title
+                            silver["category_names"] = [get_category_display_title(fc, lang="kz")]
+                except Exception as e:
+                    print(f"[data_enrichment] category classify error ({doc_id}): {type(e).__name__}: {e}")
 
         # Бұрын геокодталған координат бар болса — қайта геокодтамай сақтап қаламыз ($0 шығын!)
         if (silver.get("lat") is None or silver.get("lon") is None) and doc_id in existing_comp_coords:

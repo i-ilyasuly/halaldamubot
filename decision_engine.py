@@ -62,6 +62,12 @@ DECISION_THRESHOLDS = {
     "audit_contradiction_noul": 0.80,        # База мәртебесіне қайшы жауапты ұстау шегі
     "mobile_gate_broad_noul": 0.55,          # Кең/жалпылама санат сұрауы (мыс. «халал дүкен») шегі
     "mobile_gate_complexity_conf": 0.55,     # Жауап күрделілігін (simple/standard/complex) таңдау шегі
+    "company_cat_type_conf": 0.78,           # 'other' мекемені restaurant/store/manufacturer деп жіктеу шегі
+    "barcode_risk_conf": 0.70,               # Штрих-код құрамының тәуекел санаты шегі
+    "barcode_flag_noul": 0.72,               # Штрих-кодта шошқа/спирт/желатин/кармин бар ма шегі
+    "search_rescue_conf": 0.75,              # /v1/search 0-нәтиже болғанда санатқа құтқару шегі
+    "voice_noise_noul": 0.80,                # Дауыстық шу / үзілген сөйлем сүзгі шегі
+    "followup_noul": 0.72,                   # Алдыңғы сұрақтың/брендтің жалғасы ма шегі
 }
 
 _CLIENT = None
@@ -704,19 +710,21 @@ def _chat_icon_criteria():
     return _CHAT_ICONS_CACHE
 
 
-def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="image/jpeg", want_icon=False):
+def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="image/jpeg", want_icon=False, source=""):
     """Мобильді сұрауды gemini-decision-2 арқылы бір өтуде (мәтін + тарих + сурет) бағалайды.
 
     Қайтарады:
       {"ok": False} — API өшірулі не қолжетімсіз болса (негізгі агентке өтеді);
       {"ok": True, "allowed": bool, "reason": str, "scope": str, "route": str, "food_category": str,
-       "is_broad_category": bool, "complexity": str, "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
+       "is_broad_category": bool, "complexity": str, "is_followup_to_previous": bool,
+       "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
     """
     clean_text = (text or "").strip()
     if not clean_text and not image_bytes:
         return {"ok": False}
 
     blocks = []
+    has_history = False
     if history:
         lines = []
         for turn in list(history)[-4:]:
@@ -729,11 +737,39 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
             if role in ("user", "model") and body:
                 lines.append(f"{role}: {body[:240]}")
         if lines:
+            has_history = True
             blocks.append({"type": "text", "text": "Recent conversation context:\n" + "\n".join(lines)})
 
-    blocks.append({"type": "text", "text": f"Current user message: {clean_text or '(no text, image only)'}"})
+    src_prefix = "[Voice dictation transcript] " if source == "voice" else ""
+    blocks.append({"type": "text", "text": f"Current user message: {src_prefix}{clean_text or '(no text, image only)'}"})
 
     questions = dict(_MOBILE_GATE_QUESTIONS)
+    if source == "voice" and clean_text and not image_bytes:
+        questions["is_voice_noise"] = {
+            "type": "noul",
+            "instructions": (
+                "Is this voice-dictated transcript unintelligible background noise, accidental mic tap, "
+                "or a broken/meaningless fragment (e.g. 'ало', 'ммм', 'ыы', 'мынау не', gibberish) "
+                "that cannot be answered as a real halal question?"
+            ),
+            "criteria": {
+                "true_description": "Meaningless noise, accidental mic recording, or cut-off fragment with no clear brand, code, product, or question.",
+                "false_description": "Recognizable brand, E-code, food/drink/shop question, city name, or meaningful greeting/reply.",
+            },
+        }
+    if has_history:
+        questions["is_followup_to_previous"] = {
+            "type": "noul",
+            "instructions": (
+                "Does the current user message refer back to a brand, product, additive, or place "
+                "already discussed in `Recent conversation context` (e.g. 'екіншісі ше?', 'қайда орналасқан?', "
+                "'мерзімі қашан бітеді?', 'а в Астане есть?', 'ал оның құрамы?')?"
+            ),
+            "criteria": {
+                "true_description": "Follow-up referencing the previous item/brand/place without naming a completely new unrelated entity.",
+                "false_description": "Standalone new question or brand/E-code independent of previous turns.",
+            },
+        }
     if image_bytes:
         b64 = base64.b64encode(image_bytes).decode("ascii")
         blocks.append({
@@ -785,6 +821,12 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     complexity = str(getattr(comp_ans, "choice", "") or "") if comp_ans else ""
     comp_conf = float(getattr(comp_ans, "confidence", 0.0) or 0.0) if comp_ans else 0.0
 
+    noise_ans = answers.get("is_voice_noise")
+    noise_prob = float(getattr(noise_ans, "noul", 0.0) or 0.0) if noise_ans else 0.0
+
+    followup_ans = answers.get("is_followup_to_previous")
+    followup_prob = float(getattr(followup_ans, "noul", 0.0) or 0.0) if followup_ans else 0.0
+
     icon_ans = answers.get("chat_icon")
     chat_icon = ""
     if icon_ans:
@@ -800,6 +842,13 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     allowed = True
     reason = "ok"
     if (
+        source == "voice"
+        and noise_prob >= DECISION_THRESHOLDS["voice_noise_noul"]
+        and on_topic_prob < 0.50
+    ):
+        allowed = False
+        reason = "voice_noise"
+    elif (
         scope in _OFF_SCOPES
         and scope_conf >= DECISION_THRESHOLDS["mobile_gate_block_conf"]
         and on_topic_prob < DECISION_THRESHOLDS["mobile_gate_on_topic_max"]
@@ -833,6 +882,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "is_broad_category_prob": round(broad_prob, 3),
         "complexity": complexity if comp_conf >= DECISION_THRESHOLDS["mobile_gate_complexity_conf"] else "standard",
         "complexity_confidence": round(comp_conf, 3),
+        "is_voice_noise": source == "voice" and noise_prob >= DECISION_THRESHOLDS["voice_noise_noul"],
+        "is_voice_noise_prob": round(noise_prob, 3),
+        "is_followup_to_previous": has_history and followup_prob >= DECISION_THRESHOLDS["followup_noul"],
+        "is_followup_to_previous_prob": round(followup_prob, 3),
         "chat_icon": chat_icon,
         "photo_relevance": photo_rel,
         "photo_relevance_confidence": photo_conf,
@@ -1146,3 +1199,190 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
         "contradicts_db_status": has_risk_item and contra_prob >= DECISION_THRESHOLDS["audit_contradiction_noul"],
         "contradicts_db_status_prob": round(contra_prob, 3),
     }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 13. БАЗА МЕКЕМЕЛЕРІН САНАТТАУ ('other' -> restaurant/store/manufacturer)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_COMPANY_CAT_TYPE_QUESTIONS = {
+    "category_type": {
+        "type": "choice",
+        "instructions": (
+            "Classify this Kazakhstan QMDB Halal Damu certified organization into its primary establishment type "
+            "based on its title, legal name, categories, description, and address."
+        ),
+        "criteria": {
+            "restaurant": "Cafe, restaurant, fast food, doner, burger, sushi, pizza, canteen, coffee shop, catering, banquet hall (кафе, мейрамхана, асхана, дәмхана, фастфуд, донер, суши, ресторан, столовая).",
+            "store": "Retail shop, grocery store, butcher/meat shop, supermarket, market stall, halal store selling products directly to consumers (дүкен, ет дүкені, сауда орны, магазин, мясная лавка, маркет, супермаркет, базар).",
+            "manufacturer": "Factory, processing plant, meat/poultry/dairy/sausage/confectionery/bakery/drink producer, farm, slaughterhouse, food workshop (зауыт, фабрика, цех, өндіріс, құс фабрикасы, мясокомбинат, производство, ферма, қасапхана).",
+            "other": "Logistics, packaging, hotel, services, or truly ambiguous/insufficient info to pick restaurant, store, or manufacturer.",
+        },
+    },
+    "food_category": _TEXT_INTENT_QUESTIONS["food_category"],
+}
+
+
+def classify_company_category_type(title, legal_name="", categories=None, desc="", address=""):
+    """Синхрондау кезінде `other` болып қалған мекемені `restaurant | store | manufacturer | other` санатына жіктейді."""
+    clean_title = (title or "").strip()
+    if not clean_title and not legal_name:
+        return {"ok": False}
+    payload = json.dumps(
+        {
+            "title": clean_title[:160],
+            "legal_name": (legal_name or "")[:160],
+            "categories": [str(c)[:80] for c in (categories or [])[:6]],
+            "description": (desc or "")[:300],
+            "address": (address or "")[:180],
+        },
+        ensure_ascii=False,
+    )
+    answers = _run_decisions(payload, _COMPANY_CAT_TYPE_QUESTIONS, enabled_fn=is_mobile_gate_enabled)
+    if not answers or "category_type" not in answers:
+        return {"ok": False}
+
+    ct_ans = answers["category_type"]
+    ct = str(getattr(ct_ans, "choice", "other") or "other")
+    ct_conf = float(getattr(ct_ans, "confidence", 0.0) or 0.0)
+    if ct not in ("restaurant", "store", "manufacturer") or ct_conf < DECISION_THRESHOLDS["company_cat_type_conf"]:
+        ct = "other"
+
+    fc_ans = answers.get("food_category")
+    fc = str(getattr(fc_ans, "choice", "none") or "none") if fc_ans else "none"
+    fc_conf = float(getattr(fc_ans, "confidence", 0.0) or 0.0) if fc_ans else 0.0
+    if fc_conf < DECISION_THRESHOLDS["mobile_gate_route_conf"]:
+        fc = "none"
+
+    return {
+        "ok": True,
+        "category_type": ct,
+        "confidence": round(ct_conf, 3),
+        "food_category": fc,
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 14. ШТРИХ-КОД (OpenFoodFacts) ҚҰРАМЫНЫҢ ТӘУЕКЕЛ БАҒАСЫ (GET /v1/barcode)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_BARCODE_INGREDIENT_QUESTIONS = {
+    "ingredient_risk": {
+        "type": "choice",
+        "instructions": (
+            "Evaluate the Islamic halal compliance risk of this packaged product's OpenFoodFacts ingredient list "
+            "(without guessing certification status — judge ONLY the visible ingredients and E-numbers)."
+        ),
+        "criteria": {
+            "haram": "Explicitly contains pork, lard, bacon, ham, pork gelatin, carmine/cochineal (E120), shellac with alcohol, or intoxicating alcohol/ethanol/wine/rum/brandy.",
+            "doubtful": "Contains unspecified animal-origin or doubtful additives such as unspecified gelatin, E471, E472, E476, E422 (glycerin), E441, E904, rennet/animal enzymes, whey/emulsifiers of unknown source, or aroma/flavoring with possible alcohol carrier.",
+            "clean": "All listed ingredients are clearly plant, mineral, water, dairy without animal rennet, or strictly halal-origin with no suspicious additives.",
+            "insufficient_info": "Ingredient list is missing, too short, or uninformative.",
+        },
+    },
+    "has_pork_or_alcohol": {
+        "type": "noul",
+        "instructions": "Does the ingredient list mention pork/lard/bacon/свинина/шпик/шошқа or alcohol/ethanol/wine/rum/спирт/вино/коньяк?",
+    },
+    "has_gelatin": {
+        "type": "noul",
+        "instructions": "Does the ingredient list mention gelatin/желатин/E441?",
+    },
+    "has_carmine_or_insect": {
+        "type": "noul",
+        "instructions": "Does the ingredient list mention carmine/cochineal/кармин/E120 or shellac/шеллак/E904?",
+    },
+    "has_suspicious_ecodes": {
+        "type": "noul",
+        "instructions": "Does the ingredient list contain doubtful E-additives like E471, E472, E476, E422, E322 (unspecified), E631, E627, or unspecified animal enzymes/emulsifiers?",
+    },
+}
+
+
+def assess_barcode_ingredients(product_name="", ingredients_text="", brands="", e_codes=None):
+    """OpenFoodFacts құрамын gemini-decision-2 арқылы ~130 мс-та тәуекелге тексереді."""
+    clean_ing = (ingredients_text or "").strip()
+    clean_codes = [str(c).strip() for c in (e_codes or []) if str(c).strip()]
+    if not clean_ing and not clean_codes:
+        return {"ok": False}
+
+    payload = json.dumps(
+        {
+            "product_name": (product_name or "")[:160],
+            "brands": (brands or "")[:120],
+            "ingredients_text": clean_ing[:1200],
+            "e_codes": clean_codes[:20],
+        },
+        ensure_ascii=False,
+    )
+    answers = _run_decisions(payload, _BARCODE_INGREDIENT_QUESTIONS, enabled_fn=is_mobile_gate_enabled)
+    if not answers or "ingredient_risk" not in answers:
+        return {"ok": False}
+
+    risk_ans = answers["ingredient_risk"]
+    risk = str(getattr(risk_ans, "choice", "insufficient_info") or "insufficient_info")
+    risk_conf = float(getattr(risk_ans, "confidence", 0.0) or 0.0)
+    if risk_conf < DECISION_THRESHOLDS["barcode_risk_conf"]:
+        risk = "insufficient_info"
+
+    thr = DECISION_THRESHOLDS["barcode_flag_noul"]
+    pork_alc = float(getattr(answers.get("has_pork_or_alcohol"), "noul", 0.0) or 0.0) >= thr
+    gelatin = float(getattr(answers.get("has_gelatin"), "noul", 0.0) or 0.0) >= thr
+    carmine = float(getattr(answers.get("has_carmine_or_insect"), "noul", 0.0) or 0.0) >= thr
+    sus_e = float(getattr(answers.get("has_suspicious_ecodes"), "noul", 0.0) or 0.0) >= thr
+
+    flags = []
+    if pork_alc:
+        flags.append("pork_or_alcohol")
+    if gelatin:
+        flags.append("gelatin")
+    if carmine:
+        flags.append("carmine_or_insect")
+    if sus_e:
+        flags.append("suspicious_ecodes")
+
+    # Егер нақты қауіпті флаг болса, тәуекел ең төмен дегенде сәйкес деңгейде тұрады
+    if pork_alc and risk in ("clean", "insufficient_info"):
+        risk = "haram"
+    elif (gelatin or carmine or sus_e) and risk in ("clean", "insufficient_info"):
+        risk = "doubtful"
+
+    return {
+        "ok": True,
+        "risk": risk,
+        "confidence": round(risk_conf, 3),
+        "flags": flags,
+        "has_pork_or_alcohol": pork_alc,
+        "has_gelatin": gelatin,
+        "has_carmine_or_insect": carmine,
+        "has_suspicious_ecodes": sus_e,
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 15. /v1/search 0-НӘТИЖЕ ҚҰТҚАРУШЫСЫ (САНАТТЫ АНЫҚТАУ)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_SEARCH_RESCUE_QUESTIONS = {
+    "food_category": _TEXT_INTENT_QUESTIONS["food_category"],
+}
+
+
+def classify_search_category(query):
+    """GET /v1/search 0 нәтиже бергенде, сұраудың тағам/орын санаты екенін анықтайды (~120 мс)."""
+    clean_q = (query or "").strip()
+    if len(clean_q) < 2:
+        return {"ok": False}
+    answers = _run_decisions(
+        f"Search bar query in Halal Damu app: {clean_q[:120]}",
+        _SEARCH_RESCUE_QUESTIONS,
+        enabled_fn=is_mobile_gate_enabled,
+    )
+    if not answers or "food_category" not in answers:
+        return {"ok": False}
+    ans = answers["food_category"]
+    cat = str(getattr(ans, "choice", "none") or "none")
+    conf = float(getattr(ans, "confidence", 0.0) or 0.0)
+    if cat == "none" or conf < DECISION_THRESHOLDS["search_rescue_conf"]:
+        return {"ok": True, "category": "", "confidence": round(conf, 3)}
+    return {"ok": True, "category": cat, "confidence": round(conf, 3)}

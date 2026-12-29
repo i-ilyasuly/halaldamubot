@@ -4084,6 +4084,266 @@ class TestMobileChat(unittest.TestCase):
         with mock.patch("decision_engine.audit_mobile_answer", side_effect=AssertionError("таза жауапта шақырылмауы керек")):
             self.assertIsNone(mobile_chat._maybe_audit(clean_res, {"text": "Желатин халал ма?"}, run_agent=None))
 
+    def test_decision_enrichment_classifies_other_and_caches(self):
+        """#1: 'other' мекемесін gemini-decision-2 санаттайды және келесі синхронда қайта шақырмайды."""
+        import data_enrichment, decision_engine
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        fake_client = MagicMock()
+        fake_client.decisions.create.return_value = SimpleNamespace(answers={
+            "category_type": SimpleNamespace(choice="store", confidence=0.92),
+            "food_category": SimpleNamespace(choice="meat", confidence=0.88),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            res = decision_engine.classify_company_category_type("«Береке ет»", legal_name="ИП Береке")
+            self.assertTrue(res["ok"])
+            self.assertEqual((res["category_type"], res["food_category"]), ("store", "meat"))
+
+            # Сенімділік төмен болса — 'other' күйінде қалады
+            fake_client.decisions.create.return_value = SimpleNamespace(answers={
+                "category_type": SimpleNamespace(choice="store", confidence=0.51),
+                "food_category": SimpleNamespace(choice="none", confidence=0.80),
+            })
+            low = decision_engine.classify_company_category_type("«Белгісіз»")
+            self.assertEqual(low["category_type"], "other")
+
+        def _make_db(existing_docs):
+            db = MagicMock()
+            batch = MagicMock()
+            db.batch.return_value = batch
+            def _coll(name):
+                c = MagicMock()
+                if name == "company_overrides":
+                    c.stream.return_value = []
+                elif name == "enriched_companies":
+                    c.select.return_value.stream.return_value = existing_docs
+                elif name == "enriched_ingredients":
+                    c.select.return_value.stream.return_value = []
+                return c
+            db.collection.side_effect = _coll
+            return db, batch
+
+        raw_comps = [{
+            "id": 701,
+            "title": "«Береке»",
+            "legal_name": "ИП Береке",
+            "region": {"name": "Қарағанды", "slug": "karagandy", "base_slug": "karagandy"},
+            "address": "Қарағанды, Абай 5",
+            "certificate_status": "active",
+            "certificate": {"expires_at": "2027-12-01"},
+        }]
+
+        # 1-ші синхрон: category_type='other' -> classify_fn шақырылып 'store' болады
+        db1, batch1 = _make_db([])
+        calls = []
+        stats1 = data_enrichment.run_enrichment_pipeline(
+            db1, embed=False, raw_companies=raw_comps, raw_ingredients=[],
+            classify_fn=lambda **kw: calls.append(kw) or {"ok": True, "category_type": "store", "confidence": 0.91, "food_category": "meat"},
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(stats1["categories_classified"], 1)
+        saved_doc = batch1.set.call_args_list[0][0][1]
+        self.assertEqual(saved_doc["category_type"], "store")
+        self.assertEqual(saved_doc["category_type_source"], "decision-2")
+        self.assertTrue(saved_doc["category_names"])
+
+        # 2-ші синхрон: бұрын сақталған decision-2 санатын қайта қолданады, classify_fn шақырмайды
+        existing = MagicMock(id="701")
+        existing.to_dict.return_value = {
+            "content_hash": "changed_hash",
+            "has_embedding": False,
+            "is_archived": False,
+            "category_type": "store",
+            "category_type_source": "decision-2",
+        }
+        db2, batch2 = _make_db([existing])
+        stats2 = data_enrichment.run_enrichment_pipeline(
+            db2, embed=False, raw_companies=raw_comps, raw_ingredients=[],
+            classify_fn=lambda **kw: self.fail("бұрын санатталған мекемеге қайта шақырылмауы керек"),
+        )
+        self.assertEqual(stats2["categories_classified"], 0)
+        saved_doc2 = batch2.set.call_args_list[0][0][1]
+        self.assertEqual(saved_doc2["category_type"], "store")
+        self.assertEqual(saved_doc2["category_type_source"], "decision-2")
+
+    def test_decision_barcode_ingredient_risk_check(self):
+        """#2: /v1/barcode OpenFoodFacts құрамын gemini-decision-2 арқылы тәуекелге бағалайды."""
+        import decision_engine, mobile_search
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        fake_client = MagicMock()
+        fake_client.decisions.create.return_value = SimpleNamespace(answers={
+            "ingredient_risk": SimpleNamespace(choice="haram", confidence=0.96),
+            "has_pork_or_alcohol": SimpleNamespace(noul=0.95),
+            "has_gelatin": SimpleNamespace(noul=0.88),
+            "has_carmine_or_insect": SimpleNamespace(noul=0.05),
+            "has_suspicious_ecodes": SimpleNamespace(noul=0.10),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            chk = decision_engine.assess_barcode_ingredients(
+                product_name="Мармелад", ingredients_text="сахар, свиной желатин", e_codes=["E441"],
+            )
+        self.assertTrue(chk["ok"])
+        self.assertEqual(chk["risk"], "haram")
+        self.assertIn("pork_or_alcohol", chk["flags"])
+        self.assertIn("gelatin", chk["flags"])
+
+        # mobile_search.barcode: OFF құрамы болса, ingredient_check қайтарылады
+        st, body = mobile_search.barcode(
+            "4870001234560",
+            search_fn=lambda q: [],
+            off_fn=lambda code: {
+                "found": True, "product_name": "Шоколад", "brands": "TestBrand",
+                "ingredients_text": "сахар, эмульгатор E471, желатин", "e_codes": ["E471"],
+            },
+            assess_fn=lambda **kw: {"ok": True, "risk": "doubtful", "confidence": 0.87, "flags": ["gelatin", "suspicious_ecodes"]},
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(body["ingredient_check"]["risk"], "doubtful")
+        self.assertEqual(body["ingredient_check"]["flags"], ["gelatin", "suspicious_ecodes"])
+
+        # Құрамы жоқ OFF өнімінде assess_fn шақырылмайды
+        st2, body2 = mobile_search.barcode(
+            "4870001234560",
+            search_fn=lambda q: [],
+            off_fn=lambda code: {"found": True, "product_name": "Су", "brands": "A", "ingredients_text": "", "e_codes": []},
+            assess_fn=lambda **kw: self.fail("құрамы бос болса шақырылмауы керек"),
+        )
+        self.assertEqual(st2, 200)
+        self.assertNotIn("ingredient_check", body2)
+
+    def test_decision_search_zero_result_category_rescue(self):
+        """#3: /v1/search 0 нәтиже берсе, санат арқылы құтқарады."""
+        import decision_engine, mobile_search
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        fake_client = MagicMock()
+        fake_client.decisions.create.return_value = SimpleNamespace(answers={
+            "food_category": SimpleNamespace(choice="store", confidence=0.91),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            r = decision_engine.classify_search_category("ет дүкені")
+            self.assertTrue(r["ok"])
+            self.assertEqual(r["category"], "store")
+
+            fake_client.decisions.create.return_value = SimpleNamespace(answers={
+                "food_category": SimpleNamespace(choice="store", confidence=0.40),
+            })
+            r_low = decision_engine.classify_search_category("абракадабра")
+            self.assertEqual(r_low["category"], "")
+
+        # 0 нәтиже -> rescue_fn + category_fn іске қосылады
+        st, body = mobile_search.search(
+            "ет дүкені",
+            search_fn=lambda q: [],
+            coords_fn=lambda: frozenset(),
+            rescue_fn=lambda q: {"ok": True, "category": "store", "confidence": 0.90},
+            category_fn=lambda cat, **kw: [{"id": "55", "type": "company", "title": "«Сыбаға» ет дүкені", "certificate_status": "active"}],
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(body["rescued_category"], "store")
+        self.assertEqual(len(body["items"]), 1)
+
+        # Бренд табылса -> rescue_fn шақырылмайды
+        st_hit, body_hit = mobile_search.search(
+            "Bahandi",
+            search_fn=lambda q: [{"id": "1", "type": "company", "title": "«Bahandi»", "certificate_status": "active"}],
+            coords_fn=lambda: frozenset(),
+            rescue_fn=lambda q: self.fail("нәтиже барда rescue_fn шақырылмауы керек"),
+        )
+        self.assertEqual(st_hit, 200)
+        self.assertNotIn("rescued_category", body_hit)
+
+    def test_decision_voice_noise_filter_and_followup_coref(self):
+        """#5: дауыстық шу сүзгісі (voice_noise) және жалғас сұрақта (is_followup) _look_first-ті өткізу."""
+        import agent_core, decision_engine, mobile_chat
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        # 1) gate_mobile_request: source='voice' шуды voice_noise деп тоқтатады
+        fake_noise = MagicMock()
+        fake_noise.decisions.create.return_value = SimpleNamespace(answers={
+            "scope": SimpleNamespace(choice="offtopic_general", confidence=0.60, probabilities={}),
+            "is_on_topic": SimpleNamespace(noul=0.10, confidence=0.90),
+            "allow_fatwa": SimpleNamespace(noul=0.01, confidence=0.99),
+            "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+            "route": SimpleNamespace(choice="dialog_only", confidence=0.80),
+            "food_category": SimpleNamespace(choice="none", confidence=0.95),
+            "is_broad_category": SimpleNamespace(noul=0.05, confidence=0.95),
+            "complexity": SimpleNamespace(choice="simple", confidence=0.90),
+            "is_voice_noise": SimpleNamespace(noul=0.93, confidence=0.93),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_noise):
+            g_noise = decision_engine.gate_mobile_request("ммм ало", source="voice")
+        self.assertTrue(g_noise["ok"] and g_noise["is_voice_noise"])
+        self.assertFalse(g_noise["allowed"])
+        self.assertEqual(g_noise["reason"], "voice_noise")
+
+        # 2) mobile_chat.handle: source='voice' -> voice_noise сыпайы қайта сұрайды, run_agent шақырылмайды
+        seen_gate = {}
+        st_n, body_n = mobile_chat.handle(
+            self._db(), {"text": "ммм ало", "source": "voice", "lang": "kz"}, "i1", "1.1.1.1",
+            run_agent=lambda **kw: self.fail("voice_noise кезінде агент шақырылмауы керек"),
+            gate_fn=lambda **kw: seen_gate.update(kw) or {
+                "ok": True, "allowed": False, "reason": "voice_noise",
+                "scope": "offtopic_general", "is_on_topic_prob": 0.1, "allow_fatwa": False,
+            },
+        )
+        self.assertEqual(st_n, 200)
+        self.assertEqual(seen_gate["source"], "voice")
+        self.assertIn("Дауыс анық", body_n["text"])
+
+        # 3) gate_mobile_request: history бар жалғас сұрақ -> is_followup_to_previous=True
+        fake_fu = MagicMock()
+        fake_fu.decisions.create.return_value = SimpleNamespace(answers={
+            "scope": SimpleNamespace(choice="halal_domain", confidence=0.97, probabilities={}),
+            "is_on_topic": SimpleNamespace(noul=0.98, confidence=0.98),
+            "allow_fatwa": SimpleNamespace(noul=0.05, confidence=0.95),
+            "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+            "route": SimpleNamespace(choice="dialog_only", confidence=0.88),
+            "food_category": SimpleNamespace(choice="none", confidence=0.95),
+            "is_broad_category": SimpleNamespace(noul=0.02, confidence=0.98),
+            "complexity": SimpleNamespace(choice="simple", confidence=0.92),
+            "is_followup_to_previous": SimpleNamespace(noul=0.91, confidence=0.91),
+        })
+        hist = [{"role": "user", "parts": ["Bahandi халал ма?"]}, {"role": "model", "parts": ["Иә, сертификаты бар."]}]
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_fu):
+            g_fu = decision_engine.gate_mobile_request("мерзімі қашан бітеді?", history=hist)
+        self.assertTrue(g_fu["ok"] and g_fu["allowed"] and g_fu["is_followup_to_previous"])
+
+        # 4) mobile_chat.handle is_followup=True жібереді, ал _look_first жалғас сұрақта соқыр іздемейді
+        seen_agent = {}
+        st_f, _ = mobile_chat.handle(
+            self._db(), {"text": "мерзімі қашан бітеді?", "history": [{"role": "user", "text": "Bahandi халал ма?"}]}, "i2", "1.1.1.2",
+            run_agent=lambda **kw: seen_agent.update(kw) or self._result(),
+            gate_fn=lambda **kw: {
+                "ok": True, "allowed": True, "reason": "ok", "scope": "halal_domain",
+                "is_on_topic_prob": 0.98, "allow_fatwa": False, "is_followup_to_previous": True,
+            },
+        )
+        self.assertEqual(st_f, 200)
+        self.assertTrue(seen_agent.get("is_followup"))
+
+        calls = []
+        tools = {n: (lambda name=n: (lambda **kw: calls.append((name, kw)) or {"items": []}))()
+                 for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_by_category", "search_qmdb_official_sites")}
+        with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [])):
+            lf_skip = agent_core._look_first(SimpleNamespace(user_city="Алматы", user_location=None), tools, "мерзімі қашан бітеді?", is_followup=True)
+            self.assertEqual(lf_skip, [])
+            self.assertEqual(calls, [])
+            # Ал нақты E-код аталса — follow-up болса да іздейді
+            lf_code = agent_core._look_first(SimpleNamespace(user_city="Алматы", user_location=None), tools, "ал E120 ше?", is_followup=True)
+            self.assertEqual(len(lf_code), 1)
+            self.assertEqual(lf_code[0]["tool"], "search_qmdb_ingredients")
+
     def test_geocoder_does_not_take_the_city_for_the_house(self):
         import data_enrichment as d
         def google(**r):

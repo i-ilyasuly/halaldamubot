@@ -78,18 +78,50 @@ def _default_search():
     return search_logic.search_data, search_logic.extract_coords
 
 
-def search(q, search_fn=None, coords_fn=None):
-    """-> (status, payload). Бос/тым ұзын сұраныс = 400."""
+def _default_category_search():
+    import search_logic
+    return search_logic.search_by_category, search_logic.extract_coords
+
+
+def search(q, search_fn=None, coords_fn=None, category_fn=None, rescue_fn=None):
+    """-> (status, payload). Бос/тым ұзын сұраныс = 400.
+
+    0 нәтиже болғанда (тек сөздік іздеу ештеңе таппаса) gemini-decision-2 арқылы
+    тағам/орын санатын анықтап, сол санаттағы белсенді мекемелерді ұсынады.
+    """
     q = (q or "").strip()
     if not q:
         return 400, {"error": "empty_query"}
     if len(q) > MAX_QUERY_LEN:
         return 400, {"error": "query_too_long", "max": MAX_QUERY_LEN}
+    is_default = search_fn is None
     if search_fn is None:
         search_fn, coords_fn = _default_search()
     raw = search_fn(q) or []
     items = [to_api_item(i, coords_fn) for i in raw[:MAX_RESULTS]]
-    return 200, {"query": q, "count": len(items), "items": items}
+    rescued_category = ""
+    if not items and (rescue_fn is not None or is_default):
+        try:
+            if rescue_fn is not None:
+                rr = rescue_fn(q)
+            else:
+                import decision_engine
+                rr = decision_engine.classify_search_category(q) if decision_engine.is_mobile_gate_enabled() else None
+            cat_key = str((rr or {}).get("category") or "").strip().lower() if isinstance(rr, dict) and rr.get("ok") else ""
+            if cat_key and cat_key != "none":
+                if category_fn is None:
+                    category_fn, c_coords = _default_category_search()
+                    coords_fn = coords_fn or c_coords
+                cat_raw = category_fn(cat_key, active_only=True, limit=MAX_RESULTS) or []
+                items = [to_api_item(i, coords_fn) for i in cat_raw[:MAX_RESULTS]]
+                if items:
+                    rescued_category = cat_key
+        except Exception as e:
+            print(f"[mobile_search] zero-result rescue error: {type(e).__name__}: {e}")
+    payload = {"query": q, "count": len(items), "items": items}
+    if rescued_category:
+        payload["rescued_category"] = rescued_category
+    return 200, payload
 
 
 # ── Штрих-код ────────────────────────────────────────────────────────────────
@@ -145,7 +177,7 @@ def _studied_product(code):
                             "confidence": "exact", "lat": None, "lon": None}]}
 
 
-def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
+def barcode(raw, search_fn=None, coords_fn=None, off_fn=None, assess_fn=None):
     """-> (status, payload)."""
     code = normalize_barcode(raw)
     if not code:
@@ -157,6 +189,7 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
         return 200, studied
     if search_fn is None:
         search_fn, coords_fn = _default_search()
+    is_default_off = off_fn is None
     if off_fn is None:
         import search_logic
         off_fn = search_logic.lookup_barcode_openfoodfacts
@@ -173,11 +206,45 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None):
     info = off_fn(code) or {}
     if not info.get("found"):
         return 200, payload
+    ing_text = info.get("ingredients_text") or ""
+    e_codes = info.get("e_codes") or []
     payload["product"] = {
         "name": info.get("product_name") or "",
         "brands": info.get("brands") or "",
-        "ingredients_text": info.get("ingredients_text") or "",
+        "ingredients_text": ing_text,
     }
+    if (ing_text or e_codes) and (assess_fn is not None or is_default_off):
+        try:
+            if assess_fn is not None:
+                chk = assess_fn(
+                    product_name=info.get("product_name") or "",
+                    ingredients_text=ing_text,
+                    brands=info.get("brands") or "",
+                    e_codes=e_codes,
+                )
+            else:
+                import decision_engine
+                chk = (
+                    decision_engine.assess_barcode_ingredients(
+                        product_name=info.get("product_name") or "",
+                        ingredients_text=ing_text,
+                        brands=info.get("brands") or "",
+                        e_codes=e_codes,
+                    )
+                    if decision_engine.is_mobile_gate_enabled()
+                    else None
+                )
+            if isinstance(chk, dict) and chk.get("ok"):
+                payload["ingredient_check"] = {
+                    "risk": chk.get("risk", "insufficient_info"),
+                    "flags": list(chk.get("flags") or []),
+                    "has_pork_or_alcohol": bool(chk.get("has_pork_or_alcohol")),
+                    "has_gelatin": bool(chk.get("has_gelatin")),
+                    "has_carmine_or_insect": bool(chk.get("has_carmine_or_insect")),
+                    "has_suspicious_ecodes": bool(chk.get("has_suspicious_ecodes")),
+                }
+        except Exception as e:
+            print(f"[mobile_search] barcode ingredient risk error: {type(e).__name__}: {e}")
     cands = _brand_candidates(info.get("brands"), search_fn, coords_fn)
     payload["candidates"] = cands
     payload["match"] = "possible" if cands else "none"

@@ -159,7 +159,11 @@ export default function ChatScreen() {
   const [shed, setShed] = useState({ key: 0, h: 0 });
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const sentAt = useRef(0);
-  const voice = useVoice(setText, () => Alert.alert(t('chat.noVoice')));
+  const fromVoice = useRef(false);
+  const voice = useVoice(
+    (spoken) => { fromVoice.current = !!spoken.trim(); setText(spoken); },
+    () => Alert.alert(t('chat.noVoice')),
+  );
 
   const showToast = useCallback((label: string) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -259,9 +263,10 @@ export default function ChatScreen() {
       setLaunch({ id: mid, text: q, ...start, land: (h) => head + above - overlong(h + above, room) });
       if (!at) setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
     }
-    if (!at) { setText(''); setPhoto(null); setEdit(null); }
+    const viaVoice = !at && value === undefined && fromVoice.current;
+    if (!at) { fromVoice.current = false; setText(''); setPhoto(null); setEdit(null); }
     setPlus(false);
-    ask(q, pic ?? undefined, { id: mid, replace: at ? undefined : edit?.id });
+    ask(q, pic ?? undefined, { id: mid, replace: at ? undefined : edit?.id, source: viaVoice ? 'voice' : undefined });
   };
   const land = () => setLaunch(null);
   const openPhoto = (uri: string) => { Keyboard.dismiss(); setPlus(false); setZoom(uri); };
@@ -271,13 +276,14 @@ export default function ChatScreen() {
     const at = chat?.messages.findIndex((x) => x.id === m.id) ?? -1;
     const more = !!chat?.messages.slice(at + 1).some((x) => x.role === 'user');
     setEdit({ chat: id, id: m.id, more, back: edit ? edit.back : text });
+    fromVoice.current = false;
     setText(m.text);
     const uri = m.photos?.[0];
     const base64 = uri ? await readBase64(uri) : undefined;
     setPhoto(uri && base64 ? { uri, base64, mime: m.photoMime ?? 'image/jpeg' } : null);
     input.current?.focus();
   };
-  const cancelEdit = () => { if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
+  const cancelEdit = () => { fromVoice.current = false; if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
 
   const onPlusPick = async (a: PlusAction) => {
     setPlus(false);
@@ -431,7 +437,7 @@ export default function ChatScreen() {
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
           inputRef={input} shed={shed}
-          value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading} listening={voice.listening} level={voice.level}
+          value={text} onChangeText={(v) => { fromVoice.current = false; setText(v); }} hasAttachment={!!photo} busy={!!loading} listening={voice.listening} level={voice.level}
           placeholder={voice.listening ? t('chat.listening') : t('chat.placeholder')}
           plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
         />

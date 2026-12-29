@@ -66,8 +66,22 @@ export const api = {
   // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
   places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string, stopped = false) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}), ...(stopped ? { stopped: 1 } : {}) }),
-  search: (q: string) => get<{ query: string; count: number; items: ApiItem[] }>('/v1/search', { q }),
-  barcode: (code: string) => get<{ barcode: string; match: 'none' | 'possible' | 'product'; candidates: ApiItem[]; products?: ApiProduct[]; disclaimer: string }>(`/v1/barcode/${code}`),
+  search: (q: string) => get<{ query: string; count: number; items: ApiItem[]; rescued_category?: string }>('/v1/search', { q }),
+  barcode: (code: string) => get<{
+    barcode: string;
+    match: 'none' | 'possible' | 'product';
+    candidates: ApiItem[];
+    products?: ApiProduct[];
+    disclaimer: string;
+    ingredient_check?: {
+      risk: 'clean' | 'doubtful' | 'haram' | 'insufficient_info';
+      flags: string[];
+      has_pork_or_alcohol?: boolean;
+      has_gelatin?: boolean;
+      has_carmine_or_insect?: boolean;
+      has_suspicious_ecodes?: boolean;
+    };
+  }>(`/v1/barcode/${code}`),
   /** Тауарларының бәрі бірдей расталмаған брендтер: ҚМДБ жазбасының нөмірі → неге. */
   brands: () => get<{ careful: Record<string, Verdict> }>('/v1/brands'),
   /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */
@@ -121,6 +135,7 @@ export type AgentRequest = {
   history: { role: 'user' | 'model'; text: string }[];
   lat?: number; lon?: number; city?: string;
   image_b64?: string; image_mime?: string;
+  source?: 'voice';
 };
 export class AgentUnavailable extends Error {}
 export class DailyLimit extends Error {}

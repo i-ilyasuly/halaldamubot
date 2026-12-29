@@ -17,7 +17,7 @@ import { branchParts, metres, rowAddress, sameBrand } from '../places/address';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
-type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string };
+type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string; source?: 'voice' };
 
 const NEARBY = /жақын|маңай|рядом|ближайш|near/i;
 /** «Маңайда халал кафе бар ма?» — карта. Ал ұзын хабарламаның ішіндегі «ең жақыны» деген сөз әлі сұрақ емес: оған ЖИ жауап береді (Патша, 2026-12-27). */
@@ -143,6 +143,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     const r = await askAgent({
       text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: (chat?.memory ?? []).map(({ role, text }) => ({ role, text })), want_title: !chat?.memory.length,
       lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined, image_b64: photo?.base64, image_mime: photo?.mime,
+      source: extra.source,
     }, await installId(), stopper.signal, handlers, accessToken);
     if (stopper.signal.aborted) return;
     if (r.saved_city) prefsStore.set({ city: r.saved_city });
