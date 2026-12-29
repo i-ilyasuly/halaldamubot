@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import os
+import tempfile
 import unittest
 
 from PIL import Image
@@ -277,6 +278,38 @@ class Audit(Base):
         clear = Image.new("RGBA", (100, 100), (128, 128, 128, 0)); clear.paste((200, 30, 30, 255), (20, 20, 80, 60))
         self.assertFalse(pasport.broken(clear))
         self.assertTrue(pasport.broken(clear.convert("RGB")))
+
+
+PAGE = """<section class="reestr-single"><span>{status}</span><p>Тіркеу нөмірі № 000702</p><p>Алынған күні 16.01.2026</p>
+<p>Аяқталу күні {to}</p><p>Заңды атауы «Сынақ» ЖК</p><p>Кәсіпорынның өнімдері</p><p>1. Айран 2,5%</p><p>2. Сүт 3,2%</p></section>"""
+
+
+class Check(unittest.TestCase):
+    """tekseru.py: паспортты ҚМДБ бетімен салыстыратын құрал қателікті көре ме."""
+    def run_on(self, d, status="Белсенді", to="15.01.2099"):
+        import contextlib, tekseru
+        old, tekseru.get = tekseru.get, lambda url: PAGE.format(status=status, to=to).encode()
+        try:
+            with tempfile.TemporaryDirectory() as w, contextlib.redirect_stdout(io.StringIO()) as out:
+                with open(f"{w}/x.json", "w", encoding="utf-8") as f:
+                    json.dump(d, f)
+                tekseru.compare(w, [f"{w}/x.json"])
+            return out.getvalue()
+        finally:
+            tekseru.get = old
+
+    def one(self, name="Айран 2,5%", to="15.01.2099"):
+        say = lambda n, v: dict(group="Сертификат", name=n, value=v, source="halaldamu.kz", date="2026-12-29", confidence="жоғары")
+        return dict(key="synaq", title="Сынақ", desc_kz=[], branches=[], conflicts=[], certified_list=[["", "Сүт 3,2%"]],
+                    fields=[say("Куәлік", f"№ 000702, 16.01.2026 – {to}, «Сынақ» ЖК"), say("Беті", "https://halaldamu.kz/kz/company/synaq/")],
+                    products=[dict(name=name, halal=pasport.HALAL[0], note="", barcode="")])
+
+    def test_compare(self):
+        self.assertIn("САЙ", self.run_on(self.one()))
+        self.assertIn("бітетін күні", self.run_on(self.one(to="15.01.2098")))
+        self.assertIn("сенім аз", self.run_on(self.one(name="Чипсы со вкусом краба")))
+        self.assertIn("айтылмаған", self.run_on(self.one(), status="Тоқтатылған"))
+        self.assertIn("соңғы мерзім", self.run_on(self.one(to="15.01.2020"), to="15.01.2020"))
 
 
 if __name__ == "__main__":
