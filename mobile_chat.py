@@ -325,7 +325,7 @@ def align_status(rich, cards):
     return rich.replace("✅", sign) if sign else rich
 
 
-def build_response(res, question="", location=None):
+def build_response(res, question="", location=None, lang="kz", audit=None):
     rich = rich_raw = res.rich_html or ""
     items = near_first([public_item(i) for i in (res.items or [])[:MAX_ITEMS]], location)
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз.
@@ -344,6 +344,22 @@ def build_response(res, question="", location=None):
     if len(items) > 1:
         rich = drop_listed(rich, items)
     rich = align_status(rich, items)
+    asks_location = False
+    if isinstance(audit, dict) and audit.get("ok"):
+        if audit.get("asks_user_city") and not products:
+            asks_city = True
+            if any(c.get("kind") == "company" for c in items) and not any("distance_m" in c for c in items):
+                items = []
+        if audit.get("asks_user_location"):
+            asks_location = True
+        if audit.get("contradicts_db_status"):
+            rich = rich.replace("✅", "⚠️")
+            warn_box = (
+                "<blockquote>⚠️ Важно: статус в официальной базе ДУМК отличается — обязательно проверьте карточку ниже.</blockquote>"
+                if lang == "ru"
+                else "<blockquote>⚠️ Маңызды ескерту: ҚМДБ ресми базасындағы нақты мәртебені төмендегі карточкадан мұқият тексеріңіз.</blockquote>"
+            )
+            rich = f"{rich}\n{warn_box}".strip() if rich else warn_box
     text, links = html_to_text(rich or res.fallback_html)
     return {
         "html": rich or res.fallback_html,
@@ -351,7 +367,7 @@ def build_response(res, question="", location=None):
         "items": items,
         "products": products,
         "links": links,
-        "needs_location": bool(res.needs_location_button),
+        "needs_location": bool(res.needs_location_button) or asks_location,
         "needs_city": (bool(res.needs_city_clarification) or asks_city) and not products,
         "saved_city": str(getattr(res, "saved_city", "") or ""),
         "available_cities": list(getattr(res, "available_cities", None) or []),
@@ -401,8 +417,24 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_icons.j
     CHAT_ICONS = json.load(_f)  # иконка аты: не туралы (mobile/tools/icons/build.mjs жазады)
 
 
-def make_title(question, answer, lang="kz", generate=None):
+def make_title(question, answer, lang="kz", generate=None, preset_icon=""):
     """Чат атауы және оның иконкасы: ("2-3 сөз", "иконка аты"). Иконка тек қосымшадағы жинақтан; эмодзи жоқ."""
+    valid_preset = preset_icon if preset_icon in CHAT_ICONS else ""
+    if valid_preset:
+        samples = "Состав колбасы, Добавка E120, Сертификат Bahandi" if lang == "ru" else "Шұжық құрамы, E120 қоспасы, Bahandi сертификаты"
+        prompt = (
+            "Сен чат атауын жасайтын редакторсың. Сұрақ пен жауаптың тақырыбына 2-3 сөздік қысқа атау жаз.\n"
+            "Ережелер: атау тұлғасында, сұраулы сөйлем/етістік/тырнақша/эмодзи жоқ, үкім айтпа (халал/харам деме).\n"
+            f"Мысалдар: {samples}\n"
+            f"Сұрақ: {str(question)[:300]}\nЖауап: {str(answer)[:600]}\n"
+            f"Атауды тек {'ОРЫС' if lang == 'ru' else 'ҚАЗАҚ'} тілінде бір жолмен жаз.\nНәтиже:"
+        )
+        try:
+            line = ((generate or _title_model)(prompt) or "").strip().split("\n")[0]
+        except Exception:
+            return "", valid_preset
+        return clean_title(line), valid_preset
+
     icons = "; ".join(f"{k} = {v}" for k, v in CHAT_ICONS.items())
     samples = ("ham/Состав колбасы, flask-conical/Добавка E120, hamburger/Сертификат Bahandi, message-circle/Приветствие" if lang == "ru"
                else "ham/Шұжық құрамы, flask-conical/E120 қоспасы, hamburger/Bahandi сертификаты, message-circle/Сәлемдесу")
@@ -556,8 +588,9 @@ def _offtopic_result(reason, lang="kz"):
     )
 
 
-def _run(params, run_agent, gate_fn=None, **callbacks):
+def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
     gate_extra = {}
+    gate_icon = ""
     should_gate = gate_fn is not None or run_agent is None
     if should_gate:
         try:
@@ -568,6 +601,7 @@ def _run(params, run_agent, gate_fn=None, **callbacks):
                     history=params["history"],
                     image_bytes=params["image"],
                     image_mime=params["mime"],
+                    want_icon=bool(want_title),
                 )
             else:
                 gate = gate_fn(
@@ -575,6 +609,7 @@ def _run(params, run_agent, gate_fn=None, **callbacks):
                     history=params["history"],
                     image_bytes=params["image"],
                     image_mime=params["mime"],
+                    want_icon=bool(want_title),
                 )
             if isinstance(gate, dict) and gate.get("ok"):
                 tr = callbacks.get("trace")
@@ -585,6 +620,8 @@ def _run(params, run_agent, gate_fn=None, **callbacks):
                         allowed=gate.get("allowed"),
                         on_topic=round(float(gate.get("is_on_topic_prob") or 0.0), 3),
                         fatwa=bool(gate.get("allow_fatwa")),
+                        route=gate.get("route") or "",
+                        icon=gate.get("chat_icon") or "",
                     )
                 if not gate.get("allowed", True):
                     res = _offtopic_result(gate.get("reason") or "offtopic_general", params["lang"])
@@ -595,6 +632,12 @@ def _run(params, run_agent, gate_fn=None, **callbacks):
                 gate_extra["allow_fatwa"] = bool(gate.get("allow_fatwa", True))
                 if gate.get("suppress_promo"):
                     gate_extra["suppress_promo"] = True
+                if gate.get("route"):
+                    gate_extra["route"] = gate["route"]
+                if gate.get("food_category") and gate.get("food_category") != "none":
+                    gate_extra["food_category"] = gate["food_category"]
+                if gate.get("chat_icon"):
+                    gate_icon = str(gate["chat_icon"])
         except Exception as e:
             print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
 
@@ -619,10 +662,67 @@ def _run(params, run_agent, gate_fn=None, **callbacks):
         return None
     if res is None or res.stopped or not (res.rich_html or res.fallback_html):
         return None
+    if gate_icon:
+        try:
+            setattr(res, "_gate_icon", gate_icon)
+        except Exception:
+            pass
     return res
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None):
+_RISK_AUDIT_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
+
+
+def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
+    """Жауаптың база фактілеріне сәйкестігін және қала/орын сұрауын gemini-decision-2 арқылы тексереді."""
+    if res is None:
+        return None
+    if audit_fn is None and (run_agent is not None or getattr(res, "model_used", "") == "decision-gate"):
+        return None
+
+    pub_items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
+    prods = list(getattr(res, "products", None) or [])
+
+    if audit_fn is None:
+        has_risk = any(
+            str(x.get("status") or "").lower() in _RISK_AUDIT_STATUSES
+            for x in (pub_items + prods)
+        )
+        might_ask_loc_or_city = (
+            (not pub_items and not prods)
+            or (
+                not getattr(res, "needs_city_clarification", False)
+                and not getattr(res, "needs_location_button", False)
+                and "?" in (res.rich_html or res.fallback_html or "")
+            )
+        )
+        if not has_risk and not might_ask_loc_or_city:
+            return None
+
+    ans_plain, _ = html_to_text(res.rich_html or res.fallback_html or "")
+    try:
+        if audit_fn is not None:
+            audit = audit_fn(params["text"], ans_plain, items=pub_items, products=prods)
+        else:
+            import decision_engine
+            audit = decision_engine.audit_mobile_answer(
+                params["text"], ans_plain, items=pub_items, products=prods,
+            )
+        if isinstance(audit, dict) and audit.get("ok"):
+            if trace:
+                trace(
+                    "answer_audit",
+                    city=bool(audit.get("asks_user_city")),
+                    loc=bool(audit.get("asks_user_location")),
+                    contra=bool(audit.get("contradicts_db_status")),
+                )
+            return audit
+    except Exception as e:
+        print(f"[mobile_chat] answer audit error: {type(e).__name__}: {e}")
+    return None
+
+
+def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None):
     """-> (status, payload)."""
     params, refused = _admit(db, data, install_id, ip, today, auth_user_id=auth_user_id)
     if refused:
@@ -630,10 +730,11 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user
     res = _run(params, run_agent, gate_fn=gate_fn)
     if res is None:
         return 503, {"error": "agent_unavailable"}
-    return 200, build_response(res, params["text"], params["location"])
+    audit = _maybe_audit(res, params, run_agent, audit_fn=audit_fn)
+    return 200, build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None, audit_fn=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
@@ -687,16 +788,20 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         events.put(ev)
 
     def work():
-        res = _run(params, run_agent, gate_fn=gate_fn, stream_callback=on_delta, items_callback=on_items,
-                   stop_check=stop_event.is_set,
-                   products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
-                   status_callback=on_status, **timed)
+        res = _run(
+            params, run_agent, gate_fn=gate_fn, want_title=bool(data.get("want_title")),
+            stream_callback=on_delta, items_callback=on_items,
+            stop_check=stop_event.is_set,
+            products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
+            status_callback=on_status, **timed,
+        )
         if stop_event.is_set():
             return
         if not res:
             events.put({"type": "error", "error": "agent_unavailable", **({"trace": trace.dump()} if trace else {})})
             return
-        payload = build_response(res, params["text"], params["location"])
+        audit = _maybe_audit(res, params, run_agent, audit_fn=audit_fn, trace=trace)
+        payload = build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
         want = bool(data.get("want_title")) and getattr(res, "model_used", "") not in ("base", "decision-gate")  # модельдер үндемей тұр не бөтен сұрақ: атау жасалмайды
         if trace:
@@ -704,7 +809,13 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             payload["trace"] = trace.dump()
         events.put({"type": "final", "more": want, **payload})
         if want and not stop_event.is_set():
-            title, icon = (title_fn or make_title)(params["text"], payload["text"], params["lang"])
+            if title_fn is not None:
+                title, icon = title_fn(params["text"], payload["text"], params["lang"])
+            else:
+                title, icon = make_title(
+                    params["text"], payload["text"], params["lang"],
+                    preset_icon=getattr(res, "_gate_icon", ""),
+                )
             if not stop_event.is_set():
                 events.put({"type": "title", "title": title, "icon": icon})
 
@@ -725,7 +836,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
     return 200, lines()
 
 
-def handle_feedback(db, data, install_id="", ip="", auth_user_id="", today=None):
+def handle_feedback(db, data, install_id="", ip="", auth_user_id="", today=None, triage_fn=None):
     """POST /v1/feedback — жауапқа баға (up/down) және қате туралы шағымды (report) сақтау."""
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
@@ -773,8 +884,48 @@ def handle_feedback(db, data, install_id="", ip="", auth_user_id="", today=None)
             "day": today,
         }
         try:
-            db.collection("mobile_feedback").add(doc)
+            added = db.collection("mobile_feedback").add(doc)
         except Exception as e:
             print(f"[mobile_chat] feedback write error: {type(e).__name__}: {e}")
             return 503, {"error": "feedback_unavailable"}
+
+        if kind in ("down", "report") and added is not None:
+            doc_ref = (
+                added[1]
+                if isinstance(added, tuple) and len(added) >= 2
+                else (added if hasattr(added, "set") else None)
+            )
+            if doc_ref is not None:
+                def _run_triage():
+                    try:
+                        ctx = "\n".join(x for x in (question, comment) if x)
+                        r_code = reason if reason is not None else kind
+                        if triage_fn is not None:
+                            tri = triage_fn(r_code, context_text=ctx, bot_reply_excerpt=answer)
+                        else:
+                            import decision_engine
+                            tri = decision_engine.triage_mobile_feedback(
+                                r_code, context_text=ctx, bot_reply_excerpt=answer,
+                            )
+                        if isinstance(tri, dict) and tri.get("ok"):
+                            doc_ref.set(
+                                {
+                                    "triage_category": tri.get("category", ""),
+                                    "triage_severity": tri.get("severity", 0.0),
+                                    "needs_admin_alert": bool(tri.get("needs_admin_alert")),
+                                },
+                                merge=True,
+                            )
+                    except Exception as e:
+                        print(f"[mobile_chat] feedback triage error: {type(e).__name__}: {e}")
+
+                if triage_fn is not None:
+                    _run_triage()
+                else:
+                    try:
+                        import decision_engine
+                        if decision_engine.is_mobile_gate_enabled():
+                            threading.Thread(target=_run_triage, daemon=True).start()
+                    except Exception:
+                        pass
     return 200, {"ok": True}

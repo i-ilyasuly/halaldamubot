@@ -3818,6 +3818,179 @@ class TestMobileChat(unittest.TestCase):
         st_bad, _ = mobile_chat.handle_feedback(db_fb, {"kind": "invalid"})
         self.assertEqual(st_bad, 400)
 
+    def test_decision_gate_smart_routing_icons_and_look_first(self):
+        import agent_core, decision_engine, mobile_chat
+        from types import SimpleNamespace
+
+        calls = []
+        fake_client = MagicMock()
+        fake_client.decisions.create.side_effect = lambda **kw: (
+            calls.append(kw) or SimpleNamespace(answers={
+                "scope": SimpleNamespace(choice="halal_domain", confidence=0.97, probabilities={"halal_domain": 0.97}),
+                "is_on_topic": SimpleNamespace(noul=0.98, confidence=0.98),
+                "allow_fatwa": SimpleNamespace(noul=0.05, confidence=0.95),
+                "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+                "route": SimpleNamespace(choice="category_list", confidence=0.92, probabilities={"category_list": 0.92}),
+                "food_category": SimpleNamespace(choice="catering", confidence=0.88, probabilities={"catering": 0.88}),
+                "chat_icon": SimpleNamespace(choice="hamburger", confidence=0.85, probabilities={"hamburger": 0.85}),
+            })
+        )
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_client):
+            g = decision_engine.gate_mobile_request("Алматыда қандай халал бургер бар?", want_icon=True)
+        self.assertTrue(g["ok"] and g["allowed"])
+        self.assertEqual(g["route"], "category_list")
+        self.assertEqual(g["food_category"], "catering")
+        self.assertEqual(g["chat_icon"], "hamburger")
+        self.assertIn("chat_icon", calls[-1]["questions"])
+
+        # make_title preset_icon болғанда 68 иконка тізімін промтқа салмайды және иконканы бекітеді
+        seen_prompts = []
+        t, ic = mobile_chat.make_title(
+            "Алматыда қандай халал бургер бар?", "Bahandi және Salam Bro бар.",
+            generate=lambda p: (seen_prompts.append(p) or "«Халал бургер орындары.»"),
+            preset_icon="hamburger",
+        )
+        self.assertEqual((t, ic), ("Халал бургер орындары", "hamburger"))
+        self.assertNotIn("Иконка атауы", seen_prompts[0])
+
+        # handle_stream gate-тен келген route/food_category-ді агентке, chat_icon-ды make_title-ға жеткізеді
+        seen_agent_kw = {}
+        seen_gate_kw = {}
+        with mock.patch.object(mobile_chat, "make_title", return_value=("Халал бургер", "hamburger")) as mt_spy:
+            st, lines = mobile_chat.handle_stream(
+                self._db(), {"text": "Қандай халал бургер бар?", "want_title": True}, "i1", "1.1.1.1",
+                run_agent=lambda **kw: seen_agent_kw.update(kw) or self._result(),
+                gate_fn=lambda **kw: (seen_gate_kw.update(kw) or {
+                    "ok": True, "allowed": True, "reason": "ok", "scope": "halal_domain",
+                    "is_on_topic_prob": 0.99, "allow_fatwa": False,
+                    "route": "category_list", "food_category": "catering", "chat_icon": "hamburger",
+                }),
+            )
+            evs = [json.loads(x) for x in lines]
+        self.assertEqual(st, 200)
+        self.assertTrue(seen_gate_kw["want_icon"])
+        self.assertEqual(seen_agent_kw["route"], "category_list")
+        self.assertEqual(seen_agent_kw["food_category"], "catering")
+        self.assertEqual(mt_spy.call_args.kwargs["preset_icon"], "hamburger")
+        self.assertEqual(evs[-1], {"type": "title", "title": "Халал бургер", "icon": "hamburger"})
+
+        # _look_first: dialog_only -> база шақырылмайды; category_list + catering -> search_by_category
+        ctx = SimpleNamespace(user_location=None, user_city="Алматы", extra_tools={})
+        self.assertEqual(
+            agent_core._look_first(ctx, {"search_companies": lambda **k: self.fail("should skip")}, "Сәлем!", [], route="dialog_only"),
+            [],
+        )
+        cat_calls = []
+        found = agent_core._look_in_base(
+            ctx,
+            {"search_by_category": lambda **kw: (cat_calls.append(kw) or {"found": True, "items": [{"id": "1", "title": "Bahandi"}]})},
+            "Халал кафелер", [], lambda *a: None, lambda *a: (None, ""), lambda *a: [],
+            route="category_list", food_category="catering",
+        )
+        self.assertEqual(cat_calls[0]["category"], "catering")
+        self.assertEqual(cat_calls[0]["city"], "Алматы")
+        self.assertEqual(found[0]["tool"], "search_by_category")
+
+    def test_fatwa_semantic_rerank(self):
+        import decision_engine, fatwas
+        from types import SimpleNamespace
+
+        candidates = [
+            (0.45, "Оразада дәрі ішу", "https://fatua.kz/1"),
+            (0.35, "Дәрі құрамындағы спирт үкімі", "https://fatua.kz/2"),
+            (0.25, "Жалпы медицина", "https://fatua.kz/3"),
+        ]
+        # 1) decision_engine.pick_best_fatwas: #1 кандидатты жоғары көтереді
+        fake_pick = MagicMock()
+        fake_pick.decisions.create.return_value = SimpleNamespace(answers={
+            "best_fatwa": SimpleNamespace(choice="1", confidence=0.89, probabilities={"1": 0.89, "0": 0.05, "2": 0.03, "none": 0.03}),
+            "is_exact_match": SimpleNamespace(noul=0.92, confidence=0.92),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_pick):
+            rr = decision_engine.pick_best_fatwas("Дәрідегі спирт халал ма?", candidates)
+        self.assertTrue(rr["ok"] and not rr["reject_all"])
+        self.assertEqual(rr["selected_indices"][0], 1)
+
+        # 2) fatwas.search reject_all=True кезінде ешбір HTTP бетін жүктемейді
+        fetched = []
+        with mock.patch.object(fatwas, "find", return_value=candidates), \
+             mock.patch.object(fatwas, "_safe_read", side_effect=lambda u: (fetched.append(u) or "мәтін")):
+            empty = fatwas.search("Жаңа жыл халал ма?", rerank_fn=lambda q, c: {"ok": True, "reject_all": True, "selected_indices": []})
+            self.assertEqual(empty, [])
+            self.assertEqual(fetched, [])
+
+            picked = fatwas.search("Дәрідегі спирт халал ма?", rerank_fn=lambda q, c: {"ok": True, "reject_all": False, "selected_indices": [1]})
+            self.assertEqual(len(picked), 1)
+            self.assertEqual(picked[0]["url"], "https://fatua.kz/2")
+            self.assertEqual(fetched, ["https://fatua.kz/2"])
+
+    def test_post_answer_safety_and_ui_audit(self):
+        import decision_engine, mobile_chat
+        from types import SimpleNamespace
+
+        # 1) decision_engine.audit_mobile_answer қайшылық пен қала сұрауын ұстайды
+        fake_audit = MagicMock()
+        fake_audit.decisions.create.return_value = SimpleNamespace(answers={
+            "asks_user_city": SimpleNamespace(noul=0.91, confidence=0.91),
+            "asks_user_location": SimpleNamespace(noul=0.05, confidence=0.95),
+            "contradicts_db_status": SimpleNamespace(noul=0.88, confidence=0.88),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_audit):
+            au = decision_engine.audit_mobile_answer(
+                "Тәттім халал ма?", "✅ Иә, халал. Қай қаладасыз?",
+                items=[{"kind": "company", "title": "Тәттім", "status": "expired", "date_end": "01.01.2026"}],
+            )
+        self.assertTrue(au["ok"] and au["asks_user_city"] and au["contradicts_db_status"])
+        self.assertFalse(au["asks_user_location"])
+
+        # 2) mobile_chat.handle audit_fn нәтижесін қолданады: ✅ -> ⚠️ + <blockquote> ескертуі + needs_city
+        exp_item = {"id": "c3", "title": "«Тәттім»", "status": "Мерзімі өткен ❌", "date_end": "01.01.2026"}
+        st, body = mobile_chat.handle(
+            self._db(), {"text": "Тәттім халал ма?"}, "i2", "1.1.1.2",
+            run_agent=lambda **kw: self._result(rich_html="<p>✅ «Тәттім» халал. Қай қаладансыз?</p>", items=[exp_item]),
+            audit_fn=lambda *a, **kw: {"ok": True, "asks_user_city": True, "asks_user_location": False, "contradicts_db_status": True},
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(body["needs_city"])
+        self.assertFalse(body["needs_location"])
+        self.assertIn("<blockquote>", body["html"])
+        self.assertNotIn("✅", body["html"])
+        self.assertIn("⚠️", body["html"])
+
+    def test_feedback_triage_updates_saved_doc(self):
+        import decision_engine, mobile_chat
+        from types import SimpleNamespace
+
+        fake_tri = MagicMock()
+        fake_tri.decisions.create.return_value = SimpleNamespace(answers={
+            "category": SimpleNamespace(choice="expired_cert", confidence=0.91, probabilities={"expired_cert": 0.91}),
+            "severity": SimpleNamespace(score=2.5, confidence=0.9),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_tri):
+            tri = decision_engine.triage_mobile_feedback(1, context_text="Сертификат мерзімі өтіп кеткен", bot_reply_excerpt="Халал")
+        self.assertTrue(tri["ok"] and tri["needs_admin_alert"])
+        self.assertEqual(tri["category"], "expired_cert")
+
+        doc_ref = MagicMock()
+        db_fb = MagicMock()
+        db_fb.collection.return_value.add.return_value = (None, doc_ref)
+        with patch("quota.bump", return_value=[1]):
+            st, body = mobile_chat.handle_feedback(
+                db_fb,
+                {"kind": "report", "reason": 1, "comment": "Мерзімі өткен", "question": "X?", "answer": "Иә"},
+                install_id="inst9", ip="1.2.3.9", today="2026-12-29",
+                triage_fn=lambda *a, **kw: {"ok": True, "category": "expired_cert", "severity": 2.5, "needs_admin_alert": True},
+            )
+        self.assertEqual((st, body), (200, {"ok": True}))
+        doc_ref.set.assert_called_once_with(
+            {"triage_category": "expired_cert", "triage_severity": 2.5, "needs_admin_alert": True},
+            merge=True,
+        )
+
     def test_geocoder_does_not_take_the_city_for_the_house(self):
         import data_enrichment as d
         def google(**r):
@@ -4256,6 +4429,60 @@ class TestMobileIdentify(unittest.TestCase):
         self.assertEqual(mi.handle(None, {"image_b64": "aGk="}, admit_fn=lambda *_: False)[0], 429)
         self.assertEqual(mi.handle(None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=lambda _: ({}, {}), look_fn=lambda *_: None)[0], 503)
 
+    def test_scanner_decision_prescreen(self):
+        import decision_engine, mobile_identify as mi
+        from types import SimpleNamespace
+
+        # 1) decision_engine.screen_scanner_photo: бұлыңғыр суретті таниды
+        fake_blur = MagicMock()
+        fake_blur.decisions.create.return_value = SimpleNamespace(answers={
+            "is_product": SimpleNamespace(noul=0.88, confidence=0.88),
+            "readability": SimpleNamespace(score=0.2, confidence=0.9),
+            "photo_side": SimpleNamespace(choice="front_brand", confidence=0.85),
+            "halal_mark": SimpleNamespace(choice="none", confidence=0.9),
+            "has_haram_text": SimpleNamespace(noul=0.05, confidence=0.95),
+            "is_fake_logo": SimpleNamespace(noul=0.02, confidence=0.98),
+        })
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k", "MOBILE_DECISION_GATE": "1"}), \
+             mock.patch.object(decision_engine, "_get_client", return_value=fake_blur):
+            sc = decision_engine.screen_scanner_photo(b"\xff\xd8\xff\xe0", "image/jpeg")
+        self.assertTrue(sc["ok"] and sc["is_product"] and sc["is_blurry"])
+
+        # 2) not_product & blurry: vision LLM мүлде шақырылмайды, hint қайтады
+        idx = lambda _: (mi.build_index(self.ROWS), {})
+        st_np, p_np = mi.handle(
+            None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=idx,
+            look_fn=lambda *_: self.fail("not_product кезінде vision LLM шақырылмауы керек"),
+            screen_fn=lambda *_: {"ok": True, "is_product": False, "is_blurry": False, "photo_side": "not_relevant", "readability": 1.0, "halal_mark": "none", "has_haram_text": False, "is_fake_logo": False},
+        )
+        self.assertEqual((st_np, p_np["match"], p_np["hint"]), (200, "none", "not_product"))
+
+        st_bl, p_bl = mi.handle(
+            None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=idx,
+            look_fn=lambda *_: self.fail("blurry кезінде vision LLM шақырылмауы керек"),
+            screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": True, "photo_side": "front_brand", "readability": 0.2, "halal_mark": "none", "has_haram_text": False, "is_fake_logo": False},
+        )
+        self.assertEqual((st_bl, p_bl["match"], p_bl["hint"]), (200, "none", "blurry"))
+
+        # 3) ingredients_back + has_haram_text -> hint="ingredients_back", screen флагы қосылады
+        back_seen = mi.clean_seen({"is_product": True, "confidence": 0.6, "brand": "", "halal_mark": "none"})
+        st_bk, p_bk = mi.handle(
+            None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=idx,
+            look_fn=lambda *_: back_seen,
+            screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": False, "photo_side": "ingredients_back", "readability": 1.8, "halal_mark": "none", "has_haram_text": True, "is_fake_logo": False},
+        )
+        self.assertEqual((st_bk, p_bk["match"], p_bk["hint"]), (200, "none", "ingredients_back"))
+        self.assertTrue(p_bk["screen"]["has_haram_text"])
+
+        # 4) halal_mark upgrade: vision "none" десе де screen "qmdb" десе seen.halal_mark жаңартылады
+        front_seen = mi.clean_seen({"is_product": True, "confidence": 0.9, "brand": "Нәтиге", "halal_mark": "none"})
+        st_mk, p_mk = mi.handle(
+            None, {"image_b64": "aGk="}, admit_fn=lambda *_: True, load_fn=idx, today="2026-12-26",
+            look_fn=lambda *_: front_seen,
+            screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": False, "photo_side": "front_brand", "readability": 2.0, "halal_mark": "qmdb", "has_haram_text": False, "is_fake_logo": True},
+        )
+        self.assertEqual((st_mk, p_mk["match"], p_mk["seen"]["halal_mark"]), (200, "brand", "qmdb"))
+        self.assertTrue(p_mk["screen"]["is_fake_logo"])
 
 
 class TestOrgCatalog(unittest.TestCase):

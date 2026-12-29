@@ -261,7 +261,7 @@ def _same_org(item, org):
     return bool(item) and org_catalog.org_of(item["id"]) == org
 
 
-def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None):
+def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None, screen_fn=None):
     """-> (status, payload)."""
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
@@ -275,12 +275,58 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
     today = today or datetime.date.today().isoformat()
     if not (admit_fn or _admit)(db, install_id, ip, today):
         return 429, {"error": "daily_limit"}
+
     t = time.time()
+    screen = None
+    if screen_fn is not None or look_fn is None:
+        try:
+            if screen_fn is None:
+                import decision_engine
+                screen = decision_engine.screen_scanner_photo(image, mime) if decision_engine.is_mobile_gate_enabled() else None
+            else:
+                screen = screen_fn(image, mime)
+            if not (isinstance(screen, dict) and screen.get("ok")):
+                screen = None
+        except Exception as e:
+            print(f"[identify] screen error: {type(e).__name__}")
+            screen = None
+    t_screen = time.time()
+
+    if screen and (not screen.get("is_product", True) or screen.get("is_blurry")):
+        hint = "not_product" if not screen.get("is_product", True) else "blurry"
+        seen_fast = {
+            "is_product": bool(screen.get("is_product", False)),
+            "brand": "",
+            "other_names": [],
+            "product": "",
+            "maker_printed": "",
+            "maker_known": "",
+            "halal_mark": screen.get("halal_mark") if screen.get("halal_mark") in ("qmdb", "other") else "none",
+            "confidence": 0.0,
+        }
+        return 200, {
+            "seen": seen_fast,
+            "match": "none",
+            "item": None,
+            "hint": hint,
+            "screen": {
+                "photo_side": screen.get("photo_side", ""),
+                "readability": screen.get("readability", 0.0),
+                "halal_mark": seen_fast["halal_mark"],
+                "has_haram_text": bool(screen.get("has_haram_text")),
+                "is_fake_logo": bool(screen.get("is_fake_logo")),
+            },
+            "disclaimer": "brand_match_is_not_product_certificate",
+            "ms": {"screen": int((t_screen - t) * 1000), "base": 0, "vision": 0},
+        }
+
     index, links = (load_fn or _load)(db)
     t_index = time.time()
     seen = (look_fn or look)(image, mime)
     if seen is None:
         return 503, {"error": "vision_unavailable"}
+    if screen and seen.get("halal_mark") == "none" and screen.get("halal_mark") in ("qmdb", "other"):
+        seen = {**seen, "halal_mark": screen["halal_mark"]}
     match, item = resolve(seen, index, links, today) if seen["is_product"] else ("none", None)
     if match == "maker" and look_fn is None:
         _learn(db, seen, item)
@@ -290,5 +336,16 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
         row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in (f"c_{brand['qmdb_id']}", brand["qmdb_id"])), None)
         if row:
             match, item = "brand", _public(row, today)
-    return 200, {"seen": seen, **({"studied": brand} if brand else {}), "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
-                 "ms": {"base": int((t_index - t) * 1000), "vision": int((time.time() - t_index) * 1000)}}
+    extra = {}
+    if screen:
+        extra["screen"] = {
+            "photo_side": screen.get("photo_side", ""),
+            "readability": screen.get("readability", 2.0),
+            "halal_mark": screen.get("halal_mark", "none"),
+            "has_haram_text": bool(screen.get("has_haram_text")),
+            "is_fake_logo": bool(screen.get("is_fake_logo")),
+        }
+        if screen.get("photo_side") == "ingredients_back" and match == "none":
+            extra["hint"] = "ingredients_back"
+    return 200, {"seen": seen, **({"studied": brand} if brand else {}), **extra, "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
+                 "ms": {"screen": int((t_screen - t) * 1000), "base": int((t_index - t_screen) * 1000), "vision": int((time.time() - t_index) * 1000)}}

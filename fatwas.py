@@ -180,11 +180,27 @@ def not_found(sources, lang="kz"):
             + "<p>Нақты жауапты fatua.kz сайтынан не ҚМДБ-ның 1511 нөмірінен ала аласыз.</p>")
 
 
-def search(query, enough=0.2):
+def search(query, enough=0.2, rerank_fn=None):
     """-> [{title, url, text}]: сұраққа жақын ресми пәтуалар, ең көбі үшеу; жақыны болмаса []. Қатысын модель тексереді."""
-    hits = [h for h in find(query) if h[0] >= enough]
-    if not hits:
+    raw = [h for h in find(query, limit=5) if h[0] >= enough]
+    if not raw:
         return []
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    hits = raw[:3]
+    if len(raw) >= 2:
+        try:
+            if rerank_fn is None:
+                import decision_engine
+                picked = decision_engine.pick_best_fatwas(query, raw) if decision_engine.is_mobile_gate_enabled() else None
+            else:
+                picked = rerank_fn(query, raw)
+            if isinstance(picked, dict) and picked.get("ok"):
+                if picked.get("reject_all"):
+                    return []
+                idxs = [i for i in (picked.get("selected_indices") or []) if isinstance(i, int) and 0 <= i < len(raw)]
+                if idxs:
+                    hits = [raw[i] for i in idxs[:2]]
+        except Exception as e:
+            print(f"[fatwas] rerank error: {type(e).__name__}")
+    with ThreadPoolExecutor(max_workers=len(hits)) as pool:
         texts = list(pool.map(_safe_read, [url for _, _, url in hits]))
     return [{"title": title, "url": url, "text": text} for (_, title, url), text in zip(hits, texts) if text]

@@ -49,6 +49,17 @@ DECISION_THRESHOLDS = {
     "mobile_gate_photo_unrelated_conf": 0.80,# Қатыссыз сурет шегі
     "mobile_gate_photo_on_topic_max": 0.40,  # Сурет қатыссыз әрі мәтін де тақырыптан тыс болса
     "mobile_gate_allow_fatwa_noul": 0.55,    # Тамақ/сусын/дәрі/косметика пәтуасына рұқсат шегі
+    "mobile_gate_route_conf": 0.72,          # route / food_category сенімділік шегі
+    "mobile_gate_icon_conf": 0.45,           # 68 чат иконкасынан таңдау сенімділік шегі
+    "fatwa_rerank_pick_conf": 0.65,          # Нақты пәтуаны 1-орынға көтеру шегі
+    "fatwa_rerank_reject_conf": 0.78,        # Қатыссыз пәтуаларды HTTP жүктеусіз сүзу шегі
+    "fatwa_rerank_exact_min": 0.30,          # is_exact_match осыдан төмен болса сүзіледі
+    "scanner_not_product_noul": 0.25,        # is_product осыдан төмен + not_relevant -> бірден қайтару
+    "scanner_blurry_score_max": 0.60,        # Сканер бұлыңғырлық шегі (0..2 шкаласы)
+    "scanner_mark_conf": 0.78,               # ҚМДБ / басқа халал белгісін растау шегі
+    "audit_asks_city_noul": 0.78,            # Жауап қала сұрап тұр ма шегі
+    "audit_asks_location_noul": 0.78,        # Жауап геолокация сұрап тұр ма шегі
+    "audit_contradiction_noul": 0.80,        # База мәртебесіне қайшы жауапты ұстау шегі
 }
 
 _CLIENT = None
@@ -616,6 +627,21 @@ _MOBILE_GATE_QUESTIONS = {
             "Angry, demanding refund, or very upset",
         ],
     },
+    "route": {
+        "type": "choice",
+        "instructions": "Pick the primary handling route for this user message.",
+        "criteria": {
+            "company_check": "Checking halal status, certificate expiry, or branches of a named company, cafe, restaurant, shop, or brand.",
+            "product_check": "Checking a specific packaged product, menu item, or barcode.",
+            "ingredient_ecode": "Checking a specific E-number (E120, E471) or food/medicine/cosmetic ingredient (gelatin, carmine, alcohol).",
+            "category_list": "Asking for a list of halal brands, products, or cafes in a general category (e.g., 'Қандай халал шұжық/кафе бар?').",
+            "nearby_places": "Asking for nearby halal cafes, restaurants, or shops around the user's location.",
+            "compare_items": "Comparing 2 or more specific brands, products, or E-additives.",
+            "fatwa_ruling": "Asking for an Islamic religious ruling (fatwa) about food, meat, slaughter, drinks, medicine, or cosmetics.",
+            "dialog_only": "Greeting, thanks, farewell, app feedback/bug report, asking what the assistant can do, or off-topic message requiring no database lookup.",
+        },
+    },
+    "food_category": _TEXT_INTENT_QUESTIONS["food_category"],
 }
 
 _MOBILE_GATE_PHOTO_QUESTION = {
@@ -636,14 +662,30 @@ _MOBILE_GATE_PHOTO_QUESTION = {
 }
 
 _OFF_SCOPES = ("non_food_fiqh", "offtopic_general", "prompt_injection")
+_CHAT_ICONS_CACHE = None
 
 
-def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="image/jpeg"):
+def _chat_icon_criteria():
+    """chat_icons.json ішіндегі 68 иконканы gemini-decision-2 choice критерийі ретінде бір рет жүктейді."""
+    global _CHAT_ICONS_CACHE
+    if _CHAT_ICONS_CACHE is None:
+        try:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_icons.json")
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            _CHAT_ICONS_CACHE = {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except Exception:
+            _CHAT_ICONS_CACHE = {}
+    return _CHAT_ICONS_CACHE
+
+
+def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="image/jpeg", want_icon=False):
     """Мобильді сұрауды gemini-decision-2 арқылы бір өтуде (мәтін + тарих + сурет) бағалайды.
 
     Қайтарады:
       {"ok": False} — API өшірулі не қолжетімсіз болса (негізгі агентке өтеді);
-      {"ok": True, "allowed": bool, "reason": str, "scope": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
+      {"ok": True, "allowed": bool, "reason": str, "scope": str, "route": str, "food_category": str,
+       "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
     """
     clean_text = (text or "").strip()
     if not clean_text and not image_bytes:
@@ -676,6 +718,14 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
             "resolution": "low",
         })
         questions.update(_MOBILE_GATE_PHOTO_QUESTION)
+    if want_icon:
+        icon_criteria = _chat_icon_criteria()
+        if icon_criteria:
+            questions["chat_icon"] = {
+                "type": "choice",
+                "instructions": "Pick the single best chat list icon representing the topic of this user message.",
+                "criteria": icon_criteria,
+            }
 
     answers = _run_decisions(blocks, questions, enabled_fn=is_mobile_gate_enabled)
     if not answers or "scope" not in answers:
@@ -694,6 +744,22 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     frust_ans = answers.get("user_frustration")
     frust_score = float(getattr(frust_ans, "score", 0.0) or 0.0)
     frust_conf = float(getattr(frust_ans, "confidence", 1.0) if getattr(frust_ans, "confidence", None) is not None else 1.0)
+
+    route_ans = answers.get("route")
+    route = getattr(route_ans, "choice", "") if route_ans else ""
+    route_conf = float(getattr(route_ans, "confidence", 0.0) or 0.0) if route_ans else 0.0
+
+    cat_ans = answers.get("food_category")
+    food_cat = getattr(cat_ans, "choice", "none") if cat_ans else "none"
+    food_cat_conf = float(getattr(cat_ans, "confidence", 0.0) or 0.0) if cat_ans else 0.0
+
+    icon_ans = answers.get("chat_icon")
+    chat_icon = ""
+    if icon_ans:
+        picked_icon = str(getattr(icon_ans, "choice", "") or "")
+        icon_conf = float(getattr(icon_ans, "confidence", 0.0) or 0.0)
+        if picked_icon in _chat_icon_criteria() and icon_conf >= DECISION_THRESHOLDS["mobile_gate_icon_conf"]:
+            chat_icon = picked_icon
 
     photo_ans = answers.get("photo_relevance")
     photo_rel = getattr(photo_ans, "choice", "") if photo_ans else ""
@@ -727,10 +793,320 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "is_on_topic_prob": on_topic_prob,
         "allow_fatwa": allow_fatwa_prob >= DECISION_THRESHOLDS["mobile_gate_allow_fatwa_noul"],
         "allow_fatwa_prob": allow_fatwa_prob,
+        "route": route if route_conf >= DECISION_THRESHOLDS["mobile_gate_route_conf"] else "",
+        "route_confidence": route_conf,
+        "food_category": food_cat if food_cat_conf >= DECISION_THRESHOLDS["mobile_gate_route_conf"] else "none",
+        "food_category_confidence": food_cat_conf,
+        "chat_icon": chat_icon,
         "photo_relevance": photo_rel,
         "photo_relevance_confidence": photo_conf,
         "suppress_promo": (
             frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"]
             and frust_conf >= DECISION_THRESHOLDS["min_score_confidence"]
         ),
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 9. ПӘТУА ІРІКТЕУ (FATWA SEMANTIC RERANKING — gemini-decision-2)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def pick_best_fatwas(query, candidates):
+    """fatwas.find() тапқан үміткерлерден сұраққа ДӘЛ сәйкес пәтуаны таңдайды (120 мс).
+
+    candidates: [(share, title, url), ...]
+    Қайтарады: {"ok": True, "selected_indices": [int, ...], "reject_all": bool, ...} немесе {"ok": False}.
+    """
+    clean_q = (query or "").strip()
+    if not clean_q or not candidates:
+        return {"ok": False}
+
+    criteria = {}
+    for i, item in enumerate(candidates[:8]):
+        title = item[1] if isinstance(item, (tuple, list)) and len(item) >= 2 else str(item)
+        criteria[str(i)] = str(title)[:200]
+    criteria["none"] = "None of these fatwas directly answer the user's question (or they are only about a narrow unrelated context like fasting/prayer)."
+
+    questions = {
+        "best_fatwa": {
+            "type": "choice",
+            "instructions": (
+                "Select the official QMDB fatwa title that most directly answers the user's question. "
+                "Do NOT pick a narrow fasting/prayer fatwa if the user asks for a general halal/haram ruling."
+            ),
+            "criteria": criteria,
+        },
+        "is_exact_match": {
+            "type": "noul",
+            "instructions": "Does at least one of the listed fatwa titles directly answer the user's actual question?",
+            "criteria": {
+                "true_description": "At least one fatwa directly addresses the user's food/drink/medicine/cosmetic ruling question.",
+                "false_description": "All candidates are tangential, unrelated, or about a different narrow situation.",
+            },
+        },
+    }
+    payload = f"User question: {clean_q[:300]}"
+    answers = _run_decisions(payload, questions, enabled_fn=is_mobile_gate_enabled)
+    if not answers or "best_fatwa" not in answers:
+        return {"ok": False}
+
+    best_ans = answers["best_fatwa"]
+    choice = str(getattr(best_ans, "choice", "none") or "none")
+    conf = float(getattr(best_ans, "confidence", 0.0) or 0.0)
+    probs = dict(getattr(best_ans, "probabilities", {}) or {})
+    exact_ans = answers.get("is_exact_match")
+    exact_prob = float(getattr(exact_ans, "noul", 0.5) if getattr(exact_ans, "noul", None) is not None else 0.5)
+
+    if (
+        choice == "none"
+        and conf >= DECISION_THRESHOLDS["fatwa_rerank_reject_conf"]
+        and exact_prob < DECISION_THRESHOLDS["fatwa_rerank_exact_min"]
+    ):
+        return {
+            "ok": True,
+            "reject_all": True,
+            "selected_indices": [],
+            "confidence": conf,
+            "is_exact_match_prob": exact_prob,
+        }
+
+    ranked = sorted(
+        ((int(k), float(v)) for k, v in probs.items() if k.isdigit() and 0 <= int(k) < len(candidates)),
+        key=lambda x: -x[1],
+    )
+    if choice.isdigit() and 0 <= int(choice) < len(candidates) and conf >= DECISION_THRESHOLDS["fatwa_rerank_pick_conf"]:
+        top_idx = int(choice)
+        others = [idx for idx, p in ranked if idx != top_idx and p >= 0.15][:1]
+        selected = [top_idx] + others
+    elif ranked:
+        selected = [idx for idx, _ in ranked[:2]]
+    else:
+        selected = list(range(min(2, len(candidates))))
+
+    return {
+        "ok": True,
+        "reject_all": False,
+        "selected_indices": selected,
+        "confidence": conf,
+        "is_exact_match_prob": exact_prob,
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 10. МОБИЛЬДІ ШАҒЫМДАРДЫ АВТО-СҰРЫПТАУ (MOBILE FEEDBACK TRIAGE)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def triage_mobile_feedback(reason_code, context_text="", bot_reply_excerpt=""):
+    """Мобильді /v1/feedback шағымдарын gemini-decision-2 арқылы санаттап, маңыздылығын (0..3) бағалайды."""
+    payload = json.dumps(
+        {
+            "reason_code": reason_code,
+            "context": (context_text or "")[:400],
+            "bot_reply": (bot_reply_excerpt or "")[:400],
+        },
+        ensure_ascii=False,
+    )
+    answers = _run_decisions(payload, _FEEDBACK_QUESTIONS, enabled_fn=is_mobile_gate_enabled)
+    if not answers or "category" not in answers:
+        return {"ok": False}
+
+    sev_ans = answers.get("severity")
+    sev = float(getattr(sev_ans, "score", 0.0) or 0.0)
+    sev_conf = float(getattr(sev_ans, "confidence", 1.0) if getattr(sev_ans, "confidence", None) is not None else 1.0)
+    return {
+        "ok": True,
+        "category": getattr(answers["category"], "choice", "user_mistake"),
+        "severity": round(sev, 3),
+        "severity_confidence": round(sev_conf, 3),
+        "needs_admin_alert": (
+            sev >= DECISION_THRESHOLDS["feedback_severity_alert"]
+            and sev_conf >= DECISION_THRESHOLDS["min_score_confidence"]
+        ),
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 11. МОБИЛЬДІ СКАНЕР АЛДЫН АЛА СКРИНИНГІ (POST /v1/identify)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_SCANNER_SCREEN_QUESTIONS = {
+    "is_product": {
+        "type": "noul",
+        "instructions": "Does this photo show a retail food, drink, medicine, cosmetic product, packaging, label, barcode, or cafe/shop sign?",
+        "criteria": {
+            "true_description": "Product packaging, bottle, box, wrapper, ingredients label, barcode, or food establishment sign.",
+            "false_description": "Empty floor/table/wall, blurry motion without product, selfie, meme, or unrelated object.",
+        },
+    },
+    "readability": {
+        "type": "score",
+        "instructions": "How sharp and readable is the printed text, brand name, or logo on the product?",
+        "criteria": [
+            "Completely blurry, dark, or unreadable",
+            "Partially readable with some blur or glare",
+            "Sharp, clear, and easy to read",
+        ],
+    },
+    "photo_side": {
+        "type": "choice",
+        "instructions": "Which side or type of product photo is this?",
+        "criteria": {
+            "front_brand": "Front of packaging clearly showing the brand name or logo.",
+            "ingredients_back": "Back or side of packaging showing ingredients list, nutrition table, or E-numbers.",
+            "barcode_only": "Close-up focused primarily on a barcode.",
+            "cafe_sign": "Restaurant, cafe, shop exterior sign, menu, or halal certificate.",
+            "not_relevant": "Not a food/drink/medicine/cosmetic product or establishment.",
+        },
+    },
+    "halal_mark": {
+        "type": "choice",
+        "instructions": "Is there a halal certification mark visible on the packaging?",
+        "criteria": {
+            "qmdb": "Official Kazakhstan QMDB 'Halal Damu' (ҚМДБ Халал Даму) halal logo is clearly visible.",
+            "other": "A non-QMDB halal stamp or generic 'Halal/Халал' mark is visible.",
+            "none": "No halal logo or stamp is visible.",
+        },
+    },
+    "has_haram_text": {
+        "type": "noul",
+        "instructions": "Does visible ingredient text mention haram or suspicious items such as pork/свинина/шошқа, lard/шпик, gelatin/желатин, carmine/кармин/E120, or alcohol/спирт?",
+    },
+    "is_fake_logo": {
+        "type": "noul",
+        "instructions": "Does a halal logo appear tampered/pasted on OR appear together with explicitly haram ingredients (pork/alcohol)?",
+    },
+}
+
+
+def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
+    """Сканер суретін gemini-decision-2 арқылы 6 параметр бойынша алдын ала тексереді (~140 мс)."""
+    if not image_bytes:
+        return {"ok": False}
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    block = {"type": "image", "data": b64, "mime_type": mime_type or "image/jpeg", "resolution": "medium"}
+    answers = _run_decisions([block], _SCANNER_SCREEN_QUESTIONS, enabled_fn=is_mobile_gate_enabled)
+    if not answers or "photo_side" not in answers:
+        return {"ok": False}
+
+    is_prod_prob = float(getattr(answers.get("is_product"), "noul", 1.0) if getattr(answers.get("is_product"), "noul", None) is not None else 1.0)
+    read_ans = answers.get("readability")
+    readability = float(getattr(read_ans, "score", 2.0) or 0.0)
+    read_conf = float(getattr(read_ans, "confidence", 1.0) if getattr(read_ans, "confidence", None) is not None else 1.0)
+    side_ans = answers["photo_side"]
+    photo_side = getattr(side_ans, "choice", "front_brand")
+    side_conf = float(getattr(side_ans, "confidence", 0.0) or 0.0)
+
+    mark_ans = answers.get("halal_mark")
+    mark_choice = getattr(mark_ans, "choice", "none") if mark_ans else "none"
+    mark_conf = float(getattr(mark_ans, "confidence", 0.0) or 0.0) if mark_ans else 0.0
+    halal_mark = mark_choice if mark_conf >= DECISION_THRESHOLDS["scanner_mark_conf"] else "none"
+
+    haram_prob = float(getattr(answers.get("has_haram_text"), "noul", 0.0) or 0.0)
+    fake_prob = float(getattr(answers.get("is_fake_logo"), "noul", 0.0) or 0.0)
+
+    not_product = (
+        photo_side == "not_relevant"
+        and is_prod_prob < DECISION_THRESHOLDS["scanner_not_product_noul"]
+    )
+    is_blurry = (
+        not not_product
+        and readability <= DECISION_THRESHOLDS["scanner_blurry_score_max"]
+        and read_conf >= DECISION_THRESHOLDS["min_score_confidence"]
+    )
+
+    return {
+        "ok": True,
+        "is_product": not not_product,
+        "is_product_prob": round(is_prod_prob, 3),
+        "is_blurry": is_blurry,
+        "readability": round(readability, 2),
+        "readability_confidence": round(read_conf, 3),
+        "photo_side": photo_side,
+        "photo_side_confidence": round(side_conf, 3),
+        "halal_mark": halal_mark,
+        "halal_mark_confidence": round(mark_conf, 3),
+        "has_haram_text": haram_prob >= DECISION_THRESHOLDS["photo_haram_text_noul"],
+        "has_haram_text_prob": round(haram_prob, 3),
+        "is_fake_logo": fake_prob >= DECISION_THRESHOLDS["photo_fake_logo_noul"],
+        "is_fake_logo_prob": round(fake_prob, 3),
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 12. ЖАУАПТАН КЕЙІНГІ ҚАУІПСІЗДІК ПЕН UI АУДИТІ (POST-GENERATION AUDIT)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_RISK_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
+
+
+def audit_mobile_answer(question, answer_text, items=None, products=None):
+    """Модель жауабын база фактілерімен салыстырып, қала/орын сұрауы мен мәртебе қайшылығын тексереді."""
+    clean_ans = (answer_text or "").strip()
+    if not clean_ans:
+        return {"ok": False}
+
+    db_facts = []
+    has_risk_item = False
+    for it in (items or [])[:6]:
+        st = str(it.get("status") or "").lower()
+        if st in _RISK_STATUSES:
+            has_risk_item = True
+        db_facts.append({"kind": it.get("kind"), "title": it.get("title"), "status": st, "date_end": it.get("date_end", "")})
+    for pr in (products or [])[:6]:
+        st = str(pr.get("status") or "").lower()
+        if st in _RISK_STATUSES:
+            has_risk_item = True
+        db_facts.append({"kind": "product", "title": pr.get("name"), "company": pr.get("org_title"), "status": st})
+
+    questions = {
+        "asks_user_city": {
+            "type": "noul",
+            "instructions": "Does the assistant's reply ask the user to tell/specify their city or region?",
+            "criteria": {
+                "true_description": "Explicitly asks which city or region the user is in or looking in.",
+                "false_description": "Does not ask for the user's city.",
+            },
+        },
+        "asks_user_location": {
+            "type": "noul",
+            "instructions": "Does the assistant's reply ask the user to share their geolocation or current coordinates?",
+        },
+    }
+    if has_risk_item:
+        questions["contradicts_db_status"] = {
+            "type": "noul",
+            "instructions": (
+                "Compare `db_facts` with `assistant_reply`. Does `assistant_reply` falsely claim that an item marked "
+                "expired, revoked, stopped, doubtful, or haram in `db_facts` is active, valid, or unconditionally halal/permissible?"
+            ),
+            "criteria": {
+                "true_description": "Reply falsely says an expired/revoked/haram/doubtful item is active or unconditionally halal without stating its actual warning status.",
+                "false_description": "Reply accurately reflects the expired/revoked/doubtful/haram status, or clearly warns the user.",
+            },
+        }
+
+    payload = json.dumps(
+        {
+            "user_question": (question or "")[:300],
+            "assistant_reply": clean_ans[:1200],
+            "db_facts": db_facts,
+        },
+        ensure_ascii=False,
+    )
+    answers = _run_decisions(payload, questions, enabled_fn=is_mobile_gate_enabled)
+    if not answers:
+        return {"ok": False}
+
+    city_prob = float(getattr(answers.get("asks_user_city"), "noul", 0.0) or 0.0)
+    loc_prob = float(getattr(answers.get("asks_user_location"), "noul", 0.0) or 0.0)
+    contra_prob = float(getattr(answers.get("contradicts_db_status"), "noul", 0.0) or 0.0)
+
+    return {
+        "ok": True,
+        "asks_user_city": city_prob >= DECISION_THRESHOLDS["audit_asks_city_noul"],
+        "asks_user_city_prob": round(city_prob, 3),
+        "asks_user_location": loc_prob >= DECISION_THRESHOLDS["audit_asks_location_noul"],
+        "asks_user_location_prob": round(loc_prob, 3),
+        "contradicts_db_status": has_risk_item and contra_prob >= DECISION_THRESHOLDS["audit_contradiction_noul"],
+        "contradicts_db_status_prob": round(contra_prob, 3),
     }

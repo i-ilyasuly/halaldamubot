@@ -1209,20 +1209,25 @@ def _brand_index():
     return _BRANDS["index"]
 
 
-def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True) -> list:
+def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none") -> list:
     """Сұрақта не ізделетіні анық болса, базадан модельсіз-ақ бірден табады -> [{tool, args, result}]; анық болмаса [].
 
     Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
     2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
     """
     from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
+    if route == "dialog_only":
+        return []
     if not _short_question(text):
         return []
     studied = _look_studied(ctx, text)
     if studied and not studied["more"]:
         return [studied["found"]]
     brands = studied["brands"] if studied else None
-    return _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa=allow_fatwa) + ([studied["found"]] if studied else [])
+    return _look_in_base(
+        ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data,
+        allow_fatwa=allow_fatwa, route=route, food_category=food_category,
+    ) + ([studied["found"]] if studied else [])
 
 
 def _look_studied(ctx, text):
@@ -1252,7 +1257,7 @@ def _look_studied(ctx, text):
             "brands": names or [org_catalog.short_name(k) for k in known[:1]]}
 
 
-def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True):
+def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True, route: str = "", food_category: str = "none"):
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
@@ -1265,10 +1270,11 @@ def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, ex
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
         city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
         calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
-    if not calls and allow_fatwa and _RULING_ASKED.search(text) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
+    if not calls and allow_fatwa and (route == "fatwa_ruling" or _RULING_ASKED.search(text)) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
         calls = [("search_qmdb_official_sites", {"query": text})]  # «Желатин халал ма?»: дәл осы сұрақтың ресми пәтуасы бар
-    if not calls and not ctx.user_location and _LIST_ASKED.search(text) and not _NOT_LIST.search(text):
-        kind, city = detect_category_key_for_item(text), extract_city_from_text(text)[0] or ctx.user_city
+    if not calls and not ctx.user_location and (route == "category_list" or (_LIST_ASKED.search(text) and not _NOT_LIST.search(text))):
+        kind = (food_category if food_category and food_category != "none" else None) or detect_category_key_for_item(text)
+        city = extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
     found = [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
@@ -1301,6 +1307,8 @@ def run_halal_agent(
     look_first: bool = False,
     products_callback=None,
     allow_fatwa: bool = True,
+    route: str = "",
+    food_category: str = "none",
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1393,7 +1401,7 @@ def run_halal_agent(
     found = []
     if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
         try:
-            found = _look_first(ctx, tools_map, clean_text, allow_fatwa=allow_fatwa)
+            found = _look_first(ctx, tools_map, clean_text, allow_fatwa=allow_fatwa, route=route, food_category=food_category)
         except Exception as e:  # табылмаса, модель бұрынғыша өзі іздейді
             print(f"[agent_core] look_first error: {type(e).__name__}: {e}")
             found = []
