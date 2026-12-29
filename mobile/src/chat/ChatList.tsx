@@ -11,8 +11,13 @@ import { TopicIcon } from './topics';
 import { guessTopic } from './topicGuess';
 import type { Chat } from './types';
 
+const stripHtml = (s: string) => s.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/g, '&').trim();
+
 export function chatText(c: Chat) {
-  return c.messages.map((m) => (m.card ? `${m.card.title} — ${m.card.bannerTitle}` : m.text)).filter(Boolean).join('\n\n');
+  return c.messages.map((m) => (
+    m.card ? `${m.card.title} — ${m.card.bannerTitle}`
+      : m.text || (m.html ? stripHtml(m.html) : '') || (m.products?.length ? m.products.map((p) => p.name).join(', ') : '')
+  )).filter(Boolean).join('\n\n');
 }
 
 // Сервер нақты белгі берсе, сол; бермесе не жалпы белгі берсе, сұрақтың өзінен табылады.

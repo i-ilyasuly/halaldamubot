@@ -200,11 +200,14 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
 class AgentToolContext:
     """Бір пайдаланушы сұрауы барысындағы құралдар контексті мен жанама әсерлері (батырмалар, сурет, реакция)."""
 
-    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = "", items_callback=None):
+    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = "", items_callback=None, is_mobile: bool = False):
         self.chat_id = chat_id
         self.lang = lang
+        self.is_mobile = bool(is_mobile)
         self.user_location = user_location  # (lat, lon) немесе None
         self.user_city = (user_city or "").strip()
+        self.saved_city = ""
+        self.available_cities = []
         self.status_callback = status_callback
         self.items_callback = items_callback
         self.needs_location_button = False
@@ -410,6 +413,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         except Exception as e:
             print(f"[agent_tools] save_user_city error: {e}")
         ctx.user_city = canonical
+        ctx.saved_city = canonical
         ctx.needs_city_clarification = False
         return {"saved": True, "city": canonical}
 
@@ -449,6 +453,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         # Егер пайдаланушы қаласы белгісіз болса және бренд 2+ қалада болса (тіпті 1 жазбада 10 қала жазылса да!) -> қаласын сұраймыз!
         if not effective_city and len(all_cities) >= 2:
             ctx.needs_city_clarification = True
+            ctx.available_cities = list(all_cities[:12])
             return {
                 "query": clean_q,
                 "needs_user_city": True,
@@ -456,8 +461,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 "available_cities": all_cities[:12],
                 "instruction": (
                     "Бұл мекеменің Қазақстанның бірнеше қаласында филиалдары бар, ал пайдаланушының қаласы әлі сақталмаған. "
-                    "Барлық қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын жазып жіберуін сыпайы сұра "
-                    "(қаласын айтса, базаға бекітіп, тек сол қаладағы филиалдарын көрсететінін ескерт)."
+                    "Барлық қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын айтуын сыпайы сұра "
+                    "(қаласын айтса, сақтап алып, тек сол қаладағы филиалдарын көрсететінін ескерт)."
                 ),
             }
 
@@ -469,6 +474,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 companies = city_filtered
             else:
                 # Сақталған қалада филиал табылмады — басқа қалаларда бар екенін нақты хабарлаймыз
+                ctx.available_cities = list(all_cities[:10])
                 return {
                     "query": clean_q,
                     "city_filter": effective_city,
@@ -519,10 +525,10 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "active_count": active_cnt,
             "expired_or_other_count": expired_cnt,
             "all_active": (total >= 2 and active_cnt == total),
-            "numbered_buttons_attached": len(shown) >= 2,
+            "numbered_buttons_attached": (len(shown) >= 2 and not ctx.is_mobile),
             "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
         }
-        if total >= 2:
+        if total >= 2 and not ctx.is_mobile:
             more_part = (
                 f" Қалған филиалдарды төмендегі «Келесі» батырмасы арқылы көруге болады."
                 if total > len(shown) else ""
@@ -626,7 +632,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             ctx.pending_nearby_category = cat_key
             return {
                 "needs_location": True,
-                "message": "Пайдаланушы әлі геолокациясын жібермеді. Одан төмендегі «📍 Орнымды бөлісу» батырмасы арқылы орнын жіберуді сұра.",
+                "message": (
+                    "Пайдаланушы әлі геолокациясын жібермеді. Одан орналасуын бөлісуді не қаласын айтуды сыпайы сұра (батырма атауын жазба)."
+                    if ctx.is_mobile
+                    else "Пайдаланушы әлі геолокациясын жібермеді. Одан төмендегі «📍 Орнымды бөлісу» батырмасы арқылы орнын жіберуді сұра."
+                ),
             }
         ctx.notify("Жақын маңдағы халал орындар ізделуде...", "Ищу ближайшие халяль-места...")
         lat, lon = ctx.user_location
@@ -671,6 +681,31 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         ctx.notify("Штрих-код тексерілуде...", "Проверяю штрих-код...")
         from search_logic import lookup_barcode_openfoodfacts, search_data
         clean_code = re.sub(r"\D+", "", _safe_str(barcode, 32))[:18]
+        if ctx.is_mobile and clean_code:
+            try:
+                import org_catalog
+                if org_catalog.ready():
+                    found_p = org_catalog.by_barcode(clean_code)
+                    if found_p:
+                        from db_core import load_cache
+                        load_cache()
+                        c = org_catalog.card(found_p)
+                        ctx.show_products([c])
+                        prod_entry = {
+                            "name": f"{c['name']} {c['weight']}".strip(),
+                            "company": c["org_title"],
+                            "status": org_catalog.status_text(c["status"], c["until"], ctx.lang),
+                            "price": c["price"],
+                            "note": c["note"],
+                        }
+                        return {
+                            "found": True,
+                            "barcode": clean_code,
+                            "studied": {"products": [prod_entry]},
+                            "product": prod_entry,
+                        }
+            except Exception as e:
+                print(f"[agent_tools] lookup_barcode org_catalog error: {e}")
         info = lookup_barcode_openfoodfacts(clean_code)
         if not info.get("found"):
             return {"found": False, "barcode": clean_code}

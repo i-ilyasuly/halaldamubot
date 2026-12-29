@@ -1,6 +1,8 @@
 import * as Location from 'expo-location';
+import { File } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, askAgent, AgentItem, ApiProduct, AgentUnavailable, DailyLimit } from '../api/client';
+import { authStore } from '../auth/authStore';
 import { toCardModel } from '../components/cardModel';
 import { aboutDist, toPlaceDetail, toPlaceItem, walkSpan } from '../places/mapPlaces';
 import { placesStore } from '../places/store';
@@ -32,18 +34,36 @@ function results(items: AgentItem[]): Partial<Message> {
   return items.length ? { choices: items } : {};
 }
 
+const cleanMatch = (s: string) => s.toLowerCase().replace(/[«»"'`.,!?;:()]/g, '').replace(/\s+/g, ' ').trim();
+
 async function classic(chatId: string, q: string, photo?: Photo) {
   if (photo) { chatStore.add(chatId, bot({ text: t('plus.noPhoto') })); return; }
+  if (/^(\d{8}|\d{12,14})$/.test(q)) {
+    const b = await api.barcode(q);
+    if (b.match === 'product' && b.products?.length) {
+      chatStore.add(chatId, bot({ products: b.products }));
+      chatStore.remember(chatId, q, b.products.map((p) => p.name).join(', '));
+      return;
+    }
+    if (b.match === 'possible' && b.candidates.length) {
+      chatStore.add(chatId, bot({ ...results(b.candidates), text: b.disclaimer || t('scan.possible') }));
+      chatStore.remember(chatId, q, b.candidates.slice(0, 5).map((i) => i.title).join(', '));
+      return;
+    }
+    chatStore.add(chatId, bot({ state: { kind: 'nodb', q } }));
+    return;
+  }
   const r = await api.search(q);
+  const singleExact = r.items.length === 1 && cleanMatch(r.items[0].title) === cleanMatch(q);
   // Сөздік іздеу сұрақтың мәнін түсінбейді («Желатин халал ма?» → «Halal Jelly Shop», Халал): орын табылса, оның жауап емес екені айтылады.
-  if (!/^\d{8,14}$/.test(q) && r.items.some((i) => i.kind === 'company')) {
+  if (!singleExact && r.items.some((i) => i.kind === 'company')) {
     chatStore.add(chatId, bot({ choices: r.items, text: t('chat.similar') }));
     chatStore.remember(chatId, q, r.items.slice(0, 5).map((i) => i.title).join(', '));
   } else if (r.items.length) {
     chatStore.add(chatId, bot({ ...results(r.items), text: r.items.length > 1 ? t('chat.pick', { n: r.items.length }) : '' }));
     chatStore.remember(chatId, q, r.items.slice(0, 5).map((i) => i.title).join(', '));
   } else {
-    chatStore.add(chatId, bot(/^\d{8,14}$/.test(q) ? { state: { kind: 'nodb', q } } : { text: t('chat.notFound') }));
+    chatStore.add(chatId, bot({ text: t('chat.notFound') }));
   }
 }
 
@@ -58,7 +78,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const typed = matchCity(q);
   if (asked && typed) prefsStore.set({ city: typed });
   if (!extra.silent) {
-    const mine: Message = { id: extra.id ?? uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined };
+    const mine: Message = { id: extra.id ?? uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined, photoMime: photo?.mime };
     if (extra.replace) chatStore.replaceFrom(chatId, extra.replace, mine); else chatStore.add(chatId, mine);
   }
   if (q && !photo && asksNearby(q) && extra.lat === undefined) {
@@ -101,16 +121,21 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const autoTitle = before?.title;
   try {
     const chat = chatStore.get().chats.find((c) => c.id === chatId);
+    const accessToken = await authStore.getAccessToken().catch(() => null);
     const r = await askAgent({
       text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: (chat?.memory ?? []).map(({ role, text }) => ({ role, text })), want_title: !chat?.memory.length,
       lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined, image_b64: photo?.base64, image_mime: photo?.mime,
-    }, await installId(), stopper.signal, handlers);
+    }, await installId(), stopper.signal, handlers, accessToken);
     if (stopper.signal.aborted) return;
+    if (r.saved_city) prefsStore.set({ city: r.saved_city });
     const answer: Partial<Message> = {
       // Алдын ала шыққан тізім соңғы жауапқа қайшы болса, алынып тасталады.
       text: r.text, html: r.html, streaming: false, card: undefined, choices: undefined, ...results(r.items), products: r.products?.length ? r.products : undefined, links: r.html ? undefined : r.links.length ? r.links : undefined,
-      cities: r.needs_city || undefined, ask: r.needs_location && extra.lat === undefined && !prefsStore.get().city ? true : undefined,
+      cities: r.needs_city || undefined,
+      cityList: r.needs_city && r.available_cities?.length ? r.available_cities : undefined,
+      ask: r.needs_location && extra.lat === undefined && !prefsStore.get().city ? true : undefined,
       question: r.needs_city || r.needs_location ? q : undefined,
+      tools: r.tools?.length ? r.tools : undefined,
     };
     if (draft) chatStore.patch(chatId, draft, answer); else chatStore.add(chatId, bot(answer));
     chatStore.remember(chatId, q || t('chat.photo'), r.memory);
@@ -133,18 +158,32 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
 
 export function stop(chatId: string) {
   running.get(chatId)?.abort();
-  // Жазылып үлгерген бөлігі қалады.
-  chatStore.get().chats.find((c) => c.id === chatId)?.messages.filter((m) => m.streaming).forEach((m) => chatStore.patch(chatId, m.id, { streaming: false }));
+  // Жазылып үлгерген бөлігі қалады және келесі сұрақтар үшін жадқа жазылады.
+  const chat = chatStore.get().chats.find((c) => c.id === chatId);
+  const partial = chat?.messages.filter((m) => m.streaming) ?? [];
+  partial.forEach((m) => chatStore.patch(chatId, m.id, { streaming: false }));
+  const lastPartial = partial[partial.length - 1];
+  const lastUser = chat?.messages.filter((m) => m.role === 'user').pop();
+  const body = lastPartial ? (lastPartial.text || (lastPartial.html ? lastPartial.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '')) : '';
+  if (lastUser && body) chatStore.remember(chatId, lastUser.text || t('chat.photo'), body.slice(0, 600));
   running.delete(chatId);
   chatStore.setBusy(chatId, null);
 }
 
-export function retry(chatId: string) {
+export async function retry(chatId: string) {
   const chat = chatStore.get().chats.find((c) => c.id === chatId);
   const last = chat?.messages.filter((m) => m.role === 'user').pop();
   if (!last) return;
   chatStore.drop(chatId, (m) => !!m.state);
-  ask(last.text, undefined, { silent: true });
+  let pic: Photo | undefined;
+  const uri = last.photos?.[0];
+  if (uri) {
+    try {
+      const base64 = await new File(uri).base64();
+      if (base64) pic = { uri, base64, mime: last.photoMime ?? 'image/jpeg' };
+    } catch { /* кэш суреті өшіп қалған болса, тек мәтінмен қайталаймыз */ }
+  }
+  await ask(last.text, pic, { silent: true });
 }
 
 export function choose(chatId: string, item: AgentItem) {
@@ -166,7 +205,10 @@ export async function nearestFirst(chatId: string, m: Message): Promise<boolean>
     ? [{ id: it.id, title: it.title, address: it.address, region: it.region, status: it.status, date_end: it.date_end, lat: it.lat ?? null, lon: it.lon ?? null, distance_m: it.distance_m, approx: it.approx, image_url: it.image_url }] : []))
     .sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || a.distance_m - b.distance_m);
   const best = placed[0];
-  if (!best) return true;
+  if (!best) {
+    chatStore.add(chatId, bot({ text: t('place.nonePlaced') }));
+    return true;
+  }
   const branch = sameBrand(m.choices);
   const title = best.title.replace(/[«»"]/g, '').trim();
   const walk = walkSpan(best.distance_m);

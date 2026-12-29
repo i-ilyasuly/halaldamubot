@@ -19,6 +19,7 @@ import threading
 
 import geo_points
 import quota
+import stopped
 from brand_names import brand_place
 
 MAX_TEXT = 4000
@@ -27,9 +28,20 @@ MAX_HISTORY_TEXT = 1500
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_ITEMS = 30
 IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+_KZ_TZ = datetime.timezone(datetime.timedelta(hours=5))
 
 # Күндік шектер (орта айнымалысымен өзгертіледі).
-LIMITS = {"d": ("APP_CHAT_PER_DEVICE", 80), "i": ("APP_CHAT_PER_IP", 300), "g": ("APP_CHAT_PER_DAY", 2000)}
+LIMITS = {
+    "d": ("APP_CHAT_PER_DEVICE", 80),
+    "i": ("APP_CHAT_PER_IP", 300),
+    "g": ("APP_CHAT_PER_DAY", 2000),
+    "u": ("APP_CHAT_PER_USER", 120),
+    "f": ("APP_FEEDBACK_PER_DAY", 60),
+}
+
+
+def _today_kz():
+    return datetime.datetime.now(_KZ_TZ).date().isoformat()
 
 
 def _limit(kind):
@@ -40,13 +52,15 @@ def _limit(kind):
         return default
 
 
-def check_quota(db, install_id, ip, today):
+def check_quota(db, install_id, ip, today, auth_user_id=""):
     """True — рұқсат. Санағыштар quota.py-да; жеке дерек емес, тек хэш."""
     keys = [("g", "all")]
     if install_id:
         keys.append(("d", install_id))
     if ip:
         keys.append(("i", ip))
+    if auth_user_id:
+        keys.append(("u", auth_user_id))
     return all(n <= _limit(kind) for (kind, _), n in zip(keys, quota.bump(db, today, keys)))
 
 
@@ -144,9 +158,10 @@ def public_item(item):
     address = str(item.get("address") or "").strip()
     if address == "Мекенжай көрсетілмеген":
         address = ""
+    item_id = str(item.get("id") or "")
     out = {
-        "kind": "company", "id": str(item.get("id") or ""), "title": title,
-        "status": mobile_search._status_code(status_text, mobile_search._COMPANY_STATUS, "unknown"),
+        "kind": "company", "id": item_id, "title": title,
+        "status": stopped.refine(mobile_search._status_code(status_text, mobile_search._COMPANY_STATUS, "unknown"), item_id),
         "date_end": str(item.get("date_end") or ""),
         "region": str(item.get("region") or ""),
         "address": re.sub(r"\s*\*\s*", " · ", address)[:300],
@@ -323,6 +338,8 @@ def build_response(res, question="", location=None):
         "links": links,
         "needs_location": bool(res.needs_location_button),
         "needs_city": (bool(res.needs_city_clarification) or asks_city) and not products,
+        "saved_city": str(getattr(res, "saved_city", "") or ""),
+        "available_cities": list(getattr(res, "available_cities", None) or []),
         "tools": list(res.tools_called or []),
         # Келесі сұрауда тарих ретінде қайтарылады («екіншісін көрсет» жұмыс істеуі үшін).
         "memory": (text if drop_plan(rich_raw) != rich_raw else res.plain_summary or text)[:MAX_HISTORY_TEXT],
@@ -338,13 +355,15 @@ def clean_title(raw):
 
 
 def _title_model(prompt):
+    import agent_core
     from google import genai
     model = (os.environ.get("AGENT_PRIMARY_MODEL") or "gemini-3.5-flash-lite").strip()
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if key:  # тегін екі модель: тезі бірінші, ол бас тартса екіншісі
+        shared_client = agent_core._get_agent_client()
         for name in ("gemini-3.1-flash-lite", model):
             try:
-                client = genai.Client(api_key=key, http_options={"timeout": 4000})  # сұрау біткенше сақталуы керек
+                client = shared_client or genai.Client(api_key=key, http_options={"timeout": 4000})
                 text = client.models.generate_content(model=name, contents=prompt).text
                 if text:
                     return text
@@ -395,16 +414,16 @@ def make_title(question, answer, lang="kz", generate=None):
     return clean_title(tail if sep and re.fullmatch(r"[\s`*a-z0-9-]+", head) else line), ""
 
 
-def _admit(db, data, install_id, ip, today, trace=None):
+def _admit(db, data, install_id, ip, today, trace=None, auth_user_id=""):
     """Тексеру + күндік шек -> (params, None) немесе (None, (status, payload))."""
     params, err = parse_request(data)
     if err:
         return None, (400, {"error": err})
-    today = today or datetime.date.today().isoformat()
+    today = today or _today_kz()
     try:
         if trace:
             trace("parsed")
-        allowed = check_quota(db, install_id[:64], ip, today)
+        allowed = check_quota(db, install_id[:64], ip, today, auth_user_id=str(auth_user_id or "")[:64])
         if trace:
             trace("quota")
     except Exception as e:  # санағыш істемесе, агентті бақылаусыз ашпаймыз
@@ -493,9 +512,9 @@ def _run(params, run_agent, **callbacks):
     return res
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None):
+def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id=""):
     """-> (status, payload)."""
-    params, refused = _admit(db, data, install_id, ip, today)
+    params, refused = _admit(db, data, install_id, ip, today, auth_user_id=auth_user_id)
     if refused:
         return refused
     res = _run(params, run_agent)
@@ -504,22 +523,25 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None):
     return 200, build_response(res, params["text"], params["location"])
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id=""):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
     {"type":"status","step":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
     """
-    params, refused = _admit(db, data, install_id, ip, today, trace)
+    params, refused = _admit(db, data, install_id, ip, today, trace, auth_user_id=auth_user_id)
     if refused:
         return refused
     events = queue.Queue()
     timed = {"trace": trace} if trace else {}
 
     many = threading.Event()
+    stop_event = threading.Event()
     shown = []
 
     def on_items(found):
+        if stop_event.is_set():
+            return
         # Мәтін жазылмай тұрып тізім беріледі: соңында бет «секіріп» өзгермейді.
         cards = near_first([public_item(i) for i in found[:MAX_ITEMS]], params["location"])
         if lists_companies(cards):
@@ -533,6 +555,8 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             events.put({"type": "items", "items": cards})
 
     def on_delta(rich):
+        if stop_event.is_set():
+            return
         rich = clean_rich(rich)
         if many.is_set():
             rich = strip_tables(rich)
@@ -545,8 +569,11 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
 
     def work():
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
-                   products_callback=lambda cards: events.put({"type": "products", "products": cards}),
-                   status_callback=lambda label: events.put({"type": "status", "step": status_step(label)}), **timed)
+                   stop_check=stop_event.is_set,
+                   products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
+                   status_callback=lambda label: None if stop_event.is_set() else events.put({"type": "status", "step": status_step(label)}), **timed)
+        if stop_event.is_set():
+            return
         if not res:
             events.put({"type": "error", "error": "agent_unavailable", **({"trace": trace.dump()} if trace else {})})
             return
@@ -557,19 +584,78 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             trace("final", chars=len(payload["text"]))
             payload["trace"] = trace.dump()
         events.put({"type": "final", "more": want, **payload})
-        if want:
+        if want and not stop_event.is_set():
             title, icon = (title_fn or make_title)(params["text"], payload["text"], params["lang"])
-            events.put({"type": "title", "title": title, "icon": icon})
+            if not stop_event.is_set():
+                events.put({"type": "title", "title": title, "icon": icon})
 
     def lines():
         threading.Thread(target=work, daemon=True).start()
-        while True:
-            try:
-                event = events.get(timeout=90)
-            except queue.Empty:
-                event = {"type": "error", "error": "agent_unavailable"}
-            yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
-            if event["type"] in ("error", "title") or (event["type"] == "final" and not event.get("more")):
-                return
+        try:
+            while True:
+                try:
+                    event = events.get(timeout=90)
+                except queue.Empty:
+                    event = {"type": "error", "error": "agent_unavailable"}
+                yield json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+                if event["type"] in ("error", "title") or (event["type"] == "final" and not event.get("more")):
+                    return
+        finally:
+            stop_event.set()
 
     return 200, lines()
+
+
+def handle_feedback(db, data, install_id="", ip="", auth_user_id="", today=None):
+    """POST /v1/feedback — жауапқа баға (up/down) және қате туралы шағымды (report) сақтау."""
+    if not isinstance(data, dict):
+        return 400, {"error": "bad_json"}
+    kind = str(data.get("kind") or "").strip().lower()
+    if kind not in ("up", "down", "report"):
+        return 400, {"error": "bad_kind"}
+    reason = data.get("reason")
+    if reason is not None:
+        try:
+            reason = int(reason)
+        except (TypeError, ValueError):
+            return 400, {"error": "bad_reason"}
+        if not (0 <= reason <= 10):
+            return 400, {"error": "bad_reason"}
+    comment = str(data.get("comment") or "").strip()[:1000]
+    message_id = str(data.get("message_id") or "").strip()[:80]
+    question = str(data.get("question") or "").strip()[:500]
+    answer = str(data.get("answer") or "").strip()[:1500]
+    lang = "ru" if data.get("lang") == "ru" else "kz"
+    raw_tools = data.get("tools")
+    tools = [str(t)[:60] for t in raw_tools[:10]] if isinstance(raw_tools, list) else []
+
+    today = today or _today_kz()
+    actor = str(auth_user_id or install_id or ip or "anon")[:64]
+    if db is not None:
+        try:
+            counts = quota.bump(db, today, [("f", actor)])
+            if counts and counts[0] > _limit("f"):
+                return 429, {"error": "daily_limit"}
+        except Exception as e:
+            print(f"[mobile_chat] feedback quota error: {type(e).__name__}: {e}")
+            return 503, {"error": "feedback_unavailable"}
+        doc = {
+            "kind": kind,
+            "reason": reason,
+            "comment": comment,
+            "message_id": message_id,
+            "question": question,
+            "answer": answer,
+            "tools": tools,
+            "lang": lang,
+            "user_id": str(auth_user_id or "")[:64],
+            "install_id": str(install_id or "")[:64],
+            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "day": today,
+        }
+        try:
+            db.collection("mobile_feedback").add(doc)
+        except Exception as e:
+            print(f"[mobile_chat] feedback write error: {type(e).__name__}: {e}")
+            return 503, {"error": "feedback_unavailable"}
+    return 200, {"ok": True}

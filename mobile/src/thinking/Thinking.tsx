@@ -45,6 +45,9 @@ export type Tone = { text: string; light: string | readonly string[]; glow?: num
 /** Жарық жүгіретін жазу. center — сәуленің ортасы, осы жазудың басынан em. */
 export function ShineText({ line, center, tone: own }: { line: Line; center: SharedValue<number>; tone?: Tone }) {
   const { scheme, c } = useTheme();
+  const uid = useId().replace(/\W/g, '');
+  const huesId = `hues${uid}`;
+  const veilId = `veil${uid}`;
   const tone: Tone = own ?? COLOR[scheme];
   const { em } = line, wide = line.bandWidth, high = line.stripHeight;
   const hues = typeof tone.light === 'string' ? [tone.light, tone.light] : tone.light;
@@ -56,21 +59,21 @@ export function ShineText({ line, center, tone: own }: { line: Line; center: Sha
       <View style={{ position: 'absolute', left: 0, top: line.stripTop, width: line.textWidth, height: high, overflow: 'hidden' }}>
         <Svg width={line.textWidth} height={high} style={fill}>
           <Defs>
-            <LinearGradient id="hues" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={end * em} y2="0">
+            <LinearGradient id={huesId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={end * em} y2="0">
               {stops.map((s) => <Stop key={s.at} offset={s.at / end} stopColor={hues[s.i]} />)}
             </LinearGradient>
           </Defs>
-          <Rect width={line.textWidth} height={high} fill="url(#hues)" />
+          <Rect width={line.textWidth} height={high} fill={`url(#${huesId})`} />
         </Svg>
         <Animated.View style={[{ ...fill, width: wide, height: high }, sweep]}>
           <View style={{ position: 'absolute', right: wide - 1, top: 0, width: line.textWidth + wide, height: high, backgroundColor: tone.text }} />
           <Svg width={wide} height={high}>
             <Defs>
-              <LinearGradient id="veil" x1="0" y1="0" x2="1" y2="0">
+              <LinearGradient id={veilId} x1="0" y1="0" x2="1" y2="0">
                 <Stop offset="0" stopColor={tone.text} /><Stop offset="0.5" stopColor={tone.text} stopOpacity={0} /><Stop offset="1" stopColor={tone.text} />
               </LinearGradient>
             </Defs>
-            <Rect width={wide} height={high} fill="url(#veil)" />
+            <Rect width={wide} height={high} fill={`url(#${veilId})`} />
           </Svg>
           <View style={{ position: 'absolute', left: wide - 1, top: 0, width: line.textWidth + wide, height: high, backgroundColor: tone.text }} />
         </Animated.View>

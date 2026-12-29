@@ -146,6 +146,10 @@ export const authStore = {
     })();
     return refreshPromise;
   },
+  async getAccessToken(): Promise<string | null> {
+    await this.refreshIfNeeded();
+    return tokens?.accessToken ?? null;
+  },
 };
 
 export const useAuth = () => useSyncExternalStore(authStore.subscribe, authStore.get, authStore.get);

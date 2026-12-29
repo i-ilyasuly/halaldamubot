@@ -159,18 +159,45 @@ def mobile_api(request):
         # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
     elif request.method == "POST" and req_path == "/v1/chat":
+        import mobile_auth
         import mobile_chat
         # Cloud Run алдындағы прокси нақты клиент IP-ін тізімнің соңына қосады.
         data = request.get_json(silent=True)
         install_id = request.headers.get("X-App-Install", "")
+        auth_user_id = ""
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header:
+            try:
+                auth_pair = mobile_auth.authenticate(db, auth_header)
+                if auth_pair:
+                    auth_user_id = str(auth_pair[0].get("id") or "")
+            except Exception as e:
+                print(f"[mobile_api] chat auth check error: {type(e).__name__}")
         if isinstance(data, dict) and data.get("stream"):
             trace = perf.open_trace(data)
-            status, payload = mobile_chat.handle_stream(db, data, install_id, ip, trace=trace)
+            status, payload = mobile_chat.handle_stream(db, data, install_id, ip, trace=trace, auth_user_id=auth_user_id)
             if status == 200:
                 return payload, 200, {"Content-Type": "application/x-ndjson; charset=utf-8",
                                       "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
         else:
-            status, payload = mobile_chat.handle(db, data, install_id, ip)
+            status, payload = mobile_chat.handle(db, data, install_id, ip, auth_user_id=auth_user_id)
+        cache_s = 0
+    elif request.method == "POST" and req_path == "/v1/feedback":
+        import mobile_auth
+        import mobile_chat
+        install_id = request.headers.get("X-App-Install", "")
+        auth_user_id = ""
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header:
+            try:
+                auth_pair = mobile_auth.authenticate(db, auth_header)
+                if auth_pair:
+                    auth_user_id = str(auth_pair[0].get("id") or "")
+            except Exception as e:
+                print(f"[mobile_api] feedback auth check error: {type(e).__name__}")
+        status, payload = mobile_chat.handle_feedback(
+            db, request.get_json(silent=True), install_id=install_id, ip=ip, auth_user_id=auth_user_id
+        )
         cache_s = 0
     elif request.method == "POST" and req_path == "/v1/identify":
         import mobile_identify

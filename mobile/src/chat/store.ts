@@ -4,8 +4,9 @@ import { splitTitle } from './topics';
 import type { Chat, Message } from './types';
 
 // Чаттар тек осы телефонда, әр аккаунтқа бөлек сақталады.
-const MAX_CHATS = 100;
+const MAX_CHATS = 60;
 const MAX_MESSAGES = 200;
+const KEEP_PLACE_DETAILS_CHATS = 5;
 
 type State = {
   ready: boolean;
@@ -28,11 +29,35 @@ function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   subs.forEach((f) => f());
 }
+function serializeChats(chats: Chat[]): string {
+  // Android AsyncStorage 6 МБ шегінен аспау үшін ескі чаттардағы ауыр placeDetails өрісі сақталмайды.
+  const slim = chats.slice(0, MAX_CHATS).map((c, idx) => ({
+    ...c,
+    messages: c.messages.slice(-MAX_MESSAGES).map((m) => {
+      const next: Message = m.streaming ? { ...m, streaming: false } : m;
+      if (idx >= KEEP_PLACE_DETAILS_CHATS && next.placeDetails) {
+        const { placeDetails: _drop, ...rest } = next;
+        return rest;
+      }
+      return next;
+    }),
+  }));
+  return JSON.stringify(slim);
+}
+function flushPersist() {
+  if (!timer) return;
+  clearTimeout(timer);
+  timer = null;
+  if (accountKey) AsyncStorage.setItem(accountKey, serializeChats(state.chats)).catch(() => {});
+}
 function persist() {
   if (!accountKey) return;
   const k = accountKey;
   if (timer) clearTimeout(timer);
-  timer = setTimeout(() => { AsyncStorage.setItem(k, JSON.stringify(state.chats)).catch(() => {}); }, 300);
+  timer = setTimeout(() => {
+    timer = null;
+    if (accountKey === k) AsyncStorage.setItem(k, serializeChats(state.chats)).catch(() => {});
+  }, 300);
 }
 function load() {
   const k = accountKey;
@@ -64,7 +89,7 @@ export const chatStore = {
   setAccount: (userId: string | null) => {
     const nextKey = userId ? `chats.v2.${userId}` : null;
     if (nextKey === accountKey) return;
-    if (timer) { clearTimeout(timer); timer = null; }
+    flushPersist();
     accountKey = nextKey;
     loadedKey = null;
     loadGen++;

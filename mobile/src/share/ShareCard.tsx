@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { font } from '../theme/fonts';
@@ -8,25 +8,26 @@ import type { ShareData, ShareTone } from './shareStore';
 
 // Figma «Бөлісу карточкасы» 540×760 (3:4). s — масштаб (алдын ала көрініс 0.62, сурет үшін 1).
 export const CARD_W = 540, CARD_H = 760;
-const GRAD: Record<ShareTone, [string, string]> = { halal: ['#0b6b3a', '#2fbf71'], warn: ['#7a5400', '#f2b705'], expired: ['#8e211b', '#e5584d'] };
-const ICON_COLOR: Record<ShareTone, string> = { halal: '#1F9D55', warn: '#b07a00', expired: '#c8372d' };
+const GRAD: Record<ShareTone, [string, string]> = { halal: ['#0b6b3a', '#2fbf71'], warn: ['#7a5400', '#f2b705'], expired: ['#8e211b', '#e5584d'], revoked: ['#8e211b', '#e5584d'] };
+const ICON_COLOR: Record<ShareTone, string> = { halal: '#1F9D55', warn: '#b07a00', expired: '#c8372d', revoked: '#c8372d' };
 
 export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; s?: number; bot?: string }) {
+  const gradId = `shareg${useId().replace(/\W/g, '')}`;
   const [g0, g1] = GRAD[d.tone];
   const W = CARD_W * s, H = CARD_H * s;
-  const status = d.tone === 'halal' ? t('share.statusHalal') : d.tone === 'warn' ? t('share.statusSoon') : t('share.statusExpired');
-  const statusSub = d.tone === 'halal' ? t('card.halalSub') : d.tone === 'warn' ? t('share.soonSub') : t('share.expiredSub');
+  const status = d.tone === 'halal' ? t('share.statusHalal') : d.tone === 'warn' ? t('share.statusSoon') : d.tone === 'revoked' ? t('share.statusRevoked') : t('share.statusExpired');
+  const statusSub = d.tone === 'halal' ? t('card.halalSub') : d.tone === 'warn' ? t('share.soonSub') : d.tone === 'revoked' ? t('share.revokedSub') : t('share.expiredSub');
   const big = d.tone === 'halal' ? 56 : d.tone === 'warn' ? 40 : 34;
   const sh = (blur: number, y: number, a: number) => ({ boxShadow: `0px ${y * s}px ${blur * s}px rgba(0,0,0,${a})` } as never);
   return (
     <View collapsable={false} style={{ width: W, height: H, borderRadius: 36 * s, overflow: 'hidden' }}>
       <Svg width={W} height={H} style={{ position: 'absolute', left: 0, top: 0 }}>
         <Defs>
-          <LinearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+          <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={g0} /><Stop offset="1" stopColor={g1} />
           </LinearGradient>
         </Defs>
-        <Rect x={0} y={0} width={W} height={H} fill="url(#g)" />
+        <Rect x={0} y={0} width={W} height={H} fill={`url(#${gradId})`} />
         <Circle cx={(380 + 165) * s} cy={(-120 + 165) * s} r={165 * s} fill="#fff" fillOpacity={0.1} />
         <Circle cx={(-110 + 150) * s} cy={(420 + 150) * s} r={150 * s} fill="#fff" fillOpacity={0.08} />
         <Circle cx={(300 + 100) * s} cy={(520 + 100) * s} r={100 * s} fill="#fff" fillOpacity={0.06} />

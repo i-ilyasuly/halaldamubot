@@ -63,13 +63,26 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
   const total = useMemo(() => textLength(tree), [tree]);
   const [shown, setShown] = useState(0);
   const target = useRef(total);
-  target.current = total;
+  const liveRef = useRef(live);
   useEffect(() => {
-    // Артта қалған сайын жылдамырақ, бірақ секірмейді (секундына 30 қадам). Дайын мәтін ~0,4 секундта толық шығады.
-    const timer = setInterval(() => setShown((n) => (n >= target.current ? n : Math.min(target.current, n + Math.max(4, Math.ceil((target.current - n) / 6))))), 33);
-    return () => clearInterval(timer);
-  }, []);
+    target.current = total;
+    liveRef.current = live;
+  }, [total, live]);
   const done = !live && shown >= total;
+  useEffect(() => {
+    if (done) return;
+    // Артта қалған сайын жылдамырақ, бірақ секірмейді (секундына 30 қадам). Дайын мәтін ~0,4 секундта толық шығады.
+    const timer = setInterval(() => {
+      setShown((n) => {
+        if (n >= target.current) {
+          if (!liveRef.current) clearInterval(timer);
+          return n;
+        }
+        return Math.min(target.current, n + Math.max(4, Math.ceil((target.current - n) / 6)));
+      });
+    }, 33);
+    return () => clearInterval(timer);
+  }, [done]);
   useEffect(() => { if (done) onDone?.(); }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   return <Blocks nodes={cut(tree, { left: shown }).children} root />;
 }
@@ -249,6 +262,10 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
   const S = useTextSize();
   const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
   const start = parseInt(n.attrs.start ?? '1', 10) || 1;
+  const maxDigits = String(start + Math.max(0, items.length - 1)).length;
+  const indent = n.tag === 'ol'
+    ? Math.max(LIST.indent, Math.ceil((maxDigits * 10 + 14) * fontScale * S.z))
+    : LIST.indent;
   const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
   return (
     <View>
@@ -256,12 +273,12 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
         const inner = li.children.filter((k) => !isList(k)), nested = li.children.filter(isList);
         const after = i > 0 && items[i - 1].children.some(isList) ? LIST.nested : 0;
         return (
-          <View key={i} style={{ paddingLeft: LIST.indent, marginTop: after }}>
+          <View key={i} style={{ paddingLeft: indent, marginTop: after }}>
             {n.tag === 'ol'
-              ? <Text style={[S.LINE, style, { position: 'absolute', left: LIST.indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
+              ? <Text style={[S.LINE, style, { position: 'absolute', left: indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', color: c.textPrimary }]}>{start + i}.</Text>
               : <View style={{ position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale * S.z, width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot, backgroundColor: c.textPrimary }} />}
             <Blocks nodes={inner} style={style} />
-            {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - LIST.indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
+            {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
           </View>
         );
       })}
@@ -311,7 +328,7 @@ function Table({ n }: { n: Node }) {
   const full = n.full ?? n;
   const { widths, tight } = useMemo(() => gridOf(nodesOf(full, ['tr']).map((tr) => cellsOf(tr).map((x) => {
     const status = x.tag === 'td' ? wholeStatus(plainOf(x)) : null;
-    return status ? statusWidth(status.text, fontScale) : plainOf(x).trim();
+    return status ? statusWidth(status.text, fontScale * S.z) : plainOf(x).trim();
   })), box, fontScale * S.z), [full, box, fontScale, S]);
   const rows = nodesOf(n, ['tr']).map(cellsOf).filter((r) => r.length);
   if (!rows.length) return null;

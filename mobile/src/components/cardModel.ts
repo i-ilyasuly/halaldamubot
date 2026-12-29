@@ -1,8 +1,7 @@
 import { ApiItem } from '../api/client';
 import { CardModel } from './AnswerCard';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 import type { ShareData } from '../share/shareStore';
-import { getLang } from '../i18n';
 
 // «dd.mm.yyyy» → Date (жергілікті түн ортасы). Қате болса null.
 export function parseDate(s: string | undefined): Date | null {
@@ -18,9 +17,9 @@ export function daysLeft(dateEnd: string | undefined, now: Date = new Date()): n
 }
 
 // API нәтижесі → карточка моделі (қолданушы құрылғысында есептеледі, мерзім ≤30 күн — «таяу»).
-function shareOf(it: Extract<ApiItem, { kind: 'company' }>, tone: 'halal' | 'warn' | 'expired', sub: string, now: Date): ShareData {
+function shareOf(it: Extract<ApiItem, { kind: 'company' }>, tone: 'halal' | 'warn' | 'expired' | 'revoked', sub: string, now: Date): ShareData {
   const lines: ShareData['lines'] = [];
-  if (it.date_end) lines.push({ label: t('share.valid'), value: tone === 'expired' ? it.date_end : t('card.untilShort', { d: it.date_end }) });
+  if (it.date_end) lines.push({ label: t('share.valid'), value: tone === 'expired' || tone === 'revoked' ? it.date_end : t('card.untilShort', { d: it.date_end }) });
   if (it.region) lines.push({ label: t('share.maker'), value: it.region });
   const d = (n: number) => String(n).padStart(2, '0');
   return { tone, title: it.title, sub, lines, date: `${d(now.getDate())}.${d(now.getMonth() + 1)}.${now.getFullYear()}` };
@@ -34,6 +33,8 @@ export function toCardModel(it: ApiItem, now: Date = new Date()): CardModel {
       m.place = { id: it.id, title: it.title, subtitle: '', cert: '', tone: m.tone, badge: '', address: it.address, lat: it.lat ?? undefined, lon: it.lon ?? undefined };
       m.buttons = [{ label: t('place.route'), primary: false }];
     }
+  } else if (it.kind === 'company' && it.status === 'revoked') {
+    m.share = shareOf(it, 'revoked', m.subtitle, now);
   }
   return m;
 }

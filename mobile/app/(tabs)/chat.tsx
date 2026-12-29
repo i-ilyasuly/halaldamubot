@@ -35,16 +35,34 @@ import { FLIGHT, Launch, SendFlight } from '../../src/chat/SendFlight';
 import { toTurns } from '../../src/chat/turns';
 import { TAIL, overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
 import { nearestFirst, ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
+import { installId } from '../../src/chat/installId';
+import { sendFeedback } from '../../src/api/client';
+import { authStore } from '../../src/auth/authStore';
 import { openRoute } from '../../src/places/actions';
 import type { Message } from '../../src/chat/types';
 import { prefsStore, usePrefs } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
 import { OptionSheet } from '../../src/components/OptionSheet';
 import { useVoice } from '../../src/voice/useVoice';
-import { t } from '../../src/i18n';
+import { getLang, t } from '../../src/i18n';
 
-const plain = (html: string) => html.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').trim();
-const asText = (m: Message) => (m.text || (m.html ? plain(m.html) : '') || (m.card ? [m.card.title, m.card.bannerTitle, m.card.bannerSub, m.card.advice].filter(Boolean).join('\n') : ''));
+const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ' };
+const decodeEntities = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
+  const low = e.toLowerCase();
+  if (ENT[low] !== undefined) return ENT[low];
+  if (e[0] === '#') {
+    const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+  }
+  return m;
+});
+const plain = (html: string) => decodeEntities(html.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '')).trim();
+const asText = (m: Message) => (
+  m.text
+  || (m.html ? plain(m.html) : '')
+  || (m.card ? [m.card.title, m.card.bannerTitle, m.card.bannerSub, m.card.advice].filter(Boolean).join('\n') : '')
+  || (m.products?.length ? m.products.map((p) => `${p.name} (${p.org_title})`).join('\n') : '')
+);
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 async function fileSize(uri: string): Promise<number> {
@@ -128,7 +146,9 @@ export default function ChatScreen() {
   const [menu, setMenu] = useState<{ y: number; m: Message } | null>(null);
   const [own, setOwn] = useState<{ m: Message; at: Spot } | null>(null);          // өз хабарламасын басып тұрғандағы мәзір
   const [edit, setEdit] = useState<{ chat: string; id: string; more: boolean; back: string } | null>(null);
-  const [sheet, setSheet] = useState(false);
+  const [reportTarget, setReportTarget] = useState<Message | null | undefined>(undefined);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [cityFor, setCityFor] = useState<string | null>(null); // қала таңдау: қайта жіберілетін сұрақ
   const [inputH, setInputH] = useState(66);
   const [zoom, setZoom] = useState<string | null>(null); // толық экранда ашылған сурет
@@ -141,6 +161,21 @@ export default function ChatScreen() {
   const sentAt = useRef(0);
   const voice = useVoice(setText, () => Alert.alert(t('chat.noVoice')));
 
+  const showToast = useCallback((label: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(label);
+    toastTimer.current = setTimeout(() => { setToast(null); toastTimer.current = null; }, 1800);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+
+  const questionFor = useCallback((m?: Message | null): string => {
+    const msgs = chat?.messages ?? NO_MESSAGES;
+    if (!m) return msgs.filter((x) => x.role === 'user').pop()?.text ?? '';
+    const idx = msgs.findIndex((x) => x.id === m.id);
+    const slice = idx >= 0 ? msgs.slice(0, idx) : msgs;
+    return slice.filter((x) => x.role === 'user').pop()?.text ?? '';
+  }, [chat?.messages]);
+
   const empty = !chat || (chat.messages.length === 0 && !loading);
   const pad = kb ? kb + 8 : space + 4;
   const head = top + HEADER;
@@ -152,16 +187,51 @@ export default function ChatScreen() {
   // Қар жазу жолағының дәл үстіне жиналады: жолақ пернетақтамен не мәтінмен көтерілсе, қар да бірге көтеріледі.
   const snowEnv = useMemo(() => ({ w: width, h: areaH, floor: areaH - pad - inputH + bar.y, left: 16, right: width - 16, round: overflows(text, width, fontScale) ? 24 : 28, dim: empty ? 0.9 : 0.6 }),
     [width, areaH, pad, inputH, bar.y, text, fontScale, empty]);
-  // Басқа чатқа өткенде өзгерту күйі мен мәзір жабылады.
-  if (edit && edit.chat !== id) { setEdit(null); setText(edit.back); setPhoto(null); }
-  if (own && !chat?.messages.some((m) => m.id === own.m.id)) setOwn(null);
 
-  useEffect(() => { dimStore.set(!!menu || sheet); return () => dimStore.set(false); }, [menu, sheet]);
+  // Басқа чатқа өткенде өзгерту күйі мен мәзір жабылады (сыртқы стор жазылымы арқылы).
+  const activeEdit = edit && edit.chat === id ? edit : null;
+  const activeOwn = own && chat?.messages.some((m) => m.id === own.m.id) ? own : null;
+  const editRef = useRef(edit);
+  useEffect(() => { editRef.current = edit; }, [edit]);
+  useEffect(() => chatStore.subscribe(() => {
+    const cur = chatStore.get().currentId ?? '';
+    const ed = editRef.current;
+    if (ed && ed.chat !== cur) {
+      setEdit(null);
+      setText(ed.back);
+      setPhoto(null);
+    }
+  }), []);
+
+  const sheetOpen = reportTarget !== undefined;
+  useEffect(() => { dimStore.set(!!menu || sheetOpen); return () => dimStore.set(false); }, [menu, sheetOpen]);
   useEffect(() => {
-    if (!sheet) return;
-    overlayStore.set(<ReportSheet onCancel={() => setSheet(false)} onSubmit={() => setSheet(false)} />);
+    if (!sheetOpen) return;
+    overlayStore.set(
+      <ReportSheet
+        onCancel={() => setReportTarget(undefined)}
+        onSubmit={(reason, comment) => {
+          const target = reportTarget;
+          setReportTarget(undefined);
+          showToast(t('rep.sent'));
+          void (async () => {
+            const [iid, token] = await Promise.all([installId(), authStore.getAccessToken().catch(() => null)]);
+            await sendFeedback({
+              kind: 'report',
+              reason,
+              comment,
+              message_id: target?.id,
+              question: questionFor(target),
+              answer: target ? asText(target) : '',
+              tools: target?.tools,
+              lang: getLang() === 'ru' ? 'ru' : 'kz',
+            }, iid, token);
+          })();
+        }}
+      />,
+    );
     return () => overlayStore.set(null);
-  }, [sheet]);
+  }, [sheetOpen, reportTarget, questionFor, showToast]);
   // Чат көрініп тұрғанда ғана: әйтпесе үстінен ашылған беттің «артқа» батырмасын ұстап қалады.
   useFocusEffect(useCallback(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -203,7 +273,8 @@ export default function ChatScreen() {
     setEdit({ chat: id, id: m.id, more, back: edit ? edit.back : text });
     setText(m.text);
     const uri = m.photos?.[0];
-    setPhoto(uri ? { uri, base64: await readBase64(uri), mime: 'image/jpeg' } : null);
+    const base64 = uri ? await readBase64(uri) : undefined;
+    setPhoto(uri && base64 ? { uri, base64, mime: m.photoMime ?? 'image/jpeg' } : null);
     input.current?.focus();
   };
   const cancelEdit = () => { if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
@@ -220,11 +291,14 @@ export default function ChatScreen() {
     try {
       let asset: { uri: string; base64?: string | null; mimeType?: string | null } | undefined;
       if (a === 'cam') {
-        if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) return;
-        const r = await ImagePicker.launchCameraAsync({ quality: 0.4, base64: true });
+        if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+          Alert.alert(t('chat.noCamera'));
+          return;
+        }
+        const r = await ImagePicker.launchCameraAsync({ quality: 0.75, base64: true });
         if (!r.canceled) asset = r.assets[0];
       } else if (a === 'gal') {
-        const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.4, base64: true });
+        const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.75, base64: true });
         if (!r.canceled) asset = r.assets[0];
       } else {
         const r = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
@@ -241,7 +315,38 @@ export default function ChatScreen() {
   };
   const save = (m: Message) => {
     const cm = m.card;
-    if (cm) savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone, kind: cm.kind });
+    if (cm) {
+      savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone, kind: cm.kind });
+      showToast(t('menu.saved'));
+      return;
+    }
+    const prod = m.products?.[0];
+    if (prod) {
+      const tone = prod.status === 'listed' || prod.status === 'restaurant' ? 'halal' : prod.status === 'pork' ? 'haram' : prod.status === 'expired' ? 'expired' : 'doubt';
+      savedStore.add({ key: `prod|${prod.id}`, group: 'product', title: prod.name, sub: prod.org_title, badge: prod.until ? t('place.until', { d: prod.until }) : t('card.company'), tone });
+      showToast(t('menu.saved'));
+      return;
+    }
+    const body = asText(m);
+    if (body) {
+      const q = questionFor(m) || body.slice(0, 60);
+      savedStore.add({ key: `ans|${m.id}`, group: 'product', title: q.slice(0, 80), sub: body.slice(0, 140), badge: t('tab.chat'), tone: 'unknown' });
+      showToast(t('menu.saved'));
+    }
+  };
+  const handleFeedback = (m: Message, v: 'up' | 'down') => {
+    if (id) chatStore.patch(id, m.id, { feedback: v });
+    void (async () => {
+      const [iid, token] = await Promise.all([installId(), authStore.getAccessToken().catch(() => null)]);
+      await sendFeedback({
+        kind: v,
+        message_id: m.id,
+        question: questionFor(m),
+        answer: asText(m),
+        tools: m.tools,
+        lang: getLang() === 'ru' ? 'ru' : 'kz',
+      }, iid, token);
+    })();
   };
   const actions: ThreadActions = {
     onShareLocation: (q) => shareLocation(id, q),
@@ -255,12 +360,12 @@ export default function ChatScreen() {
       if (m.placeDetails) placesStore.set(m.placeDetails, i ?? 0, { query, category, at: i === undefined && p?.me && p.km ? { ...p.me, delta: (p.km * 2.4) / 111 } : undefined });
       router.navigate('/places');
     },
-    onRetry: () => retry(id),
+    onRetry: () => { void retry(id); },
     onPick: (i) => choose(id, i),
     onScan: () => router.navigate('/scanner'),
-    onReport: () => setSheet(true),
-    onFeedback: () => {},
-    onCopy: (m) => { Clipboard.setStringAsync(asText(m)); },
+    onReport: (m) => setReportTarget(m ?? null),
+    onFeedback: handleFeedback,
+    onCopy: (m) => { Clipboard.setStringAsync(asText(m)); showToast(t('menu.copied')); },
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onPhoto: openPhoto,
@@ -275,10 +380,11 @@ export default function ChatScreen() {
     const m = menu?.m;
     setMenu(null);
     if (!m) return;
-    if (a === 'report') setSheet(true);
+    if (a === 'report') setReportTarget(m);
     else if (a === 'share') openShare(m);
-    else if (a === 'copy') Clipboard.setStringAsync(asText(m));
+    else if (a === 'copy') { Clipboard.setStringAsync(asText(m)); showToast(t('menu.copied')); }
     else if (a === 'save') save(m);
+    else if (a === 'up' || a === 'down') handleFeedback(m, a);
   };
 
   return (
@@ -298,7 +404,7 @@ export default function ChatScreen() {
       >
         {empty
           ? <ChatEmpty compact={!!kb} onPick={send} />
-          : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={own?.m.id} later={launch ? 380 : 0} />}
+          : <ChatThread key={id} turns={turns} busy={loading} actions={actions} layout={scroll.layout} room={scroll.room} flying={launch?.id} held={activeOwn?.m.id} later={launch ? 380 : 0} />}
       </Animated.ScrollView>
 
       {/* Жоғарғы түймелер мәтіннің үстінде қалқып тұрады: чат бүкіл биіктікті алады. */}
@@ -311,9 +417,16 @@ export default function ChatScreen() {
         </View>
       </View>
 
+      {toast ? (
+        <Animated.View pointerEvents="none" entering={show} exiting={hide}
+          style={{ position: 'absolute', alignSelf: 'center', top: top + HEADER + 8, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, backgroundColor: c.textPrimary }}>
+          <Text style={{ ...type.labelStrong, color: c.bgBase }}>{toast}</Text>
+        </Animated.View>
+      ) : null}
+
       {!empty && !covered ? <BarFade height={inputH} bottom={pad} /> : null}
-      <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !edit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6, opacity: covered ? 0 : 1 }}>
-        {edit ? <EditStrip more={edit.more} onCancel={cancelEdit} /> : null}
+      <View collapsable={false} onLayout={(e) => { const h = e.nativeEvent.layout.height; setInputH(h); if (!text && !photo && !activeEdit) setRestH(h); }} style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, gap: 6, opacity: covered ? 0 : 1 }}>
+        {activeEdit ? <EditStrip more={activeEdit.more} onCancel={cancelEdit} /> : null}
         {photo ? <PhotoStrip uris={[photo.uri]} onRemove={() => setPhoto(null)} onOpen={openPhoto} /> : null}
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
@@ -348,11 +461,11 @@ export default function ChatScreen() {
           </Animated.View>
         </>
       ) : null}
-      {own ? (
+      {activeOwn ? (
         <>
           <Pressable onPress={() => setOwn(null)} accessibilityLabel="close" style={{ position: 'absolute', inset: 0 }} />
-          <Animated.View entering={fromAbove} exiting={hide} style={{ position: 'absolute', right: BUBBLE.edge, top: ownTop(own.at, head, areaH - pad - inputH) }}>
-            <OwnMenu canEdit={!!own.m.text && !own.m.text.startsWith('📍')} onCopy={() => { Clipboard.setStringAsync(own.m.text); }} onEdit={() => startEdit(own.m)} onClose={() => setOwn(null)} />
+          <Animated.View entering={fromAbove} exiting={hide} style={{ position: 'absolute', right: BUBBLE.edge, top: ownTop(activeOwn.at, head, areaH - pad - inputH) }}>
+            <OwnMenu canEdit={!!activeOwn.m.text && !activeOwn.m.text.startsWith('📍')} onCopy={() => { Clipboard.setStringAsync(activeOwn.m.text); }} onEdit={() => startEdit(activeOwn.m)} onClose={() => setOwn(null)} />
           </Animated.View>
         </>
       ) : null}

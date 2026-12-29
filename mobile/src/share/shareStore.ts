@@ -1,4 +1,4 @@
-export type ShareTone = 'halal' | 'warn' | 'expired';
+export type ShareTone = 'halal' | 'warn' | 'expired' | 'revoked';
 export type ShareData = {
   tone: ShareTone;
   title: string;

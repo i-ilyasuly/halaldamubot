@@ -82,6 +82,8 @@ export type AgentReply = {
   links: { title: string; url: string }[];
   needs_location: boolean;
   needs_city: boolean;
+  saved_city?: string;
+  available_cities?: string[];
   tools: string[];
   memory: string;
 };
@@ -104,6 +106,20 @@ export type StreamHandlers = {
   onTitle?: (title: string, icon?: string) => void; // want_title берілсе, жауаптан кейін келеді
 };
 
+export type FeedbackPayload = {
+  kind: 'up' | 'down' | 'report';
+  reason?: number;
+  comment?: string;
+  message_id?: string;
+  question?: string;
+  answer?: string;
+  tools?: string[];
+  lang?: 'kz' | 'ru';
+};
+
+const STREAM_OVERALL_MS = 45_000;
+const STREAM_CHUNK_MS = 25_000;
+
 // on берілсе, жауап боттағыдай бірте-бірте келеді (NDJSON ағыны); ескі сервер жай JSON қайтарады.
 let warmedAt = 0;
 /** Серверге алдын ала қосылады: байланыс орнап, сервер дайындалып тұрады, бірінші сұрақ күтпейді. 4 минутта бір реттен жиі емес. */
@@ -114,50 +130,131 @@ export function warmUp() {
   streamFetch(`${BASE}/v1/warm`).then((r) => r.text()).catch(() => { warmedAt = 0; });
 }
 
-export async function askAgent(body: AgentRequest, installId: string, signal?: AbortSignal, on?: StreamHandlers): Promise<AgentReply> {
+export async function sendFeedback(payload: FeedbackPayload, installId: string, accessToken?: string | null): Promise<boolean> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 10_000);
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-App-Schema': String(APP_SCHEMA),
+      'X-App-Install': installId,
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const res = await fetch(`${BASE}/v1/feedback`, {
+      method: 'POST',
+      signal: stop.signal,
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function askAgent(
+  body: AgentRequest,
+  installId: string,
+  signal?: AbortSignal,
+  on?: StreamHandlers,
+  accessToken?: string | null,
+): Promise<AgentReply> {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const onOuterAbort = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort();
+  else signal?.addEventListener('abort', onOuterAbort, { once: true });
+  const overallTimer = setTimeout(() => { timedOut = true; ctrl.abort(); }, STREAM_OVERALL_MS);
+  const cleanupSignal = () => {
+    clearTimeout(overallTimer);
+    signal?.removeEventListener('abort', onOuterAbort);
+  };
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-App-Schema': String(APP_SCHEMA),
+    'X-App-Install': installId,
+  };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+
   const send = () => streamFetch(`${BASE}/v1/chat`, {
-    method: 'POST', signal,
-    headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
+    method: 'POST',
+    signal: ctrl.signal,
+    headers,
     body: JSON.stringify(on ? { ...body, stream: true } : body),
   });
-  let res = await send();
-  // Сервердің жаңа данасы қосылып жатқанда 500 келуі мүмкін: бір рет қайталаймыз, әйтпесе жай іздеуге түсіп кетеді.
-  if (res.status >= 500 && !signal?.aborted) {
-    await new Promise((done) => setTimeout(done, 1500));
-    if (!signal?.aborted) res = await send();
+
+  let res: Awaited<ReturnType<typeof streamFetch>>;
+  try {
+    res = await send();
+    // Сервердің жаңа данасы қосылып жатқанда 500 келуі мүмкін: бір рет қайталаймыз, әйтпесе жай іздеуге түсіп кетеді.
+    if (res.status >= 500 && !ctrl.signal.aborted) {
+      await new Promise((done) => setTimeout(done, 1500));
+      if (!ctrl.signal.aborted) res = await send();
+    }
+  } catch (e) {
+    cleanupSignal();
+    if (timedOut) throw new Error('timeout');
+    throw e;
   }
-  if (res.status === 429) throw new DailyLimit();
+
+  if (res.status === 429) { cleanupSignal(); throw new DailyLimit(); }
   // 404/405 — серверде бұл жол әлі жоқ; 5xx — агент уақытша қолжетімсіз. Екеуінде де қарапайым іздеуге өтеміз.
-  if (res.status === 404 || res.status === 405 || res.status >= 500) throw new AgentUnavailable();
-  if (!res.ok) throw new Error(`api_${res.status}`);
-  if (!res.headers.get('content-type')?.includes('ndjson') || !res.body) return (await res.json()) as AgentReply;
+  if (res.status === 404 || res.status === 405 || res.status >= 500) { cleanupSignal(); throw new AgentUnavailable(); }
+  if (!res.ok) { cleanupSignal(); throw new Error(`api_${res.status}`); }
+  if (!res.headers.get('content-type')?.includes('ndjson') || !res.body) {
+    try { return (await res.json()) as AgentReply; } finally { cleanupSignal(); }
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
   let final: AgentReply | null = null;
+  let chunkTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetChunkTimer = () => {
+    if (chunkTimer) clearTimeout(chunkTimer);
+    chunkTimer = setTimeout(() => { timedOut = true; ctrl.abort(); reader.cancel().catch(() => {}); }, STREAM_CHUNK_MS);
+  };
   // Бірінші қайтарылатыны — дайын жауап; атау (title) артынан фонда оқылады.
   const answer = new Promise<AgentReply>((resolve, reject) => {
     (async () => {
-      for (;;) {
-        const { done, value } = await reader.read();
-        buf += value ? decoder.decode(value, { stream: true }) : '';
-        const lines = buf.split('\n');
-        buf = done ? '' : lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const ev = JSON.parse(line) as { type: string; html?: string; step?: string; title?: string; icon?: string; more?: boolean } & AgentReply;
-          if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
-          else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
-          else if (ev.type === 'items') on?.onItems?.(ev.items);
-          else if (ev.type === 'products') on?.onProducts?.(ev.products ?? []);
-          else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }
-          else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title, ev.icon); return; }
-          else if (ev.type === 'error') throw new AgentUnavailable();
+      try {
+        for (;;) {
+          resetChunkTimer();
+          const { done, value } = await reader.read();
+          if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; }
+          buf += value ? decoder.decode(value, { stream: true }) : '';
+          const lines = buf.split('\n');
+          buf = done ? '' : lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            let ev: { type: string; html?: string; step?: string; title?: string; icon?: string; more?: boolean } & AgentReply;
+            try {
+              ev = JSON.parse(line);
+            } catch {
+              continue; // бүлінген жол ағынды құлатпайды
+            }
+            if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
+            else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
+            else if (ev.type === 'items') on?.onItems?.(ev.items);
+            else if (ev.type === 'products') on?.onProducts?.(ev.products ?? []);
+            else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }
+            else if (ev.type === 'title') { if (ev.title) on?.onTitle?.(ev.title, ev.icon); return; }
+            else if (ev.type === 'error') throw new AgentUnavailable();
+          }
+          if (done) { if (!final) throw new AgentUnavailable(); return; }
         }
-        if (done) { if (!final) throw new AgentUnavailable(); return; }
+      } catch (e) {
+        if (!final) reject(timedOut ? new Error('timeout') : e);
+      } finally {
+        if (chunkTimer) { clearTimeout(chunkTimer); chunkTimer = null; }
+        cleanupSignal();
+        reader.cancel().catch(() => {});
+        try { reader.releaseLock(); } catch { /* locked/released */ }
       }
-    })().catch(reject);
+    })();
   });
   return answer;
 }

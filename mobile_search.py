@@ -20,6 +20,8 @@ MAX_RESULTS = 20
 _COMPANY_STATUS = (
     ("Белсенді", "active"),
     ("аяқталған", "expired"),
+    ("өткен", "expired"),
+    ("Тоқтатылған", "revoked"),
     ("Қайтарып", "revoked"),
     ("Жойылған", "revoked"),
 )

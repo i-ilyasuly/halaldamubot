@@ -707,12 +707,18 @@ def lookup_barcode_openfoodfacts(barcode):
         ing = (p.get("ingredients_text_ru") or p.get("ingredients_text") or "").strip()
         if not name and not brands:
             return {"found": False, "barcode": clean_code}
+        raw_ecodes = re.findall(r"(?i)(?<!\w)[eе]\s*[-]?\s*\d{3,4}[a-zа-я]?", ing)
+        e_codes = list(dict.fromkeys(
+            re.sub(r"[\s-]+", "", c).replace("е", "E").replace("Е", "E").upper()
+            for c in raw_ecodes
+        ))
         return {
             "found": True,
             "barcode": clean_code,
             "product_name": name,
             "brands": brands,
             "ingredients_text": ing,
+            "e_codes": e_codes,
         }
     except Exception as e:
         print(f"[lookup_barcode_openfoodfacts] Қате ({clean_code}): {e}")

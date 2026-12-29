@@ -10,15 +10,19 @@ export type Message = {
   html?: string;                       // боттағыдай пішімделген жауап
   streaming?: boolean;                 // жауап әлі жазылып жатыр
   photos?: string[];
+  photoMime?: string;                  // retry/edit кезіндегі дұрыс MIME түрі
   card?: CardModel;
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
   products?: ApiProduct[];             // сұралған тауарлар, суретімен
   links?: { title: string; url: string }[];
   cities?: boolean;                    // «қай қала?» чиптері
+  cityList?: string[];                 // сервер қайтарған нақты қалалар тізімі
   ask?: boolean;                       // орналасуды сұрау карточкасы
   question?: string;                   // ask/cities кезінде қайта жіберілетін сұрақ
   places?: PlacesData;
   placeDetails?: PlaceDetail[];
+  feedback?: 'up' | 'down';            // сақталған пайдаланушы бағасы
+  tools?: string[];                    // кері байланыс кезіндегі құралдар тізімі
   state?: { kind: 'failed' | 'error' | 'nodb'; q?: string };
 };
 

@@ -4,7 +4,7 @@ import { Appear } from './FadeIn';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { t } from '../i18n';
-import { Actions, AnswerCard, CardActions, CardModel, Tone } from './AnswerCard';
+import { Actions, AnswerCard, CardActions, CardModel } from './AnswerCard';
 import { Chip } from './Chip';
 import { Thinking } from '../thinking/Thinking';
 import { toCardModel } from './cardModel';
@@ -143,7 +143,7 @@ export type ThreadActions = {
   onPick: (i: AgentItem) => void;
   onNearest: (m: Message) => Promise<void>;
   onScan: () => void;
-  onReport: () => void;
+  onReport: (m?: Message) => void;
   onFeedback: (m: Message, v: 'up' | 'down') => void;
   onCopy: (m: Message) => void;
   onShare: (m: Message) => void;
@@ -175,25 +175,25 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
   const seen = useRef(new Set(turns.flatMap((x) => x.items.map((m) => m.id)))).current;
   const typing = useRef(new Set<string>()).current;
   const [typed, setTyped] = useState<Record<string, boolean>>({});
-  const [fb, setFb] = useState<Record<string, 'up' | 'down'>>({});
   const cardActions = (m: Message): CardActions => ({
     onMore: (y) => a.onMore(m, y),
     onCopy: () => a.onCopy(m),
     onShare: () => a.onShare(m),
-    onUp: () => { setFb((f) => ({ ...f, [m.id]: 'up' })); a.onFeedback(m, 'up'); },
-    onDown: () => { setFb((f) => ({ ...f, [m.id]: 'down' })); a.onFeedback(m, 'down'); },
+    onUp: () => { a.onFeedback(m, 'up'); },
+    onDown: () => { a.onFeedback(m, 'down'); },
     onButton: (label) => m.card && a.onCardButton(m.card, label),
-    picked: fb[m.id],
+    picked: m.feedback,
   });
   const answer = (m: Message) => {
     if (m.state?.kind === 'failed') return <FailedBlock onRetry={a.onRetry} />;
-    if (m.state?.kind === 'error') return <ErrorCard onRetry={a.onRetry} onReport={a.onReport} />;
+    if (m.state?.kind === 'error') return <ErrorCard onRetry={a.onRetry} onReport={() => a.onReport(m)} />;
     if (m.state?.kind === 'nodb') return <NotInDb query={m.state.q ?? ''} onScan={a.onScan} />;
     if (m.places) return <PlacesResult d={m.places} details={m.placeDetails} onRadius={(i) => a.onRadius(m, i)} onOpen={(i) => a.onOpenMap(m, i)} />;
     const acts = cardActions(m);
     // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
     if (m.streaming) typing.add(m.id);
     const live = typing.has(m.id) && !typed[m.id];
+    const cityChips = m.cityList?.length ? m.cityList.slice(0, 6) : CITIES.slice(0, 5);
     return (
       <View style={{ gap: 14 }}>
         {m.html || m.text ? <View style={{ paddingHorizontal: INSET }}>{m.html ? (live
@@ -201,12 +201,12 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           : <RichText html={m.html} />)
           : <AssistantText text={m.text} />}</View> : null}
         {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} /> : null}
-        {m.card && !(live && m.html && !m.streaming) ? <AnswerCard m={m.card} a={acts} /> : null}
+        {m.card && (!m.html || (!m.streaming && !live)) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {CITIES.slice(0, 5).map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
+            {cityChips.map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
             <Chip label={t('place.otherCity')} onPress={() => a.onTypeCity(m.question)} />
           </View>
         ) : null}

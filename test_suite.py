@@ -3548,6 +3548,83 @@ class TestMobileChat(unittest.TestCase):
         both = [{"id": "E120", "title": "E120", "type": "Е-қоспа"}, {"id": "E162", "title": "E162", "type": "Е-қоспа"}]
         self.assertIn("<table>", mobile_chat.build_response(self._result(rich_html="<p>x</p>" + table, items=both))["html"])
 
+    def test_public_item_marks_stopped_company_as_revoked(self):
+        import mobile_chat, stopped
+        sample_id = next(iter(stopped.IDS))
+        for raw_status in ("Мерзімі аяқталған ❌", "Мерзімі өткен ❌"):
+            card = mobile_chat.public_item({"id": sample_id, "title": "Stopped Co", "status": raw_status, "date_end": "01.01.2025"})
+            self.assertEqual(card["status"], "revoked")
+
+    def test_mobile_system_prompt_replaces_telegram_section3(self):
+        import agent_core, mobile_chat
+        mobile_prompt = agent_core._build_agent_system_instruction(lang="ru", format_note=mobile_chat.FORMAT_NOTE_RU)
+        self.assertIn("ФОРМАТ ОТВЕТА В ПРИЛОЖЕНИИ", mobile_prompt)
+        self.assertNotIn("3. TELEGRAM RICH HTML", mobile_prompt)
+        self.assertNotIn("numbered_buttons_attached", mobile_prompt)
+        self.assertNotIn("<h3>«ФейкКафе»</h3>", mobile_prompt)
+        bot_prompt = agent_core._build_agent_system_instruction(lang="kz", format_note="")
+        self.assertIn("3. TELEGRAM RICH HTML", bot_prompt)
+
+    def test_russian_fatwa_query_and_barcode_look_first(self):
+        import agent_core, fatwas
+        from agent_tools import AgentToolContext
+        self.assertTrue(agent_core._RULING_ASKED.search("Можно ли есть креветки?"))
+        hits = fatwas.find("Можно ли есть креветки?")
+        self.assertTrue(hits and hits[0][0] >= 0.7, f"expected high-confidence fatwa hit, got {hits}")
+
+        ctx = AgentToolContext(chat_id=0, lang="kz", is_mobile=True)
+        called = []
+        tools_map = {"lookup_barcode": lambda barcode: (called.append(barcode) or {"found": True, "barcode": barcode, "product_name": "Milk", "brands": "Brand", "e_codes": ["E471"]})}
+        found = agent_core._look_in_base(ctx, tools_map, "4870001234567", None, lambda *a: None, lambda *a: (None, ""), lambda *a: [])
+        self.assertEqual(called, ["4870001234567"])
+        self.assertEqual(found[0]["tool"], "lookup_barcode")
+
+    def test_saved_city_and_available_cities_in_response_and_stream_stop(self):
+        import mobile_chat, threading
+        res = self._result(saved_city="Астана", available_cities=["Алматы", "Астана", "Шымкент"])
+        payload = mobile_chat.build_response(res)
+        self.assertEqual(payload["saved_city"], "Астана")
+        self.assertEqual(payload["available_cities"], ["Алматы", "Астана", "Шымкент"])
+
+        seen_stop = []
+        gate = threading.Event()
+
+        def slow_run(**kw):
+            seen_stop.append(kw["stop_check"])
+            kw["stream_callback"]("<p>Басы</p>")
+            gate.wait(2.0)
+            return self._result()
+
+        st, gen = mobile_chat.handle_stream(self._db(), {"text": "q"}, "i", "ip", slow_run)
+        self.assertEqual(st, 200)
+        first = json.loads(next(gen))
+        self.assertEqual(first["type"], "delta")
+        gen.close()
+        gate.set()
+        self.assertTrue(seen_stop and seen_stop[0]())
+
+    def test_user_quota_key_and_feedback_endpoint(self):
+        import mobile_chat
+        from types import SimpleNamespace as N
+        db4 = MagicMock()
+        db4.batch.return_value.commit.return_value = [N(transform_results=[N(integer_value=1)])] * 4
+        with patch("quota.bump", return_value=[1, 1, 1, 1]) as mock_bump:
+            self.assertTrue(mobile_chat.check_quota(db4, "dev1", "1.1.1.1", "2026-12-29", auth_user_id="usr_42"))
+            self.assertEqual(mock_bump.call_args[0][2], [("g", "all"), ("d", "dev1"), ("i", "1.1.1.1"), ("u", "usr_42")])
+
+        db_fb = MagicMock()
+        with patch("quota.bump", return_value=[1]):
+            st, body = mobile_chat.handle_feedback(
+                db_fb,
+                {"kind": "report", "reason": 1, "comment": "Срок обновился", "message_id": "m1", "question": "Bahandi?", "answer": "Да", "lang": "ru"},
+                install_id="inst1", ip="1.2.3.4", auth_user_id="usr_42", today="2026-12-29",
+            )
+        self.assertEqual((st, body), (200, {"ok": True}))
+        db_fb.collection.assert_called_with("mobile_feedback")
+        db_fb.collection.return_value.add.assert_called_once()
+        st_bad, _ = mobile_chat.handle_feedback(db_fb, {"kind": "invalid"})
+        self.assertEqual(st_bad, 400)
+
     def test_geocoder_does_not_take_the_city_for_the_house(self):
         import data_enrichment as d
         def google(**r):

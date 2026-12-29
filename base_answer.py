@@ -19,6 +19,8 @@ _KZ = {
     "list": "{c}: ҚМДБ базасында сертификаты жарамды {n} орын бар.", "list_none": "{c}: бұл санат бойынша жарамды сертификаты бар орын табылмады.",
     "halal": "рұқсат етілген", "haram": "харам", "doubtful": "күмәнді", "code_absent": "қоспалар базасынан табылмады.",
     "fatwa": "Бұл сұраққа ҚМДБ-ның ресми пәтуасы бар: {t}. Үкімі мен шарттарын толық мәтінінен оқыңыз, не 1511 нөміріне хабарласыңыз.",
+    "barcode_absent": "бұл штрих-код базадан табылмады.",
+    "barcode_found": "{name} ({brand}). ҚМДБ базасынан сәйкес жазба табылмады.",
 }
 _RU = {
     "note": "ИИ-помощник сейчас не отвечает, поэтому эти сведения взяты прямо из базы.",
@@ -33,6 +35,8 @@ _RU = {
     "list": "{c}: в базе ДУМК {n} мест с действующим сертификатом.", "list_none": "{c}: мест с действующим сертификатом в этой категории не найдено.",
     "halal": "разрешено", "haram": "харам", "doubtful": "сомнительно", "code_absent": "в базе добавок не найдено.",
     "fatwa": "По этому вопросу есть официальная фетва ДУМК: {t}. Решение и условия прочитайте в полном тексте (на казахском) или позвоните на номер 1511.",
+    "barcode_absent": "этот штрих-код в базе не найден.",
+    "barcode_found": "{name} ({brand}). Совпадений в базе ДУМК не найдено.",
 }
 _SIGN = {"halal": "✅", "haram": "❌", "doubtful": "⚠️"}
 
@@ -77,6 +81,21 @@ def _studied(res, esc):
     return "<br/>".join(lines)
 
 
+def _barcode(args, res, w, esc):
+    code = esc(res.get("barcode") or args.get("barcode"))
+    if not res.get("found"):
+        return f"<b>{code}</b>: {w['barcode_absent']}"
+    if isinstance(res.get("studied"), dict):
+        return _studied(res["studied"], esc)
+    name = esc(res.get("product_name") or res.get("brands") or code)
+    brand = esc(res.get("brands") or "")
+    matches = res.get("qmdb_matches") or []
+    if matches:
+        active = sum(1 for m in matches if m.get("is_active"))
+        return _company({"query": res.get("brands") or res.get("product_name") or code}, {"total_found": len(matches), "active_count": active, "items": matches}, w, esc)
+    return f"<b>{name}</b> ({brand}). {w['absent']}" if brand else f"<b>{name}</b>: {w['absent']}"
+
+
 def compose(found, lang="kz"):
     """found — _look_first нәтижесі -> HTML. Сұрақта анық ештеңе болмаса, ЖИ-дің үндемегені ашық айтылады."""
     w, esc = (_RU if lang == "ru" else _KZ), lambda s: html.escape(str(s or ""), quote=False)
@@ -85,8 +104,10 @@ def compose(found, lang="kz"):
         tool, args, res = f["tool"], f["args"], f["result"] or {}
         if res.get("error"):
             continue
-        if tool == "search_studied_products" or res.get("studied"):
-            parts.append(_studied(res.get("studied") or res, esc))
+        if tool == "search_studied_products" or isinstance(res.get("studied"), dict):
+            parts.append(_studied(res.get("studied") if isinstance(res.get("studied"), dict) else res, esc))
+        elif tool == "lookup_barcode":
+            parts.append(_barcode(args, res, w, esc))
         elif tool == "search_qmdb_ingredients":
             parts.append(_additive(args, res, w, esc))
         elif tool == "search_qmdb_companies":
