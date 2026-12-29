@@ -3,30 +3,13 @@ import { PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-nat
 import Animated, { FrameInfo, SharedValue, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import Svg, { Defs, G, LinearGradient, Mask, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { font } from '../theme/fonts';
-import type { ColorScheme } from '../theme/tokens';
+import type { ThinkKind } from '../theme/glyphs';
 import { useTheme } from '../theme/useTheme';
 import { ASCENT, DESCENT } from './metrics';
-import { bandCenter, bandLevel, COLOR, EM, FPS, Glyph, hueAt, hueStops, IconKind, Line, measure, SHEET, sheetFrame } from './model';
+import { bandCenter, bandLevel, COLOR, EM, Glyph, hueAt, hueStops, Line, measure } from './model';
+import { StepIcon } from './StepIcon';
 
-const ART = {
-  dark: { ring: require('../../assets/thinking/ring-dark.png'), walk: require('../../assets/thinking/walk-dark.png') },
-  light: { ring: require('../../assets/thinking/ring-light.png'), walk: require('../../assets/thinking/walk-light.png') },
-};
 const fill = { position: 'absolute' as const, left: 0, top: 0 };
-
-// Нүктелі белгі: дайын кадрлар парағы терезе артында жылжиды, сондықтан телефон әр кадрда бір ғана қозғалыс жасайды.
-function DotIcon({ kind, scheme, size, clock, on }: { kind: IconKind; scheme: ColorScheme; size: number; clock: SharedValue<number>; on: boolean }) {
-  const { cols, rows } = SHEET[kind];
-  const at = useDerivedValue(() => (on ? sheetFrame(kind, clock.get()) : 0)); // жасырын белгі қозғалмайды
-  const move = useAnimatedStyle(() => ({
-    transform: [{ translateX: -(at.get() % cols) * size }, { translateY: -Math.floor(at.get() / cols) * size }],
-  }));
-  return (
-    <View style={{ ...fill, width: size, height: size, overflow: 'hidden', opacity: on ? 1 : 0 }}>
-      <Animated.Image source={ART[scheme][kind]} resizeMode="stretch" fadeDuration={0} style={[{ ...fill, width: cols * size, height: rows * size }, move]} />
-    </View>
-  );
-}
 
 // Бұлдыр жарық: Android көлеңке радиусын экран пикселімен алады (sigma = 0.57735·r + 0.5), басқалары dp-мен (sigma = r / 2).
 function glowRadius(sigma: number) {
@@ -114,23 +97,21 @@ export function useShineClock() {
   return { clock, still };
 }
 
-/** Күту белгісі: нүктелі белгі және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025). */
-export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: IconKind }) {
+/** Күту белгісі: қадамның иконкасы және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025, Ш-052). */
+export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: ThinkKind }) {
   const { width: screen, fontScale } = useWindowDimensions();
   const { scheme } = useTheme();
   const L = useMemo(() => measure(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
   const { icon: size, textEm } = L;
   const { clock, still } = useShineClock();
-  // Қозғалыс азайтылған телефонда: сақина орта жолда, жарық жазудың дәл ортасында тұрады.
-  const iconClock = useDerivedValue(() => (still ? ((30 + SHEET.ring.frames - SHEET.ring.start) * 1000) / FPS : clock.get()));
+  // Қозғалыс азайтылған телефонда иконка тұрады, жарық жазудың дәл ортасында.
   const center = useDerivedValue(() => (still ? textEm / 2 : bandCenter(clock.get(), textEm)));
 
   return (
     <View accessible accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}
       style={{ alignSelf: 'flex-start', flexDirection: 'row', width: L.width, height: L.height }}>
       <View style={{ width: size, height: size, marginTop: L.top }}>
-        <DotIcon kind="ring" scheme={scheme} size={size} clock={iconClock} on={icon === 'ring'} />
-        <DotIcon kind="walk" scheme={scheme} size={size} clock={iconClock} on={icon === 'walk'} />
+        <StepIcon kind={icon} scheme={scheme} size={size} clock={clock} still={still} />
       </View>
       <View style={{ marginLeft: L.gap }}><ShineText line={L} center={center} /></View>
     </View>

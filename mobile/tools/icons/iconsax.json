@@ -42,7 +42,20 @@
   "clock": "time/clock:bulk",
   "flag": "essential/flag:bulk",
   "user": "users/profile:linear",
-  "pinned": "pushpin"
+  "pinned": "pushpin",
+  "newchat": "emails-messages/message-add-1:bulk",
+  "snow": "christmas/snow:bulk",
+  "snowoff": "christmas/snow:linear",
+  "additive": "weather/drop:bulk",
+  "update": "computers-devices-electronics/cloud-change:linear"
+ },
+ "think": {
+  "think": "notifications/lamp-charge:bulk",
+  "base": "programming/data-2:bulk",
+  "web": "location/global-search:bulk",
+  "places": "location/routing-2:bulk",
+  "photo": "security/eye:bulk",
+  "barcode": "security/scan-barcode:bulk"
  },
  "row": {
   "languages": "type-paragraph-character/translate:bulk",

@@ -123,10 +123,12 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
   );
 }
 
-// Іздеу қадамдарында нүктелер ортаға жиналады, қалғанында ортадан сақина жайылады.
-const SEARCHING = ['step.searchRun', 'step.web', 'step.placesRun'] as const;
+// Қадамның жазуынан иконкасы: қалғанының бәрінде («Ойлануда…», «Жауап жазылуда…») шам жанып тұрады.
+const STEP = { 'step.searchRun': 'base', 'step.web': 'web', 'step.placesRun': 'places', 'step.photoRun': 'photo', 'step.barcodeRun': 'barcode' } as const;
+const STEPS = Object.keys(STEP) as (keyof typeof STEP)[];
 function Busy({ label }: { label: string }) {
-  return <Thinking label={label} icon={SEARCHING.some((k) => t(k) === label) ? 'walk' : 'ring'} />;
+  const at = STEPS.find((k) => t(k) === label);
+  return <Thinking label={label} icon={at ? STEP[at] : 'think'} />;
 }
 
 export type ThreadActions = {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../src/theme/useTheme';
 import { Icon } from '../src/components/Icon';
 import { useHue } from '../src/theme/hue';
@@ -9,6 +9,7 @@ import { offlineStore, useOffline } from '../src/offline';
 import { prefsStore, usePrefs } from '../src/prefs';
 import { api } from '../src/api/client';
 import { type } from '../src/theme/type';
+import { UpdateIcon } from '../src/profile/UpdateIcon';
 
 const stamp = (iso: string | number) => {
   const d = new Date(iso);
@@ -58,8 +59,8 @@ export default function DataScreen() {
           <Text style={{ ...type.label, color: c.textTertiary }}>{t('data.maps')}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <StatCard flex value={String(server?.counts?.companies ?? off?.companies ?? '—')} label={t('data.companies')} />
-          <StatCard flex value={String(server?.counts?.ingredients ?? off?.ingredients ?? '—')} label={t('data.additives')} />
+          <StatCard flex icon="store" tint="green" value={String(server?.counts?.companies ?? off?.companies ?? '—')} label={t('data.companies')} />
+          <StatCard flex icon="additive" tint="blue" value={String(server?.counts?.ingredients ?? off?.ingredients ?? '—')} label={t('data.additives')} />
         </View>
         <Group title={t('data.gOffline')}>
           <Row icon="cloud-download" tint="teal" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />
@@ -67,9 +68,10 @@ export default function DataScreen() {
           {off ? <Row icon="trash-2" tint="red" label={`${t('data.remove')} · ${size}`} danger onPress={() => { offlineStore.remove(); }} /> : <Row icon="clock" tint="slate" label={t('data.time')} value={t('data.timeVal')} />}
         </Group>
         <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
-        <Pressable onPress={update} accessibilityRole="button"
-          style={({ pressed }) => ({ height: 50, borderRadius: 999, backgroundColor: c.tonalBg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-          {busy ? <ActivityIndicator color={c.tonalFg} /> : <Text style={{ ...type.chatStrong, color: c.tonalFg }}>{t('data.now')}</Text>}
+        <Pressable onPress={update} disabled={busy} accessibilityRole="button" accessibilityState={{ busy }}
+          style={({ pressed }) => ({ height: 50, borderRadius: 999, flexDirection: 'row', gap: 9, backgroundColor: c.halalBg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <UpdateIcon busy={busy} color={c.halalFg} />
+          <Text style={{ ...type.chatStrong, color: c.halalFg }}>{t('data.now')}</Text>
         </Pressable>
       </ScrollView>
     </View>

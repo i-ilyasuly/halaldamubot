@@ -3,10 +3,10 @@ import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
-import { Icon } from '../components/Icon';
+import { Icon, IconName } from '../components/Icon';
 import { RowTile } from '../components/Tile';
 import type { RowIcon } from '../theme/glyphs';
-import type { Tint } from '../theme/tiles';
+import { Tint, TINTS } from '../theme/tiles';
 import { t } from '../i18n';
 import { type } from '../theme/type';
 
@@ -37,10 +37,11 @@ export function ProfileTopBar({ title, onBack, noBack }: { title: string; onBack
   );
 }
 
-export function StatCard({ value, label, flex, pressed }: { value: string; label: string; flex?: boolean; pressed?: boolean }) {
-  const { c } = useTheme();
+export function StatCard({ value, label, flex, pressed, icon, tint }: { value: string; label: string; flex?: boolean; pressed?: boolean; icon?: IconName; tint?: Tint }) {
+  const { c, scheme } = useTheme();
   return (
-    <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: 68, borderRadius: 14, backgroundColor: pressed ? c.borderDefault : c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
+    <View style={{ flex: flex ? 1 : undefined, width: flex ? undefined : 115, height: icon ? 108 : 68, borderRadius: icon ? 18 : 14, backgroundColor: pressed ? c.borderDefault : c.bgSurface, paddingVertical: 12, paddingHorizontal: 14, gap: 2 }}>
+      {icon ? <View style={{ flex: 1 }}><Icon name={icon} color={TINTS[scheme][tint ?? 'green']} size={26} /></View> : null}
       <Text style={{ ...type.title, color: c.textPrimary }}>{value}</Text>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ ...type.label, color: c.textSecondary }}>{label}</Text>
     </View>

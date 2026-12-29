@@ -1,12 +1,14 @@
 import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, BackHandler, Keyboard, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { Alert, AppState, BackHandler, Keyboard, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SHADOW } from '../../src/theme/shadow';
+import { useHue } from '../../src/theme/hue';
+import { Snow, useFinger } from '../../src/snow/Snow';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
@@ -35,7 +37,7 @@ import { TAIL, overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
 import { nearestFirst, ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
 import { openRoute } from '../../src/places/actions';
 import type { Message } from '../../src/chat/types';
-import { prefsStore } from '../../src/prefs';
+import { prefsStore, usePrefs } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
 import { OptionSheet } from '../../src/components/OptionSheet';
 import { useVoice } from '../../src/voice/useVoice';
@@ -55,9 +57,21 @@ async function readBase64(uri: string): Promise<string | undefined> {
 
 const HEADER = 56;
 
+// Қарды қосып-өшіреді (Патша, 2026-12-29): қосулы тұрғанда көк, өшкенде сызықты.
+function SnowButton({ on, onPress }: { on: boolean; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="switch" accessibilityState={{ checked: on }} accessibilityLabel={t(on ? 'chat.snowOff' : 'chat.snowOn')}
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
+      <Icon name={on ? 'snow' : 'snowoff'} color={on ? c.blue : c.textTertiary} size={20} />
+    </Pressable>
+  );
+}
+
 // Басып тұрғанда «Жаңа чат» атауы көрінеді, қолды жібергенде ашылады.
 function NewChatButton({ onPress }: { onPress: () => void }) {
   const { c } = useTheme();
+  const hue = useHue();
   const [hint, setHint] = useState(false);
   const held = useRef(false);
   return (
@@ -75,7 +89,7 @@ function NewChatButton({ onPress }: { onPress: () => void }) {
         delayLongPress={300}
         accessibilityRole="button" accessibilityLabel={t('hist.new')}
         style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
-        <Icon name="newchat" color={c.iconMenu} size={21} />
+        <Icon name="newchat" color={hue('newchat', c.iconMenu)} size={21} />
       </Pressable>
     </View>
   );
@@ -97,6 +111,11 @@ export default function ChatScreen() {
   const space = useTabSpace();
   const still = useReducedMotion();
   const { width, fontScale } = useWindowDimensions();
+  const snowing = usePrefs().snow ?? !still;
+  const { finger, touch } = useFinger();
+  const focused = useIsFocused();
+  const [awake, setAwake] = useState(true);
+  useEffect(() => { const sub = AppState.addEventListener('change', (s) => setAwake(s !== 'background')); return () => sub.remove(); }, []);
   const { chats, currentId, view, busy, opened } = useChats();
   const chat = chats.find((x) => x.id === currentId) ?? null;
   const id = chat?.id ?? '';
@@ -130,6 +149,9 @@ export default function ChatScreen() {
     chatId: id, turn: turns[turns.length - 1], busy: !!loading, opened, head, room, under: inputH,
     wait: () => Math.max(0, FLIGHT.start - (Date.now() - sentAt.current)),
   });
+  // Қар жазу жолағының дәл үстіне жиналады: жолақ пернетақтамен не мәтінмен көтерілсе, қар да бірге көтеріледі.
+  const snowEnv = useMemo(() => ({ w: width, h: areaH, floor: areaH - pad - inputH + bar.y, left: 16, right: width - 16, round: overflows(text, width, fontScale) ? 24 : 28, dim: empty ? 0.9 : 0.6 }),
+    [width, areaH, pad, inputH, bar.y, text, fontScale, empty]);
   // Басқа чатқа өткенде өзгерту күйі мен мәзір жабылады.
   if (edit && edit.chat !== id) { setEdit(null); setText(edit.back); setPhoto(null); }
   if (own && !chat?.messages.some((m) => m.id === own.m.id)) setOwn(null);
@@ -260,7 +282,7 @@ export default function ChatScreen() {
   };
 
   return (
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.bgBase, paddingBottom: pad }} onLayout={(e) => setAreaH(e.nativeEvent.layout.height)} {...(snowing ? touch : null)}>
       <Animated.ScrollView
         ref={scroll.ref}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: pad }}
@@ -281,7 +303,10 @@ export default function ChatScreen() {
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: top, backgroundColor: c.bgBase }} />
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: top + 6, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', opacity: covered ? 0 : 1 }}>
         <MenuButton onPress={() => { Keyboard.dismiss(); overlayStore.set(<Drawer />); }} />
-        {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <SnowButton on={snowing} onPress={() => prefsStore.set({ snow: !snowing })} />
+          {!empty ? <NewChatButton onPress={() => { setText(''); setPhoto(null); chatStore.newChat(); }} /> : null}
+        </View>
       </View>
 
       {!empty ? <BarFade height={inputH} bottom={pad} /> : null}
@@ -297,6 +322,8 @@ export default function ChatScreen() {
         />
         </View>
       </View>
+
+      {snowing && areaH > 0 && !covered ? <Snow env={snowEnv} finger={finger} run={focused && awake} /> : null}
 
       {launch ? <SendFlight key={launch.id} launch={launch} onLand={land} /> : null}
 

@@ -70,7 +70,9 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   }
   const stopper = new AbortController();
   running.set(chatId, stopper);
-  chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : 'step.think'));
+  // Сұрақта штрихкод жазылса (8 не 12–14 сан), базадан іздеу — сол штрихкодты тексеру.
+  const code = !photo && /(?<!\d)(\d{8}|\d{12,14})(?!\d)/.test(q);
+  chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : code ? 'step.barcodeRun' : 'step.think'));
   // Жауап келе бастағанда бірден көрсетіледі, соңында карточкалармен толықтырылады.
   let draft: string | null = null;
   const show = (p: Partial<Message>) => {
@@ -80,10 +82,15 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     draft = m.id;
     chatStore.add(chatId, m);
   };
-  const STEPS = { search: 'step.searchRun', web: 'step.web', places: 'step.placesRun', think: 'step.think' } as const;
+  const STEPS = { search: code ? 'step.barcodeRun' : 'step.searchRun', web: 'step.web', places: 'step.placesRun', think: 'step.think' } as const;
+  let begun = false;
   const handlers = {
     onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing')); },
-    onStatus: (step: string) => { if (!stopper.signal.aborted) chatStore.setBusy(chatId, t(STEPS[step as keyof typeof STEPS] ?? 'step.think')); },
+    onStatus: (step: string) => {
+      if ((code || photo) && !begun && step === 'think') return; // сурет не штрихкод жіберілсе, алғашқы қадамы — соны қарау
+      begun = true;
+      if (!stopper.signal.aborted) chatStore.setBusy(chatId, t(STEPS[step as keyof typeof STEPS] ?? 'step.think'));
+    },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
     onProducts: (products: ApiProduct[]) => show({ products }),

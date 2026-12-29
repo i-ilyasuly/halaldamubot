@@ -2,12 +2,12 @@ import { advance } from './metrics';
 
 // Ойлану белгісінің өлшемі мен қозғалысы. Барлық сан Патша 2026-12-24 жіберген видеодан кадр-кадрымен өлшенген.
 // Ұзындықтар қаріп өлшемінің үлесімен (em) берілген: видеода қаріп 128 px, қосымшада FONT.
-// Патша кейін (сол күні 08:46) белгі мен жазуды кішірейтіп, белгіні дөңгелек етуді айтты: қаріп 18 → 14, белгі 22,5 → 16 dp.
+// Патша кейін (сол күні 08:46) жазуды кішірейтті: қаріп 18 → 14.
 export const FONT = 14;
 
 export const EM = {
-  icon: 16 / 14, gap: 64.4 / 128,
-  baseline: 0.9,                // белгінің үстінен жазу сызығына дейін: бас әріптің ортасы белгінің ортасында
+  icon: 21 / 14, gap: 64.4 / 128, // иконка 21 dp: әр қадамның пішіні танылуы үшін (Патша, 2026-12-29)
+  baseline: 21 / 28 + 0.329,    // белгінің үстінен жазу сызығына дейін: бас әріптің ортасы белгінің ортасында
   letterSpacing: 0,
   bandHalf: 236 / 128,          // жарық сәулесінің жарты ені
   bandOverrun: 457 / 128,       // сәуле жазудың екі шетінен қанша шығады (барлығы)
@@ -16,7 +16,7 @@ export const EM = {
 } as const;
 
 // Сұр жазу сәуле астында көк, жасыл, сары болып жанады (Патша, 2026-12-28): чаттағы көк, «Белсенді» мен «Мерзімі таяу» түстері.
-// Нүктелі белгінің түстері де осы: tools/thinking/curves.json, hues.
+// Қадам иконкаларының түстері де осы: StepIcon.tsx.
 export const COLOR = {
   dark: { text: '#666a68', light: ['#6fade6', '#5cc46f', '#e5bc3a'], glow: 0.8 },
   light: { text: '#8b8b92', light: ['#3f86cc', '#2f9e2a', '#c98f00'], glow: 0.6 },
@@ -29,22 +29,6 @@ const wave = (k: number, n: number) => { const i = k % (2 * n - 2); return i < n
 export const hueStops = (n: number, width: number) => Array.from({ length: Math.ceil(width / TURN) + 1 }, (_, k) => ({ at: k * TURN, i: wave(k, n) }));
 /** Әріптің жарығы қай түсте: ең жақын аялдама. */
 export const hueAt = (n: number, x: number) => wave(Math.round(x / TURN), n);
-
-export type IconKind = 'ring' | 'walk';
-// Кадр парақтары (assets/thinking): 60 кадр/с. ring — ортадан жайылатын сақина, walk — ортаға жиналатын нүктелер.
-export const SHEET = {
-  ring: { frames: 80, cols: 10, rows: 8, start: 56 }, // 56-кадр: ортаңғы нүкте енді жана бастайды
-  walk: { frames: 240, cols: 16, rows: 15, start: 0 },
-} as const;
-export const FPS = 60;
-
-/** Берілген уақыттағы кадр нөмірі. */
-export function sheetFrame(kind: IconKind, ms: number): number {
-  'worklet';
-  const s = SHEET[kind];
-  // 0.001: 16.6667 мс сияқты бөлшек бір кадр артта қалмауы үшін.
-  return (s.start + Math.floor((ms * FPS) / 1000 + 0.001)) % s.frames;
-}
 
 export type Glyph = { ch: string; x: number; w: number };
 /** Әріптердің орны, em. */

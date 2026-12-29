@@ -111,6 +111,7 @@ row = {k: use(v) for k, v in SPEC["row"].items()}
 topics = {k: use(SPEC["topic"].get(k, k)) for k in LUCIDE}
 tab = {k: {s: use(f"{v}:{s}") for s in ("linear", "bulk", "bold")} for k, v in SPEC["tab"].items()}
 status = {k: use(v) for k, v in SPEC["status"].items()}
+think = {k: use(v) for k, v in SPEC["think"].items()}
 
 q = lambda s: "'" + s + "'"
 rows = [f"  {q(k)}: [{', '.join('[' + q(d) + ('' if o == 1 else f', {num(o)}') + ']' for o, d in v)}]," for k, v in GLYPHS.items()]
@@ -123,8 +124,8 @@ tabs = "export const TAB_GLYPH = {\n" + "\n".join(f"  {k}: {{ " + ", ".join(f"{s
     "const all = {\n" + "\n".join(rows) + "\n} as const;\n"
     "export type GlyphName = keyof typeof all;\n"
     "export const GLYPHS: Record<GlyphName, readonly Layer[]> = all;\n\n"
-    + table("UI_GLYPH", ui) + "\n" + table("ROW_GLYPH", row) + "\n" + table("TOPIC_GLYPH", topics) + "\n" + tabs + "\n" + table("STATUS_GLYPH", status)
-    + "\nexport type RowIcon = keyof typeof ROW_GLYPH;\nexport type TopicIconName = keyof typeof TOPIC_GLYPH;\nexport type StatusKind = keyof typeof STATUS_GLYPH;\n", encoding="utf8")
+    + table("UI_GLYPH", ui) + "\n" + table("ROW_GLYPH", row) + "\n" + table("TOPIC_GLYPH", topics) + "\n" + tabs + "\n" + table("STATUS_GLYPH", status) + "\n" + table("THINK_GLYPH", think)
+    + "\nexport type RowIcon = keyof typeof ROW_GLYPH;\nexport type TopicIconName = keyof typeof TOPIC_GLYPH;\nexport type StatusKind = keyof typeof STATUS_GLYPH;\nexport type ThinkKind = keyof typeof THINK_GLYPH;\n", encoding="utf8")
 
 # Мәтін ішіндегі белгі: смайликтің өз кодында біздің иконка тұрады, сондықтан мәтін белгіленіп, көшірілгенде «✅» болып қала береді.
 BOX, MID = 1120 / 24, 350  # 16 dp мәтінде 18 dp; ортасы бас әріптің ортасында
