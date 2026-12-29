@@ -9,15 +9,15 @@ export const SOURCE: TextStyle = { fontSize: 12, lineHeight: 17 }; // «Дере
 export const TABLE_LINE: TextStyle = { fontSize: 16, lineHeight: 22 };
 export const TABLE_TIGHT: TextStyle = { fontSize: 14, lineHeight: 20 };
 export const HEAD: Record<string, TextStyle> = {
-  h1: { fontFamily: font.semibold, fontSize: 22, lineHeight: 30, letterSpacing: -0.5 },
-  h2: { fontFamily: font.semibold, fontSize: 19, lineHeight: 27, letterSpacing: -0.4 },
-  h3: { fontFamily: font.semibold, fontSize: 17, lineHeight: 24, letterSpacing: -0.3 },
-  h4: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
-  h5: { fontFamily: font.medium, fontSize: 15, lineHeight: 23 },
-  h6: { fontFamily: font.medium, fontSize: 14, lineHeight: 21 },
+  h1: { fontFamily: font.semibold, fontSize: 24, lineHeight: 32, letterSpacing: -0.5 },
+  h2: { fontFamily: font.semibold, fontSize: 21, lineHeight: 29, letterSpacing: -0.4 },
+  h3: { fontFamily: font.semibold, fontSize: 19.5, lineHeight: 27, letterSpacing: -0.3 },
+  h4: { fontFamily: font.semibold, fontSize: 17, lineHeight: 25, letterSpacing: -0.2 },
+  h5: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
+  h6: { fontFamily: font.medium, fontSize: 15, lineHeight: 22 },
 };
 
-export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 13.5, lineHeight: 19 };
+export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 14, lineHeight: 21 };
 
 /** Чаттағы мәтіннің баптаудан таңдалатын өлшемі, пайызбен. */
 export const SIZES = { min: 85, max: 135, step: 5 } as const;
@@ -34,15 +34,25 @@ export function sizesAt(percent: number) {
   return s;
 }
 
-/** Тізім, dp: мәтіннің шегінісі, нөмірдің оң шеті мен мәтіннің арасы, нүкте, ішкі тізім, тармақ арасы. */
-export const LIST = { indent: 18, number: 7, dot: 5, dotX: 6, dotY: 13.2, nested: 8, deeper: 38, itemGap: 6 } as const;
+/** Тізім, dp: нүктелі/нөмірлі шегіністер, нөмір-мәтін арасы, нүкте, ішкі тізім сатысы, тармақ арасы. */
+export const LIST = {
+  indent: 22,
+  olIndent: 26,
+  number: 8,
+  dot: 5.5,
+  dotX: 9,
+  dotY: 13.2,
+  nested: 10,
+  deeper: 26,
+  itemGap: 10,
+} as const;
 export const CELL = { x: 12, y: 9, radius: 14, tightX: 9 } as const;
 
 // Блоктың үстіндегі және астындағы бос орын, dp: көрші екеуінің арасы — біріншісінің асты мен екіншісінің үсті.
 // Тақырып өз бөліміне жақын (асты тар), алдыңғы бөлімнен алшақ (үсті кең) тұрады.
 const AROUND: Record<string, readonly [number, number]> = {
-  p: [0, 10], h1: [20, 8], h2: [20, 8], h3: [18, 6], h4: [14, 4], h5: [12, 4], h6: [12, 4],
-  ul: [4, 14], ol: [4, 14], blockquote: [10, 14], table: [10, 18], pre: [10, 12], details: [10, 14], hr: [16, 16],
+  p: [0, 12], h1: [24, 10], h2: [22, 10], h3: [20, 8], h4: [16, 6], h5: [12, 4], h6: [12, 4],
+  ul: [6, 14], ol: [6, 14], blockquote: [12, 14], table: [12, 18], pre: [12, 14], details: [12, 14], hr: [16, 16],
 };
 type Block = { tag: string; children: unknown[] };
 const endsNested = (n: Block) => {

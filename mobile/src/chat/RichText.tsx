@@ -8,7 +8,6 @@ import { Status } from '../components/Status';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
 import { useHue } from '../theme/hue';
-import { STATUS_GLYPH } from '../theme/glyphs';
 import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
@@ -127,7 +126,7 @@ const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string
 const hasSafeLink = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((k.tag === 'a' && SAFE_URL.test(k.attrs.href ?? '')) || hasSafeLink(k)));
 const isSourceChips = (n: Node) => n.tag === 'p' && isSource(n) && hasSafeLink(n);
 const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n));
-const FULL_BLEED = new Set(['table', 'blockquote', 'details']);
+const FULL_BLEED = new Set(['table', 'details']);
 
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте, callout, аккордеон карточкамен бір шетте). */
 function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
@@ -277,7 +276,7 @@ function Inline({ n }: { n: Node | string }) {
     case 'i': case 'em': case 'cite': return <Text style={{ fontStyle: 'italic' }}>{kids}</Text>;
     case 'u': return <Text style={{ textDecorationLine: 'underline' }}>{kids}</Text>;
     case 's': case 'del': return <Text style={{ textDecorationLine: 'line-through' }}>{kids}</Text>;
-    case 'code': return <Text style={{ fontFamily: 'monospace', fontSize: S.CODE.fontSize, color: c.codeText, backgroundColor: c.bgSurface2 }}><Text style={{ fontSize: 5 }}>{'\u00a0'}</Text>{kids}<Text style={{ fontSize: 5 }}>{'\u00a0'}</Text></Text>;
+    case 'code': return <Text style={{ fontFamily: 'monospace', fontSize: S.CODE.fontSize, color: c.codeText, backgroundColor: c.bgSurface2 }}><Text style={{ fontSize: 6 }}>{'\u00a0'}</Text>{kids}<Text style={{ fontSize: 6 }}>{'\u00a0'}</Text></Text>;
     case 'a': {
       const url = n.attrs.href ?? '';
       const ok = SAFE_URL.test(url);
@@ -289,23 +288,43 @@ function Inline({ n }: { n: Node | string }) {
 
 const nodesOf = (n: Node, tags: string[]): Node[] => n.children.flatMap((k) => (typeof k === 'string' ? [] : tags.includes(k.tag) ? [k] : nodesOf(k, tags)));
 
-const DANGER_BQ = /❌|қара тізім|ч[её]рн\w* спис|харам|тыйым|запрещ|тоқтатылған|отозван|доңыз|шошқа|свин/i;
+// Дәйексөздің мағынасына қарай өте жеңіл ашық тік сызық (ауыр фонсыз, Chrome/Antigravity стилінде).
+const CONDITIONAL_BQ = /(рұқсат|халал|разрешен|халяль).{0,90}(тыйым|харам|запрещ)|(тыйым|харам|запрещ).{0,90}(рұқсат|халал|разрешен|халяль)|екі түрі|байланысты|зависит от/i;
+const HARD_DANGER_BQ = /❌|қара тізім|ч[её]рн\w* спис|тоқтатылған|отозван|доңыз|шошқа|свин/i;
+const DANGER_BQ = /харам|тыйым|запрещ/i;
 const WARN_BQ = /⚠|күмәнді|күдікті|ескерту|назар аудар|сомнительн|внимание|осторожн|мерзімі өткен|просрочен/i;
-const FATWA_BQ = /пәтуа|фетв|қмдб|думк|fatua|шариғ|шариат/i;
+const HALAL_BQ = /✅|рұқсат етіл|белсенді|халал|разрешен|халяль|пәтуа|фетв|fatua/i;
+
+const QUOTE_BAR = {
+  light: {
+    danger: '#f2b8b5',
+    warn: '#f2d394',
+    halal: '#a7dfb9',
+    neutral: '#e2e4e8',
+  },
+  dark: {
+    danger: 'rgba(244, 140, 134, 0.45)',
+    warn: 'rgba(245, 200, 114, 0.45)',
+    halal: 'rgba(122, 218, 156, 0.42)',
+    neutral: 'rgba(255, 255, 255, 0.16)',
+  },
+} as const;
+
+function quoteTone(txt: string): 'danger' | 'warn' | 'halal' | 'neutral' {
+  if (HARD_DANGER_BQ.test(txt)) return 'danger';
+  if (CONDITIONAL_BQ.test(txt) || WARN_BQ.test(txt)) return 'warn';
+  if (DANGER_BQ.test(txt)) return 'danger';
+  if (HALAL_BQ.test(txt)) return 'halal';
+  return 'neutral';
+}
 
 function Callout({ n, style }: { n: Node; style?: TextStyle }) {
-  const { c, scheme } = useTheme();
-  const txt = plainOf(n);
-  const tone = DANGER_BQ.test(txt)
-    ? { bg: STATUS[scheme].haram.bg, accent: STATUS[scheme].haram.icon, glyph: STATUS_GLYPH.haram }
-    : WARN_BQ.test(txt)
-      ? { bg: STATUS[scheme].doubt.bg, accent: STATUS[scheme].doubt.icon, glyph: STATUS_GLYPH.doubt }
-      : { bg: c.bgSurface, accent: c.halalFg, glyph: FATWA_BQ.test(txt) ? ('document-text-2' as const) : ('info-circle' as const) };
+  const { scheme } = useTheme();
+  const tone = quoteTone(plainOf(n));
   return (
-    <View style={{ borderRadius: 14, backgroundColor: tone.bg, paddingVertical: 11, paddingRight: 14, paddingLeft: 14, overflow: 'hidden', flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
-      <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3.5, backgroundColor: tone.accent }} />
-      <View style={{ marginTop: 4 }}><Glyph name={tone.glyph} color={tone.accent} size={17} /></View>
-      <View style={{ flex: 1 }}><Blocks nodes={n.children} style={style} /></View>
+    <View style={{ paddingLeft: 14, paddingVertical: 2, marginLeft: 2 }}>
+      <View style={{ position: 'absolute', left: 0, top: 3, bottom: 3, width: 3, borderRadius: 2, backgroundColor: QUOTE_BAR[scheme][tone] }} />
+      <Blocks nodes={n.children} style={style} />
     </View>
   );
 }
@@ -313,7 +332,7 @@ function Callout({ n, style }: { n: Node; style?: TextStyle }) {
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c } = useTheme();
   const S = useTextSize();
-  if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.borderDefault }} />;
+  if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
   if (n.tag in HEAD) return <Blocks nodes={n.children} style={S.HEAD[n.tag]} />;
   if (n.tag === 'ul' || n.tag === 'ol') return <List n={n} style={style} />;
   if (n.tag === 'blockquote') return <Callout n={n} style={style} />;
@@ -332,7 +351,7 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
   const start = parseInt(n.attrs.start ?? '1', 10) || 1;
   const maxDigits = String(start + Math.max(0, items.length - 1)).length;
   const indent = n.tag === 'ol'
-    ? Math.max(LIST.indent, Math.ceil((maxDigits * 10 + 14) * fontScale * S.z))
+    ? Math.max(LIST.olIndent, Math.ceil((maxDigits * 10 + 16) * fontScale * S.z))
     : LIST.indent;
   const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
   return (
@@ -340,20 +359,22 @@ function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: num
       {items.map((li, i) => {
         const inner = li.children.filter((k) => !isList(k)), nested = li.children.filter(isList);
         const after = i === 0 ? 0 : items[i - 1].children.some(isList) ? LIST.nested + 4 : LIST.itemGap;
+        const solidDot = depth <= 1;
         return (
           <View key={i} style={{ paddingLeft: indent, marginTop: after }}>
             {n.tag === 'ol'
-              ? <Text style={[S.LINE, style, { position: 'absolute', left: indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', fontFamily: font.semibold, color: c.textSecondary }]}>{start + i}.</Text>
+              ? <Text style={[S.LINE, style, { position: 'absolute', left: indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', fontFamily: font.regular, color: c.textPrimary, opacity: 0.9 }]}>{start + i}.</Text>
               : (
                 <View style={{
                   position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale * S.z,
                   width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot,
-                  backgroundColor: depth === 0 ? c.textTertiary : 'transparent',
-                  borderWidth: depth === 0 ? 0 : 1.2, borderColor: c.textTertiary,
+                  backgroundColor: solidDot ? c.textPrimary : 'transparent',
+                  opacity: solidDot ? 0.88 : 1,
+                  borderWidth: solidDot ? 0 : 1.3, borderColor: c.textSecondary,
                 }} />
               )}
             <Blocks nodes={inner} style={style} />
-            {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: LIST.deeper - indent }}><List n={k} style={style} depth={depth + 1} /></View>)}
+            {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: depth === 0 ? 4 : 2 }}><List n={k} style={style} depth={depth + 1} /></View>)}
           </View>
         );
       })}

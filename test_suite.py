@@ -3700,7 +3700,8 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.clean_rich("<p>Пайдаланушы тауық етін сұрады.</p>\n<p>Тауық жеңіл.</p>"), "<p>Тауық жеңіл.</p>")
         self.assertEqual(mobile_chat.clean_rich("<p>Пользователь спрашивает о"), "")
         self.assertEqual(mobile_chat.clean_rich("<h3>E120</h3>\n<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p><hr/><p>a</p>"),
-                         "<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p>\n<p>a</p>")
+                         "<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p>\n<hr/>\n<p>a</p>")
+        self.assertEqual(mobile_chat.clean_rich("<hr/><p>Басы</p><hr/>"), "<p>Басы</p>")
         self.assertEqual(mobile_chat.clean_rich("<h3>E12"), "")
         self.assertEqual(mobile_chat.clean_rich("<p>Иә, пайдаланушы таңдайды.</p>"), "<p>Иә, пайдаланушы таңдайды.</p>")
 
