@@ -37,16 +37,24 @@ export const kindOf = (tone: Tone, additive = false): StatusKind =>
 
 function Head({ m }: { m: CardModel }) {
   const { c } = useTheme();
+  const [imgErr, setImgErr] = useState(false);
+  const hasImg = !!m.imageUrl && !imgErr;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        {m.imageUrl
-          ? <Image source={{ uri: m.imageUrl }} style={{ width: 44, height: 44 }} />
-          : <Icon name="image" color={c.textTertiary} size={17.3} />}
+      <View style={{
+        width: 46, height: 46, borderRadius: 12,
+        backgroundColor: hasImg ? '#ffffff' : c.bgSurface2,
+        borderWidth: hasImg ? 1 : 0, borderColor: c.borderDefault,
+        padding: hasImg ? 3 : 0,
+        alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+      }}>
+        {hasImg
+          ? <Image source={{ uri: m.imageUrl }} onError={() => setImgErr(true)} resizeMode="contain" style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
+          : <Icon name="image" color={c.textTertiary} size={18} />}
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ ...type.heading, color: c.textPrimary }}>{m.title}</Text>
-        <Text style={{ ...type.label, color: c.textSecondary }}>{m.subtitle}</Text>
+        {m.subtitle ? <Text style={{ ...type.label, color: c.textSecondary }}>{m.subtitle}</Text> : null}
       </View>
     </View>
   );
@@ -59,7 +67,9 @@ function Verdict({ m }: { m: CardModel }) {
   return (
     <View style={{ gap: 6 }}>
       <Status big kind={kind} />
-      <Text style={{ ...type.body, color: c.textSecondary }}>{kind === 'stopped' ? t('card.revokedSub') : m.bannerSub}</Text>
+      {m.bannerSub || kind === 'stopped'
+        ? <Text style={{ ...type.body, color: c.textSecondary }}>{kind === 'stopped' ? t('card.revokedSub') : m.bannerSub}</Text>
+        : null}
     </View>
   );
 }
@@ -68,8 +78,8 @@ function Advice({ text }: { text: string }) {
   const { c } = useTheme();
   const hue = useHue();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
-      <Icon name="lamp" color={hue('lamp', c.textSecondary)} size={16} />
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault }}>
+      <View style={{ marginTop: 1 }}><Icon name="lamp" color={hue('lamp', c.textSecondary)} size={16} /></View>
       <Text style={{ flex: 1, ...type.label, color: c.textSecondary }}>{text}</Text>
     </View>
   );
@@ -82,7 +92,7 @@ function ERows({ rows }: { rows: ERow[] }) {
       {rows.map((r, i) => {
         const { bg, fg } = STATUS[scheme][kindOf(r.tone, true)];
         return (
-          <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.bgSurface }}>
+          <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 12, backgroundColor: c.bgBase, borderWidth: 1, borderColor: c.borderDefault }}>
             <View style={{ paddingVertical: 3, paddingHorizontal: 8, borderRadius: 8, backgroundColor: bg }}>
               <Text style={{ ...type.labelStrong, color: fg }}>{r.code}</Text>
             </View>
@@ -107,7 +117,7 @@ function Buttons({ items, onPress }: { items: { label: string; primary: boolean 
           style={{
             flexGrow: grow[i], flexBasis: 0, height: 38, borderRadius: 999, paddingHorizontal: 8,
             alignItems: 'center', justifyContent: 'center',
-            backgroundColor: b.primary ? c.tonalBg : c.bgSurface,
+            backgroundColor: b.primary ? c.tonalBg : c.bgBase,
             borderWidth: b.primary ? 0 : 1, borderColor: c.borderDefault,
           }}
         >
@@ -156,14 +166,19 @@ export function Actions({ a }: { a?: CardActions }) {
 }
 
 export function AnswerCard({ m, a }: { m: CardModel; a?: CardActions }) {
+  const { c } = useTheme();
   return (
-    <View style={{ gap: 10 }}>
-      <Head m={m} />
-      <Verdict m={m} />
-      {m.rows ? <ERows rows={m.rows} /> : null}
-      {m.advice ? <Advice text={m.advice} /> : null}
-      {m.buttons ? <Buttons items={m.buttons} onPress={a?.onButton} /> : null}
-      <Actions a={a} />
+    <View style={{ gap: 8 }}>
+      <View style={{ gap: 12, padding: 14, borderRadius: 16, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault }}>
+        <Head m={m} />
+        <Verdict m={m} />
+        {m.rows ? <ERows rows={m.rows} /> : null}
+        {m.advice ? <Advice text={m.advice} /> : null}
+        {m.buttons ? <Buttons items={m.buttons} onPress={a?.onButton} /> : null}
+      </View>
+      <View style={{ paddingHorizontal: 8 }}>
+        <Actions a={a} />
+      </View>
     </View>
   );
 }

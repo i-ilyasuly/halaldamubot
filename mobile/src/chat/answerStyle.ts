@@ -9,15 +9,15 @@ export const SOURCE: TextStyle = { fontSize: 12, lineHeight: 17 }; // «Дере
 export const TABLE_LINE: TextStyle = { fontSize: 16, lineHeight: 22 };
 export const TABLE_TIGHT: TextStyle = { fontSize: 14, lineHeight: 20 };
 export const HEAD: Record<string, TextStyle> = {
-  h1: { fontFamily: font.semibold, fontSize: 24, lineHeight: 34, letterSpacing: -0.6 },
-  h2: { fontFamily: font.semibold, fontSize: 20, lineHeight: 30, letterSpacing: -0.5 },
-  h3: { fontFamily: font.medium, fontSize: 18, lineHeight: 27, letterSpacing: -0.35 },
-  h4: { fontFamily: font.medium, fontSize: 16, lineHeight: 26 },
-  h5: { fontFamily: font.medium, fontSize: 16, lineHeight: 26 },
-  h6: { fontFamily: font.medium, fontSize: 14, lineHeight: 22 },
+  h1: { fontFamily: font.semibold, fontSize: 22, lineHeight: 30, letterSpacing: -0.5 },
+  h2: { fontFamily: font.semibold, fontSize: 19, lineHeight: 27, letterSpacing: -0.4 },
+  h3: { fontFamily: font.semibold, fontSize: 17, lineHeight: 24, letterSpacing: -0.3 },
+  h4: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
+  h5: { fontFamily: font.medium, fontSize: 15, lineHeight: 23 },
+  h6: { fontFamily: font.medium, fontSize: 14, lineHeight: 21 },
 };
 
-export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 14, lineHeight: 19 };
+export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 13.5, lineHeight: 19 };
 
 /** Чаттағы мәтіннің баптаудан таңдалатын өлшемі, пайызбен. */
 export const SIZES = { min: 85, max: 135, step: 5 } as const;
@@ -34,14 +34,15 @@ export function sizesAt(percent: number) {
   return s;
 }
 
-/** Тізім, dp: мәтіннің шегінісі, нөмірдің оң шеті мен мәтіннің арасы, нүкте, ішкі тізім. */
-export const LIST = { indent: 16, number: 6, dot: 5, dotX: 6, dotY: 13.6, nested: 8, deeper: 40 } as const;
-export const CELL = { x: 12, y: 8, radius: 12, tightX: 8 } as const;
+/** Тізім, dp: мәтіннің шегінісі, нөмірдің оң шеті мен мәтіннің арасы, нүкте, ішкі тізім, тармақ арасы. */
+export const LIST = { indent: 18, number: 7, dot: 5, dotX: 6, dotY: 13.2, nested: 8, deeper: 38, itemGap: 6 } as const;
+export const CELL = { x: 12, y: 9, radius: 14, tightX: 9 } as const;
 
 // Блоктың үстіндегі және астындағы бос орын, dp: көрші екеуінің арасы — біріншісінің асты мен екіншісінің үсті.
+// Тақырып өз бөліміне жақын (асты тар), алдыңғы бөлімнен алшақ (үсті кең) тұрады.
 const AROUND: Record<string, readonly [number, number]> = {
-  p: [0, 8], h1: [12, 16], h2: [12, 16], h3: [12, 20], h4: [12, 8], h5: [12, 8], h6: [12, 8],
-  ul: [0, 16], ol: [0, 16], blockquote: [8, 16], table: [8, 24], pre: [8, 8], details: [8, 8], hr: [32, 32],
+  p: [0, 10], h1: [20, 8], h2: [20, 8], h3: [18, 6], h4: [14, 4], h5: [12, 4], h6: [12, 4],
+  ul: [4, 14], ol: [4, 14], blockquote: [10, 14], table: [10, 18], pre: [10, 12], details: [10, 14], hr: [16, 16],
 };
 type Block = { tag: string; children: unknown[] };
 const endsNested = (n: Block) => {
@@ -54,8 +55,12 @@ export const gapBetween = (a: Block, b: Block): number =>
 const MAX_CELL = 200; // мәтін бұдан ұзын болса, келесі жолға көшеді
 const textWidth = (s: string, em: number) => { let w = 0; for (const ch of s) w += ch.length > 1 ? 1.3 : advance(ch); return w * em; };
 
-/** Мәртебе белгісінің ені, dp (Status.tsx: иконкасы 15, арасы 4, шеттері 14). Жазуы жартылай қалың, сондықтан сәл енді. */
-export const statusWidth = (label: string, fontScale: number) => Math.ceil(textWidth(label, 12 * fontScale) * 1.08) + 35;
+/** Мәртебе белгісінің ені, dp (Status.tsx: иконкасы 15, арасы 4, шеттері 14). Қосымша мерзімі болса, соның да ені ескеріледі. */
+export const statusWidth = (label: string, fontScale: number, sub?: string) => {
+  const pill = Math.ceil(textWidth(label, 12 * fontScale) * 1.08) + 35;
+  if (!sub) return pill;
+  return Math.max(pill, Math.ceil(textWidth(sub, 12 * fontScale) * 1.02) + 4);
+};
 
 export type Grid = { widths: number[]; tight: boolean };
 /**
