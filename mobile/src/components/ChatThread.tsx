@@ -21,7 +21,7 @@ import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
-import { DoubleTapLike } from '../chat/DoubleTapLike';
+import { DoubleTapLike, useSelectable } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
 
@@ -80,7 +80,8 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
 export function AssistantText({ text }: { text: string }) {
   const { c } = useTheme();
   const S = useTextSize();
-  return <Text selectable selectionColor={c.select} style={{ ...S.LINE, color: c.textPrimary }}>{text}</Text>;
+  const selectable = useSelectable();
+  return <Text selectable={selectable} selectionColor={c.select} style={{ ...S.LINE, color: c.textPrimary }}>{text}</Text>;
 }
 
 const FIRST = 6; // одан көбі «Тағы N» арқылы ашылады

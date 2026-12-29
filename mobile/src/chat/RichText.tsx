@@ -13,6 +13,7 @@ import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
 import { kindAfter, MARK, MARK_CHAR, SOURCE_MARK, statusLead, wholeStatus } from './marks';
 import { CELL, gapBetween, gridOf, HEAD, LIST, statusWidth } from './answerStyle';
+import { useSelectable } from './DoubleTapLike';
 import { useTextSize } from './textSize';
 
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
@@ -132,6 +133,7 @@ const FULL_BLEED = new Set(['table', 'details']);
 function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
   const { c } = useTheme();
   const S = useTextSize();
+  const selectable = useSelectable();
   const out: React.ReactNode[] = [];
   let parts: React.ReactNode[] = [];
   let run: (Node | string)[] = [];
@@ -151,7 +153,7 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
   };
   const flush = () => {
     flushRun();
-    if (parts.length) out.push(<Text key={out.length} selectable selectionColor={c.select} style={[S.LINE, { color: c.textPrimary, marginTop: top }, style]}>{parts}</Text>);
+    if (parts.length) out.push(<Text key={out.length} selectable={selectable} selectionColor={c.select} style={[S.LINE, { color: c.textPrimary, marginTop: top }, style]}>{parts}</Text>);
     parts = [];
   };
   for (const n of nodes) {
@@ -388,6 +390,7 @@ function Code({ n }: { n: Node }) {
   const { c } = useTheme();
   const S = useTextSize();
   const hue = useHue();
+  const selectable = useSelectable();
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 1200); return () => clearTimeout(timer); }, [done]);
   const text = plainOf(n).replace(/^\n+|\s+$/g, '');
@@ -402,7 +405,7 @@ function Code({ n }: { n: Node }) {
           <Icon name={done ? 'ok' : 'copy'} color={done ? hue('ok', c.textSecondary) : c.textSecondary} size={16} />
         </Pressable>
       </View>
-      <Text selectable selectionColor={c.select} style={{ ...S.CODE, color: c.textPrimary, padding: 12 }}>{text}</Text>
+      <Text selectable={selectable} selectionColor={c.select} style={{ ...S.CODE, color: c.textPrimary, padding: 12 }}>{text}</Text>
     </View>
   );
 }

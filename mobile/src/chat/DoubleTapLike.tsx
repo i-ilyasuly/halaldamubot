@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, StyleProp, View, ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -14,6 +14,16 @@ const BADGE = 68;
 const IN_MS = 180;
 const HOLD_MS = 340;
 const OUT_MS = 240;
+// Android TextView екі рет басқанда сөзді 300 мс аралығында белгілейді; бірінші қысқа түртуден кейін
+// мәтін белгілеуін 340 мс-қа өшіріп, екінші түртуді тек лайкке қалдырамыз. Ұзақ басып тұруға (>260 мс) тиіспейді.
+const LOCK_MS = 340;
+
+const SelectableContext = createContext(true);
+
+/** Мәтін белгілеуге (select) рұқсат па: DoubleTapLike сыртында әрқашан true. */
+export function useSelectable(): boolean {
+  return useContext(SelectableContext);
+}
 
 type Burst = { key: number; x: number; y: number };
 
@@ -93,12 +103,35 @@ export function DoubleTapLike({
 
   const seq = useRef(0);
   const [burst, setBurst] = useState<Burst | null>(null);
+  const [lockSelect, setLockSelect] = useState(false);
+  const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const downAt = useSharedValue(0);
+  const downX = useSharedValue(0);
+  const downY = useSharedValue(0);
+  const moved = useSharedValue(false);
+
+  useEffect(() => () => {
+    if (lockTimer.current) clearTimeout(lockTimer.current);
+  }, []);
+
+  const suppressSelect = useCallback((ms: number = LOCK_MS) => {
+    setLockSelect(true);
+    const sel = (globalThis as { getSelection?: () => { removeAllRanges?: () => void } | null }).getSelection?.();
+    sel?.removeAllRanges?.();
+    if (lockTimer.current) clearTimeout(lockTimer.current);
+    lockTimer.current = setTimeout(() => {
+      lockTimer.current = null;
+      setLockSelect(false);
+    }, ms);
+  }, []);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     box.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
   }, []);
 
   const trigger = useCallback((rawX: number, rawY: number) => {
+    suppressSelect(LOCK_MS);
     const { w, h } = box.current;
     const pad = BADGE / 2 + 4;
     const x = w > pad * 2 ? Math.min(w - pad, Math.max(pad, rawX)) : w > 0 ? w / 2 : Math.max(pad, rawX);
@@ -107,7 +140,7 @@ export function DoubleTapLike({
     setBurst({ key: seq.current, x, y });
     // Бұрыннан «ұнады» тұрса (Instagram-дағыдай) өшірмейді және қайта сұрау жібермейді, тек анимацияны көрсетеді.
     if (!likedRef.current) onLikeRef.current();
-  }, []);
+  }, [suppressSelect]);
 
   const tap = useMemo(
     () =>
@@ -117,18 +150,53 @@ export function DoubleTapLike({
         .maxDuration(260)
         .maxDelay(280)
         .maxDistance(24)
+        .onTouchesDown((e) => {
+          'worklet';
+          const pt = e.changedTouches[0];
+          if (!pt || e.numberOfTouches > 1) {
+            moved.set(true);
+            return;
+          }
+          downAt.set(Date.now());
+          downX.set(pt.absoluteX);
+          downY.set(pt.absoluteY);
+          moved.set(false);
+        })
+        .onTouchesMove((e) => {
+          'worklet';
+          const pt = e.changedTouches[0];
+          if (!pt || moved.get()) return;
+          if (Math.hypot(pt.absoluteX - downX.get(), pt.absoluteY - downY.get()) > 16) {
+            moved.set(true);
+          }
+        })
+        .onTouchesUp(() => {
+          'worklet';
+          // Тек қысқа түртуде (<260 мс, жылжымаған) екінші түрту мәтінді белгілеп кетпеуі үшін уақытша бұғаттаймыз.
+          // Ұзақ басып тұрса (>260 мс), тиіспейміз — Android/iOS мәтін белгілеуі қалыпты ашылады.
+          if (!moved.get() && Date.now() - downAt.get() <= 260) {
+            scheduleOnRN(suppressSelect, LOCK_MS);
+          }
+        })
         .onEnd((e, ok) => {
           'worklet';
           if (!ok) return;
           scheduleOnRN(trigger, e.x, e.y);
         }),
-    [enabled, trigger],
+    [enabled, suppressSelect, trigger, downAt, downX, downY, moved],
   );
 
   return (
     <GestureDetector gesture={tap}>
-      <View collapsable={false} onLayout={onLayout} style={[{ position: 'relative' }, style]}>
-        {children}
+      <View
+        collapsable={false}
+        pointerEvents={lockSelect ? 'box-only' : 'auto'}
+        onLayout={onLayout}
+        style={[{ position: 'relative' }, style]}
+      >
+        <SelectableContext.Provider value={!lockSelect}>
+          {children}
+        </SelectableContext.Provider>
         {burst ? (
           <LikeBurst
             key={burst.key}
