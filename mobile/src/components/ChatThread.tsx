@@ -21,6 +21,7 @@ import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
+import { DoubleTapLike } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
 
@@ -191,12 +192,17 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     if (m.streaming) typing.add(m.id);
     const live = typing.has(m.id) && !typed[m.id];
     const cityChips = m.cityList?.length ? m.cityList.slice(0, 6) : CITIES.slice(0, 5);
+    const canLike = !m.ask && !m.streaming && !(live && m.html) && !!(m.text || m.html);
     return (
       <View style={{ gap: 14 }}>
-        {m.html || m.text ? <View style={{ paddingHorizontal: INSET }}>{m.html ? (live
-          ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
-          : <RichText html={m.html} />)
-          : <AssistantText text={m.text} />}</View> : null}
+        {m.html || m.text ? (
+          <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
+            {m.html ? (live
+              ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
+              : <RichText html={m.html} />)
+              : <AssistantText text={m.text} />}
+          </DoubleTapLike>
+        ) : null}
         {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} /> : null}
         {m.card && (!m.html || (!m.streaming && !live)) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
