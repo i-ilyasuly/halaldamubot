@@ -38,6 +38,7 @@ function Wave({ layer, i, size, color, clock, still }: Part & { layer: Layer; i:
 
 // Шамның артындағы жылы жарық.
 function Glow({ size, clock, still }: Part) {
+  const lampId = React.useId();
   const wide = size * 1.5;
   const style = useAnimatedStyle(() => {
     const k = still ? 0.7 : 0.5 + 0.5 * Math.cos((clock.get() / 1500) * 2 * Math.PI);
@@ -46,8 +47,8 @@ function Glow({ size, clock, still }: Part) {
   return (
     <Animated.View style={[{ position: 'absolute', left: (size - wide) / 2, top: (size - wide) / 2 }, style]}>
       <Svg width={wide} height={wide}>
-        <Defs><RadialGradient id="lamp" cx="50%" cy="50%" r="50%"><Stop offset="0" stopColor="#ffcf4d" stopOpacity={0.7} /><Stop offset="1" stopColor="#ffcf4d" stopOpacity={0} /></RadialGradient></Defs>
-        <Rect width={wide} height={wide} fill="url(#lamp)" />
+        <Defs><RadialGradient id={lampId} cx="50%" cy="50%" r="50%"><Stop offset="0" stopColor="#ffcf4d" stopOpacity={0.7} /><Stop offset="1" stopColor="#ffcf4d" stopOpacity={0} /></RadialGradient></Defs>
+        <Rect width={wide} height={wide} fill={`url(#${lampId})`} />
       </Svg>
     </Animated.View>
   );

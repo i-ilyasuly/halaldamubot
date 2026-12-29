@@ -127,7 +127,7 @@ export class DailyLimit extends Error {}
 
 export type StreamHandlers = {
   onDelta: (html: string) => void;
-  onStatus?: (step: string) => void;
+  onStatus?: (step: string, label?: string) => void;
   onItems?: (items: AgentItem[]) => void;
   onProducts?: (products: ApiProduct[]) => void;
   onTitle?: (title: string, icon?: string) => void; // want_title берілсе, жауаптан кейін келеді
@@ -257,14 +257,14 @@ export async function askAgent(
           buf = done ? '' : lines.pop() ?? '';
           for (const line of lines) {
             if (!line.trim()) continue;
-            let ev: { type: string; html?: string; step?: string; title?: string; icon?: string; more?: boolean } & AgentReply;
+            let ev: { type: string; html?: string; step?: string; label?: string; title?: string; icon?: string; more?: boolean } & AgentReply;
             try {
               ev = JSON.parse(line);
             } catch {
               continue; // бүлінген жол ағынды құлатпайды
             }
             if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
-            else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step);
+            else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step, ev.label);
             else if (ev.type === 'items') on?.onItems?.(ev.items);
             else if (ev.type === 'products') on?.onProducts?.(ev.products ?? []);
             else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }

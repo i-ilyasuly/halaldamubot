@@ -2,6 +2,9 @@ import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { splitTitle } from './topics';
 import type { Chat, Message } from './types';
+import type { ThinkKind } from '../theme/glyphs';
+
+export type BusyState = { label: string; icon: ThinkKind };
 
 // Чаттар тек осы телефонда, әр аккаунтқа бөлек сақталады.
 const MAX_CHATS = 60;
@@ -11,10 +14,10 @@ const KEEP_PLACE_DETAILS_CHATS = 5;
 type State = {
   ready: boolean;
   chats: Chat[];
-  currentId: string | null;      // null — бос жаңа чат
-  view: 'chat' | 'history';      // чат табын қайта басқанда ауысады
-  busy: Record<string, string>;  // chatId -> жүктелу жазуы
-  opened: number;                // тарихтан чат ашылған сайын өседі: чат соңғы сұрақтан бастап көрсетіледі
+  currentId: string | null;          // null — бос жаңа чат
+  view: 'chat' | 'history';          // чат табын қайта басқанда ауысады
+  busy: Record<string, BusyState>;   // chatId -> жүктелу жазуы мен иконкасы
+  opened: number;                    // тарихтан чат ашылған сайын өседі: чат соңғы сұрақтан бастап көрсетіледі
 };
 let state: State = { ready: false, chats: [], currentId: null, view: 'chat', busy: {}, opened: 0 };
 const subs = new Set<() => void>();
@@ -127,9 +130,9 @@ export const chatStore = {
       const of = c.messages.filter((m) => m.role === 'user').pop()?.id;
       return { ...c, memory: [...c.memory, { role: 'user' as const, text: user, of }, { role: 'model' as const, text: model, of }].slice(-12) };
     }),
-  setBusy: (id: string, label: string | null) => {
+  setBusy: (id: string, label: string | null, icon: ThinkKind = 'think') => {
     const busy = { ...state.busy };
-    if (label) busy[id] = label; else delete busy[id];
+    if (label) busy[id] = { label, icon }; else delete busy[id];
     set({ busy });
   },
   rename: (id: string, title: string) => edit(id, (c) => ({ ...c, title: title.trim().slice(0, 60) || c.title })),

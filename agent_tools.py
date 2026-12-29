@@ -406,6 +406,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 "saved": False,
                 "message": "Қала атауы түсініксіз болды. Қазақстан қалаларының бірін нақты жазуды сұра (мысалы: Алматы, Астана, Шымкент, Қарағанды).",
             }
+        ctx.notify(f"«{canonical}» қаласы сақталуда…", f"Сохраняю город «{canonical}»…")
         try:
             from db_core import set_user_city
             if ctx.chat_id:  # мобильді қосымшада (chat_id=0) пайдаланушы жазбасы ашылмайды
@@ -417,6 +418,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         ctx.needs_city_clarification = False
         return {"saved": True, "city": canonical}
 
+    def _short_label(val: str, limit: int = 16) -> str:
+        s = re.sub(r'[«»"\'`<>]+', "", str(val or "")).strip()
+        s = re.sub(r"\s+", " ", s)
+        return s if len(s) <= limit else s[: max(4, limit - 1)].rstrip() + "…"
+
     def search_qmdb_companies(query: str, city: str = "", active_only: bool = False, limit: int = 8) -> dict:
         """ҚМДБ Halal Damu ресми базасынан мекеме, бренд, кафе, мейрамхана, зауыт немесе өнім атауы бойынша іздейді.
 
@@ -427,21 +433,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             limit: Қайтарылатын ең көп нәтиже саны (әдепкі 8).
         """
         ctx.tools_called.append("search_qmdb_companies")
-        ctx.notify("ҚМДБ базасынан ізделуде...", "Ищу в базе ДУМК...")
         clean_q = _safe_str(query, 150)
         clean_city = _safe_str(city, 80)
         safe_lim = _safe_limit(limit, default=8, lo=1, hi=15)
 
         from search_logic import search_data, extract_city_from_text
-        raw_items = search_data(clean_q) or []
-        companies = [i for i in raw_items if i.get("type") == "Мекеме"]
-        if not companies:
-            # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
-            studied = _studied(ctx, clean_q)
-            if studied:
-                return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
-        all_cities = _detect_distinct_cities(companies)
-
         effective_city_raw = clean_city or ctx.user_city
         effective_city = ""
         city_stems = None
@@ -449,6 +445,25 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             cname, stems = extract_city_from_text(effective_city_raw)
             effective_city = cname or effective_city_raw
             city_stems = stems or [effective_city_raw.lower()[:5]]
+
+        q_lbl = _short_label(clean_q, 14 if effective_city else 16)
+        if q_lbl and effective_city:
+            ctx.notify(f"«{q_lbl}» ({effective_city}) ізделуде…", f"Ищу «{q_lbl}» ({effective_city})…")
+        elif q_lbl:
+            ctx.notify(f"Базадан «{q_lbl}» ізделуде…", f"Ищу «{q_lbl}» в базе…")
+        else:
+            ctx.notify("ҚМДБ базасынан ізделуде…", "Ищу в базе ДУМК…")
+
+        raw_items = search_data(clean_q) or []
+        companies = [i for i in raw_items if i.get("type") == "Мекеме"]
+        if not companies:
+            # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
+            if "search_studied_products" in ctx.extra_tools:
+                ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
+            studied = _studied(ctx, clean_q)
+            if studied:
+                return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
+        all_cities = _detect_distinct_cities(companies)
 
         # Егер пайдаланушы қаласы белгісіз болса және бренд 2+ қалада болса (тіпті 1 жазбада 10 қала жазылса да!) -> қаласын сұраймыз!
         if not effective_city and len(all_cities) >= 2:
@@ -554,7 +569,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             company_id: Мекеменің ID нөмірі (мысалы: '16605').
         """
         ctx.tools_called.append("get_company_details")
-        ctx.notify("Мекеме деректері ашылуда...", "Открываю данные заведения...")
+        ctx.notify("Сертификат деректері ашылуда…", "Открываю данные сертификата…")
         clean_id = _safe_str(company_id, 40)
         from db_core import get_item_by_id
         item = get_item_by_id("c", clean_id)
@@ -570,8 +585,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             query: Е-код (мысалы: 'E120', 'E476') немесе қоспа атауы/сипаттамасы (мысалы: 'кармин', 'қызыл бояғыш').
         """
         ctx.tools_called.append("search_qmdb_ingredients")
-        ctx.notify("Е-қоспалар базасы тексерілуде...", "Проверяю базу Е-добавок...")
         clean_q = _safe_str(query, 150)
+        q_lbl = _short_label(clean_q, 14)
+        if q_lbl:
+            ctx.notify(f"«{q_lbl}» қоспасы тексерілуде…", f"Проверяю добавку «{q_lbl}»…")
+        else:
+            ctx.notify("Е-қоспалар базасы тексерілуде…", "Проверяю базу Е-добавок…")
         from search_logic import search_data
         raw_items = search_data(clean_q) or []
         ings = [i for i in raw_items if i.get("type") == "Қоспа"]
@@ -589,10 +608,16 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             limit: Қайтарылатын ең көп нәтиже саны (әдепкі 5).
         """
         ctx.tools_called.append("search_by_category")
-        ctx.notify("Санат бойынша тізім ізделуде...", "Ищу по категории...")
         clean_cat = _safe_str(category, 80)
         clean_city = _safe_str(city, 80) or ctx.user_city
         safe_lim = _safe_limit(limit, default=5, lo=1, hi=10)
+        cat_lbl = _short_label(clean_cat, 14)
+        if clean_city and cat_lbl:
+            ctx.notify(f"{clean_city}: «{cat_lbl}» ізделуде…", f"{clean_city}: ищу «{cat_lbl}»…")
+        elif cat_lbl:
+            ctx.notify(f"«{cat_lbl}» тізімі ізделуде…", f"Ищу список «{cat_lbl}»…")
+        else:
+            ctx.notify("Санат бойынша ізделуде…", "Ищу по категории…")
 
         from search_logic import detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
         cat_key = detect_category_key_for_item(clean_cat) or clean_cat.lower()
@@ -638,7 +663,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                     else "Пайдаланушы әлі геолокациясын жібермеді. Одан төмендегі «📍 Орнымды бөлісу» батырмасы арқылы орнын жіберуді сұра."
                 ),
             }
-        ctx.notify("Жақын маңдағы халал орындар ізделуде...", "Ищу ближайшие халяль-места...")
+        cat_lbl = _short_label(clean_cat, 14)
+        if cat_lbl:
+            ctx.notify(f"Жақын «{cat_lbl}» ізделуде…", f"Ищу «{cat_lbl}» рядом…")
+        else:
+            ctx.notify("Жақын халал орындар ізделуде…", "Ищу халяль-места рядом…")
         lat, lon = ctx.user_location
         from search_logic import get_nearby_companies_by_category
         items = get_nearby_companies_by_category(lat, lon, category_key=cat_key, lang=ctx.lang) or []
@@ -658,8 +687,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             query: Тексерілетін бренд немесе өнім атауы.
         """
         ctx.tools_called.append("check_violators_blacklist")
-        ctx.notify("Қара тізім тексерілуде...", "Проверяю чёрный список...")
         clean_q = _safe_str(query, 150)
+        q_lbl = _short_label(clean_q, 12)
+        if q_lbl:
+            ctx.notify(f"«{q_lbl}» қара тізімнен тексерілуде…", f"Проверяю «{q_lbl}» в чёрном списке…")
+        else:
+            ctx.notify("Қара тізім тексерілуде…", "Проверяю чёрный список…")
         try:
             from db_core import check_violators_db
             res = check_violators_db(clean_q, lang=ctx.lang)
@@ -678,9 +711,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             barcode: Тек сандардан тұратын 8–14 таңбалы штрих-код (мысалы: '4870001234567').
         """
         ctx.tools_called.append("lookup_barcode")
-        ctx.notify("Штрих-код тексерілуде...", "Проверяю штрих-код...")
         from search_logic import lookup_barcode_openfoodfacts, search_data
         clean_code = re.sub(r"\D+", "", _safe_str(barcode, 32))[:18]
+        if clean_code:
+            ctx.notify(f"Штрих-код {clean_code[:14]} тексерілуде…", f"Проверяю штрих-код {clean_code[:14]}…")
+        else:
+            ctx.notify("Штрих-код тексерілуде…", "Проверяю штрих-код…")
         if ctx.is_mobile and clean_code:
             try:
                 import org_catalog
@@ -730,9 +766,13 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             item_b: Екінші бренд/мекеме/қоспа атауы.
         """
         ctx.tools_called.append("compare_halal_items")
-        ctx.notify("Екі нұсқа салыстырылуда...", "Сравниваю оба варианта...")
         clean_a = _safe_str(item_a, 120)
         clean_b = _safe_str(item_b, 120)
+        a_lbl, b_lbl = _short_label(clean_a, 9), _short_label(clean_b, 9)
+        if a_lbl and b_lbl:
+            ctx.notify(f"«{a_lbl}» мен «{b_lbl}» салыстырылуда…", f"Сравниваю «{a_lbl}» и «{b_lbl}»…")
+        else:
+            ctx.notify("Екі нұсқа салыстырылуда…", "Сравниваю оба варианта…")
         from search_logic import search_data
         res_a = search_data(clean_a) or []
         res_b = search_data(clean_b) or []
@@ -749,12 +789,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             query: ҚАЗАҚША 2-6 түйін сөз, синонимімен қоса; сұрақ орысша болса, аударып жаз (мысалы: 'желатин', 'креветка асшаян теңіз өнімдері', 'құрбандық шалу', 'темекі шегу').
         """
         ctx.tools_called.append("search_qmdb_official_sites")
-        ctx.notify("ҚМДБ ресми сайттарынан ізделуде...", "Ищу на официальных сайтах ДУМК...")
         clean_q = _safe_str(query, 200)
         api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
 
         # Алдымен fatua.kz-тің өзінен: ресми мәтіннің өзі, тегін. Gemini-дің Google іздеуі тек ақылы, қосымшада ол жоқ.
         import fatwas
+        if fatwas.find(clean_q):
+            ctx.notify("fatua.kz пәтуалары оқылуда…", "Читаю фетвы на fatua.kz…")
+        else:
+            ctx.notify("ҚМДБ ресми сайттары қаралуда…", "Ищу на сайтах ДУМК…")
         docs = fatwas.search(clean_q)
         if docs:
             ctx.sources = [{"title": d["title"], "url": d["url"]} for d in docs]
@@ -850,6 +893,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             topic: Қажетті бағыт (мысалы: 'пәтуа', 'мешіт', 'кітап', 'зекет', 'құрбандық', 'қажылық', '1511').
         """
         ctx.tools_called.append("get_qmdb_digital_resources")
+        ctx.notify("ҚМДБ ресми байланыстары ашылуда…", "Открываю контакты ДУМК…")
         return {
             "topic": _safe_str(topic, 80),
             "resources": QMDB_DIGITAL_RESOURCES,
@@ -885,8 +929,15 @@ def studied_tool(ctx: AgentToolContext) -> dict:
             query: Бренд пен тауар атауы бірге, мысалы: 'Natige айран'.
         """
         ctx.tools_called.append("search_studied_products")
-        ctx.notify("Базадан ізделуде...", "Ищу в базе...")
-        result, cards = org_catalog.look(_safe_str(query, 150), ctx.lang)
+        clean_q = _safe_str(query, 150)
+        q_raw = re.sub(r'[«»"\'`<>]+', "", clean_q)
+        q_raw = re.sub(r"\s+", " ", q_raw).strip()
+        q_lbl = q_raw if len(q_raw) <= 14 else q_raw[:13].rstrip() + "…"
+        if q_lbl:
+            ctx.notify(f"Зерттелген «{q_lbl}» тексерілуде…", f"Проверяю товар «{q_lbl}»…")
+        else:
+            ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
+        result, cards = org_catalog.look(clean_q, ctx.lang)
         ctx.show_products(cards)
         return result or {"found": False, "message": "Бұл тауар біздің зерттеуде жоқ. Мекеменің ҚМДБ сертификатын search_qmdb_companies арқылы тексер."}
 

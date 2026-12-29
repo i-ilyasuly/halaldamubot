@@ -92,7 +92,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   running.set(chatId, stopper);
   // Сұрақта штрихкод жазылса (8 не 12–14 сан), базадан іздеу — сол штрихкодты тексеру.
   const code = !photo && /(?<!\d)(\d{8}|\d{12,14})(?!\d)/.test(q);
-  chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : code ? 'step.barcodeRun' : 'step.think'));
+  chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : code ? 'step.barcodeRun' : 'step.think'), photo ? 'photo' : code ? 'barcode' : 'think');
   // Жауап келе бастағанда бірден көрсетіледі, соңында карточкалармен толықтырылады.
   let draft: string | null = null;
   const show = (p: Partial<Message>) => {
@@ -102,14 +102,32 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     draft = m.id;
     chatStore.add(chatId, m);
   };
-  const STEPS = { search: code ? 'step.barcodeRun' : 'step.searchRun', web: 'step.web', places: 'step.placesRun', think: 'step.think' } as const;
+  const STEPS = {
+    search: code ? 'step.barcodeRun' : 'step.searchRun',
+    web: 'step.web',
+    places: 'step.placesRun',
+    photo: 'step.photoRun',
+    barcode: 'step.barcodeRun',
+    think: 'step.think',
+  } as const;
+  const STEP_ICON = {
+    search: code ? 'barcode' : 'base',
+    web: 'web',
+    places: 'places',
+    photo: 'photo',
+    barcode: 'barcode',
+    think: 'think',
+  } as const;
   let begun = false;
   const handlers = {
-    onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing')); },
-    onStatus: (step: string) => {
+    onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'think'); },
+    onStatus: (step: string, label?: string) => {
       if ((code || photo) && !begun && step === 'think') return; // сурет не штрихкод жіберілсе, алғашқы қадамы — соны қарау
       begun = true;
-      if (!stopper.signal.aborted) chatStore.setBusy(chatId, t(STEPS[step as keyof typeof STEPS] ?? 'step.think'));
+      if (stopper.signal.aborted) return;
+      const key = step as keyof typeof STEPS;
+      const clean = (label || '').trim();
+      chatStore.setBusy(chatId, clean || t(STEPS[key] ?? 'step.think'), STEP_ICON[key] ?? 'think');
     },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
@@ -329,7 +347,7 @@ export async function currentLocation(fresh = false): Promise<{ lat: number; lon
 }
 
 export async function shareLocation(chatId: string, question?: string) {
-  chatStore.setBusy(chatId, t('step.placesRun'));
+  chatStore.setBusy(chatId, t('step.placesRun'), 'places');
   try {
     const loc = await currentLocation().catch(() => undefined);
     // Орналасу анықталмаса — сервер қатесі емес: қайта бөлісу не қала таңдау ұсынылады.
@@ -349,7 +367,7 @@ export async function shareLocation(chatId: string, question?: string) {
 }
 
 export async function radius(chatId: string, m: Message, i: number) {
-  chatStore.setBusy(chatId, t('step.placesRun'));
+  chatStore.setBusy(chatId, t('step.placesRun'), 'places');
   const loc = lastLoc ?? m.places?.me ?? (await currentLocation().catch(() => null));
   if (!loc) { chatStore.setBusy(chatId, null); return; }
   try { await nearby(chatId, loc.lat, loc.lon, radiiOf(m.places?.brand)[i], { kind: m.places?.kind ?? 'visit', about: m.places?.about }, false, m.id); } catch { /* радиус ауыстыру сәтсіз — ескі нәтиже қалады */ }

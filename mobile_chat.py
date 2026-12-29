@@ -227,14 +227,29 @@ def strip_tables(rich):
     return re.sub(r"(?is)<table\b.*\Z", "", rich).strip()
 
 
+def _clean_status_label(label):
+    """Күй жазуын қосымшаның бір жолына сыятындай тазалайды (ellipsis + ұзындық шегі)."""
+    s = re.sub(r"\s+", " ", str(label or "")).strip()
+    if not s:
+        return ""
+    s = re.sub(r"\.{3,}", "…", s)
+    if len(s) > 42:
+        s = s[:41].rstrip(" .…") + "…"
+    return s
+
+
 def status_step(label):
-    """Боттың ұзын күй жазуынан қосымшаға қысқа кезең аты."""
+    """Боттың күй жазуынан қосымшаға қысқа кезең аты мен иконка түрі."""
     low = str(label or "").lower()
-    if "сайт" in low:
+    if "штрих" in low or "barcode" in low:
+        return "barcode"
+    if "сурет" in low or "фото" in low:
+        return "photo"
+    if any(k in low for k in ("сайт", "fatua", "пәтуа", "фетв", "байланыс", "контакт")):
         return "web"
-    if "орын" in low or "мест" in low:
+    if any(k in low for k in ("орын", "мест", "жақын", "рядом", "ближайш", "қала", "город")):
         return "places"
-    if "дайындал" in low or "готовлю" in low:
+    if any(k in low for k in ("дайындал", "готовлю", "ойлан", "думаю")):
         return "think"
     return "search"
 
@@ -567,11 +582,20 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
                 trace("delta", chars=len(rich))
             events.put({"type": "delta", "html": rich})
 
+    def on_status(label):
+        if stop_event.is_set():
+            return
+        ev = {"type": "status", "step": status_step(label)}
+        clean = _clean_status_label(label)
+        if clean:
+            ev["label"] = clean
+        events.put(ev)
+
     def work():
         res = _run(params, run_agent, stream_callback=on_delta, items_callback=on_items,
                    stop_check=stop_event.is_set,
                    products_callback=lambda cards: None if stop_event.is_set() else events.put({"type": "products", "products": cards}),
-                   status_callback=lambda label: None if stop_event.is_set() else events.put({"type": "status", "step": status_step(label)}), **timed)
+                   status_callback=on_status, **timed)
         if stop_event.is_set():
             return
         if not res:

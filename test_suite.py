@@ -3486,8 +3486,70 @@ class TestMobileChat(unittest.TestCase):
         events = [json.loads(x) for x in lines]
         self.assertEqual([e["type"] for e in events], ["status", "items", "delta", "final"])
         self.assertEqual(events[0]["step"], "search")
+        self.assertEqual(events[0]["label"], "ҚМДБ базасынан ізделуде…")
         self.assertEqual(len(events[1]["items"]), 2)
         self.assertEqual(events[2]["html"], "<p>Міне</p>")
+
+    def test_status_step_and_dynamic_labels(self):
+        import mobile_chat
+        from agent_tools import AgentToolContext, build_agent_tools
+
+        # 6 иконка кезеңі дұрыс жіктеледі
+        self.assertEqual(mobile_chat.status_step("Базадан «Bahandi» ізделуде…"), "search")
+        self.assertEqual(mobile_chat.status_step("fatua.kz пәтуалары оқылуда…"), "web")
+        self.assertEqual(mobile_chat.status_step("ҚМДБ ресми байланыстары ашылуда…"), "web")
+        self.assertEqual(mobile_chat.status_step("Жақын «кафе» ізделуде…"), "places")
+        self.assertEqual(mobile_chat.status_step("«Алматы» қаласы сақталуда…"), "places")
+        self.assertEqual(mobile_chat.status_step("Штрих-код 4870001234567 тексерілуде…"), "barcode")
+        self.assertEqual(mobile_chat.status_step("Сурет талдануда…"), "photo")
+        self.assertEqual(mobile_chat.status_step("Жауап дайындалуда…"), "think")
+        self.assertEqual(mobile_chat.status_step("Қара тізім тексерілуде…"), "search")
+        self.assertEqual(mobile_chat.status_step("Зерттелген тауарлар тексерілуде…"), "search")
+
+        # Ұзын жазу 42 таңбадан аспайды, «...» -> «…»
+        self.assertEqual(mobile_chat._clean_status_label("Базадан ізделуде..."), "Базадан ізделуде…")
+        long_lbl = mobile_chat._clean_status_label("А" * 60)
+        self.assertLessEqual(len(long_lbl), 42)
+        self.assertTrue(long_lbl.endswith("…"))
+
+        # Стримингте нақты күй жазуы (label) step-пен бірге келеді
+        def run(**kw):
+            kw["status_callback"]("Базадан «Bahandi» ізделуде…")
+            kw["status_callback"]("fatua.kz пәтуалары оқылуда…")
+            kw["status_callback"]("Жауап дайындалуда…")
+            return self._result()
+
+        st, lines = mobile_chat.handle_stream(self._db(), {"text": "баханди"}, "i", "ip", run)
+        self.assertEqual(st, 200)
+        statuses = [(e["step"], e.get("label")) for e in (json.loads(x) for x in lines) if e["type"] == "status"]
+        self.assertEqual(statuses, [
+            ("search", "Базадан «Bahandi» ізделуде…"),
+            ("web", "fatua.kz пәтуалары оқылуда…"),
+            ("think", "Жауап дайындалуда…"),
+        ])
+
+        # Құралдар нақты нысан атауымен күй жібереді (қазақша және орысша)
+        seen_kz = []
+        ctx_kz = AgentToolContext(chat_id=0, lang="kz", status_callback=seen_kz.append, is_mobile=True)
+        tools_kz = build_agent_tools(ctx_kz)
+        tools_kz["search_qmdb_companies"]("Bahandi")
+        tools_kz["search_qmdb_ingredients"]("E120")
+        tools_kz["check_violators_blacklist"]("Шұжық")
+        tools_kz["compare_halal_items"]("E120", "E162")
+        tools_kz["get_qmdb_digital_resources"]("пәтуа")
+        self.assertTrue(any("Bahandi" in s for s in seen_kz), seen_kz)
+        self.assertTrue(any("E120" in s for s in seen_kz), seen_kz)
+        self.assertTrue(any("қара тізім" in s for s in seen_kz), seen_kz)
+        self.assertTrue(any("салыстырылуда" in s for s in seen_kz), seen_kz)
+        self.assertTrue(any("байланыстары" in s for s in seen_kz), seen_kz)
+
+        seen_ru = []
+        ctx_ru = AgentToolContext(chat_id=0, lang="ru", status_callback=seen_ru.append, is_mobile=True)
+        tools_ru = build_agent_tools(ctx_ru)
+        tools_ru["search_qmdb_companies"]("Bahandi")
+        tools_ru["search_qmdb_ingredients"]("E120")
+        self.assertTrue(any("Ищу «Bahandi»" in s for s in seen_ru), seen_ru)
+        self.assertTrue(any("добавку «E120»" in s for s in seen_ru), seen_ru)
 
     def test_new_chat_gets_a_model_title_after_the_answer(self):
         import mobile_chat

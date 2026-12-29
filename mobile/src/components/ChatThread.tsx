@@ -17,6 +17,7 @@ import { ProductList } from '../products/ProductList';
 import { useHue } from '../theme/hue';
 import { Icon } from './Icon';
 import type { AgentItem } from '../api/client';
+import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { RichText, StreamingText } from '../chat/RichText';
@@ -125,12 +126,8 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
   );
 }
 
-// Қадамның жазуынан иконкасы: қалғанының бәрінде («Ойлануда…», «Жауап жазылуда…») шам жанып тұрады.
-const STEP = { 'step.searchRun': 'base', 'step.web': 'web', 'step.placesRun': 'places', 'step.photoRun': 'photo', 'step.barcodeRun': 'barcode' } as const;
-const STEPS = Object.keys(STEP) as (keyof typeof STEP)[];
-function Busy({ label }: { label: string }) {
-  const at = STEPS.find((k) => t(k) === label);
-  return <Thinking label={label} icon={at ? STEP[at] : 'think'} />;
+function Busy({ status }: { status: BusyState }) {
+  return <Thinking label={status.label} icon={status.icon} />;
 }
 
 export type ThreadActions = {
@@ -164,7 +161,7 @@ export type TurnLayout = {
 };
 
 type Props = {
-  turns: Turn[]; busy?: string; actions: ThreadActions; layout: TurnLayout;
+  turns: Turn[]; busy?: BusyState; actions: ThreadActions; layout: TurnLayout;
   room: number;       // соңғы сұрақ пен жауабына кемінде осынша биіктік беріледі: сұрақ экранның басына көтеріле алады
   flying?: string;    // ұшып бара жатқан хабарлама: орны бар, өзі әлі көрінбейді
   held?: string;      // мәзірі ашық хабарлама
@@ -232,7 +229,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
                 </Appear>
               );
             })}
-            {last && busy ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy label={busy} /></Appear> : null}
+            {last && busy ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy status={busy} /></Appear> : null}
             <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -16 }} />
           </View>
         );

@@ -1237,9 +1237,13 @@ def _look_studied(ctx, text):
     known = org_catalog.orgs_in(text, ids)
     if len(names) > 1 and not known:
         return None  # салыстыру: қай құрал керегін модель шешеді
+    if known:
+        ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
     result, cards = org_catalog.look(text, ctx.lang, ids)
     if not result:
         return None
+    if not known:
+        ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
     ctx.tools_called.append("search_studied_products")  # дерек табылды: модельге «құрал шақыр» деп қайта айтылмайды
     ctx.show_products(cards)
     # Тауар не мекеменің тарихы сұралса, жауабы осы жерде. «Bahandi халал ма?», «Bahandi қайда?» дегенге ҚМДБ базасы да керек.
@@ -1356,6 +1360,9 @@ def run_halal_agent(
     if auto_blacklist_warning:
         ctx.reaction_hint = "👎"
         ctx.effect_hint = "expired"
+        ctx.notify("Қара тізімнен ескерту табылды…", "Найдено в чёрном списке…")
+    elif image_bytes:
+        ctx.notify("Сурет талдануда…", "Анализирую фото…")
 
     tools_map = build_agent_tools(ctx)
     if look_first:  # тек мобильді қосымша: зерттелген мекемелердің тауарлары
@@ -1394,6 +1401,7 @@ def run_halal_agent(
         if found:
             from formatters import _localize_status  # орысша жауапта «Мерзімі аяқталған» деген қазақша сөз қалмасын
             user_prompt += "\n\n" + _FOUND_NOTE + "\n" + _localize_status(json.dumps(found, ensure_ascii=False, default=str), lang)
+            ctx.notify("Жауап дайындалуда…", "Готовлю ответ…")
 
     if look_first and lang == "ru" and not re.search(r"[әғқңөұүһі]", clean_text.lower()):
         user_prompt += "\n\n[Ответ только на русском языке]"
@@ -1524,9 +1532,7 @@ def run_halal_agent(
                     for fname, result_dict in executed
                 ]
                 contents.append(gtypes.Content(role="user", parts=tool_response_parts))
-
-                if round_idx == MAX_TOOL_ROUNDS - 1:
-                    ctx.notify("Жауап дайындалуда...", "Готовлю ответ...")
+                ctx.notify("Жауап дайындалуда…", "Готовлю ответ…")
 
             if not final_text:
                 raise RuntimeError(f"Empty final response from {model_key}")
