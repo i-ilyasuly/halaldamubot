@@ -22,10 +22,19 @@ const cityLabel = (area: string) => (area === ALL_KZ ? t('prof.cityAll') : area 
 const BOT_URL = 'https://t.me/halaldamu_bot';
 
 async function wipe() {
+  const keys = [
+    chatStore.storageKey(),
+    savedStore.storageKey(),
+    scanStore.storageKey(),
+    'chats.v1',
+    'saved.v1',
+    'scans.v1',
+    'prefs.v1',
+  ].filter((k): k is string => Boolean(k));
   await offlineStore.remove().catch(() => {});
   await authStore.resetAll().catch(() => {});
   // Орнату нөмірі (install.v1) қалады: ол жеке дерек емес, тек күндік шекті санайды.
-  await AsyncStorage.multiRemove(['chats.v1', 'saved.v1', 'scans.v1', 'prefs.v1']).catch(() => {});
+  await AsyncStorage.multiRemove(keys).catch(() => {});
   chatStore.clear();
   savedStore.seed([]);
   scanStore.clear();
@@ -65,11 +74,22 @@ export default function Profile() {
         auth.user.username ? `@${auth.user.username}` : auth.user.email || '',
       ].filter(Boolean).join(' · ')
     : t('prof.sub');
-  const doWipe = () => { wipe().then(() => Alert.alert(t('prof.deleted'))); };
+  const doWipe = () => {
+    wipe().then(() => {
+      Alert.alert(t('prof.deleted'));
+      router.replace('/login');
+    });
+  };
   const onLogout = () => {
     Alert.alert(t('prof.logoutTitle'), t('prof.logoutAsk'), [
       { text: t('hist.cancel'), style: 'cancel' },
-      { text: t('prof.logout'), style: 'destructive', onPress: () => { void authStore.logout(); } },
+      {
+        text: t('prof.logout'),
+        style: 'destructive',
+        onPress: () => {
+          void authStore.logout().then(() => router.replace('/login'));
+        },
+      },
     ]);
   };
   return (
@@ -112,14 +132,8 @@ export default function Profile() {
         </Group>
         <Group title={t('prof.gAccount')}>
           <Row icon="user" tint="blue" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
-          {auth.user ? (
-            <>
-              <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={providerLabel} />
-              <Row icon="key-round" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
-            </>
-          ) : (
-            <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={t('prof.loginNow')} chevron onPress={() => router.push('/login?from=profile')} />
-          )}
+          <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={providerLabel} />
+          <Row icon="key-round" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
         </Group>
         <Group title={t('prof.gHelp')}>
           <Row icon="guide" tint="green" label={t('prof.guide')} chevron onPress={() => router.navigate('/guide')} />

@@ -1,32 +1,41 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { chatStore } from '../chat/store';
 import { prefsStore } from '../prefs';
+import { savedStore } from '../saved/savedStore';
+import { scanStore } from '../scanner/scanStore';
 import { AuthApiError, authLogout, authRefresh, AuthSession, AuthUser, patchAuthMe } from './api';
 import { secureStorage } from './storage';
 
 export type AuthState = {
   ready: boolean;
   user: AuthUser | null;
-  skipped: boolean;
 };
 
 const STATE_KEY = 'auth.v1';
 const TOKENS_KEY = 'auth_tokens.v1';
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
-let state: AuthState = { ready: false, user: null, skipped: false };
+let state: AuthState = { ready: false, user: null };
 let tokens: AuthSession | null = null;
 let loadPromise: Promise<void> | null = null;
 let refreshPromise: Promise<void> | null = null;
 const subs = new Set<() => void>();
 
+function syncStores(userId: string | null) {
+  chatStore.setAccount(userId);
+  savedStore.setAccount(userId);
+  scanStore.setAccount(userId);
+}
+
 function emit(next: AuthState) {
   state = next;
+  syncStores(next.user?.id ?? null);
   subs.forEach((f) => f());
 }
 
 async function persistState(next: AuthState) {
-  await AsyncStorage.setItem(STATE_KEY, JSON.stringify({ user: next.user, skipped: next.skipped })).catch(() => {});
+  await AsyncStorage.setItem(STATE_KEY, JSON.stringify({ user: next.user })).catch(() => {});
 }
 
 async function persistTokens(next: AuthSession | null) {
@@ -41,12 +50,10 @@ function load(): Promise<void> {
     secureStorage.get(TOKENS_KEY).catch(() => null),
   ]).then(([rawState, rawTokens]) => {
     let savedUser: AuthUser | null = null;
-    let skipped = false;
     if (rawState) {
       try {
-        const parsed = JSON.parse(rawState) as Partial<{ user: AuthUser | null; skipped: boolean }>;
+        const parsed = JSON.parse(rawState) as Partial<{ user: AuthUser | null }>;
         savedUser = parsed.user ?? null;
-        skipped = Boolean(parsed.skipped);
       } catch { /* бүлінген жазбаны елемейміз */ }
     }
     if (rawTokens) {
@@ -55,11 +62,10 @@ function load(): Promise<void> {
         if (parsed?.accessToken && parsed?.refreshToken) tokens = parsed;
       } catch { tokens = null; }
     }
-    // Егер токен жоғалса, пайдаланушыны қонақ күйінде қалдырамыз.
     if (!tokens) savedUser = null;
-    emit({ ready: true, user: savedUser, skipped: skipped || Boolean(savedUser) });
+    emit({ ready: true, user: savedUser });
   }).catch(() => {
-    emit({ ready: true, user: null, skipped: false });
+    emit({ ready: true, user: null });
   });
   return loadPromise;
 }
@@ -74,21 +80,17 @@ export const authStore = {
   },
   async signIn(session: AuthSession, user: AuthUser): Promise<void> {
     await persistTokens(session);
-    const next: AuthState = { ready: true, user, skipped: true };
+    const next: AuthState = { ready: true, user };
     emit(next);
     await persistState(next);
     const displayName = (user.name || '').trim();
-    if (displayName) prefsStore.set({ name: displayName });
-  },
-  async skipGuest(): Promise<void> {
-    const next: AuthState = { ready: true, user: state.user, skipped: true };
-    emit(next);
-    await persistState(next);
+    prefsStore.set({ name: displayName });
   },
   async logout(): Promise<void> {
     const oldRefresh = tokens?.refreshToken;
     await persistTokens(null);
-    const next: AuthState = { ready: true, user: null, skipped: true };
+    prefsStore.set({ name: '' });
+    const next: AuthState = { ready: true, user: null };
     emit(next);
     await persistState(next);
     if (oldRefresh) void authLogout(oldRefresh);
@@ -96,7 +98,7 @@ export const authStore = {
   async resetAll(): Promise<void> {
     const oldRefresh = tokens?.refreshToken;
     await persistTokens(null);
-    emit({ ready: true, user: null, skipped: false });
+    emit({ ready: true, user: null });
     await AsyncStorage.removeItem(STATE_KEY).catch(() => {});
     if (oldRefresh) void authLogout(oldRefresh);
   },
@@ -127,14 +129,14 @@ export const authStore = {
         const res = await authRefresh(tokens!.refreshToken);
         await persistTokens(res.session);
         if (res.user) {
-          const next: AuthState = { ready: true, user: res.user, skipped: true };
+          const next: AuthState = { ready: true, user: res.user };
           emit(next);
           await persistState(next);
         }
       } catch (e) {
         if (e instanceof AuthApiError && e.status === 401 && ['refresh_revoked', 'refresh_expired', 'refresh_reused', 'refresh_invalid'].includes(e.code)) {
           await persistTokens(null);
-          const next: AuthState = { ready: true, user: null, skipped: true };
+          const next: AuthState = { ready: true, user: null };
           emit(next);
           await persistState(next);
         }

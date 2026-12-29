@@ -1,31 +1,46 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Сканерлеу тарихы — тек осы телефонда.
+// Сканерлеу тарихы — тек осы телефонда, әр аккаунтқа бөлек сақталады.
 export type ScanTone = 'halal' | 'soon' | 'expired' | 'missing' | 'check' | 'pork';
 export type ScanRecord = { code: string; at: number; title: string; tone: ScanTone };
-const KEY = 'scans.v1';
+let accountKey: string | null = null;
+let loadedKey: string | null = null;
+let loadGen = 0;
 let items: ScanRecord[] = [];
 let view: 'camera' | 'history' = 'camera'; // сканер табын қайта басқанда ауысады
-let loaded = false;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 function load() {
-  if (loaded) return;
-  loaded = true;
-  AsyncStorage.getItem(KEY).then((s) => {
-    if (!s) return;
+  const k = accountKey;
+  if (!k || loadedKey === k) return;
+  loadedKey = k;
+  const gen = ++loadGen;
+  AsyncStorage.getItem(k).then((s) => {
+    if (gen !== loadGen || accountKey !== k || !s) return;
     const old = JSON.parse(s) as ScanRecord[];
     items = [...items, ...old.filter((o) => !items.some((n) => n.code === o.code))];
     emit();
   }).catch(() => {});
 }
 export const scanStore = {
+  setAccount: (userId: string | null) => {
+    const nextKey = userId ? `scans.v2.${userId}` : null;
+    if (nextKey === accountKey) return;
+    accountKey = nextKey;
+    loadedKey = null;
+    loadGen++;
+    items = [];
+    view = 'camera';
+    emit();
+    if (nextKey) load();
+  },
+  storageKey: () => accountKey,
   add: (r: ScanRecord) => {
     load();
     items = [r, ...items.filter((x) => x.code !== r.code)].slice(0, 200);
     emit();
-    AsyncStorage.setItem(KEY, JSON.stringify(items)).catch(() => {});
+    if (accountKey) AsyncStorage.setItem(accountKey, JSON.stringify(items)).catch(() => {});
   },
   get: () => items,
   clear: () => { items = []; view = 'camera'; emit(); },

@@ -1,17 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { fetchAuthConfig } from '../src/auth/api';
 import { AuthErrorView } from '../src/auth/AuthErrorView';
 import { AuthHero } from '../src/auth/AuthHero';
 import { AUTH_THEME } from '../src/auth/authTheme';
-import { authStore } from '../src/auth/authStore';
+import { useAuth } from '../src/auth/authStore';
 import { AppleBrandIcon, GoogleBrandIcon, TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { signInWithGoogle } from '../src/auth/google';
 import { getOfficialTelegramConfig, startTelegramOidc } from '../src/auth/telegramLogin';
-import { Icon } from '../src/components/Icon';
 import { Key, t } from '../src/i18n';
 import { prefsStore, usePrefs } from '../src/prefs';
 import { font } from '../src/theme/fonts';
@@ -23,8 +22,7 @@ const LOGO = require('../assets/icon.png');
 const TITLE_KEYS: readonly Key[] = ['auth.t0', 'auth.t1', 'auth.t2', 'auth.t3'];
 
 export default function LoginScreen() {
-  const { from } = useLocalSearchParams<{ from?: string }>();
-  const fromProfile = from === 'profile';
+  const auth = useAuth();
   const prefs = usePrefs();
   const { c, scheme } = useTheme();
   const at = AUTH_THEME[scheme];
@@ -42,14 +40,8 @@ export default function LoginScreen() {
   }, []);
 
   const finishSuccess = useCallback(() => {
-    if (fromProfile && router.canGoBack()) router.back();
-    else router.replace('/chat');
-  }, [fromProfile]);
-
-  const onGuest = useCallback(async () => {
-    await authStore.skipGuest();
-    finishSuccess();
-  }, [finishSuccess]);
+    router.replace('/chat');
+  }, []);
 
   const onTelegram = useCallback(async () => {
     if (tgBusy || gBusy) return;
@@ -63,13 +55,13 @@ export default function LoginScreen() {
         await startTelegramOidc(official);
         return;
       }
-      router.push(fromProfile ? '/telegram?from=profile' : '/telegram');
+      router.push('/telegram');
     } catch {
       setErrMsg(t('auth.errSub'));
     } finally {
       setTgBusy(false);
     }
-  }, [tgBusy, gBusy, fromProfile]);
+  }, [tgBusy, gBusy]);
 
   const onGoogle = useCallback(async () => {
     if (tgBusy || gBusy) return;
@@ -92,6 +84,10 @@ export default function LoginScreen() {
     setLastMethod('google');
     setErrMsg(t('auth.appleSoon'));
   }, []);
+
+  if (auth.ready && auth.user) {
+    return <Redirect href="/chat" />;
+  }
 
   if (errMsg !== null) {
     return (
@@ -126,24 +122,6 @@ export default function LoginScreen() {
       {/* Жоғарғы жолақ: Medeo өлшемдері (top+8, x:20, h:44) */}
       <View style={{ paddingTop: top + 8, paddingHorizontal: 20, height: top + 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {fromProfile ? (
-            <Pressable
-              onPress={() => (router.canGoBack() ? router.back() : router.replace('/chat'))}
-              accessibilityRole="button"
-              accessibilityLabel={t('prof.back')}
-              hitSlop={8}
-              style={({ pressed }) => ({
-                width: 40,
-                height: 40,
-                borderRadius: 999,
-                backgroundColor: pressed ? c.borderDefault : c.bgSurface,
-                alignItems: 'center',
-                justifyContent: 'center',
-              })}
-            >
-              <Icon name="chevL20" color={c.textPrimary} />
-            </Pressable>
-          ) : null}
           <Image
             source={LOGO}
             style={{ width: 34, height: 34, borderRadius: 10, boxShadow: SHADOW.bar }}
@@ -318,25 +296,6 @@ export default function LoginScreen() {
           </Text>
           {t('auth.consentPost')}
         </Text>
-
-        {/* Қонақ ретінде өту (h:44) */}
-        <Pressable
-          onPress={() => void onGuest()}
-          accessibilityRole="button"
-          style={({ pressed }) => ({
-            marginTop: 6,
-            height: 44,
-            alignSelf: 'center',
-            paddingHorizontal: 16,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: pressed ? 0.6 : 1,
-          })}
-        >
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textPrimary, textDecorationLine: 'underline' }}>
-            {t('auth.guest')}
-          </Text>
-        </Pressable>
       </View>
     </View>
   );

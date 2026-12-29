@@ -2,7 +2,9 @@
 // сондықтан карта фонда дайын тұрады); таб-бар экрандардың үстінде, қасиеттері шағын қойма арқылы беріледі.
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
+import { Redirect } from 'expo-router';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
+import { useAuth } from '../../src/auth/authStore';
 import { useTheme } from '../../src/theme/useTheme';
 import { TabBar, TabName } from '../../src/components/TabBar';
 import { chatStore } from '../../src/chat/store';
@@ -43,6 +45,9 @@ function BarHost() {
 
 export default function TabsLayout() {
   const { c } = useTheme();
+  const auth = useAuth();
+  if (!auth.ready) return null;
+  if (!auth.user) return <Redirect href="/login" />;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <View style={{ flex: 1 }}>

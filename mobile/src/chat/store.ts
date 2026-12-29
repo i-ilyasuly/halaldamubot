@@ -3,8 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { splitTitle } from './topics';
 import type { Chat, Message } from './types';
 
-// Чаттар тек осы телефонда сақталады.
-const KEY = 'chats.v1';
+// Чаттар тек осы телефонда, әр аккаунтқа бөлек сақталады.
 const MAX_CHATS = 100;
 const MAX_MESSAGES = 200;
 
@@ -18,7 +17,9 @@ type State = {
 };
 let state: State = { ready: false, chats: [], currentId: null, view: 'chat', busy: {}, opened: 0 };
 const subs = new Set<() => void>();
-let loading = false;
+let accountKey: string | null = null;
+let loadGen = 0;
+let loadedKey: string | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 export const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -28,21 +29,30 @@ function set(patch: Partial<State>) {
   subs.forEach((f) => f());
 }
 function persist() {
+  if (!accountKey) return;
+  const k = accountKey;
   if (timer) clearTimeout(timer);
-  timer = setTimeout(() => { AsyncStorage.setItem(KEY, JSON.stringify(state.chats)).catch(() => {}); }, 300);
+  timer = setTimeout(() => { AsyncStorage.setItem(k, JSON.stringify(state.chats)).catch(() => {}); }, 300);
 }
 function load() {
-  if (loading) return;
-  loading = true;
-  AsyncStorage.getItem(KEY)
+  const k = accountKey;
+  if (!k) {
+    if (!state.ready) set({ ready: true });
+    return;
+  }
+  if (loadedKey === k) return;
+  loadedKey = k;
+  const gen = ++loadGen;
+  AsyncStorage.getItem(k)
     .then((s) => {
+      if (gen !== loadGen || accountKey !== k) return;
       const old: Chat[] = s ? JSON.parse(s) : [];
       // Бұрын сақталған жауаптардағы «ҚМДБ-ға сұрау» мен «Қоспа туралы» жұбы да алынады (Патша, 2026-12-24).
       for (const c of old) if (!c.icon) Object.assign(c, splitTitle(c.title)); // эмодзи → иконка (Патша, 2026-12-26)
       for (const c of old) for (const m of c.messages) if (m.card?.buttons && m.card.buttons.length > 1) delete m.card.buttons;
       set({ ready: true, chats: [...state.chats, ...old.filter((o) => !state.chats.some((n) => n.id === o.id))] });
     })
-    .catch(() => set({ ready: true }));
+    .catch(() => { if (gen === loadGen) set({ ready: true }); });
 }
 function edit(id: string, f: (c: Chat) => Chat) {
   set({ chats: state.chats.map((c) => (c.id === id ? f(c) : c)) });
@@ -51,6 +61,17 @@ function edit(id: string, f: (c: Chat) => Chat) {
 
 export const chatStore = {
   get: () => state,
+  setAccount: (userId: string | null) => {
+    const nextKey = userId ? `chats.v2.${userId}` : null;
+    if (nextKey === accountKey) return;
+    if (timer) { clearTimeout(timer); timer = null; }
+    accountKey = nextKey;
+    loadedKey = null;
+    loadGen++;
+    set({ ready: !nextKey, chats: [], currentId: null, view: 'chat', busy: {}, opened: 0 });
+    if (nextKey) load();
+  },
+  storageKey: () => accountKey,
   subscribe: (f: () => void) => { load(); subs.add(f); return () => { subs.delete(f); }; },
   setView: (view: State['view']) => set({ view }),
   toggleView: () => set({ view: state.view === 'chat' ? 'history' : 'chat' }),
