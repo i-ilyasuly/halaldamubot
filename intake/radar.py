@@ -109,17 +109,26 @@ def _company_url(item):
     return f"{prefix}{slug}/"
 
 
-def fetch_live_companies(url=None, timeout=30):
+def fetch_live_companies(url=None, timeout=90, retries=2):
+    import time
     target = url or QMDB_API_URL
     ctx = ssl.create_default_context()
-    req = urllib.request.Request(target, headers={"User-Agent": "HalalDamuRadar/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
-    if isinstance(raw, list):
-        return raw
-    if isinstance(raw, dict):
-        return list(raw.get("data") or raw.get("items") or [])
-    return []
+    last_err = None
+    for attempt in range(max(1, retries)):
+        try:
+            req = urllib.request.Request(target, headers={"User-Agent": "HalalDamuRadar/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            if isinstance(raw, list):
+                return raw
+            if isinstance(raw, dict):
+                return list(raw.get("data") or raw.get("items") or [])
+            return []
+        except Exception as e:
+            last_err = e
+            if attempt + 1 < retries:
+                time.sleep(3)
+    raise last_err
 
 
 def group_records(records):
@@ -646,9 +655,37 @@ def sync_via_gdocs_cli(doc_id, text):
                 pass
 
 
+_BLOB_FIELDS = ("baseline_ids", "baseline_brands", "last_active")
+
+
+def _pack_state(state):
+    """Firestore-дың бір құжатқа 40 000 индекс шегіне соғылмауы үшін ірі анықтамалықтарды JSON-жол ретінде буады."""
+    out = dict(state or {})
+    for field in _BLOB_FIELDS:
+        val = out.pop(field, None)
+        if val is not None:
+            out[f"{field}_json"] = json.dumps(val, ensure_ascii=False, separators=(",", ":"))
+    return out
+
+
+def _unpack_state(raw):
+    """Firestore-дан оқылған күйді compute_diff қолданатын кәдімгі Python құрылымына қайтарады."""
+    out = dict(raw or {})
+    for field in _BLOB_FIELDS:
+        jkey = f"{field}_json"
+        if jkey in out:
+            blob = out.pop(jkey)
+            if isinstance(blob, str) and blob:
+                try:
+                    out[field] = json.loads(blob)
+                except ValueError:
+                    out[field] = [] if field == "baseline_ids" else {}
+    return out
+
+
 def seed_state(st, baseline_ids, baseline_brands, doc_id=""):
     """Бастапқы тірек ID-лер мен брендтерді (және қаласа doc_id) Firestore `intake_radar/state` ішіне біріктіріп жазады."""
-    prev = dict(st.get(STATE_PATH) or {})
+    prev = _unpack_state(st.get(STATE_PATH) or {})
     clean_ids = {int(x) for x in (baseline_ids or []) if str(x).isdigit() or isinstance(x, int)}
     prev["baseline_ids"] = sorted({int(x) for x in (prev.get("baseline_ids") or [])} | clean_ids)
     merged_brands = dict(prev.get("baseline_brands") or {})
@@ -658,7 +695,7 @@ def seed_state(st, baseline_ids, baseline_brands, doc_id=""):
     prev["baseline_brands"] = merged_brands
     if doc_id and str(doc_id).strip():
         prev["doc_id"] = str(doc_id).strip()
-    st.set(STATE_PATH, prev)
+    st.set(STATE_PATH, _pack_state(prev))
     return {
         "ok": True,
         "seeded_ids": len(prev["baseline_ids"]),
@@ -669,7 +706,7 @@ def seed_state(st, baseline_ids, baseline_brands, doc_id=""):
 
 def run_radar(st, doc_id=None, fetch_fn=None, sync_doc_fn=None, now=None):
     """Толық цикл: тірі ҚМДБ API → Firestore diff → state сақтау → Google Doc жаңарту."""
-    prev_state = st.get(STATE_PATH) or {}
+    prev_state = _unpack_state(st.get(STATE_PATH) or {})
     orgs_list = st.list("orgs")
     drafts_list = st.list("org_drafts")
     live = (fetch_fn or fetch_live_companies)()
@@ -685,7 +722,7 @@ def run_radar(st, doc_id=None, fetch_fn=None, sync_doc_fn=None, now=None):
     if target_doc:
         next_state["doc_id"] = target_doc
 
-    st.set(STATE_PATH, next_state)
+    st.set(STATE_PATH, _pack_state(next_state))
     doc_status = {"synced": False, "reason": "no_doc_id"}
     if target_doc:
         text = render_doc_text(next_state)

@@ -597,6 +597,13 @@ class TestRadar(Base):
         self.assertTrue(rep["doc"]["synced"])
         self.assertEqual(synced[0][0], "doc-radar-14")
         self.assertIn("Жаңа мекеме", synced[0][1])
+        # Firestore 40 000 индекс шегіне соғылмауы үшін ірі анықтамалықтар JSON-жол ретінде сақталуы тиіс
+        raw_doc = self.st.docs["intake_radar/state"]
+        self.assertIsInstance(raw_doc["baseline_ids_json"], str)
+        self.assertIsInstance(raw_doc["baseline_brands_json"], str)
+        self.assertIsInstance(raw_doc["last_active_json"], str)
+        self.assertNotIn("baseline_ids", raw_doc)
+        self.assertNotIn("last_active", raw_doc)
 
 
 if __name__ == "__main__":
