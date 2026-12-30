@@ -4,10 +4,11 @@
 
   python3 tekseru.py салыстыр <жұмыс қалтасы> <мекеме.json> ...   ҚМДБ беттерін оқып, мерзімін, нөмірін, күйін, тізімін салыстырады
   python3 tekseru.py сурет    <жұмыс қалтасы> <мекеме.json> ...   photo_links суреттерін жүктейді (robots.txt пен аралықты өзі сақтайды)
-  python3 tekseru.py парақ    <жұмыс қалтасы> <кілт> ...          суреттерді атауымен бір параққа жинайды: көзбен қарау үшін
+  python3 tekseru.py qc       <жұмыс қалтасы> <кілт> ...          gemini-decision-2 3-түсті сурет+мәтін сүзгісі (🟢/🟡/🔴 + 5% бақылау)
+  python3 tekseru.py парақ    <жұмыс қалтасы> [--бәрі] <кілт> ... суреттерді параққа жинайды (qc бар болса тек 🟡 + 5% бақылауды)
   python3 tekseru.py дайында  <жұмыс қалтасы> <кілт> ...          шешімдер.json-ды қолданып, серверге баратын файлды жазады
 
-Ретімен: салыстыр → сурет → парақ (көзбен қара, шешімдер.json толтыр) → дайында → pasport.py --жіберу <қалта>/дайын/<кілт>.json <қалта>/ph/<кілт>
+Ретімен: салыстыр → сурет → qc (INTAKE_GEMINI_API_KEY барда) → парақ (көзбен қара, шешімдер.json толтыр) → дайында → pasport.py --жіберу <қалта>/дайын/<кілт>.json <қалта>/ph/<кілт>
 Жұмыс қалтасы репоның ішінде болмасын: суреттер ашық репоға салынбайды.
 
 шешімдер.json (жұмыс қалтасында): {"кілт": {"сурет_аты": {"use": false, "flag": "сурет сай емес: басқа тауар"},
@@ -15,6 +16,7 @@
 """
 import collections, datetime, hashlib, html, io, json, os, re, shutil, sys, time, urllib.parse, urllib.request, urllib.robotparser
 import pasport
+import qc_decision
 
 UA = {'User-Agent': 'Mozilla/5.0 (compatible; passport-check)'}
 WAIT = {'halaldamu.kz': 5}          # сайттың өз талабы; қалғанына robots.txt-тегі Crawl-delay, ол жоқ болса 2 секунд
@@ -87,13 +89,28 @@ def compare(work, files):
         if lists and any(p['halal'] == pasport.HALAL[2] for p in d['products']): bad.append('тізім бар мекемеде «тізімі жарияланбаған» деген мәртебе тұр')
         gone = [c[-1] for c in d.get('certified_list') or [] if whole and norm(c[-1]) not in whole]
         if gone: bad.append(f'certified_list-те бар, бетте жоқ {len(gone)}: {gone[:4]}')
-        own = stems(d['title'] + ' ' + k.replace('-', ' ')); items = [(stems(x) - own, x) for x in re.split(r'[\n;]|(?:^|\s)\d+[.)]\s', ' ; '.join(lists)) if norm(x)]
+        qmdb_joined = ' ; '.join(lists)
+        own = stems(d['title'] + ' ' + k.replace('-', ' ')); items = [(stems(x) - own, x) for x in re.split(r'[\n;]|(?:^|\s)\d+[.)]\s', qmdb_joined) if norm(x)]
+        sem_ok = 0
         for p in listed:
             quote = ' '.join(re.findall(r'«(.+?)»', p['note'])); a = stems(p['name'] + ' ' + quote) - own
             if norm(p['name']) in whole or not items: continue
             score, near = max((2 * len(a & t) / max(1, len(a) + len(t)), x) for t, x in items)
-            if score < 0.6: bad.append(f"тізімде екеніне сенім аз: {p['name']} → {near[:70]}")
-        total += len(bad); print(f"{k}: бет {len(urls)}, тауар {len(d['products'])}, «тізімде» {len(listed)}", '| САЙ' if not bad else '')
+            if score < 0.6:
+                if qc_decision.is_enabled():
+                    sem = qc_decision.match_qmdb_product(p['name'], p.get('note', ''), qmdb_joined)
+                    if sem.get('ok') and sem.get('matched'):
+                        sem_ok += 1
+                        continue
+                bad.append(f"тізімде екеніне сенім аз: {p['name']} → {near[:70]}")
+        if qc_decision.is_enabled():
+            tqc = qc_decision.check_passport_text(d)
+            if tqc.get('ok'):
+                for w in tqc['warnings']:
+                    bad.append(f"[decision-2] {w}")
+        total += len(bad)
+        extra = f" · decision-2 растады {sem_ok}" if sem_ok else ''
+        print(f"{k}: бет {len(urls)}, тауар {len(d['products'])}, «тізімде» {len(listed)}{extra}", '| САЙ' if not bad else '')
         for x in bad: print('   ҚАРА:', x)
         os.makedirs(f'{work}/in', exist_ok=True); shutil.copy(f, f'{work}/in/{k}.json') if os.path.abspath(f) != os.path.abspath(f'{work}/in/{k}.json') else None
     print('Қаралатын жер:', total)
@@ -161,10 +178,32 @@ def build(work, k):
     for x in lost[:6]: print('   ', x)
     return d, folder
 
+def qc(work, keys):
+    return qc_decision.qc_org_photos(work, keys, build)
+
 def sheet(work, keys):
+    all_mode = '--бәрі' in keys
+    keys = [k for k in keys if k != '--бәрі']
+    qc_path = f'{work}/qc_нәтиже.json'
+    qc_db = json.load(open(qc_path, encoding='utf-8')) if (not all_mode and os.path.exists(qc_path)) else {}
     for k in keys:
         d, folder = build(work, k)
-        if d['photos']: pasport.contact(d, folder, f'{work}/парақ')
+        org_qc = qc_db.get(k)
+        if org_qc and 'review_files' in org_qc:
+            review_set = set(org_qc['review_files'])
+            spot_set = set(org_qc.get('spot_check_files') or [])
+            photos_meta = org_qc.get('photos') or {}
+            d['photos'] = [p for p in d['photos'] if os.path.basename(p['file']) in review_set]
+            if not d['photos']:
+                print(f'{k}: барлық сурет decision-2 сүзгісінен таза өтті (парақ қажет емес)')
+                continue
+            pasport.contact(d, folder, f'{work}/парақ')
+            for i, p in enumerate(d['photos'], 1):
+                fn = os.path.basename(p['file'])
+                tag = '🔍 5% бақылау' if fn in spot_set else f"🟡 {(photos_meta.get(fn) or {}).get('reason') or 'күмәнді'}"
+                print(f'   #{i} [{tag}] {fn}')
+        elif d['photos']:
+            pasport.contact(d, folder, f'{work}/парақ')
 
 def ready(work, keys, who='Antigravity'):
     os.makedirs(f'{work}/дайын', exist_ok=True)
@@ -176,7 +215,7 @@ def ready(work, keys, who='Antigravity'):
     print(f'Жазылды: {work}/дайын')
 
 if __name__ == '__main__':
-    A = sys.argv[1:]; steps = {'салыстыр': compare, 'сурет': photos, 'парақ': sheet, 'дайында': ready}
+    A = sys.argv[1:]; steps = {'салыстыр': compare, 'сурет': photos, 'qc': qc, 'парақ': sheet, 'дайында': ready}
     if len(A) < 3 or A[0] not in steps: sys.exit(__doc__)
     if os.path.exists(os.path.join(A[1], '.git')): sys.exit('Жұмыс қалтасын репоның сыртынан таңдаңыз: суреттер ашық репоға салынбайды.')
     steps[A[0]](A[1], A[2:])

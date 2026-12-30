@@ -312,5 +312,156 @@ class Check(unittest.TestCase):
         self.assertIn("соңғы мерзім", self.run_on(self.one(to="15.01.2020"), to="15.01.2020"))
 
 
+class TestDecisionQC(unittest.TestCase):
+    def test_dedicated_key_isolation_and_flag(self):
+        """Қолданушылардың GEMINI_API_KEY кілтіне ЕШҚАШАН сүйенбейді — тек INTAKE_GEMINI_API_KEY."""
+        import qc_decision
+        old = {k: os.environ.get(k) for k in ("GEMINI_API_KEY", "INTAKE_GEMINI_API_KEY", "INTAKE_DECISION_QC")}
+        try:
+            os.environ["GEMINI_API_KEY"] = "user-key-must-never-be-used"
+            os.environ.pop("INTAKE_GEMINI_API_KEY", None)
+            os.environ.pop("INTAKE_DECISION_QC", None)
+            self.assertFalse(qc_decision.is_enabled())
+
+            os.environ["INTAKE_GEMINI_API_KEY"] = "intake-dedicated-key"
+            self.assertTrue(qc_decision.is_enabled())
+
+            os.environ["INTAKE_DECISION_QC"] = "0"
+            self.assertFalse(qc_decision.is_enabled())
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_strict_three_zone_photo_classification(self):
+        """Қатаң шек (p>=0.92 жасыл, haram>=0.25 сары, >=0.90 қызыл)."""
+        import qc_decision
+        c = qc_decision._classify_photo_probs
+        self.assertEqual(c({"match": 0.95, "ai": 0.02, "promo": 0.01, "mismatch": 0.02, "haram": 0.01})[0], "green")
+        # 0.90 < 0.92 қатаң шегі -> жасыл емес, сары (Neon қарайды)
+        self.assertEqual(c({"match": 0.90, "ai": 0.02, "promo": 0.01, "mismatch": 0.02, "haram": 0.01})[0], "yellow")
+        # Қаптамада шошқа/желатин/спирт күмәні >= 0.25 -> ЕШҚАШАН жасыл болмайды
+        z_h, r_h = c({"match": 0.98, "ai": 0.01, "promo": 0.01, "mismatch": 0.01, "haram": 0.30})
+        self.assertEqual(z_h, "yellow")
+        self.assertIn("шошқа", r_h)
+        # Сенімді ЖИ / баннер / бөтен тауар -> қызыл
+        self.assertEqual(c({"match": 0.80, "ai": 0.94, "promo": 0.02, "mismatch": 0.02, "haram": 0.01})[0], "red")
+        self.assertEqual(c({"match": 0.80, "ai": 0.02, "promo": 0.93, "mismatch": 0.02, "haram": 0.01})[0], "red")
+        self.assertEqual(c({"match": 0.05, "ai": 0.02, "promo": 0.02, "mismatch": 0.10, "haram": 0.01})[0], "red")
+
+    def test_text_qc_and_semantic_qmdb_match(self):
+        import contextlib, qc_decision, tekseru
+        res = qc_decision.check_passport_text(
+            {"title": "Сынақ", "desc_kz": ["Ең сүйікті таңдау, жақында жаңа цех ашылады."], "desc_ru": [], "products": [{"name": "Бекон нарезка", "halal": pasport.HALAL[4], "note": ""}]},
+            call_fn=lambda inp, qs: {
+                "has_promotional_tone": {"noul": 0.91},
+                "has_time_relative_phrase": {"noul": 0.88},
+                "has_own_halal_verdict": {"noul": 0.10},
+                "has_unflagged_pork_or_alcohol": {"noul": 0.94},
+            },
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["warnings"]), 3)
+
+        # tekseru.compare: стемминг өтпеген KZ↔RU атауды decision-2 растап, жалған «сенім аз»-ды алып тастайды
+        old_get, old_en, old_m, old_t = tekseru.get, qc_decision.is_enabled, qc_decision.match_qmdb_product, qc_decision.check_passport_text
+        try:
+            tekseru.get = lambda url: PAGE.format(status="Жарамды", to="15.01.2099").encode()
+            qc_decision.is_enabled = lambda: True
+            qc_decision.match_qmdb_product = lambda name, note, lst: {"ok": True, "matched": "говяжья" in name.lower(), "prob": 0.93}
+            qc_decision.check_passport_text = lambda d: {"ok": True, "warnings": [], "probs": {}}
+            say = lambda n, v: dict(group="Сертификат", name=n, value=v, source="halaldamu.kz", date="2026-12-29", confidence="жоғары")
+            d = dict(
+                key="synaq", title="Сынақ", desc_kz=[], branches=[], conflicts=[], certified_list=[["", "Сүт 3,2%"]],
+                fields=[say("Куәлік", "№ 000702, 16.01.2026 – 15.01.2099, «Сынақ» ЖК"), say("Беті", "https://halaldamu.kz/kz/company/synaq/")],
+                products=[dict(name="Колбаса говяжья", halal=pasport.HALAL[0], note="", barcode="")],
+            )
+            with tempfile.TemporaryDirectory() as w, contextlib.redirect_stdout(io.StringIO()) as out:
+                with open(f"{w}/x.json", "w", encoding="utf-8") as f:
+                    json.dump(d, f)
+                tekseru.compare(w, [f"{w}/x.json"])
+            txt = out.getvalue()
+            self.assertIn("САЙ", txt)
+            self.assertIn("decision-2 растады 1", txt)
+            self.assertNotIn("сенім аз", txt)
+        finally:
+            tekseru.get, qc_decision.is_enabled, qc_decision.match_qmdb_product, qc_decision.check_passport_text = old_get, old_en, old_m, old_t
+
+    def test_qc_org_photos_traffic_light_cache_and_filtered_sheet(self):
+        """3-түсті светофор + 5% бақылау + хэш-кэш + шешімдер.json қорғауы + сүзілген парақ."""
+        import contextlib, qc_decision, tekseru
+        with tempfile.TemporaryDirectory() as w:
+            os.makedirs(f"{w}/in", exist_ok=True)
+            os.makedirs(f"{w}/img", exist_ok=True)
+            links, seen_img = [], {}
+            # 16 жасыл + 2 қызыл + 2 сары = 20 сурет
+            for i in range(20):
+                fname = f"p_{i:02d}.jpg"
+                url = f"https://shop.kz/{fname}"
+                raw = pic((20 + i * 10, 120, 180), fmt="JPEG", size=(300, 300))
+                with open(f"{w}/img/{fname}", "wb") as f:
+                    f.write(raw)
+                seen_img[url] = {"file": fname, "w": 300, "h": 300, "bytes": len(raw)}
+                links.append({"product": f"Өнім {i:02d}", "url": url, "barcode": ""})
+
+            d = passport(
+                products=[{"name": f"Өнім {i:02d}", "category": "сүт", "weight": "", "price": "", "barcode": "", "halal": pasport.HALAL[0], "note": "", "qmdb_id": 101} for i in range(20)],
+                photos=[],
+                photo_links=links,
+            )
+            with open(f"{w}/in/synaq.json", "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False)
+            with open(f"{w}/суреттер.json", "w", encoding="utf-8") as f:
+                json.dump(seen_img, f, ensure_ascii=False)
+            # Оператордың қолмен жазған шешімі басылып кетпеуі тиіс
+            with open(f"{w}/шешімдер.json", "w", encoding="utf-8") as f:
+                json.dump({"synaq": {"p_16.jpg": {"use": False, "flag": "қолмен белгіленген"}}}, f, ensure_ascii=False)
+
+            photo_calls = []
+
+            def fake_call(inp, qs):
+                if "has_promotional_tone" in qs:
+                    return {k: {"noul": 0.05} for k in qs}
+                text_block = inp[0]["text"]
+                photo_calls.append(text_block)
+                # p_17 -> red (AI), p_18 & p_19 -> yellow (mismatch), қалғаны -> green
+                if "Өнім 17" in text_block:
+                    return {"matches_product_name": {"noul": 0.80}, "is_ai_generated": {"noul": 0.95}, "is_promo_or_logo_only": {"noul": 0.02}, "packaging_mismatch": {"noul": 0.02}, "has_haram_label_visible": {"noul": 0.01}}
+                if "Өнім 18" in text_block or "Өнім 19" in text_block:
+                    return {"matches_product_name": {"noul": 0.85}, "is_ai_generated": {"noul": 0.02}, "is_promo_or_logo_only": {"noul": 0.02}, "packaging_mismatch": {"noul": 0.65}, "has_haram_label_visible": {"noul": 0.01}}
+                return {"matches_product_name": {"noul": 0.97}, "is_ai_generated": {"noul": 0.01}, "is_promo_or_logo_only": {"noul": 0.01}, "packaging_mismatch": {"noul": 0.02}, "has_haram_label_visible": {"noul": 0.01}}
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                st1 = qc_decision.qc_org_photos(w, ["synaq"], tekseru.build, max_workers=4, call_fn=fake_call)
+            # p_16 қолмен use=False болғандықтан, 19 сурет тексеріледі: 16 жасыл + 1 қызыл (p_17) + 2 сары (p_18, p_19)
+            self.assertEqual(len(photo_calls), 19)
+            self.assertEqual((st1["synaq"]["green"], st1["synaq"]["red"], st1["synaq"]["yellow"]), (16, 1, 2))
+            self.assertGreaterEqual(st1["synaq"]["spot_check"], 1)  # 16 жасылдың кемі 1-еуі 5% бақылауға түседі
+
+            with open(f"{w}/шешімдер.json", encoding="utf-8") as f:
+                decs = json.load(f)["synaq"]
+            self.assertEqual(decs["p_16.jpg"]["flag"], "қолмен белгіленген")  # қолмен жазғаны сақталды
+            self.assertFalse(decs["p_17.jpg"]["use"])
+            self.assertIn("ЖИ салған", decs["p_17.jpg"]["flag"])
+            self.assertNotIn("auto_qc", decs["p_17.jpg"])  # канондық схема сақталған
+
+            # 2-ші іске қосу: кэштен оқиды, сурет API-іне 0 сұрау!
+            photo_calls.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                qc_decision.qc_org_photos(w, ["synaq"], tekseru.build, max_workers=4, call_fn=fake_call)
+            self.assertEqual(len(photo_calls), 0)
+
+            # tekseru.sheet: тек 🟡 сары + 🔍 5% бақылауды параққа шығарады
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tekseru.sheet(w, ["synaq"])
+            s_out = out.getvalue()
+            self.assertIn("p_18.jpg", s_out)
+            self.assertIn("p_19.jpg", s_out)
+            self.assertIn("5% бақылау", s_out)
+            self.assertNotIn("p_17.jpg", s_out)  # 🔴 авто-жасырылған параққа түспейді
+
+
 if __name__ == "__main__":
     unittest.main()

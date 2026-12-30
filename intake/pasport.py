@@ -191,9 +191,19 @@ def send(d, folder):
 if __name__ == '__main__':
     A = sys.argv[1:]; load = lambda p: json.load(open(p, encoding='utf-8'))
     if len(A) == 4 and A[0] == '--парақ': contact(load(A[1]), A[2], A[3]); sys.exit()
+    force_qc = '--qc' in A
+    A = [x for x in A if x != '--qc']
     sending = len(A) == 3 and A[0] == '--жіберу'
     if not sending and len(A) != 3: sys.exit(__doc__)
     src, folder = (A[1], A[2]) if sending else (A[0], A[1]); d = load(src); err, warn = check(d, folder)
+    try:
+        import qc_decision
+        if force_qc or qc_decision.is_enabled():
+            tqc = qc_decision.check_passport_text(d)
+            if tqc.get('ok'):
+                warn += [f'[decision-2] {w}' for w in tqc['warnings']]
+    except Exception:
+        pass
     for x in warn: print('ЕСКЕРТУ:', x)
     for x in err: print('ҚАТЕ:', x)
     if err: sys.exit(f'{len(err)} қате. Файл жасалған жоқ, ештеңе жіберілген жоқ.')

@@ -10,7 +10,7 @@
 #   ignore                     қосымша серверінің триггері intake/ өзгерісін елемейтін болады
 #   health                     қызмет тірі ме, есігі жабық па
 #   load <json> <zip>          паспорттарды жіберу: json қалтасы, сурет zip-терінің қалтасы
-#   tekseru <қадам> <толық жол> ...   паспортты тексеру құралы (intake/tekseru.py): салыстыр, сурет, парақ, дайында
+#   tekseru <қадам> <толық жол> ...   паспортты тексеру құралы (intake/tekseru.py): салыстыр, сурет, qc, парақ, дайында
 #   send <жұмыс қалтасы> <кілт> ...   тексеріліп, «дайында»-дан өткен паспорттарды жіберу
 #   approve <кілт> [кілт...]   жариялау (тек тексерістен өткен кілттер)
 #   audit [кілт...]            жарияланғанын тексеру, тек оқиды
@@ -86,7 +86,12 @@ case "$step" in
     done ;;
 
   tekseru)
-    venv; "$PY" tekseru.py "$@" ;;
+    venv
+    if [ -z "${INTAKE_GEMINI_API_KEY:-}" ] && have gcloud; then
+      INTAKE_GEMINI_API_KEY="$(secret INTAKE_GEMINI_API_KEY 2>/dev/null || true)"
+      [ -n "$INTAKE_GEMINI_API_KEY" ] && export INTAKE_GEMINI_API_KEY
+    fi
+    "$PY" tekseru.py "$@" ;;
 
   send)
     [ $# -ge 2 ] || { echo "send <жұмыс қалтасы> <кілт> [кілт...]"; exit 2; }
