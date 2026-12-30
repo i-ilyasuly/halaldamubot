@@ -119,6 +119,15 @@ def route(db, method, path, args, app_schema=None):
         )
         return 200, payload, 60
 
+    if path == "/v1/chat/tips":
+        import chat_tips
+        payload = chat_tips.get_tips(
+            db,
+            lang=args.get("lang", "kz"),
+            city=args.get("city", ""),
+        )
+        return 200, payload, 300
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 
@@ -170,6 +179,11 @@ def mobile_api(request):
     elif request.method == "POST" and req_path == "/v1/sync/refresh":
         # Ашық, бірақ қауіпсіз: көшірме 20 сағаттан ескірмесе, ештеңе істемейді.
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
+        try:
+            import chat_tips
+            chat_tips.refresh_if_stale(db, background=True)
+        except Exception:
+            pass
     elif request.method == "POST" and req_path == "/v1/chat":
         import mobile_auth
         import mobile_chat

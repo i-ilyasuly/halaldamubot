@@ -59,9 +59,25 @@ export type ApiPlace = { image_url?: string; id: string; title: string; address:
   category?: PlaceCategory;
   approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
+export type ChatTipSlot = 'place' | 'product' | 'fatwa';
+export type ChatTipTod = 'any' | 'morning' | 'lunch' | 'evening';
+export type ChatTipSeason = 'any' | 'winter' | 'summer' | 'ramadan' | 'qurban';
+export type ChatTipItem = { text: string; city?: string; tod?: ChatTipTod; season?: ChatTipSeason };
+export type ChatTipsPayload = {
+  version: string;
+  source: 'gemini' | 'fallback';
+  model: string;
+  lang: 'kz' | 'ru';
+  city: string;
+  generated_at: string;
+  slots: Record<ChatTipSlot, ChatTipItem[]>;
+};
+
 export const api = {
   appVersion: (platform: 'android' | 'ios', build: number, version: string, lang: 'kz' | 'ru') =>
     get<AppVersionPayload>('/v1/app/version', { platform, build, version, lang }),
+  chatTips: (lang: 'kz' | 'ru', city = '') =>
+    get<ChatTipsPayload>('/v1/chat/tips', { lang, ...(city ? { city } : {}) }),
   // brand — мекеме аталуы мүмкін сұрақ: танылса, тек соның орындары келеді (жауапта brand — танылған атау).
   // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.

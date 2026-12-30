@@ -5210,6 +5210,189 @@ class TestAppVersion(unittest.TestCase):
         self.assertTrue(any("title_ru" in e for e in errs))
 
 
+class TestChatTips(unittest.TestCase):
+    """Күнделікті Gemini 3.5 Flash-Lite бос чат ұсыныстары мен қатаң валидатор тесттері."""
+
+    def setUp(self):
+        import chat_tips
+        chat_tips.clear_cache()
+
+    def _sample_grounding(self):
+        import chat_tips
+        companies = [
+            {"id": "1", "title": "Bahandi", "region_name": "Алматы", "status": "active", "certificate_expires_iso": "2027-12-31"},
+            {"id": "2", "title": "ТОО Очень Длинное Название Компании ЛТД", "region_name": "Алматы", "status": "active"},
+            {"id": "3", "title": "ExpiredCafe", "region_name": "Алматы", "status": "expired", "certificate_expires_iso": "2025-01-01"},
+            {"id": "4", "title": "Ақнар Кулинар", "region_name": "Қарағанды", "status": "active", "certificate_expires_iso": "2027-10-01"},
+            {"id": "5", "title": "Salam Bro", "region_name": "Астана", "status": "active", "certificate_expires_iso": "2027-10-01"},
+        ]
+        ingredients = [
+            {"id": "i1", "title": "E471", "status": "doubtful"},
+            {"id": "i2", "title": "E120", "status": "haram"},
+            {"id": "i3", "title": "E322", "status": "halal"},
+        ]
+        orgs = [{"name": "Bizhan"}, {"name": "Kublei"}]
+        return chat_tips.sample_grounding(
+            companies=companies,
+            ingredients=ingredients,
+            orgs=orgs,
+            today_kz="2026-12-30",
+        )
+
+    def test_grounding_filters_expired_legal_and_unrelated_fatwas(self):
+        g = self._sample_grounding()
+        brands = [c["brand"] for c in g["companies"]]
+        self.assertIn("Bahandi", brands)
+        self.assertIn("Ақнар Кулинар", brands)
+        self.assertNotIn("ExpiredCafe", brands)
+        self.assertTrue(all("ТОО" not in b for b in brands))
+        self.assertEqual(g["all_ecodes"], {"E471", "E120", "E322"})
+        # Пәтуалар тек тағам/халал тақырыбынан (зекет/құбыла кірмейді)
+        self.assertGreater(len(g["fatwas"]), 0)
+        for f in g["fatwas"]:
+            self.assertNotIn("зекет", f["title"].lower())
+            self.assertNotIn("құбыла", f["title"].lower())
+
+    def test_validator_rejects_hallucinations_long_emoji_and_accusations(self):
+        import chat_tips
+        g = self._sample_grounding()
+        # Жарамды нақты сұраулар
+        ok_place = chat_tips.validate_item(
+            {"slot": "place", "text": "Bahandi халал ма?", "city": "Алматы", "tod": "lunch", "season": "any", "ref": "company:Алматы:Bahandi"},
+            g,
+        )
+        self.assertIsNotNone(ok_place)
+        self.assertEqual(ok_place["city"], "Алматы")
+
+        ok_ing = chat_tips.validate_item(
+            {"slot": "product", "text": "E471 рұқсат па?", "city": "", "tod": "any", "season": "any", "ref": "ing:E471"},
+            g,
+        )
+        self.assertIsNotNone(ok_ing)
+
+        # Тым ұзын (>34 таңба) -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "place", "text": "Алматыдағы ең жақын Bahandi мейрамханасы қайда?", "ref": "company:Алматы:Bahandi"},
+            g,
+        ))
+        # Эмодзи бар -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "place", "text": "🍔 Bahandi халал ма?", "ref": "company:Алматы:Bahandi"},
+            g,
+        ))
+        # Базада жоқ ref -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "place", "text": "FakeBrand халал ма?", "ref": "company:Алматы:FakeBrand"},
+            g,
+        ))
+        # Базада жоқ ойдан шығарылған Е-қоспа -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "product", "text": "E999 халал ма?", "ref": "generic:sausage_check"},
+            g,
+        ))
+        # Айыптаушы сөз -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "place", "text": "Bahandi алдайды ма?", "ref": "company:Алматы:Bahandi"},
+            g,
+        ))
+        # Бренд атауы мәтінде жоқ -> қабылданбайды
+        self.assertIsNone(chat_tips.validate_item(
+            {"slot": "place", "text": "Бірдеңе халал ма?", "ref": "company:Алматы:Bahandi"},
+            g,
+        ))
+
+    def test_generate_pack_saves_and_route_filters_by_city_and_lang(self):
+        import datetime
+        import chat_tips
+        import mobile_api
+
+        stored = {}
+
+        class _Snap:
+            def __init__(self, d):
+                self.exists = d is not None
+                self._d = d
+            def to_dict(self):
+                return self._d
+
+        class _Doc:
+            def __init__(self, key):
+                self._key = key
+            def get(self):
+                return _Snap(stored.get(self._key))
+            def set(self, data):
+                stored[self._key] = data
+
+        class _Col:
+            def __init__(self, name):
+                self._name = name
+            def document(self, doc_id):
+                return _Doc(f"{self._name}/{doc_id}")
+
+        class _FakeDB:
+            def collection(self, name):
+                return _Col(name)
+
+        db = _FakeDB()
+        now = datetime.datetime(2026, 12, 30, 5, 0, tzinfo=datetime.timezone.utc)
+
+        def fake_gemini(grounding):
+            return {
+                "kz": [
+                    {"slot": "place", "text": "Bahandi халал ма?", "city": "Алматы", "tod": "lunch", "season": "any", "ref": "company:Алматы:Bahandi"},
+                    {"slot": "place", "text": "Ақнар Кулинар халал ма?", "city": "Қарағанды", "tod": "morning", "season": "any", "ref": "company:Қарағанды:Ақнар Кулинар"},
+                    {"slot": "product", "text": "Bizhan шұжығы халал ма?", "city": "", "tod": "any", "season": "any", "ref": "org:Bizhan"},
+                    {"slot": "product", "text": "E471 рұқсат па?", "city": "", "tod": "any", "season": "any", "ref": "ing:E471"},
+                    {"slot": "fatwa", "text": "Желатин үкімі қандай?", "city": "", "tod": "any", "season": "any", "ref": "fatwa:1"},
+                    # Жалған сұраулар сүзгіден өтпеуі тиіс:
+                    {"slot": "product", "text": "E888 халал ма?", "city": "", "tod": "any", "season": "any", "ref": "ing:E471"},
+                ],
+                "ru": [
+                    {"slot": "place", "text": "Bahandi — это халяль?", "city": "Алматы", "tod": "lunch", "season": "any", "ref": "company:Алматы:Bahandi"},
+                    {"slot": "place", "text": "Ақнар Кулинар халяль?", "city": "Қарағанды", "tod": "morning", "season": "any", "ref": "company:Қарағанды:Ақнар Кулинар"},
+                    {"slot": "product", "text": "Колбаса Bizhan халяль?", "city": "", "tod": "any", "season": "any", "ref": "org:Bizhan"},
+                    {"slot": "product", "text": "E471 разрешён?", "city": "", "tod": "any", "season": "any", "ref": "ing:E471"},
+                    {"slot": "fatwa", "text": "Можно ли желатин?", "city": "", "tod": "any", "season": "any", "ref": "fatwa:1"},
+                ],
+            }
+
+        companies = [
+            {"id": "1", "title": "Bahandi", "region_name": "Алматы", "status": "active", "certificate_expires_iso": "2027-12-31"},
+            {"id": "4", "title": "Ақнар Кулинар", "region_name": "Қарағанды", "status": "active", "certificate_expires_iso": "2027-10-01"},
+        ]
+        ingredients = [{"id": "i1", "title": "E471"}, {"id": "i2", "title": "E120"}, {"id": "i3", "title": "E322"}]
+        orgs = [{"name": "Bizhan"}]
+
+        doc = chat_tips.generate_pack(
+            db=db, generate_fn=fake_gemini, companies=companies, ingredients=ingredients, orgs=orgs, now_utc=now
+        )
+        self.assertEqual(doc["source"], "gemini")
+        self.assertEqual(doc["ai_accepted"], 10)
+        self.assertIn("app_config/chat_tips", stored)
+
+        # Алматы сұрағанда Қарағандының мекемесі шықпауы тиіс
+        status, payload, cache_s = mobile_api.route(db, "GET", "/v1/chat/tips", {"lang": "kz", "city": "Алматы"})
+        self.assertEqual(status, 200)
+        self.assertEqual(cache_s, 300)
+        self.assertEqual(payload["source"], "gemini")
+        place_texts = [x["text"] for x in payload["slots"]["place"]]
+        self.assertIn("Bahandi халал ма?", place_texts)
+        self.assertNotIn("Ақнар Кулинар халал ма?", place_texts)
+        self.assertGreaterEqual(len(payload["slots"]["product"]), 6)
+        self.assertGreaterEqual(len(payload["slots"]["fatwa"]), 6)
+        # Ойдан шығарылған E888 жоқ
+        all_texts = [x["text"] for s in payload["slots"].values() for x in s]
+        self.assertFalse(any("E888" in t for t in all_texts))
+
+        # Орысша + орысша қала атауы («Караганда» -> «Қарағанды»)
+        status_ru, payload_ru, _ = mobile_api.route(db, "GET", "/v1/chat/tips", {"lang": "ru", "city": "Караганда"})
+        self.assertEqual(status_ru, 200)
+        self.assertEqual(payload_ru["city"], "Қарағанды")
+        ru_places = [x["text"] for x in payload_ru["slots"]["place"]]
+        self.assertIn("Ақнар Кулинар халяль?", ru_places)
+        self.assertNotIn("Bahandi — это халяль?", ru_places)
+
+
 if __name__ == '__main__':
     unittest.main()
 

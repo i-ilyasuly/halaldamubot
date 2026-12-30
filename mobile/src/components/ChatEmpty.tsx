@@ -1,6 +1,7 @@
 import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { nextTips } from '../chat/tips';
+import { ALL_KZ, usePrefs } from '../prefs';
+import { tipsStore } from '../chat/tips';
 import { AppState, PixelRatio, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useDerivedValue } from 'react-native-reanimated';
 import Svg, { Path, Rect } from 'react-native-svg';
@@ -72,11 +73,22 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
   }, [label, compact, fontScale, screen]);
   const { clock, still } = useShineClock();
   const center = useDerivedValue(() => (still ? line.textEm / 2 : bandCenter(clock.get(), line.textEm)));
-  // Ұсыныстар бет көзден таса болғанда ауысады: басқа бетке өткенде не қосымшадан шыққанда.
-  const [tips, setTips] = useState(nextTips);
-  useFocusEffect(useCallback(() => () => setTips(nextTips()), []));
+  const { lang, city: prefCity, area } = usePrefs();
+  const activeCity = area && area !== ALL_KZ ? area : prefCity;
+  // Ұсыныстар бет көзден таса болғанда, не тіл/қала ауысқанда ауысады: қарап отырғанда секірмейді.
+  const [tips, setTips] = useState(() => tipsStore.nextTips());
+  const ctxKey = `${lang}|${activeCity}`;
+  const prevCtx = useRef(ctxKey);
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') setTips(nextTips()); });
+    if (prevCtx.current !== ctxKey) {
+      prevCtx.current = ctxKey;
+      setTips(tipsStore.nextTips());
+      void tipsStore.refresh();
+    }
+  }, [ctxKey]);
+  useFocusEffect(useCallback(() => () => setTips(tipsStore.nextTips()), []));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') setTips(tipsStore.nextTips()); });
     return () => sub.remove();
   }, []);
   const tone = TONE[scheme];

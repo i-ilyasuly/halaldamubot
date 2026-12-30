@@ -16,6 +16,7 @@ import { useTheme } from '../src/theme/useTheme';
 import { OverlayHost } from '../src/menu/overlayStore';
 import { UpdateGate } from '../src/update/UpdateGate';
 import { updateStore } from '../src/update/updateStore';
+import { tipsStore } from '../src/chat/tips';
 
 // Логотип қаріптер мен баптаулар жүктелгенше тұрады: бос экран жылт етпейді.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -25,7 +26,7 @@ export default function RootLayout() {
   const [bootReady, setBootReady] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.all([prefsStore.ready(), authStore.ready(), updateStore.ready()])
+    Promise.all([prefsStore.ready(), authStore.ready(), updateStore.ready(), tipsStore.ready()])
       .catch(() => {})
       .finally(() => { if (alive) setBootReady(true); });
     return () => { alive = false; };
@@ -37,11 +38,13 @@ export default function RootLayout() {
     warmUp();
     void authStore.refreshIfNeeded();
     void updateStore.check();
+    void tipsStore.refresh();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         warmUp();
         void authStore.refreshIfNeeded();
         void updateStore.check();
+        void tipsStore.refresh();
       }
     });
     return () => sub.remove();
