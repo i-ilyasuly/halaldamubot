@@ -304,6 +304,23 @@ def _load_food_fatwas():
     return out
 
 
+def _unwrap_snapshot_items(raw_items):
+    """sync_core.fetch_snapshot() қайтаратын {'k','v','data':{...}} жазбаларын ашады (тік dict-ті де қабылдайды)."""
+    out = []
+    for row in raw_items or []:
+        if not isinstance(row, dict):
+            continue
+        inner = row.get("data")
+        if isinstance(inner, dict):
+            merged = dict(inner)
+            if not merged.get("id") and row.get("k"):
+                merged["id"] = str(row["k"])
+            out.append(merged)
+        else:
+            out.append(row)
+    return out
+
+
 def sample_grounding(db=None, companies=None, ingredients=None, orgs=None, fatwas=None, today_kz=None):
     """Базадан бүгінгі күнге ротацияланатын 100% нақты кандидаттар жиынтығын дайындайды."""
     today_iso = today_kz or _today_kz()
@@ -317,7 +334,7 @@ def sample_grounding(db=None, companies=None, ingredients=None, orgs=None, fatwa
             companies = snap.get("items") or []
         except Exception:
             companies = []
-    companies = list(companies or [])
+    companies = _unwrap_snapshot_items(companies)
 
     if ingredients is None and db is not None:
         try:
@@ -326,7 +343,7 @@ def sample_grounding(db=None, companies=None, ingredients=None, orgs=None, fatwa
             ingredients = snap.get("items") or []
         except Exception:
             ingredients = []
-    ingredients = list(ingredients or [])
+    ingredients = _unwrap_snapshot_items(ingredients)
 
     if orgs is None and db is not None:
         try:
@@ -679,33 +696,41 @@ def _build_prompt(grounding):
     )
 
 
+_FREE_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite")
+
+
 def _call_gemini(grounding):
-    """Тегін AI Studio арқылы gemini-3.5-flash-lite шақырады (Ш-034: ақылы Vertex AI жоқ)."""
+    """Тегін AI Studio арқылы lite модельдер тізбегін шақырады (Ш-034: ақылы Vertex AI жоқ)."""
     api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not api_key:
         return None
-    model = (os.environ.get("CHAT_TIPS_MODEL") or DEFAULT_MODEL).strip()
+    primary = (os.environ.get("CHAT_TIPS_MODEL") or DEFAULT_MODEL).strip()
+    models = []
+    for m in (primary, *_FREE_MODELS):
+        if m and m not in models:
+            models.append(m)
     try:
         from google import genai
         from google.genai import types
         client = genai.Client(api_key=api_key, http_options={"timeout": 15000})
-        resp = client.models.generate_content(
-            model=model,
-            contents=_build_prompt(grounding),
-            config=types.GenerateContentConfig(
-                temperature=0.7,
-                response_mime_type="application/json",
-            ),
-        )
-        raw_text = (getattr(resp, "text", None) or "").strip()
-        if not raw_text:
-            return None
-        if raw_text.startswith("```"):
-            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.S).strip()
-        return json.loads(raw_text)
     except Exception as e:
-        print(f"[chat_tips] gemini generation failed ({model}): {type(e).__name__}: {e}")
+        print(f"[chat_tips] genai client init failed: {type(e).__name__}: {e}")
         return None
+
+    prompt = _build_prompt(grounding)
+    cfg = types.GenerateContentConfig(temperature=0.7, response_mime_type="application/json")
+    for model in models:
+        try:
+            resp = client.models.generate_content(model=model, contents=prompt, config=cfg)
+            raw_text = (getattr(resp, "text", None) or "").strip()
+            if not raw_text:
+                continue
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.S).strip()
+            return json.loads(raw_text)
+        except Exception as e:
+            print(f"[chat_tips] gemini generation failed ({model}): {type(e).__name__}: {e}")
+    return None
 
 
 def generate_pack(db=None, generate_fn=None, companies=None, ingredients=None, orgs=None, fatwas=None, now_utc=None):

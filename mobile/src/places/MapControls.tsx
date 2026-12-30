@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { font } from '../theme/fonts';
 import { useHue } from '../theme/hue';
@@ -26,15 +26,64 @@ export function RoundButton({ icon, label, onPress, busy }: { icon: IconName; la
   );
 }
 
-/** Картаны жақындататын және алыстататын батырмалар (Патша, 2026-12-29). */
-export function ZoomButtons({ onZoom }: { onZoom: (by: number) => void }) {
+const HOLD_DELAY = 160; // басып тұру басталатын кідіріс, мс
+
+/** Картаны жақындататын және алыстататын батырмалар: бір басса — қадаммен, басып тұрса — үздіксіз (Патша, 2026-12-30). */
+export function ZoomButtons({
+  onZoom, onHoldStart, onHoldStop,
+}: {
+  onZoom: (by: number) => void;
+  onHoldStart?: (dir: 1 | -1) => void;
+  onHoldStop?: () => void;
+}) {
   const { c } = useTheme();
   const hue = useHue();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holding = useRef(false);
+  const heldJustNow = useRef(false);
+  const stopRef = useRef(onHoldStop);
+  stopRef.current = onHoldStop;
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (holding.current) { holding.current = false; stopRef.current?.(); }
+  }, []);
+
+  const begin = (dir: 1 | -1) => {
+    if (timer.current) clearTimeout(timer.current);
+    holding.current = false;
+    heldJustNow.current = false;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      holding.current = true;
+      heldJustNow.current = true;
+      onHoldStart?.(dir);
+    }, HOLD_DELAY);
+  };
+
+  const end = () => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (holding.current) {
+      holding.current = false;
+      onHoldStop?.();
+    }
+  };
+
   return (
     <View style={{ width: 48, borderRadius: 24, backgroundColor: c.bgBase, overflow: 'visible', ...lift }}>
       {([['zoomin', 1, 'map.in'], ['zoomout', -1, 'map.out']] as const).map(([icon, by, label]) => (
-        <Pressable key={icon} onPress={() => onZoom(by)} accessibilityRole="button" accessibilityLabel={t(label)}
-          style={({ pressed }) => ({ height: 46, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
+        <Pressable
+          key={icon}
+          onPressIn={() => begin(by)}
+          onPressOut={end}
+          onPress={() => {
+            if (heldJustNow.current) { heldJustNow.current = false; return; }
+            onZoom(by);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={t(label)}
+          style={({ pressed }) => ({ height: 46, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
+        >
           <Icon name={icon} color={hue(icon, c.textPrimary)} size={24} />
         </Pressable>
       ))}
@@ -55,7 +104,7 @@ export function CompassButton({ heading, onPress }: { heading: number; onPress: 
   );
 }
 
-/** Картаның үстіндегі ықшам таблетка-батырма («Тек белсенді», «Осы аймақтан іздеу», сұрыптау). */
+/** Картаның үстіндегі ықшам таблетка-батырма («Осы аймақтан іздеу», сұрыптау). */
 export function MapPill({ label, active, icon, onPress }: { label: string; active?: boolean; icon?: IconName; onPress: () => void }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
@@ -102,39 +151,86 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBac
   );
 }
 
-// 1-нұсқа «Халал жасыл (Тоналды)» (Патша таңдады, 2026-12-29): қысқа атаулардың бәрі 1 экранға сыяды,
-// белсенді таблетка — «Белсенді» мәртебесінің жасыл түсі, ауысқанда сырғып өтеді.
+// Санаттар + «Тек белсенді» бір көлденең қатарда: картаның бос кеңістігін жаппайды (Патша, 2026-12-30).
 const TAB = { h: 32, inset: 4 } as const;
+const BAR_H = TAB.h + 2 * TAB.inset;
 
-export function CategoryBar({ value, onChange }: { value: Category; onChange: (v: Category) => void }) {
+export function CategoryBar({
+  value, onChange, activeOnly, onToggleActive,
+}: {
+  value: Category;
+  onChange: (v: Category) => void;
+  activeOnly?: boolean;
+  onToggleActive?: () => void;
+}) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
-  const [w, setW] = useState(0);
-  const cell = Math.max(0, (w - 2 * TAB.inset) / CATEGORIES.length);
-  const idx = Math.max(0, CATEGORIES.indexOf(value));
-  const x = useSharedValue(-1);
+  const [rects, setRects] = useState<Partial<Record<Category, { x: number; w: number }>>>({});
+  const cur = rects[value];
+  const px = useSharedValue(-1);
+  const pw = useSharedValue(0);
   useEffect(() => {
-    if (!cell) return;
-    x.set(x.get() < 0 ? idx * cell : withTiming(idx * cell, { duration: 200, easing: EASE }));
-  }, [cell, idx, x]);
-  const pill = useAnimatedStyle(() => ({ width: cell, transform: [{ translateX: Math.max(0, x.get()) }] }));
+    if (!cur) return;
+    if (px.get() < 0) {
+      px.set(cur.x);
+      pw.set(cur.w);
+    } else {
+      px.set(withTiming(cur.x, { duration: 200, easing: EASE }));
+      pw.set(withTiming(cur.w, { duration: 200, easing: EASE }));
+    }
+  }, [cur?.x, cur?.w, px, pw]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pill = useAnimatedStyle(() => ({
+    opacity: pw.get() > 0 ? 1 : 0,
+    width: Math.max(0, pw.get()),
+    transform: [{ translateX: Math.max(0, px.get()) }],
+  }));
   return (
-    <View
-      onLayout={(e) => setW(e.nativeEvent.layout.width)}
-      style={{ marginHorizontal: 16, height: TAB.h + 2 * TAB.inset, borderRadius: TAB.h / 2 + TAB.inset, backgroundColor: c.bgBase, padding: TAB.inset, flexDirection: 'row', ...lift }}
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={{ marginVertical: -4 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4, gap: 8, alignItems: 'center' }}
     >
-      {cell > 0 ? (
-        <Animated.View style={[{ position: 'absolute', left: TAB.inset, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
+      <View
+        style={{ height: BAR_H, borderRadius: BAR_H / 2, backgroundColor: c.bgBase, padding: TAB.inset, flexDirection: 'row', alignItems: 'center', ...lift }}
+      >
+        <Animated.View style={[{ position: 'absolute', left: 0, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
+        {CATEGORIES.map((k) => {
+          const on = k === value;
+          return (
+            <Pressable
+              key={k}
+              onLayout={(e) => {
+                const { x, width } = e.nativeEvent.layout;
+                setRects((prev) => (prev[k]?.x === x && prev[k]?.w === width ? prev : { ...prev, [k]: { x, w: width } }));
+              }}
+              onPress={() => onChange(k)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              hitSlop={{ top: 6, bottom: 6 }}
+              style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
+            >
+              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {onToggleActive ? (
+        <Pressable
+          onPress={onToggleActive}
+          accessibilityRole="button"
+          accessibilityState={{ selected: !!activeOnly }}
+          hitSlop={{ top: 6, bottom: 6 }}
+          style={({ pressed }) => ({
+            height: BAR_H, paddingHorizontal: 12, borderRadius: BAR_H / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
+            backgroundColor: activeOnly ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
+          })}
+        >
+          <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={15} />
+          <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
+        </Pressable>
       ) : null}
-      {CATEGORIES.map((k) => {
-        const on = k === value;
-        return (
-          <Pressable key={k} onPress={() => onChange(k)} accessibilityRole="button" accessibilityState={{ selected: on }} hitSlop={{ top: 6, bottom: 6 }}
-            style={({ pressed }) => ({ flex: 1, height: TAB.h, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
+    </ScrollView>
   );
 }

@@ -6,6 +6,7 @@ import { ALL_KZ, prefsStore } from '../prefs';
 const CACHE_KEY = 'chat.tips.v1';
 const SEEN_KEY = 'chat.tips.seen.v1';
 const REFRESH_MS = 12 * 60 * 60 * 1000;
+const FALLBACK_REFRESH_MS = 10 * 60 * 1000; // сервер fallback қайтарса, 12 сағат емес 10 мин кейін қайта тексереді
 const SEEN_MAX = 18;
 const MAX_TIP_LEN = 34;
 
@@ -14,6 +15,7 @@ export type CachedTips = {
   key: string; // `${lang}|${city}`
   fetchedAt: number;
   version: string;
+  source?: string;
   slots: Record<ChatTipSlot, ChatTipItem[]>;
 };
 
@@ -27,14 +29,19 @@ const STATIC_SLOTS: Record<TipLang, Record<ChatTipSlot, ChatTipItem[]>> = {
       { text: 'Маңайда халал донер бар ма?', city: '', tod: 'lunch', season: 'any' },
       { text: 'Халал ет қайдан аламын?', city: '', tod: 'morning', season: 'any' },
       { text: 'Bahandi сертификаты бар ма?', city: '', tod: 'evening', season: 'any' },
+      { text: 'Таңғы асқа халал орын бар ма?', city: '', tod: 'morning', season: 'any' },
+      { text: 'Халал пицца қайда бар?', city: '', tod: 'evening', season: 'any' },
+      { text: 'Халал шайхана іздеп бер', city: '', tod: 'lunch', season: 'any' },
     ],
     product: [
       { text: 'E471 халал ма?', city: '', tod: 'any', season: 'any' },
       { text: 'E120 неден жасалады?', city: '', tod: 'any', season: 'any' },
       { text: 'E322 рұқсат па?', city: '', tod: 'any', season: 'any' },
+      { text: 'E476 халал ма?', city: '', tod: 'any', season: 'any' },
       { text: 'Желатин халал ма?', city: '', tod: 'any', season: 'any' },
       { text: 'E904 деген не?', city: '', tod: 'any', season: 'any' },
       { text: 'Глицерин халал ма?', city: '', tod: 'any', season: 'any' },
+      { text: 'Кармин (E120) үкімі қандай?', city: '', tod: 'any', season: 'any' },
     ],
     fatwa: [
       { text: 'Шұжықтың құрамын тексеру', city: '', tod: 'any', season: 'any' },
@@ -43,6 +50,8 @@ const STATIC_SLOTS: Record<TipLang, Record<ChatTipSlot, ChatTipItem[]>> = {
       { text: 'Тіс пастасы халал ма?', city: '', tod: 'morning', season: 'any' },
       { text: 'Дәрі капсуласы неден жасалады?', city: '', tod: 'any', season: 'winter' },
       { text: 'Мармеладта желатин бар ма?', city: '', tod: 'any', season: 'any' },
+      { text: 'Коллаген ішуге бола ма?', city: '', tod: 'any', season: 'any' },
+      { text: 'Теңіз өнімдері халал ма?', city: '', tod: 'any', season: 'any' },
     ],
   },
   ru: {
@@ -53,14 +62,19 @@ const STATIC_SLOTS: Record<TipLang, Record<ChatTipSlot, ChatTipItem[]>> = {
       { text: 'Есть халяль-донер рядом?', city: '', tod: 'lunch', season: 'any' },
       { text: 'Где купить халяль-мясо?', city: '', tod: 'morning', season: 'any' },
       { text: 'У Bahandi есть сертификат?', city: '', tod: 'evening', season: 'any' },
+      { text: 'Где позавтракать халяль?', city: '', tod: 'morning', season: 'any' },
+      { text: 'Где есть халяль-пицца?', city: '', tod: 'evening', season: 'any' },
+      { text: 'Найди халяль-чайхану', city: '', tod: 'lunch', season: 'any' },
     ],
     product: [
       { text: 'E471 — это халяль?', city: '', tod: 'any', season: 'any' },
       { text: 'Из чего делают E120?', city: '', tod: 'any', season: 'any' },
       { text: 'E322 разрешён?', city: '', tod: 'any', season: 'any' },
+      { text: 'E476 — это халяль?', city: '', tod: 'any', season: 'any' },
       { text: 'Желатин — это халяль?', city: '', tod: 'any', season: 'any' },
       { text: 'Что такое E904?', city: '', tod: 'any', season: 'any' },
       { text: 'Глицерин — это халяль?', city: '', tod: 'any', season: 'any' },
+      { text: 'Кармин (E120) — халяль?', city: '', tod: 'any', season: 'any' },
     ],
     fatwa: [
       { text: 'Проверить состав колбасы', city: '', tod: 'any', season: 'any' },
@@ -69,11 +83,20 @@ const STATIC_SLOTS: Record<TipLang, Record<ChatTipSlot, ChatTipItem[]>> = {
       { text: 'Зубная паста — халяль?', city: '', tod: 'morning', season: 'any' },
       { text: 'Из чего капсулы лекарств?', city: '', tod: 'any', season: 'winter' },
       { text: 'Есть ли желатин в мармеладе?', city: '', tod: 'any', season: 'any' },
+      { text: 'Можно ли пить коллаген?', city: '', tod: 'any', season: 'any' },
+      { text: 'Морепродукты — это халяль?', city: '', tod: 'any', season: 'any' },
     ],
   },
 };
 
 const SLOT_ORDER: ChatTipSlot[] = ['place', 'product', 'fatwa'];
+
+function todayIso(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export function currentTod(date = new Date()): ChatTipTod {
   const h = date.getHours();
@@ -159,12 +182,12 @@ export function selectTips(
     const notPrev = pool.filter((i) => !chosenSet.has(i.text.toLowerCase()) && !prevSet.has(i.text.toLowerCase()));
     const candidates = fresh.length ? fresh : (notPrev.length ? notPrev : pool);
 
-    // Қала, уақыт және маусым бойынша салмақ қою (жұмсақ: әртүрлілік сақталады)
+    // Қала, уақыт және маусым бойынша салмақ қою: қыс/кеш бір-ақ сұрауға байланып қалмас үшін +1 жұмсақ артықшылық.
     const scored = candidates.map((item) => {
       let score = 1;
-      if (slot === 'place' && city && item.city === city) score += 3;
-      if (item.tod && item.tod !== 'any' && item.tod === tod) score += 2;
-      if (item.season && item.season !== 'any' && item.season === season) score += 2;
+      if (slot === 'place' && city && item.city === city) score += 2;
+      if (item.tod && item.tod !== 'any' && item.tod === tod) score += 1;
+      if (item.season && item.season !== 'any' && item.season === season) score += 1;
       return { item, score };
     });
     const maxScore = Math.max(...scored.map((s) => s.score));
@@ -182,8 +205,16 @@ export function selectTips(
 let cached: CachedTips | null = null;
 let recentSeen: string[] = [];
 let lastShown: string[] = [];
+let lastPickedTag = 'static';
 let initPromise: Promise<void> | null = null;
 let inflight: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  listeners.forEach((fn) => {
+    try { fn(); } catch { /* ignore */ }
+  });
+}
 
 async function loadCache(): Promise<void> {
   initPromise ??= (async () => {
@@ -199,6 +230,7 @@ async function loadCache(): Promise<void> {
             key: parsed.key,
             fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
             version: typeof parsed.version === 'string' ? parsed.version : '',
+            source: typeof parsed.source === 'string' ? parsed.source : undefined,
             slots: {
               place: cleanSlotItems(parsed.slots.place),
               product: cleanSlotItems(parsed.slots.product),
@@ -227,7 +259,10 @@ async function refresh(force = false): Promise<void> {
   const city = activeCity();
   const key = `${lang}|${city}`;
   const now = Date.now();
-  if (!force && cached && cached.key === key && now - cached.fetchedAt < REFRESH_MS) {
+  const today = todayIso();
+  const ttl = cached?.source === 'fallback' ? FALLBACK_REFRESH_MS : REFRESH_MS;
+  const sameDay = !cached?.version || cached.version === today;
+  if (!force && cached && cached.key === key && sameDay && now - cached.fetchedAt < ttl) {
     return;
   }
   if (inflight) return inflight;
@@ -238,7 +273,8 @@ async function refresh(force = false): Promise<void> {
       const next: CachedTips = {
         key,
         fetchedAt: Date.now(),
-        version: payload.version || '',
+        version: payload.version || today,
+        source: payload.source || undefined,
         slots: {
           place: cleanSlotItems(payload.slots.place),
           product: cleanSlotItems(payload.slots.product),
@@ -246,8 +282,13 @@ async function refresh(force = false): Promise<void> {
         },
       };
       if (next.slots.place.length || next.slots.product.length || next.slots.fatwa.length) {
+        const nextTag = `${next.version}|${next.source ?? 'net'}|${next.key}`;
+        const upgraded = lastPickedTag === 'static' || nextTag !== lastPickedTag;
         cached = next;
         await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(next)).catch(() => {});
+        if (upgraded && (next.source === 'gemini' || lastPickedTag === 'static')) {
+          emit();
+        }
       }
     } catch {
       // Офлайн кезде үнсіз өткіземіз: телефондағы кэш не статикалық резерв жұмыс істей береді.
@@ -265,7 +306,9 @@ export function nextTips(): string[] {
   const key = `${lang}|${city}`;
   const fallback = STATIC_SLOTS[lang];
   // Егер кэште дәл осы тілдің пакеті бар болса қолданамыз (қала өзгерсе де жалпы/product/fatwa жарайды)
-  const useCached = cached && cached.key.startsWith(`${lang}|`) ? cached.slots : fallback;
+  const hasCached = !!(cached && cached.key.startsWith(`${lang}|`));
+  const useCached = hasCached ? cached!.slots : fallback;
+  lastPickedTag = hasCached ? `${cached!.version}|${cached!.source ?? 'net'}|${cached!.key}` : 'static';
   const picked = selectTips(useCached, fallback, {
     city,
     tod: currentTod(),
@@ -276,15 +319,21 @@ export function nextTips(): string[] {
   lastShown = picked;
   recentSeen = [...recentSeen.filter((s) => !picked.includes(s)), ...picked].slice(-SEEN_MAX);
   AsyncStorage.setItem(SEEN_KEY, JSON.stringify(recentSeen)).catch(() => {});
-  // Егер кэш жоқ не тіл/қала ауысып кетсе, фонда үнсіз жаңартып қоямыз (экранды секіртпейді)
-  if (!cached || cached.key !== key) {
+  // Егер кэш жоқ не тіл/қала/күн ауысып кетсе, фонда үнсіз жаңартып қоямыз
+  if (!cached || cached.key !== key || cached.version !== todayIso()) {
     void refresh();
   }
   return picked;
+}
+
+function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
 }
 
 export const tipsStore = {
   ready: loadCache,
   refresh,
   nextTips,
+  subscribe,
 };

@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { Alert, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, FlatList, Pressable, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedScrollHandler, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { kindOf } from '../components/AnswerCard';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
-import { font } from '../theme/fonts';
 import { dimmed, EASE } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
 import { STATUS } from '../theme/status';
@@ -24,17 +23,15 @@ const FIRST = 6; // алғаш салынатын карточкалар; қал
 const BUTTON = 32;
 
 const Card = React.memo(function Card({
-  p, w, saved, nearestActive, onPress, onToggleSave, onRouteMenu, onPickActive,
+  p, w, saved, onPress, onToggleSave, onRouteMenu,
 }: {
-  p: PlaceDetail; w: number; saved: boolean; nearestActive?: PlaceDetail;
+  p: PlaceDetail; w: number; saved: boolean;
   onPress: (p: PlaceDetail) => void;
   onToggleSave?: (p: PlaceDetail) => void;
   onRouteMenu?: (p: PlaceDetail) => void;
-  onPickActive?: (p: PlaceDetail) => void;
 }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
-  const inactive = p.tone === 'expired' || p.tone === 'haram';
   return (
     <Pressable onPress={() => onPress(p)} style={{ width: w, padding: 10, gap: 8, borderRadius: 18, backgroundColor: c.bgBase, boxShadow: SHADOW.lift }}>
       <PlaceHead
@@ -55,21 +52,6 @@ const Card = React.memo(function Card({
           </Pressable>
         ) : undefined}
       />
-      {inactive && nearestActive && onPickActive ? (
-        <Pressable
-          onPress={(e) => { e.stopPropagation?.(); tap(12); onPickActive(nearestActive); }}
-          accessibilityRole="button"
-          style={({ pressed }) => ({
-            height: 30, paddingHorizontal: 10, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-            backgroundColor: green.bg, opacity: dimmed(pressed),
-          })}
-        >
-          <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: green.fg }}>
-            {t('map.nearestActive', { t: nearestActive.dist ? `${nearestActive.title} · ${nearestActive.dist}` : nearestActive.title })}
-          </Text>
-          <Icon name="chevR" color={green.fg} size={14} />
-        </Pressable>
-      ) : null}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <GisButton
           height={BUTTON}
@@ -91,17 +73,15 @@ const Card = React.memo(function Card({
  * index сырттан өзгерсе (картадан белгі басылды, іздеу ауысты), карточкалар соған барады.
  */
 export function CardDeck({
-  items, index, savedIds, nearestActive, onIndex, onPress, onToggleSave, onRouteMenu, onPickActive,
+  items, index, savedIds, onIndex, onPress, onToggleSave, onRouteMenu,
 }: {
   items: PlaceDetail[];
   index: number;
   savedIds?: ReadonlySet<string>;
-  nearestActive?: PlaceDetail;
   onIndex: (i: number) => void;
   onPress: (p: PlaceDetail) => void;
   onToggleSave?: (p: PlaceDetail) => void;
   onRouteMenu?: (p: PlaceDetail) => void;
-  onPickActive?: (p: PlaceDetail) => void;
 }) {
   const { width: screen } = useWindowDimensions();
   const w = Math.min(screen - SIDE - GAP - PEEK, 340), step = w + GAP, count = items.length;
@@ -144,13 +124,11 @@ export function CardDeck({
       p={item}
       w={w}
       saved={!!savedIds?.has(item.id)}
-      nearestActive={nearestActive}
       onPress={onPress}
       onToggleSave={onToggleSave}
       onRouteMenu={onRouteMenu}
-      onPickActive={onPickActive}
     />
-  ), [w, savedIds, nearestActive, onPress, onToggleSave, onRouteMenu, onPickActive]);
+  ), [w, savedIds, onPress, onToggleSave, onRouteMenu]);
   return (
     <View pointerEvents="box-none">
       <Animated.FlatList ref={list} data={items} renderItem={row} keyExtractor={(p) => p.id} horizontal

@@ -14,6 +14,11 @@ import { MapCanvas, MapSpec } from './PlacesParts';
 
 export type MapPoint = { id: string; title: string; lat: number; lon: number; kind: StatusKind };
 export type MapCameraView = { lat: number; lon: number; zoom: number; heading: number };
+export type PlaceMapHandle = {
+  zoomTap: (by: number) => void;
+  zoomHoldStart: (dir: 1 | -1) => void;
+  zoomHoldStop: () => void;
+};
 export type PlaceMapProps = {
   spec: MapSpec; // кілт/координат жоқта көрсетілетін стильдендірілген карта
   points: MapPoint[]; // маңыздысынан бастап: атауы алдымен соларға жазылады
@@ -24,6 +29,7 @@ export type PlaceMapProps = {
   onTouch?: () => void; // пайдаланушы картаны қолымен жылжытты
   onViewChange?: (view: MapCameraView) => void; // камера тоқтағанда орталығы, zoom мен heading хабарланады
   onClusterFocus?: (at: { lat: number; lon: number; delta: number }) => void; // санды кластер басылғанда соған жақындату
+  mapRef?: React.RefObject<PlaceMapHandle | null>; // «+» / «−» батырмаларын қайта рендерсіз, 60 FPS басқару
   width: number | string;
   height: number;
   radius?: number;
@@ -38,13 +44,24 @@ export type PlaceMapProps = {
 };
 
 // Веб (тек экранды тексеруге): көшелері шартты карта, белгілері нағыз. Нағыз карта — PlaceMap.native.tsx.
-export function PlaceMap({ spec, points, only, me, selected, onSelect, onClusterFocus, width, height, radius, focus, zoom, lite, topPadding = 0, bottomPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points, only, me, selected, onSelect, onClusterFocus, mapRef, width, height, radius, focus, zoom, lite, topPadding = 0, bottomPadding = 0 }: PlaceMapProps) {
   const { scheme } = useTheme();
   const { width: screen } = useWindowDimensions();
   if (!lite && typeof window !== 'undefined') (window as unknown as { mapFocus?: unknown }).mapFocus = focus; // камера қайда қарап тұрғанын тексеруге
   const w = lite ? screen - 32 : screen, aim = focus ? { lat: focus.lat, lon: focus.lon, dLat: focus.delta, dLon: focus.delta } : aimAt(lite && me ? [...points, me] : points);
   const [extra, setExtra] = useState(0);
   useEffect(() => { if (zoom) setExtra((v) => v + zoom.by); }, [zoom]);
+  useEffect(() => {
+    if (!mapRef) return;
+    let holdTimer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => { if (holdTimer) { clearInterval(holdTimer); holdTimer = null; } };
+    mapRef.current = {
+      zoomTap: (by) => setExtra((v) => v + by),
+      zoomHoldStart: (dir) => { stop(); holdTimer = setInterval(() => setExtra((v) => v + dir * 0.2), 60); },
+      zoomHoldStop: stop,
+    };
+    return () => { stop(); if (mapRef.current) mapRef.current = null; };
+  }, [mapRef]);
   const z = zoomFor(aim, w, height - topPadding - bottomPadding) + extra;
   const view: View3 = { lat: aim.lat, lon: aim.lon, zoom: z };
   const visible = points.filter((p) => !only || only.has(p.id));

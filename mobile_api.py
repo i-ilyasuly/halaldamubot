@@ -205,7 +205,8 @@ def mobile_api(request):
         status, payload, cache_s = 200, sync_core.refresh_if_stale(db), 0
         try:
             import chat_tips
-            chat_tips.refresh_if_stale(db, background=True)
+            # Cloud Run-да фондық ағын жауаптан кейін бірден қатырылады; сұрау ішінде орындау күніне 1 рет қана ~2 с алады.
+            chat_tips.refresh_if_stale(db, background=False)
         except Exception:
             pass
     elif request.method == "POST" and req_path == "/v1/chat":

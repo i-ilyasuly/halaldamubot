@@ -21,7 +21,7 @@ import { CategoryBar, CompassButton, MapPill, RoundButton, SearchBar, ZoomButton
 import { openRoute, RouteApp } from '../../src/places/actions';
 import { Category, filterPlaces, isPlaceActive } from '../../src/places/filter';
 import { tap } from '../../src/places/haptics';
-import { MapCameraView, PlaceMap } from '../../src/places/PlaceMap';
+import { MapCameraView, PlaceMap, PlaceMapHandle } from '../../src/places/PlaceMap';
 import { CITIES, cityCenter } from '../../src/places/cities';
 import { ALL_KZ, prefsStore, usePrefs } from '../../src/prefs';
 import { metres } from '../../src/places/address';
@@ -62,7 +62,7 @@ export default function Places() {
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
   // Камера баратын мекеме: картадан, тізімнен не чаттан басылғаны. Карточканы сырғыту камераны үлкейтпейді, тек көрінбей тұрғанына жылжытады.
   const [goal, setGoal] = useState<{ p: PlaceDetail; n: number } | null>(() => (pick ? { p: pick, n: 0 } : null));
-  const [zoom, setZoom] = useState<{ by: number; n: number } | undefined>(); // «+» мен «−» батырмалары
+  const mapRef = React.useRef<PlaceMapHandle | null>(null); // «+» мен «−» батырмаларын қайта рендерсіз, 60 FPS басқару
   const [north, setNorth] = useState(0); // компас басылғанда солтүстікке түзету
   const [mapView, setMapView] = useState<MapCameraView | null>(null);
   const [fetchedAt, setFetchedAt] = useState<{ lat: number; lon: number } | null>(null);
@@ -252,18 +252,6 @@ export default function Places() {
     } else setSameBuilding([]);
   }, [shown, target]);
 
-  // Мерзімі өткен не тоқтатылған карточкада: ең жақын белсенді балама (алдымен сол санаттан, болмаса жалпы).
-  const nearestActive = useMemo(() => {
-    if (!sel || (sel.tone !== 'expired' && sel.tone !== 'haram')) return undefined;
-    const refPt = typeof sel.lat === 'number' && typeof sel.lon === 'number' ? { lat: sel.lat, lon: sel.lon } : me;
-    const candidates = all.filter((x) => x.id !== sel.id && isPlaceActive(x));
-    if (!candidates.length) return undefined;
-    const distOf = (x: PlaceDetail) => (refPt && typeof x.lat === 'number' && typeof x.lon === 'number' ? metres(refPt, { lat: x.lat, lon: x.lon }) : (x.m ?? Infinity));
-    const sameCat = candidates.filter((x) => x.category === sel.category).sort((a, b) => distOf(a) - distOf(b));
-    if (sameCat.length && distOf(sameCat[0]) <= 3000) return sameCat[0];
-    return [...candidates].sort((a, b) => distOf(a) - distOf(b))[0];
-  }, [sel, all, me]);
-
   // Нүктесі белгісіз мекеме картада белгісіз қалады, бірақ тізімде мекенжайымен тұрады.
   // Белгілер бір-ақ рет қойылады; санат пен іздеу тек қайсысы көрінетінін айтады.
   const points = useMemo(() => toPoints([...all, ...far].filter((p) => typeof p.lat === 'number' && typeof p.lon === 'number')), [all, far]);
@@ -273,12 +261,12 @@ export default function Places() {
   const aim = goal && shown.some((p) => p.id === goal.p.id) ? goal.p : (query || far.length) && shown[0] ? shown[0] : null;
   const center = cam ?? (aim && typeof aim.lat === 'number' ? { lat: aim.lat, lon: aim.lon as number, delta: 0.012, n: aim === goal?.p ? goal.n : 0, near: aim === goal?.p } : me ? { ...me, delta: 0.05 } : start ?? undefined);
   const [boxH, setBoxH] = useState<number>(REF.height);
-  const [headH, setHeadH] = useState(148);
+  const [headH, setHeadH] = useState(112);
   const kb = useKeyboardHeight();
   const head = top + 8;
   const city = usePrefs().city;
   const cityLabel = area === ALL_KZ ? t('map.allKzShort') : area || city || '';
-  const searchBadge = shown.length > 0 || status !== 'loading' ? (cityLabel ? `${cityLabel} · ${shown.length}` : `${shown.length}`) : undefined;
+  const searchBadge = cityLabel || undefined;
   const showSearchArea = !asList && !demo && area !== ALL_KZ && status !== 'loading' && !!mapView && !!fetchedAt && mapView.zoom >= 8 && metres(fetchedAt, mapView) > 8000;
   const rotated = !asList && Math.abs(mapView?.heading ?? 0) > 5;
   const cityOptions = useMemo(() => [
@@ -305,7 +293,7 @@ export default function Places() {
             selected={sel?.id}
             focus={center}
             reveal={reveal}
-            zoom={zoom}
+            mapRef={mapRef}
             north={north}
             onTouch={() => { touched.current = true; }}
             onViewChange={setMapView}
@@ -330,15 +318,21 @@ export default function Places() {
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 8 }}>
         <SearchBar value={query} badge={searchBadge} onBadgePress={() => { tap(10); Keyboard.dismiss(); setCitySheet(true); }} onChange={(v) => { setCam(null); setSameBuilding([]); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
-        <CategoryBar value={chip} onChange={(v) => { tap(10); setCam(null); setSameBuilding([]); setCategory(v); }} />
-        <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
-          <MapPill label={t('map.activeOnly')} icon="ok" active={activeOnly} onPress={() => { tap(10); setSameBuilding([]); setActiveOnly((v) => !v); }} />
-          {asList ? (
-            <MapPill label={t(listByNear ? 'map.sortNear' : 'map.sortDefault')} active={listByNear} onPress={() => { tap(10); setListByNear((v) => !v); }} />
-          ) : showSearchArea ? (
-            <MapPill label={t('map.searchArea')} icon="search18" onPress={searchInView} />
-          ) : null}
-        </View>
+        <CategoryBar
+          value={chip}
+          onChange={(v) => { tap(10); setCam(null); setSameBuilding([]); setCategory(v); }}
+          activeOnly={activeOnly}
+          onToggleActive={() => { tap(10); setSameBuilding([]); setActiveOnly((v) => !v); }}
+        />
+        {asList || showSearchArea ? (
+          <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+            {asList ? (
+              <MapPill label={t(listByNear ? 'map.sortNear' : 'map.sortDefault')} active={listByNear} onPress={() => { tap(10); setListByNear((v) => !v); }} />
+            ) : (
+              <MapPill label={t('map.searchArea')} icon="search18" onPress={searchInView} />
+            )}
+          </View>
+        ) : null}
       </View>
       {!asList || !kb ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
@@ -346,7 +340,11 @@ export default function Places() {
           {asList ? null : (
             <View pointerEvents="box-none" style={{ gap: 10 }}>
               {rotated ? <CompassButton heading={mapView?.heading ?? 0} onPress={() => { tap(10); setNorth((n) => n + 1); }} /> : null}
-              <ZoomButtons onZoom={(by) => { tap(8); touched.current = true; setZoom((v) => ({ by, n: (v?.n ?? 0) + 1 })); }} />
+              <ZoomButtons
+                onZoom={(by) => { tap(8); touched.current = true; mapRef.current?.zoomTap(by); }}
+                onHoldStart={(dir) => { tap(8); touched.current = true; mapRef.current?.zoomHoldStart(dir); }}
+                onHoldStop={() => { mapRef.current?.zoomHoldStop(); }}
+              />
               <RoundButton icon="locate" label={t('map.me')} busy={status === 'loading'} onPress={() => { tap(10); locate(true); }} />
             </View>
           )}
@@ -381,12 +379,10 @@ export default function Places() {
             items={cards}
             index={idx}
             savedIds={savedIds}
-            nearestActive={nearestActive}
             onIndex={swiped}
             onPress={choose}
             onToggleSave={toggleSave}
             onRouteMenu={setRouteFor}
-            onPickActive={(alt) => { setSameBuilding([]); choose(alt); }}
           />
         </View>
       ) : (

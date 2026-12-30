@@ -75,7 +75,7 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
   const center = useDerivedValue(() => (still ? line.textEm / 2 : bandCenter(clock.get(), line.textEm)));
   const { lang, city: prefCity, area } = usePrefs();
   const activeCity = area && area !== ALL_KZ ? area : prefCity;
-  // Ұсыныстар бет көзден таса болғанда, не тіл/қала ауысқанда ауысады: қарап отырғанда секірмейді.
+  // Ұсыныстар бет көзден таса болғанда, жаңа күнделікті ЖИ пакеті келгенде не тіл/қала ауысқанда ауысады.
   const [tips, setTips] = useState(() => tipsStore.nextTips());
   const ctxKey = `${lang}|${activeCity}`;
   const prevCtx = useRef(ctxKey);
@@ -86,9 +86,17 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
       void tipsStore.refresh();
     }
   }, [ctxKey]);
+  useEffect(() => tipsStore.subscribe(() => setTips(tipsStore.nextTips())), []);
   useFocusEffect(useCallback(() => () => setTips(tipsStore.nextTips()), []));
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') setTips(tipsStore.nextTips()); });
+    let wasBg = false;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'background') wasBg = true;
+      else if (s === 'active' && wasBg) {
+        wasBg = false;
+        setTips(tipsStore.nextTips());
+      }
+    });
     return () => sub.remove();
   }, []);
   const tone = TONE[scheme];

@@ -5402,6 +5402,32 @@ class TestChatTips(unittest.TestCase):
         self.assertIn("Ақнар Кулинар халяль?", ru_places)
         self.assertNotIn("Bahandi — это халяль?", ru_places)
 
+    def test_sample_grounding_unwraps_snapshot_items(self):
+        import chat_tips
+
+        wrapped_companies = [
+            {"k": "c_1", "v": 1, "data": {"title": "Bahandi", "region_name": "Алматы", "status": "active", "certificate_expires_iso": "2027-06-01"}},
+            {"k": "c_2", "v": 1, "data": {"title": "Salam Bro", "region_name": "Астана", "status": "active", "certificate_expires_iso": "2027-06-01"}},
+        ]
+        wrapped_ingredients = [
+            {"k": "i_1", "v": 1, "data": {"title": "E471 Моноглицериды", "status": "күмәнді"}},
+            {"k": "i_2", "v": 1, "data": {"title": "E120 Кармин", "status": "харам"}},
+        ]
+        g = chat_tips.sample_grounding(
+            companies=wrapped_companies,
+            ingredients=wrapped_ingredients,
+            orgs=[],
+            fatwas=["Желатин қосылған тағамдар халал ма?"],
+            today_kz="2026-12-30",
+        )
+        brands = {c["brand"] for c in g["companies"]}
+        self.assertEqual(brands, {"Bahandi", "Salam Bro"})
+        self.assertIn("E471", g["all_ecodes"])
+        self.assertIn("E120", g["all_ecodes"])
+        fb = chat_tips.build_grounded_fallback(g)
+        self.assertTrue(any("Bahandi" in x["text"] for x in fb["kz"]["place"]))
+        self.assertTrue(any("E471" in x["text"] or "E120" in x["text"] for x in fb["kz"]["product"]))
+
 
 class TestScannerUpgrades(unittest.TestCase):
     def test_qr_lookup_matches_id_cert_slug_and_rejects_foreign(self):

@@ -18,52 +18,18 @@ import { NAMED, Tag } from './Tag';
 import { project, TAG, TAG_ON, tagOf, TagSide } from './tags';
 import { TagAt, useTags } from './useTags';
 
-export type { MapPoint, PlaceMapProps } from './PlaceMap';
+export type { MapPoint, PlaceMapHandle, PlaceMapProps } from './PlaceMap';
 
 // Android-та кілтсіз құрастырылған APK-да Google картасы құлайды, сондықтан алдын ала тексереміз.
 const ready = Platform.OS !== 'android' || !!Constants.expoConfig?.extra?.hasMapsKey;
 
-// Күндізгі тыныш палитра: сары тасжол мен қанық жасыл саябақ алынып тасталды — халал белгілер мен атаулар анық оқылады.
-// mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
-const LIGHT = [
-  { elementType: 'geometry', stylers: [{ color: '#f2f4f3' }] },
-  { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#eaeeec' }] },
-  { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#eef1ef' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e2eae4' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#cbe1ec' }] },
-  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#638291' }] },
-  { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#dfe4e2' }] },
-  { featureType: 'road.arterial', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road.arterial', elementType: 'geometry.stroke', stylers: [{ color: '#d0d7d4' }] },
-  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#f7f8f7' }] },
-  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#c1cac6' }] },
-  { featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#4b5450' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#66706c' }] },
-  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#2d3632' }] },
-  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#6f7975' }] },
-];
-
-// Түнгі навигациялық палитра: жер қою, жолдар сатылы ашығырақ (жергілікті → негізгі → тасжол).
+// Түнгі тақырып. mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
 const DARK = [
-  { elementType: 'geometry', stylers: [{ color: '#151918' }] },
-  { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#1a1f1e' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#18241d' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#11222b' }] },
-  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#557382' }] },
-  { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#202624' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#131716' }] },
-  { featureType: 'road.arterial', elementType: 'geometry.fill', stylers: [{ color: '#2a322f' }] },
-  { featureType: 'road.arterial', elementType: 'geometry.stroke', stylers: [{ color: '#171c1a' }] },
-  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#36403c' }] },
-  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1d2422' }] },
-  { featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8b9490' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#101413' }] },
-  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#7a8480' }] },
-  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#b8c1bd' }] },
+  { elementType: 'geometry', stylers: [{ color: '#222826' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#aeb3b0' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0e1110' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#0e1110' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10201a' }] },
 ];
 
 // Google-дың өз дүкендері, кафелері мен аялдамалары көрсетілмейді: картада тек халал мекемелер тұрады (Патша 2026-12-26).
@@ -72,7 +38,6 @@ const CLEAN = [
   { featureType: 'poi.park', elementType: 'geometry', stylers: [{ visibility: 'on' }] },
   { featureType: 'transit', stylers: [{ visibility: 'off' }] },
 ];
-const MAP_STYLE = { light: [...CLEAN, ...LIGHT], dark: [...CLEAN, ...DARK] };
 
 const MID = { x: 0.5, y: 0.5 };
 type Look = { lat: number; lon: number; zoom: number; heading: number; pitch: number };
@@ -110,7 +75,7 @@ const ClusterPin = React.memo(function ClusterPin({ cl, scheme, onPress }: { cl:
   const sz = cl.count >= 100 ? 44 : cl.count >= 10 ? 38 : 34;
   const box = sz + 1 + (step % 2);
   const bg = cl.activeCount > 0 ? STATUS[scheme].active.icon : STATUS[scheme].none.icon;
-  const ring = scheme === 'dark' ? '#151918' : '#ffffff';
+  const ring = scheme === 'dark' ? '#0e1110' : '#ffffff';
   return (
     <Marker coordinate={{ latitude: cl.lat, longitude: cl.lon }} anchor={MID} opacity={step ? 1 : 0} zIndex={8} tracksViewChanges={false} onPress={() => { tap(12); onPress(cl); }}>
       <View collapsable={false} style={{ width: box, height: sz, alignItems: 'center', justifyContent: 'center' }}>
@@ -158,7 +123,7 @@ function useChunks<T>(all: T[]): T[] {
   return useMemo(() => (n >= all.length ? all : all.slice(0, n)), [all, n]);
 }
 
-export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, onViewChange, onClusterFocus, width, height, radius = 0, lite, focus: center, reveal, zoom, north, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
+export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, onViewChange, onClusterFocus, mapRef, width, height, radius = 0, lite, focus: center, reveal, zoom, north, bottomPadding = 0, topPadding = 0 }: PlaceMapProps) {
   const { scheme } = useTheme();
   const ref = useRef<MapView>(null);
   const { width: screen } = useWindowDimensions();
@@ -169,22 +134,26 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
   const aimOf = (): Aim => (center ? { lat: center.lat, lon: center.lon, dLat: center.delta, dLon: center.delta } : aimAt(focus));
   const [look, setLook] = useState<Look | null>(null); // атаулар осы көрініске есептелген
   const now = useRef<Look | null>(null);                // карта қазір қарап тұрған жер
-  const held = useRef(false);                           // саусақ картада тұр
+  const held = useRef(false);                           // саусақ картада не зум батырмасында тұр
+  const zooming = useRef(false);                        // «+» / «−» жүріп жатқанда ауыр қайта есептеу тоқтайды
   const viewCb = useRef(onViewChange);
   viewCb.current = onViewChange;
-  const looked = () => ref.current?.getCamera().then((v) => {
-    if (typeof v?.zoom !== 'number') return;
-    const at: Look = { lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 };
-    now.current = at;
-    held.current = false;
-    viewCb.current?.({ lat: at.lat, lon: at.lon, zoom: at.zoom, heading: at.heading });
-    // Атаулар экраннан асыра салынған: карта жарты экрандай ғана жылжыса, ештеңе қайта есептелмейді.
-    setLook((was) => {
-      if (!was || Math.abs(was.zoom - at.zoom) > 0.05 || Math.abs(was.heading - at.heading) > 2) return at;
-      const { x, y } = project(was)(at);
-      return Math.abs(x) < screen * 0.5 && Math.abs(y) < height * 0.4 ? was : at;
-    });
-  }).catch(() => {});
+  const looked = useCallback(() => {
+    if (zooming.current) return;
+    ref.current?.getCamera().then((v) => {
+      if (zooming.current || typeof v?.zoom !== 'number') return;
+      const at: Look = { lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 };
+      now.current = at;
+      held.current = false;
+      viewCb.current?.({ lat: at.lat, lon: at.lon, zoom: at.zoom, heading: at.heading });
+      // Атаулар экраннан асыра салынған: карта жарты экрандай ғана жылжыса, ештеңе қайта есептелмейді.
+      setLook((was) => {
+        if (!was || Math.abs(was.zoom - at.zoom) > 0.05 || Math.abs(was.heading - at.heading) > 2) return at;
+        const { x, y } = project(was)(at);
+        return Math.abs(x) < screen * 0.5 && Math.abs(y) < height * 0.4 ? was : at;
+      });
+    }).catch(() => {});
+  }, [screen, height]);
   const cameraOf = (a: Aim) => ({ center: { latitude: a.lat, longitude: a.lon }, zoom: zoomFor(a, screen, height - topPadding - bottomPadding), heading: 0, pitch: 0, altitude: 0 });
   const [up, setUp] = useState(false); // карта салынып бітпей берілген бұйрық орындалмайды: дайын болған соң қайталанады
   // Нысана: камера шынымен сонда барғанша тексеріліп, жолда қалса қайта қойылады. Пайдаланушы картаға тисе, бірден босатылады.
@@ -216,17 +185,115 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
     goal.current = null;
     ref.current?.animateCamera({ center: { latitude: reveal.lat, longitude: reveal.lon }, zoom: at.zoom, heading: at.heading, pitch: at.pitch, altitude: 0 }, { duration: 350 });
   }, [reveal?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  // «+» мен «−»: қатарынан жылдам басылса, әр басу алдыңғысының үстіне қосылады.
-  const next = useRef<{ zoom: number; until: number } | null>(null);
-  useEffect(() => {
-    const at = now.current;
-    if (!zoom || !at || lite) return;
-    const from = next.current && Date.now() < next.current.until ? next.current.zoom : at.zoom;
-    const to = Math.min(20, Math.max(4, from + zoom.by));
-    next.current = { zoom: to, until: Date.now() + 600 };
+  // «+» мен «−» (Патша, 2026-12-30): қайта рендерсіз, зум кезінде атауларды салу тоқтайды, басып тұрса — 60 FPS үздіксіз.
+  const liveZoom = useRef<number | null>(null);
+  const rafId = useRef<number | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zoomGen = useRef(0);
+  const lookedRef = useRef(looked);
+  lookedRef.current = looked;
+
+  const stopZoomLoop = useCallback(() => {
+    zoomGen.current += 1;
+    if (rafId.current !== null) { cancelAnimationFrame(rafId.current); rafId.current = null; }
+  }, []);
+
+  const scheduleSettle = useCallback((ms: number) => {
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    settleTimer.current = setTimeout(() => {
+      settleTimer.current = null;
+      zooming.current = false;
+      held.current = false;
+      liveZoom.current = null;
+      lookedRef.current();
+    }, ms);
+  }, []);
+
+  const zoomTap = useCallback((by: number) => {
+    if (lite) return;
+    stopZoomLoop();
+    if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
     goal.current = null;
-    ref.current?.animateCamera({ zoom: to }, { duration: 260 });
-  }, [zoom?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+    zooming.current = true;
+    held.current = true;
+    const apply = (from: number) => {
+      const to = Math.min(20, Math.max(4, from + by));
+      liveZoom.current = to;
+      if (now.current) now.current = { ...now.current, zoom: to };
+      ref.current?.animateCamera({ zoom: to }, { duration: 180 });
+      scheduleSettle(300);
+    };
+    if (liveZoom.current !== null) apply(liveZoom.current);
+    else if (now.current) apply(now.current.zoom);
+    else {
+      const gen = zoomGen.current;
+      ref.current?.getCamera().then((v) => {
+        if (zoomGen.current !== gen || typeof v?.zoom !== 'number') { scheduleSettle(80); return; }
+        now.current = { lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 };
+        apply(v.zoom);
+      }).catch(() => scheduleSettle(80));
+    }
+  }, [lite, scheduleSettle, stopZoomLoop]);
+
+  const zoomHoldStart = useCallback((dir: 1 | -1) => {
+    if (lite) return;
+    stopZoomLoop();
+    if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
+    goal.current = null;
+    zooming.current = true;
+    held.current = true;
+    const gen = zoomGen.current;
+    const run = (startZoom: number) => {
+      let z = startZoom;
+      let lastTs = 0;
+      const SPEED = 3.0; // секундына 3 zoom деңгейі: қолға үйреншікті әрі 60 FPS тегіс
+      const step = (ts: number) => {
+        if (zoomGen.current !== gen) return;
+        const dt = lastTs ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : 0.016;
+        lastTs = ts;
+        const nextZ = Math.min(20, Math.max(4, z + dir * SPEED * dt));
+        if (Math.abs(nextZ - z) > 0.0005) {
+          z = nextZ;
+          liveZoom.current = z;
+          if (now.current) now.current = { ...now.current, zoom: z };
+          ref.current?.setCamera({ zoom: z });
+        }
+        if ((dir > 0 && z >= 20) || (dir < 0 && z <= 4)) {
+          rafId.current = null;
+          return;
+        }
+        rafId.current = requestAnimationFrame(step);
+      };
+      rafId.current = requestAnimationFrame(step);
+    };
+    const seed = liveZoom.current ?? now.current?.zoom;
+    if (typeof seed === 'number') run(seed);
+    else {
+      ref.current?.getCamera().then((v) => {
+        if (zoomGen.current !== gen || typeof v?.zoom !== 'number') return;
+        now.current = { lat: v.center.latitude, lon: v.center.longitude, zoom: v.zoom, heading: v.heading ?? 0, pitch: v.pitch ?? 0 };
+        run(v.zoom);
+      }).catch(() => {});
+    }
+  }, [lite, stopZoomLoop]);
+
+  const zoomHoldStop = useCallback(() => {
+    stopZoomLoop();
+    if (zooming.current) scheduleSettle(120);
+  }, [scheduleSettle, stopZoomLoop]);
+
+  useEffect(() => {
+    if (!mapRef) return;
+    mapRef.current = { zoomTap, zoomHoldStart, zoomHoldStop };
+    return () => {
+      stopZoomLoop();
+      if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
+      if (mapRef.current) mapRef.current = null;
+    };
+  }, [mapRef, zoomTap, zoomHoldStart, zoomHoldStop, stopZoomLoop]);
+
+  // Ескі prop арқылы шақырылса да үйлесімділікті сақтаймыз.
+  useEffect(() => { if (zoom) zoomTap(zoom.by); }, [zoom?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Компас басылса, карта солтүстікке түзеледі.
   useEffect(() => {
     if (!north || lite || !up) return;
@@ -275,7 +342,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
         style={{ flex: 1 }}
         {...(still ? { initialRegion: { latitude: still.lat, longitude: still.lon, latitudeDelta: still.dLat, longitudeDelta: still.dLon } } : !known ? { initialRegion: KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
         liteMode={lite}
-        customMapStyle={MAP_STYLE[scheme]}
+        customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
         showsPointsOfInterests={false}
         showsIndoors={false}
         onMapReady={() => { setUp(true); if (!lite) looked(); }}

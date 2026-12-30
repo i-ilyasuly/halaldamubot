@@ -10,6 +10,7 @@ import Animated, {
   withDelay, withSequence, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../theme/useTheme';
 import { useKeyboardVisible } from '../theme/useKeyboard';
@@ -24,7 +25,7 @@ import { dimStore } from '../menu/dimStore';
 export type TabName = 'chat' | 'scanner' | 'places' | 'profile';
 const TABS: Record<TabName, { label: Key }> = { chat: { label: 'tab.chat' }, scanner: { label: 'tab.scanner' }, places: { label: 'tab.places' }, profile: { label: 'prof.title' } };
 
-const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 25;
+const PAD = 8, EDGE = 12, MAX_W = 360, PILL_W = 61, PILL_H = 43, ICON = 25, MIST = 32;
 export const TAB_BAR_HEIGHT = 64;
 /** Экран астынан таб-бардың үстіңгі шетіне дейін. */
 export function useTabSpace(): number {
@@ -222,9 +223,29 @@ export function TabBar({ names, active, onTab }: Props) {
   });
   const ghost = useAnimatedStyle(() => ({ opacity: gop.get(), transform: [{ translateX: gx.get() - PILL_W / 2 }] }));
 
+  const padBottom = Math.max(ins.bottom, 12);
+  const mistH = MIST + TAB_BAR_HEIGHT + padBottom;
+  const gradId = `tabMist-${scheme}`;
+
   if (kb) return null;
   return (
-    <View style={[s.wrap, { paddingBottom: Math.max(ins.bottom, 12), backgroundColor: c.elevated }]}>
+    <View style={[s.wrap, { paddingBottom: padBottom }]}>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: -MIST, height: mistH }}>
+        <Svg width={width} height={mistH} viewBox={`0 0 ${width} ${mistH}`}>
+          <Defs>
+            <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={c.elevated} stopOpacity={0} />
+              <Stop offset="14%" stopColor={c.elevated} stopOpacity={0.25} />
+              <Stop offset="28%" stopColor={c.elevated} stopOpacity={0.62} />
+              <Stop offset="42%" stopColor={c.elevated} stopOpacity={0.88} />
+              <Stop offset="58%" stopColor={c.elevated} stopOpacity={0.98} />
+              <Stop offset="72%" stopColor={c.elevated} stopOpacity={1} />
+              <Stop offset="100%" stopColor={c.elevated} stopOpacity={1} />
+            </LinearGradient>
+          </Defs>
+          <Rect x={0} y={0} width={width} height={mistH} fill={`url(#${gradId})`} />
+        </Svg>
+      </View>
       <View>
         <GestureDetector gesture={pan}>
           <View style={[s.capsule, { width: capW }]}>
@@ -251,7 +272,7 @@ export function TabBar({ names, active, onTab }: Props) {
             {tip >= 0 && names[tip] ? (
               <Bubble label={t(TABS[names[tip]].label)} x={bx} fixedX={slots[tip]} lo={EDGE - capLeft} hi={width - EDGE - capLeft} bg={c.ink} fg={c.elevated} />
             ) : null}
-                      </View>
+          </View>
         </GestureDetector>
       </View>
       {dim ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: 0.45 }]} /> : null}
