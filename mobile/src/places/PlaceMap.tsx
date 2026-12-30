@@ -60,8 +60,8 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
       <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: radius }}>
         {clustered ? clusters.map((cl) => {
           if (cl.single) {
-            const p = cl.single;
-            return <Pressable key={p.id} onPress={() => onSelect?.(p.id)} style={{ ...put(p, 14, 14), zIndex: pinOf(scheme, p.kind).z }}><Image source={pinOf(scheme, p.kind).image} style={{ width: 28, height: 28 }} /></Pressable>;
+            const p = cl.single, pin = NAMED.has(p.kind) ? 30 : 22;
+            return <Pressable key={p.id} onPress={() => onSelect?.(p.id)} style={{ ...put(p, pin / 2, pin / 2), zIndex: pinOf(scheme, p.kind).z }}><Image source={pinOf(scheme, p.kind).image} style={{ width: pin, height: pin }} /></Pressable>;
           }
           const sz = cl.count >= 100 ? 44 : cl.count >= 10 ? 38 : 34;
           return (
@@ -71,8 +71,8 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
           );
         }) : (
           <>
-            {visible.map((p) => <Image key={p.id} source={pinOf(scheme, p.kind).image} style={{ ...put(p, 14, 14), width: 28, height: 28, zIndex: pinOf(scheme, p.kind).z }} />)}
-            {tags.map(({ p }) => <Pressable key={p.id} testID="tag" onPress={() => onSelect?.(p.id)} style={{ zIndex: 7, ...put(p, TAG.at, TAG.h / 2) }}><Tag title={p.title} kind={p.kind} scheme={scheme} /></Pressable>)}
+            {visible.map((p) => { const pin = NAMED.has(p.kind) ? 30 : 22; return <Image key={p.id} source={pinOf(scheme, p.kind).image} style={{ ...put(p, pin / 2, pin / 2), width: pin, height: pin, zIndex: pinOf(scheme, p.kind).z }} />; })}
+            {tags.map(({ p, w: tw, side }) => <Pressable key={`${p.id}-${side}`} testID="tag" onPress={() => onSelect?.(p.id)} style={{ zIndex: 7, ...put(p, side === 'left' ? tw - TAG.at : TAG.at, TAG.h / 2) }}><Tag title={p.title} kind={p.kind} scheme={scheme} side={side} /></Pressable>)}
             {chosen && NAMED.has(chosen.kind) ? <View testID="chosen" style={{ zIndex: 10, ...put(chosen, TAG_ON.at, TAG_ON.h / 2) }}><Tag title={chosen.title} kind={chosen.kind} scheme={scheme} on /></View> : null}
           </>
         )}

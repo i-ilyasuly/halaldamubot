@@ -15,7 +15,7 @@ import { CLUSTER_ZOOM, clusterFocus, clusterPoints, MapCluster } from './cluster
 import { tap } from './haptics';
 import { ME, pinOf } from './pins';
 import { NAMED, Tag } from './Tag';
-import { project, TAG, TAG_ON, tagOf } from './tags';
+import { project, TAG, TAG_ON, tagOf, TagSide } from './tags';
 import { TagAt, useTags } from './useTags';
 
 export type { MapPoint, PlaceMapProps } from './PlaceMap';
@@ -23,13 +23,47 @@ export type { MapPoint, PlaceMapProps } from './PlaceMap';
 // Android-та кілтсіз құрастырылған APK-да Google картасы құлайды, сондықтан алдын ала тексереміз.
 const ready = Platform.OS !== 'android' || !!Constants.expoConfig?.extra?.hasMapsKey;
 
-// Түнгі тақырып. mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
+// Күндізгі тыныш палитра: сары тасжол мен қанық жасыл саябақ алынып тасталды — халал белгілер мен атаулар анық оқылады.
+// mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
+const LIGHT = [
+  { elementType: 'geometry', stylers: [{ color: '#f2f4f3' }] },
+  { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#eaeeec' }] },
+  { featureType: 'landscape.natural', elementType: 'geometry', stylers: [{ color: '#eef1ef' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#e2eae4' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#cbe1ec' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#638291' }] },
+  { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#dfe4e2' }] },
+  { featureType: 'road.arterial', elementType: 'geometry.fill', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road.arterial', elementType: 'geometry.stroke', stylers: [{ color: '#d0d7d4' }] },
+  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#f7f8f7' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#c1cac6' }] },
+  { featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#4b5450' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#66706c' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#2d3632' }] },
+  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#6f7975' }] },
+];
+
+// Түнгі навигациялық палитра: жер қою, жолдар сатылы ашығырақ (жергілікті → негізгі → тасжол).
 const DARK = [
-  { elementType: 'geometry', stylers: [{ color: '#222826' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#aeb3b0' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0e1110' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#0e1110' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10201a' }] },
+  { elementType: 'geometry', stylers: [{ color: '#151918' }] },
+  { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#1a1f1e' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#18241d' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#11222b' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#557382' }] },
+  { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: '#202624' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#131716' }] },
+  { featureType: 'road.arterial', elementType: 'geometry.fill', stylers: [{ color: '#2a322f' }] },
+  { featureType: 'road.arterial', elementType: 'geometry.stroke', stylers: [{ color: '#171c1a' }] },
+  { featureType: 'road.highway', elementType: 'geometry.fill', stylers: [{ color: '#36403c' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1d2422' }] },
+  { featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#8b9490' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#101413' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#7a8480' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#b8c1bd' }] },
 ];
 
 // Google-дың өз дүкендері, кафелері мен аялдамалары көрсетілмейді: картада тек халал мекемелер тұрады (Патша 2026-12-26).
@@ -38,6 +72,7 @@ const CLEAN = [
   { featureType: 'poi.park', elementType: 'geometry', stylers: [{ visibility: 'on' }] },
   { featureType: 'transit', stylers: [{ visibility: 'off' }] },
 ];
+const MAP_STYLE = { light: [...CLEAN, ...LIGHT], dark: [...CLEAN, ...DARK] };
 
 const MID = { x: 0.5, y: 0.5 };
 type Look = { lat: number; lon: number; zoom: number; heading: number; pitch: number };
@@ -56,13 +91,14 @@ const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress 
  * өзгереді: әр өзгеріс — ішіндегісі дайын тұрған жаңа сурет. Біріншісіне дейін белгі көрінбейді, орнында иконкасы тұрады.
  */
 const REDRAW = [90, 600];
-const Named = React.memo(function Named({ p, on, scheme, onPress }: { p: MapPoint; on?: boolean; scheme: ColorScheme; onPress: (id: string) => void }) {
+const Named = React.memo(function Named({ p, on, side = 'right', scheme, onPress }: { p: MapPoint; on?: boolean; side?: TagSide; scheme: ColorScheme; onPress: (id: string) => void }) {
   const [step, setStep] = useState(0);
   useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
   const { w } = tagOf(p.title, on), { at, h } = on ? TAG_ON : TAG, box = w + 1 + (step % 2); // шеттегі бос 1–2 dp
+  const left = side === 'left';
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: at / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
-      <View collapsable={false} style={{ width: box, height: h, alignItems: 'flex-start' }}><Tag title={p.title} kind={p.kind} scheme={scheme} on={on} /></View>
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: (left ? box - at : at) / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
+      <View collapsable={false} style={{ width: box, height: h, alignItems: left ? 'flex-end' : 'flex-start' }}><Tag title={p.title} kind={p.kind} scheme={scheme} on={on} side={side} /></View>
     </Marker>
   );
 });
@@ -74,7 +110,7 @@ const ClusterPin = React.memo(function ClusterPin({ cl, scheme, onPress }: { cl:
   const sz = cl.count >= 100 ? 44 : cl.count >= 10 ? 38 : 34;
   const box = sz + 1 + (step % 2);
   const bg = cl.activeCount > 0 ? STATUS[scheme].active.icon : STATUS[scheme].none.icon;
-  const ring = scheme === 'dark' ? '#0e1110' : '#ffffff';
+  const ring = scheme === 'dark' ? '#151918' : '#ffffff';
   return (
     <Marker coordinate={{ latitude: cl.lat, longitude: cl.lon }} anchor={MID} opacity={step ? 1 : 0} zIndex={8} tracksViewChanges={false} onPress={() => { tap(12); onPress(cl); }}>
       <View collapsable={false} style={{ width: box, height: sz, alignItems: 'center', justifyContent: 'center' }}>
@@ -89,7 +125,7 @@ const ClusterPin = React.memo(function ClusterPin({ cl, scheme, onPress }: { cl:
 /** Атаулардың саны көп, бәрін бір сәтте салса, карта сол кезде селт етіп қатады. Сондықтан тұрғандары орнында қалып, жаңалары
  *  аз-аздан, саусақ картада жоқ кезде ғана қосылады (Патша, 2026-12-29). */
 const BATCH = 3, EVERY = 48;
-const keyOf = (v: TagAt) => v.p.id;
+const keyOf = (v: TagAt) => `${v.p.id}:${v.side}`;
 function useSteady(want: TagAt[], held: React.RefObject<boolean>): TagAt[] {
   const [live, setLive] = useState<TagAt[]>([]);
   const has = useRef(live);
@@ -239,7 +275,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
         style={{ flex: 1 }}
         {...(still ? { initialRegion: { latitude: still.lat, longitude: still.lon, latitudeDelta: still.dLat, longitudeDelta: still.dLon } } : !known ? { initialRegion: KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
         liteMode={lite}
-        customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
+        customMapStyle={MAP_STYLE[scheme]}
         showsPointsOfInterests={false}
         showsIndoors={false}
         onMapReady={() => { setUp(true); if (!lite) looked(); }}
@@ -260,7 +296,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
         )) : (
           <>
             {dots}
-            {tags.map(({ p }) => <Named key={`${p.id}-${scheme}`} p={p} scheme={scheme} onPress={press} />)}
+            {tags.map(({ p, side }) => <Named key={`${p.id}-${side}-${scheme}`} p={p} side={side} scheme={scheme} onPress={press} />)}
             {!chosen ? null : NAMED.has(chosen.kind)
               ? <Named key={`${chosen.id}-on-${scheme}`} p={chosen} on scheme={scheme} onPress={press} />
               : <Marker key={`${chosen.id}-on-${scheme}`} coordinate={{ latitude: chosen.lat, longitude: chosen.lon }} image={pinOf(scheme, chosen.kind).on} anchor={MID} tracksViewChanges={false} zIndex={10} onPress={() => press(chosen.id)} />}

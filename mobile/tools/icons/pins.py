@@ -16,8 +16,14 @@ glyphs = (APP / "src/theme/glyphs.ts").read_text(encoding="utf8")
 status = (APP / "src/theme/status.ts").read_text(encoding="utf8")
 KINDS = ("active", "soon", "expired", "stopped")
 SIGN = {"light": "#ffffff", "dark": "#0e1110"}  # иконканың ішіндегі таңба (✓, !, ×)
-#        бейнесі, көлеңкесі (dp)
-SIZES = {"": (20, 2.4), "-on": (36, 4)}
+SHADOW = {"light": ".34", "dark": ".48"}
+# Бейнесі мен көлеңкесі (dp): белсенділер ірі, мерзімі өткендер кішірек (картада көзге бірінші белсенділер түседі).
+SIZES = {
+    "active":  {"": (22, 2.6), "-on": (36, 4.0)},
+    "soon":    {"": (22, 2.6), "-on": (36, 4.0)},
+    "expired": {"": (16, 1.8), "-on": (32, 3.6)},
+    "stopped": {"": (16, 1.8), "-on": (32, 3.6)},
+}
 
 
 def art(kind):
@@ -36,7 +42,7 @@ def svg(kind, theme, size, blur):
     return w, (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{w}" viewBox="0 0 {w} {w}">'
                f'<defs><filter id="s" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="{blur / 2 / k:.3f}"/></filter></defs>'
                f'<g transform="translate({w / 2} {w / 2}) scale({k}) translate(-12 -12)">'
-               f'<path d="{d}" fill="#000" opacity=".34" filter="url(#s)" transform="translate(0 {0.7 / k:.3f})"/>'
+               f'<path d="{d}" fill="#000" opacity="{SHADOW[theme]}" filter="url(#s)" transform="translate(0 {0.7 / k:.3f})"/>'
                f'<circle cx="12" cy="12" r="7.5" fill="{SIGN[theme]}"/>'
                f'<path d="{d}" fill="{color(theme, kind)}"/></g></svg>')
 
@@ -49,9 +55,9 @@ def save(name, w, text):
 
 for theme in SIGN:
     for kind in KINDS:
-        for suffix, dims in SIZES.items():
+        for suffix, dims in SIZES[kind].items():
             save(f"pin-{kind}-{theme}{suffix}", *svg(kind, theme, *dims))
-# Пайдаланушының көк нүктесінің айналасы: белгілердің арасында өз орны бірден көзге түседі.
-save("me", 72, '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">'
-     '<circle cx="36" cy="36" r="35" fill="#4285f4" fill-opacity=".16"/><circle cx="36" cy="36" r="34.5" fill="none" stroke="#4285f4" stroke-opacity=".45"/></svg>')
+# Пайдаланушының көк нүктесінің айналасы: жинақырақ (50 dp), қасындағы мекемелерді жауып қалмайды.
+save("me", 50, '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50" viewBox="0 0 50 50">'
+     '<circle cx="25" cy="25" r="24" fill="#4285f4" fill-opacity=".15"/><circle cx="25" cy="25" r="23.5" fill="none" stroke="#4285f4" stroke-opacity=".42"/></svg>')
 print(len(list(OUT.glob("*.png"))), "сурет")

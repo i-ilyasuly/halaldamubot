@@ -7,7 +7,7 @@ import { advance } from '../thinking/metrics';
 export const TAG = { h: 24, at: 12, icon: 16, gap: 3, end: 9, font: 12 } as const;
 export const TAG_ON = { h: 32, at: 16, icon: 21, gap: 4, end: 13, font: 14 } as const;
 const MAX_TEXT = 118;
-const DOT = 5;      // көрші иконканың жабылмауы керек жүрегі (жарты ені)
+const DOT = 6;      // көрші иконканың жабылмауы керек жүрегі (жарты ені)
 const STACK = 13;   // бұдан жақын иконкалар онсыз да бірінің үстінде тұр: бір ғимарат
 const APART = 3;    // екі белгінің арасы
 
@@ -61,29 +61,35 @@ class Grid {
   }
 }
 
+export type TagSide = 'right' | 'left';
 export type Spot = { id: string; x: number; y: number; w: number }; // w — атауымен белгінің ені; 0 — атауы жазылмайды
+const SIDES: readonly TagSide[] = ['right', 'left'];
 /**
- * Атаулар бірін-бірі және көрші жарамды мекеменің иконкасын жаппайды; сыймағаны иконка күйінде қалып, карта үлкейгенде шығады.
- * spots — маңыздысынан бастап (жақыннан алысқа). keep — бос қалуы тиіс жерлер (өз орны, таңдалған мекеме). edge — шағын картаның шеті.
+ * Атаулар бірін-бірі және көрші жарамды мекеменің иконкасын жаппайды; алдымен оң жаққа, сыймаса сол жаққа қойылады.
+ * spots — маңыздысынан бастап (белсенді → көрініс ортасына жақын). keep — бос қалуы тиіс жерлер. edge — шағын картаның шеті.
  */
-export function layTags(spots: Spot[], keep: Box[] = [], edge?: Box): Set<string> {
-  const icons = new Grid(), taken = new Grid(), out = new Set<string>();
+export function layTags(spots: Spot[], keep: Box[] = [], edge?: Box): Map<string, TagSide> {
+  const icons = new Grid(), taken = new Grid(), out = new Map<string, TagSide>();
   keep.forEach((b) => taken.add(b));
   spots.forEach((s) => { if (s.w) icons.add([s.x - DOT, s.y - DOT, s.x + DOT, s.y + DOT]); });
   spots.forEach((s) => {
     if (!s.w) return;
-    const box = boxOf(s);
-    if (edge && (box[0] < edge[0] || box[2] > edge[2])) return;
-    // Белгінің иконкасы тұрған шеті онсыз да орнында: көршіні жауып қалмауы тек жазуынан талап етіледі.
-    if (taken.busy(box) || icons.busy([s.x + TAG.icon / 2, box[1], box[2], box[3]], s)) return;
-    taken.add([box[0] - APART, box[1] - APART, box[2] + APART, box[3] + APART]);
-    out.add(s.id);
+    for (const side of SIDES) {
+      const box = boxOf(s, TAG, side);
+      if (edge && (box[0] < edge[0] || box[2] > edge[2])) continue;
+      // Белгінің иконкасы тұрған шеті онсыз да орнында: көршіні жауып қалмауы тек жазуынан талап етіледі.
+      const textBox: Box = side === 'right' ? [s.x + TAG.icon / 2, box[1], box[2], box[3]] : [box[0], box[1], s.x - TAG.icon / 2, box[3]];
+      if (taken.busy(box) || icons.busy(textBox, s)) continue;
+      taken.add([box[0] - APART, box[1] - APART, box[2] + APART, box[3] + APART]);
+      out.set(s.id, side);
+      return;
+    }
   });
   return out;
 }
 
-/** Иконкасы мекеменің дәл орнында, атауы әрқашан оның оң жағында тұрады (Патша, 2026-12-29). */
-export function boxOf(s: Spot, size: { h: number; at: number } = TAG): Box {
-  const left = s.x - size.at;
+/** Иконкасы мекеменің дәл орнында, атауы оның оң не сол жағында тұрады. */
+export function boxOf(s: Spot, size: { h: number; at: number } = TAG, side: TagSide = 'right'): Box {
+  const left = side === 'left' ? s.x + size.at - s.w : s.x - size.at;
   return [left, s.y - size.h / 2, left + s.w, s.y + size.h / 2];
 }
