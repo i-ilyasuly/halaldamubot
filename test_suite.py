@@ -5344,7 +5344,7 @@ class TestChatTips(unittest.TestCase):
                 return _Col(name)
 
         db = _FakeDB()
-        now = datetime.datetime(2026, 12, 30, 5, 0, tzinfo=datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc)
 
         def fake_gemini(grounding):
             return {
@@ -5427,6 +5427,35 @@ class TestChatTips(unittest.TestCase):
         fb = chat_tips.build_grounded_fallback(g)
         self.assertTrue(any("Bahandi" in x["text"] for x in fb["kz"]["place"]))
         self.assertTrue(any("E471" in x["text"] or "E120" in x["text"] for x in fb["kz"]["product"]))
+
+    def test_refresh_runs_on_cold_start_low_monotonic_clock(self):
+        import chat_tips
+        from unittest.mock import patch
+
+        chat_tips.clear_cache()
+        called = []
+
+        class _Snap:
+            exists = False
+            def to_dict(self): return None
+
+        class _Doc:
+            def get(self): return _Snap()
+            def set(self, d): pass
+
+        class _Col:
+            def document(self, _): return _Doc()
+
+        class _DB:
+            def collection(self, _): return _Col()
+
+        def fake_gen(db=None, generate_fn=None, now_utc=None):
+            called.append(True)
+            return {"version": "2026-12-31", "day": "2026-12-31", "packs": {"kz": {}, "ru": {}}}
+
+        with patch("chat_tips.time.monotonic", return_value=12.0), patch("chat_tips.generate_pack", side_effect=fake_gen):
+            chat_tips.refresh_if_stale(_DB(), background=False)
+        self.assertEqual(len(called), 1)
 
 
 class TestScannerUpgrades(unittest.TestCase):

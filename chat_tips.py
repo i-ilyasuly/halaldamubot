@@ -175,7 +175,7 @@ STATIC_FALLBACK = {
 _LOCK = threading.Lock()
 _REFRESH_LOCK = threading.Lock()
 _CACHE = {"ts": 0.0, "data": None, "loaded": False}
-_LAST_ATTEMPT_MONO = 0.0
+_LAST_ATTEMPT_MONO = None  # None: Cloud Run gVisor-да time.monotonic() 0-ден басталады!
 _MIN_RETRY_S = 300.0  # Модель сәтсіз болса, кемі 5 мин қайта шақырмаймыз
 
 
@@ -186,7 +186,7 @@ def clear_cache():
         _CACHE["ts"] = 0.0
         _CACHE["data"] = None
         _CACHE["loaded"] = False
-        _LAST_ATTEMPT_MONO = 0.0
+        _LAST_ATTEMPT_MONO = None
 
 
 def _today_kz(now_utc=None):
@@ -820,14 +820,19 @@ def refresh_if_stale(db, generate_fn=None, background=True, now_utc=None):
         return doc
     now_mono = time.monotonic()
     with _LOCK:
-        if generate_fn is None and (now_mono - _LAST_ATTEMPT_MONO) < _MIN_RETRY_S:
+        if generate_fn is None and _LAST_ATTEMPT_MONO is not None and (now_mono - _LAST_ATTEMPT_MONO) < _MIN_RETRY_S:
             return doc
         _LAST_ATTEMPT_MONO = now_mono
 
     def _work():
-        if not _REFRESH_LOCK.acquire(blocking=False):
+        acquired = _REFRESH_LOCK.acquire(blocking=False) if background else _REFRESH_LOCK.acquire(timeout=20.0)
+        if not acquired:
             return
         try:
+            with _LOCK:
+                cur = _CACHE["data"] if _CACHE["loaded"] else None
+            if cur is not None and not is_stale(cur, now_utc=now_utc):
+                return
             generate_pack(db=db, generate_fn=generate_fn, now_utc=now_utc)
         finally:
             _REFRESH_LOCK.release()
