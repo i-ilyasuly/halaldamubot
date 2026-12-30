@@ -32,14 +32,23 @@ def _rebuild():
         packs.put(db_core.db, "base", c["loaded_at"].isoformat(), [c["companies"], c["ingredients"]])
 
 
+_REBUILD_RETRY_DELAY = 2.0
+
+
 def _rebuild_later():
     if not _BUSY.acquire(blocking=False):
         return
     def work():
         try:
-            _rebuild()
-        except Exception as e:
-            print(f"[base_pack] жаңарту іркілісі: {type(e).__name__}: {str(e)[:120]}")
+            for attempt in range(2):
+                try:
+                    _rebuild()
+                    return
+                except Exception as e:
+                    if attempt == 0:
+                        time.sleep(_REBUILD_RETRY_DELAY)
+                        continue
+                    print(f"[base_pack] жаңарту іркілісі: {type(e).__name__}: {str(e)[:120]}")
         finally:
             _BUSY.release()
     threading.Thread(target=work, daemon=True).start()

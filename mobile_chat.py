@@ -392,14 +392,18 @@ def clean_title(raw):
     return title if 0 < len(title) <= 48 and len(title.split()) <= 5 else ""
 
 
+_TITLE_FREE_MODELS = ("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite", "gemini-helium")
+
+
 def _title_model(prompt):
     import agent_core
     from google import genai
     model = (os.environ.get("AGENT_PRIMARY_MODEL") or "gemini-3.5-flash-lite").strip()
     key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    if key:  # тегін екі модель: тезі бірінші, ол бас тартса екіншісі
+    if key:  # тегін резерв тізбегі: сенімді 3.5-flash-lite бірінші, 503/429 болса келесілеріне үнсіз өтеді
         shared_client = agent_core._get_agent_client()
-        for name in ("gemini-3.1-flash-lite", model):
+        candidates = list(dict.fromkeys(m for m in ("gemini-3.5-flash-lite", model, *_TITLE_FREE_MODELS) if m))
+        for name in candidates:
             try:
                 client = shared_client or genai.Client(api_key=key, http_options={"timeout": 4000})
                 text = client.models.generate_content(model=name, contents=prompt).text

@@ -3221,6 +3221,18 @@ class TestReadyBase(unittest.TestCase):
         self._wait()
         self.assertEqual((len(self.reads), self.d.CACHE["companies"][0]["title"]), (1, "Жаңа"))
 
+    def test_rebuild_later_retries_once_on_transient_error(self):
+        calls = []
+        def flaky():
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("transient grpc hiccup")
+        with mock.patch.object(self.b, "_rebuild", side_effect=flaky), \
+                mock.patch.object(self.b, "_REBUILD_RETRY_DELAY", 0.01):
+            self.b._rebuild_later()
+            self._wait()
+        self.assertEqual(len(calls), 2)
+
     def test_too_old_or_missing_pack_reads_the_base(self):
         import packs
         self._pack(25)
@@ -3694,6 +3706,28 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "🍖 Шұжық құрамы"), ("Шұжық құрамы", ""))
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "sausage/Шұжық құрамы"), ("Шұжық құрамы", ""))
         self.assertEqual(mobile_chat.make_title("q", "a", generate=lambda p: "бір екі үш төрт бес алты"), ("", ""))
+
+    def test_title_model_prioritizes_35_and_falls_back_on_503(self):
+        import agent_core, mobile_chat
+        from types import SimpleNamespace as N
+
+        tried = []
+        class FakeModels:
+            def generate_content(self, model, contents):
+                tried.append(model)
+                if model == "gemini-3.5-flash-lite":
+                    raise RuntimeError("503 UNAVAILABLE")
+                return N(text="Bahandi сертификаты")
+
+        fake_client = N(models=FakeModels())
+        fake_genai = N(Client=lambda **kw: fake_client)
+        with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "k1", "AGENT_AI_STUDIO_ONLY": "1"}), \
+                mock.patch.dict(sys.modules, {"google.genai": fake_genai}), \
+                mock.patch.object(sys.modules["google"], "genai", fake_genai, create=True), \
+                mock.patch.object(agent_core, "_get_agent_client", return_value=fake_client):
+            out = mobile_chat._title_model("prompt")
+        self.assertEqual(out, "Bahandi сертификаты")
+        self.assertEqual(tried, ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"])
 
     def test_model_reasoning_is_not_shown(self):
         import mobile_chat
