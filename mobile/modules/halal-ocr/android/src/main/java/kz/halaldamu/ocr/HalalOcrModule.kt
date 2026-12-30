@@ -4,30 +4,41 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.SystemClock
 import android.util.Log
+import com.google.mlkit.vision.common.InputImage
 import expo.modules.camera.analyzers.FrameTap
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+class OverlayMeta : Record {
+  @Field var id: String = ""
+  @Field var tone: String = "searching"
+  @Field var label: String = ""
+  @Field var hidden: Boolean = false
+}
+
 private const val MAX_LINES = 8
-private const val FAST_GAP_MS = 60L  // оқулар арасындағы тыныс: телефон қызып кетпеуі үшін
-private const val DEEP_GAP_MS = 150L
-private const val FIND_GAP_MS = 180L
-private const val CROP_SIDE = 640      // серверге баратын қиындының ұзын жағы
-private const val CROP_WAIT_MS = 700L  // қол тоқтағанын осынша уақыт күтеміз
-private const val MOVE_MS = 45L      // ұяшық орны экранға секундына ~20 рет беріледі
+private const val FAST_GAP_MS = 140L  // латын OCR тынысы: телефон қызбауы үшін
+private const val DEEP_GAP_MS = 280L  // кирилл/қазақша ONNX OCR тынысы
+private const val FIND_GAP_MS = 28L   // ML Kit STREAM_MODE ~30 FPS, нөлдік көшірумен (zero-copy)
+private const val JS_NOTIFY_MS = 160L // JS-ке тек статус/карта жаңарту үшін (~6 Гц), 60 FPS оверлей бөлек
+private const val CROP_SIDE = 640     // серверге баратын қиындының ұзын жағы
+private const val CROP_WAIT_MS = 550L // қол тоқтағанын осынша уақыт күтеміз
 
 /**
- * Төрт бөлек жұмыс қатар жүреді, бірін-бірі күтпейді:
- *  0) ProductFinder: кез келген тауардың орнын табады;
- *  1) Tracker: әр кадр, ұяшықты тауарға жабыстырып ұстайды (оқымайды);
- *  2) LatinReader: жылдам, латын жазуы;
- *  3) Ocr: баяулау, кирилл мен қазақша; бүкіл кадр мен ортасын кезектеп оқиды.
+ * Төрт тәуелсіз ағын, бірін-бірі бөгемейді:
+ *  0) ProductFinder (Google ML Kit STREAM_MODE): нөлдік көшірулі InputImage -> C++ trackingId -> OverlayStore (60 FPS Canvas);
+ *  1) BarcodeAnalyzer (expo-camera): штрих-код координаттары -> OverlayStore (60 FPS Canvas);
+ *  2) LatinReader (ML Kit Text): жылдам латын жазуы;
+ *  3) Ocr (PaddleOCR ONNX): кирилл және қазақша жазу.
  */
 class HalalOcrModule : Module() {
-  /** Екі оқырман бір кадрды бөліседі; соңғысы босатады. */
+  /** Bitmap қажет болған сәтте (тек OCR не серверге қиынды) бір кадрды бөліседі. */
   private class Shot(val id: Int, val bitmap: Bitmap, val rotation: Int, uses: Int) {
     private val left = AtomicInteger(uses)
     fun done() { if (left.decrementAndGet() == 0) bitmap.recycle() }
@@ -35,33 +46,31 @@ class HalalOcrModule : Module() {
 
   private val fastWorker = Executors.newSingleThreadExecutor()
   private val deepWorker = Executors.newSingleThreadExecutor()
-  private val findWorker = Executors.newSingleThreadExecutor()
-  private val findBusy = AtomicBoolean(false)
-  @Volatile private var findAt = 0L
-  @Volatile private var findOff = false
-  private var finder: ProductFinder? = null
+  private val cropWorker = Executors.newSingleThreadExecutor()
 
-  /** Серверге жіберілетін қиынды: JS сұрайды, анық кадр келгенде кесіледі. */
-  private class Want(val id: String, val w: Float, val h: Float, val since: Long)
-  private val wanted = java.util.concurrent.ConcurrentHashMap<String, Want>()
-  @Volatile private var places: Map<String, Moved> = emptyMap()
+  private val findBusy = AtomicBoolean(false)
   private val fastBusy = AtomicBoolean(false)
   private val deepBusy = AtomicBoolean(false)
+  @Volatile private var findAt = 0L
   @Volatile private var fastAt = 0L
   @Volatile private var deepAt = 0L
+  @Volatile private var notifyAt = 0L
+  @Volatile private var lastIds: Set<String> = emptySet()
+  @Volatile private var findOff = false
+  @Volatile private var fastOff = false
   @Volatile private var active = false
-  @Volatile private var fastOff = false // ML Kit бұл телефонда істемесе, екінші оқырман жалғыз жүреді
+
+  private val wanted = ConcurrentHashMap<String, Long>()
   private var shotId = 0
   private var turn = 0
-  private var movedAt = 0L
+  private var finder: ProductFinder? = null
   private var ocr: Ocr? = null
   private var latin: LatinReader? = null
-  private val tracker = Tracker()
 
   private fun engine(): Ocr = ocr ?: Ocr(requireNotNull(appContext.reactContext)).also { ocr = it }
   private fun fast(): LatinReader = latin ?: LatinReader().also { latin = it }
+  private fun productFinder(): ProductFinder = finder ?: ProductFinder().also { finder = it }
 
-  // Қате үнсіз қалмайды: сканер экраны оны көрсетеді.
   private fun problem(stage: String, e: Throwable) {
     Log.e("HalalOcr", "$stage failed", e)
     runCatching { if (active) sendEvent("onProblem", mapOf("stage" to stage, "message" to "${e.javaClass.simpleName}: ${e.message}".take(160))) }
@@ -93,7 +102,6 @@ class HalalOcrModule : Module() {
     try {
       val t = SystemClock.elapsedRealtime()
       val frame = upright(s.bitmap, s.rotation)
-      // Ортасы (алыстағы тауар) пен бүкіл кадр (жақындағы, шеттегі тауар) кезектеседі.
       val lines = if (turn++ % 2 == 0) engine().readCenter(frame, 0.5f, 736, MAX_LINES) else engine().read(frame, 512, MAX_LINES)
       if (active) sendEvent("onText", result("deep", s.id, frame.width, frame.height, lines, SystemClock.elapsedRealtime() - t))
       if (frame !== s.bitmap) frame.recycle()
@@ -104,43 +112,78 @@ class HalalOcrModule : Module() {
     }
   }
 
-  private fun findProducts(s: Shot) = findWorker.execute {
+  /** Google ML Kit STREAM_MODE: нөлдік көшірулі InputImage -> тікелей натив 60 FPS оверлей. */
+  private fun onStreamImage(image: InputImage, w: Int, h: Int, release: () -> Unit): Boolean {
+    if (!active || findOff || SystemClock.elapsedRealtime() < findAt) return false
+    if (!findBusy.compareAndSet(false, true)) return false
+    val t = SystemClock.elapsedRealtime()
     try {
-      val t = SystemClock.elapsedRealtime()
-      val f = finder ?: ProductFinder().also { finder = it }
-      val small = Bitmap.createScaledBitmap(s.bitmap, s.bitmap.width / 2, s.bitmap.height / 2, true)
-      val boxes = f.find(small, s.rotation)
-      small.recycle()
-      if (active) sendEvent("onProducts", mapOf("shot" to s.id, "ms" to (SystemClock.elapsedRealtime() - t).toInt(),
-        "width" to if (s.rotation % 180 == 0) s.bitmap.width else s.bitmap.height, "height" to if (s.rotation % 180 == 0) s.bitmap.height else s.bitmap.width, "boxes" to boxes.map { it.toList() }))
+      productFinder().process(
+        image, w, h,
+        onDone = { list ->
+          if (!active) return@process
+          OverlayStore.updateStreamObjects(list, w, h)
+          val now = SystemClock.elapsedRealtime()
+          val ids = list.map { it.id }.toSet()
+          if (ids != lastIds || now - notifyAt >= JS_NOTIFY_MS) {
+            lastIds = ids
+            notifyAt = now
+            sendEvent("onProducts", mapOf(
+              "ms" to (now - t).toInt(),
+              "width" to w,
+              "height" to h,
+              "items" to list.map { mapOf("id" to it.id, "l" to it.l, "t" to it.t, "r" to it.r, "b" to it.b) }
+            ))
+          }
+        },
+        onError = { e ->
+          findOff = true
+          problem("find", e)
+        },
+        onComplete = {
+          findAt = SystemClock.elapsedRealtime() + FIND_GAP_MS
+          findBusy.set(false)
+          release()
+        }
+      )
+      return true
     } catch (e: Throwable) {
       findOff = true
+      findBusy.set(false)
       problem("find", e)
-    } finally {
-      s.done(); findAt = SystemClock.elapsedRealtime() + FIND_GAP_MS; findBusy.set(false)
+      return false
     }
   }
 
-  // Қол қозғалып тұрғанда сурет бұлыңғыр: тыныш кадрды күтеміз, бірақ шексіз емес.
-  private fun cropsDue(): List<Want> {
+  private fun cropsDue(): List<String> {
     if (wanted.isEmpty()) return emptyList()
-    val now = SystemClock.elapsedRealtime(); val calm = tracker.calm()
-    return wanted.values.filter { places.containsKey(it.id) && (calm || now - it.since > CROP_WAIT_MS) }
+    val now = SystemClock.elapsedRealtime()
+    val out = ArrayList<String>()
+    for ((id, since) in wanted) {
+      if (OverlayStore.rectOf(id) != null && (OverlayStore.isCalm(id) || now - since > CROP_WAIT_MS)) {
+        out.add(id)
+      }
+    }
+    return out
   }
 
-  private fun cutOut(s: Shot, due: List<Want>, at: Map<String, Moved>) = findWorker.execute {
+  private fun cutOut(s: Shot, ids: List<String>) = cropWorker.execute {
     try {
       val frame = upright(s.bitmap, s.rotation)
-      for (w in due) {
-        val p = at[w.id] ?: continue
-        val x0 = ((p.x - w.w * .55f) * frame.width).toInt().coerceIn(0, frame.width - 2); val y0 = ((p.y - w.h * .55f) * frame.height).toInt().coerceIn(0, frame.height - 2)
-        val x1 = ((p.x + w.w * .55f) * frame.width).toInt().coerceIn(x0 + 1, frame.width); val y1 = ((p.y + w.h * .55f) * frame.height).toInt().coerceIn(y0 + 1, frame.height)
+      for (id in ids) {
+        val rect = OverlayStore.rectOf(id) ?: continue
+        val padX = (rect[2] - rect[0]) * 0.06f
+        val padY = (rect[3] - rect[1]) * 0.06f
+        val x0 = ((rect[0] - padX) * frame.width).toInt().coerceIn(0, frame.width - 2)
+        val y0 = ((rect[1] - padY) * frame.height).toInt().coerceIn(0, frame.height - 2)
+        val x1 = ((rect[2] + padX) * frame.width).toInt().coerceIn(x0 + 1, frame.width)
+        val y1 = ((rect[3] + padY) * frame.height).toInt().coerceIn(y0 + 1, frame.height)
         val cut = Bitmap.createBitmap(frame, x0, y0, x1 - x0, y1 - y0)
         val k = minOf(1f, CROP_SIDE.toFloat() / maxOf(cut.width, cut.height))
         val out = Bitmap.createScaledBitmap(cut, maxOf(1, (cut.width * k).toInt()), maxOf(1, (cut.height * k).toInt()), true)
         val buf = java.io.ByteArrayOutputStream()
         out.compress(Bitmap.CompressFormat.JPEG, 75, buf)
-        if (active) sendEvent("onCrop", mapOf("id" to w.id, "jpeg" to android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP)))
+        if (active) sendEvent("onCrop", mapOf("id" to id, "jpeg" to android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP)))
         if (out !== cut) out.recycle()
         if (cut !== frame) cut.recycle()
       }
@@ -152,76 +195,82 @@ class HalalOcrModule : Module() {
     }
   }
 
-  private fun findReady() = !findOff && !findBusy.get() && SystemClock.elapsedRealtime() >= findAt
   private fun fastReady() = !fastOff && !fastBusy.get() && SystemClock.elapsedRealtime() >= fastAt
   private fun deepReady() = !deepBusy.get() && SystemClock.elapsedRealtime() >= deepAt
 
   private fun halt() {
     active = false
+    FrameTap.onImage = null
+    FrameTap.onBarcode = null
     FrameTap.wants = { false }
     FrameTap.onFrame = null
-    FrameTap.onLuma = null
-    tracker.reset()
     wanted.clear()
-    places = emptyMap()
+    lastIds = emptySet()
+    OverlayStore.clear()
   }
 
   override fun definition() = ModuleDefinition {
     Name("HalalOcr")
-    Events("onText", "onMove", "onProducts", "onCrop", "onProblem")
+    Events("onText", "onProducts", "onCrop", "onProblem")
 
-    // Камера кадрларын оқуды бастайды/тоқтатады.
+    View(ScannerOverlayView::class) {
+      Prop("safeTop") { view: ScannerOverlayView, v: Float? ->
+        view.setSafeTopDp(v ?: 96f)
+      }
+    }
+
     Function("start") {
       active = true
-      tracker.reset()
+      lastIds = emptySet()
+      OverlayStore.clear()
       deepWorker.execute { runCatching { engine() }.onFailure { problem("model", it) } }
-      FrameTap.onLuma = { y, stride, w, h, rotation ->
-        val moved = tracker.next(Tracker.shrink(y, stride, w, h, rotation))
-        places = moved.associateBy { it.id }
-        val now = SystemClock.elapsedRealtime()
-        val lost = tracker.takeLost()
-        lost.forEach { wanted.remove(it) }
-        if (active && (lost.isNotEmpty() || (moved.isNotEmpty() && now - movedAt >= MOVE_MS))) {
-          movedAt = now
-          val turned = rotation == 90 || rotation == 270
-          sendEvent("onMove", mapOf(
-            "width" to if (turned) h else w, "height" to if (turned) w else h,
-            "ids" to moved.map { it.id }, "at" to moved.flatMap { listOf(it.x, it.y) }, "lost" to lost
-          ))
-        }
-      }
-      FrameTap.wants = { active && (fastReady() || deepReady() || findReady() || cropsDue().isNotEmpty()) }
+      FrameTap.onImage = { image, w, h, release -> onStreamImage(image, w, h, release) }
+      FrameTap.onBarcode = { code, l, t, r, b, w, h -> if (active) OverlayStore.updateBarcode(code, l, t, r, b, w, h) }
+      FrameTap.wants = { active && (fastReady() || deepReady() || cropsDue().isNotEmpty()) }
       FrameTap.onFrame = { bitmap, rotation ->
         val f = fastReady() && fastBusy.compareAndSet(false, true)
         val d = deepReady() && deepBusy.compareAndSet(false, true)
-        val o = findReady() && findBusy.compareAndSet(false, true)
         val due = cropsDue()
-        due.forEach { wanted.remove(it.id) }
-        val uses = listOf(f, d, o, due.isNotEmpty()).count { it }
+        due.forEach { wanted.remove(it) }
+        val uses = listOf(f, d, due.isNotEmpty()).count { it }
         if (uses > 0) {
           val s = Shot(++shotId, bitmap, rotation, uses)
-          tracker.remember(s.id)
-          if (o) findProducts(s)
-          if (due.isNotEmpty()) cutOut(s, due, places)
+          if (due.isNotEmpty()) cutOut(s, due)
           if (f) readFast(s)
           if (d) readDeep(s)
+        } else {
+          bitmap.recycle()
         }
       }
     }
 
     Function("stop") { halt() }
 
-    // Табылған брендтің жазуын бақылауға алады. Координаттар сол кадрдың 0..1 үлесі.
-    Function("follow") { id: String, shot: Int, box: List<Float> -> tracker.follow(id, shot, box[0], box[1], box[2], box[3]) }
-    Function("drop") { id: String -> tracker.drop(id); wanted.remove(id); Unit }
-    // Бақылаудағы тауардың қиындысын сұрайды (ені мен биіктігі 0..1); дайын болғанда onCrop келеді.
-    Function("crop") { id: String, w: Float, h: Float -> wanted[id] = Want(id, w, h, SystemClock.elapsedRealtime()); Unit }
+    /** 60 FPS натив оверлейдегі ұяшықтардың түсі, мәтіні мен көрінуін жаңартады (тек статус өзгергенде). */
+    Function("syncMeta") { items: List<OverlayMeta> ->
+      OverlayStore.syncMeta(items)
+    }
+
+    /** Жеке OCR бренд не жақыннан түсірілген тауар ұяшығын натив оверлейге орнатады (0..1). */
+    Function("setBox") { id: String, l: Float, t: Float, r: Float, b: Float, fw: Int, fh: Int, ttlMs: Int ->
+      OverlayStore.setManualBox(id, l, t, r, b, fw, fh, ttlMs.toLong())
+    }
+
+    Function("drop") { id: String ->
+      wanted.remove(id)
+      OverlayStore.drop(id)
+    }
+
+    Function("crop") { id: String ->
+      wanted[id] = SystemClock.elapsedRealtime()
+      Unit
+    }
 
     OnDestroy {
       halt()
       fastWorker.shutdown()
       deepWorker.shutdown()
-      findWorker.shutdown()
+      cropWorker.shutdown()
       finder?.close()
       latin?.close()
     }
