@@ -42,7 +42,36 @@ export function ZoomButtons({ onZoom }: { onZoom: (by: number) => void }) {
   );
 }
 
-export function SearchBar({ value, badge, onChange, onFocus, onBack }: { value: string; badge?: string; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
+/** Солтүстікке түзететін шағын компас: карта бұрылғанда ғана көрінеді. */
+export function CompassButton({ heading, onPress }: { heading: number; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={t('map.north')} hitSlop={6}
+      style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed), ...lift })}>
+      <View style={{ transform: [{ rotate: `${-heading}deg` }] }}>
+        <Icon name="compass" color={c.textPrimary} size={22} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** Картаның үстіндегі ықшам таблетка-батырма («Тек белсенді», «Осы аймақтан іздеу», сұрыптау). */
+export function MapPill({ label, active, icon, onPress }: { label: string; active?: boolean; icon?: IconName; onPress: () => void }) {
+  const { c, scheme } = useTheme();
+  const green = STATUS[scheme].active;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={active === undefined ? undefined : { selected: active }} hitSlop={4}
+      style={({ pressed }) => ({
+        height: 32, paddingHorizontal: 12, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5,
+        backgroundColor: active ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
+      })}>
+      {icon ? <Icon name={icon} color={active ? green.fg : c.textSecondary} size={14} /> : null}
+      <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: active ? green.fg : c.textPrimary }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBack }: { value: string; badge?: string; onBadgePress?: () => void; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
   return (
@@ -60,9 +89,11 @@ export function SearchBar({ value, badge, onChange, onFocus, onBack }: { value: 
       ) : (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {badge ? (
-            <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, justifyContent: 'center', maxWidth: 132 }}>
+            <Pressable onPress={onBadgePress} disabled={!onBadgePress} accessibilityRole="button" accessibilityLabel={t('prof.city')} hitSlop={6}
+              style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: 148, opacity: dimmed(pressed) })}>
               <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{badge}</Text>
-            </View>
+              {onBadgePress ? <Text style={{ fontFamily: font.medium, fontSize: 10, lineHeight: 14, color: c.textTertiary }}>▾</Text> : null}
+            </Pressable>
           ) : null}
           <Icon name="search18" color={green.fg} size={19} />
         </View>

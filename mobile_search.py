@@ -284,9 +284,40 @@ def _place_status(data, today_iso, key=""):
     return "active" if data.get("is_active_live") else "unknown"
 
 
+def _place_tags(key, d):
+    """Картада «суши», «донер», «торт», «шұжық» деп тағам/санат атымен іздеуге арналған қысқа кілт сөздер."""
+    parts = []
+    for src in (d.get("categories"), d.get("category")):
+        if isinstance(src, list):
+            parts.extend(str(x).strip() for x in src if x)
+        elif isinstance(src, str) and src.strip():
+            parts.append(src.strip())
+    t_kz = (d.get("title_kz") or d.get("title") or "").strip()
+    t_ru = (d.get("title_ru") or "").strip()
+    if t_ru and t_ru.lower() != t_kz.lower():
+        parts.append(t_ru)
+    try:
+        import org_catalog
+        extra = org_catalog.place_tags(key)
+        if extra:
+            parts.append(extra)
+    except Exception:
+        pass
+    seen, out = set(), []
+    for raw in parts:
+        for chunk in re.split(r"[,;/]+", raw):
+            s = chunk.strip()
+            low = s.lower()
+            if s and low not in seen and not re.search(r"(?:\+\s?7|\b8)(?:[\s()-]*\d){10}\b", s):
+                seen.add(low)
+                out.append(s)
+    return ", ".join(out)[:260]
+
+
 def _place(it, d, status, lat, lon, dist):
-    return {
-        "id": str(it.get("k") or ""),
+    key = str(it.get("k") or "")
+    row = {
+        "id": key,
         "title": d.get("title_kz") or d.get("title") or "",
         "image_url": d.get("image_url") or "", "address": d.get("address") or "",
         "region": d.get("region_name") or d.get("region") or "",
@@ -296,6 +327,10 @@ def _place(it, d, status, lat, lon, dist):
         # Картадағы санат батырмалары: restaurant | store | manufacturer | other.
         "category": d.get("category_type") if d.get("category_type") in ("restaurant", "store", "manufacturer") else "other",
     }
+    tags = _place_tags(key, d)
+    if tags:
+        row["tags"] = tags
+    return row
 
 
 def _once(places):

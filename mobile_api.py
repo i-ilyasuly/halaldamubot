@@ -96,6 +96,11 @@ def route(db, method, path, args, app_schema=None):
     if path == "/v1/places":
         import datetime
         import mobile_search
+        try:
+            import org_catalog
+            org_catalog.ready(db)
+        except Exception:
+            pass
         snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
         today = datetime.date.today().isoformat()
         status, payload = mobile_search.nearby(

@@ -153,8 +153,30 @@ def _install(orgs, products):
     titles = sorted(orgs)
     names = lambda o: o["t"] + "," + o["k"].split("-")[0] + "," + ",".join(f[1] for f in o["f"] if f[0] == "Басқа атаулары")  # «Хэппи Кейк», «Айза»
     brands = BrandIndex([{"title": ", ".join(f"«{x.strip()}»" for x in re.split(r"[,;/()«»]", names(orgs[k])) if x.strip())} for k in titles])
+    prod_cats = {}
+    for p in products.values():
+        cat = (p.get("c") or "").strip()
+        if cat:
+            prod_cats.setdefault(p["o"], set()).add(cat)
+    tags = {}
+    for k, o in orgs.items():
+        parts = []
+        for fn, fv, _, _ in o.get("f") or []:
+            if fn in ("Не сатады", "Түрі", "Басқа атаулары") and fv and not _PHONE.search(fv):
+                parts.append(fv)
+        for cat in sorted(prod_cats.get(k) or ())[:8]:
+            parts.append(cat)
+        tag_str = ", ".join(dict.fromkeys(s.strip() for s in parts if s.strip()))[:220]
+        if tag_str:
+            for qid in o.get("ids") or []:
+                tags[str(qid)] = tag_str
     _S.update(orgs=orgs, products=products, stamp=max([o["at"] for o in orgs.values()] or [""]), index=(index, idf, keys), brands=(titles, brands),
-              codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]})
+              codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]}, tags=tags)
+
+
+def place_tags(qmdb_id):
+    """Карта іздеуі үшін зерттелген паспорттың «Не сатады / Түрі / Санат» кілт сөздері (телефонсыз)."""
+    return (_S.get("tags") or {}).get(str(qmdb_id).split("#")[0], "")
 
 
 def _read_packs(db):

@@ -5049,6 +5049,16 @@ class TestOrgCatalog(unittest.TestCase):
         got = mobile_chat.build_response(res, "Zigi cola мен Natige халал ма?")
         self.assertEqual(([i["title"] for i in got["items"]], len(got["products"]), got["needs_city"]), (["«Natige»"], 1, False))
 
+    def test_place_tags_enrich_map_search_without_phones(self):
+        """Карта іздеуіне ҚМДБ санаты мен зерттелген паспорттың тауар кілт сөздері қосылады, бірақ телефон ешқашан шықпайды."""
+        import mobile_search
+        tags = mobile_search._place_tags("1#0", {"title_kz": "«Натиже»", "title_ru": "Натиже Молоко", "categories": ["Сүт өнімдері", "+7 701 555 44 33"]})
+        self.assertIn("Сүт өнімдері", tags)
+        self.assertIn("Натиже Молоко", tags)
+        self.assertIn("Нәтиже", tags)
+        self.assertNotIn("701", tags)
+        self.assertIn("Нәтиже", self.c.place_tags("1#0"))
+
     def test_answer_without_a_model_names_the_status(self):
         import base_answer
         res, _ = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)

@@ -2,7 +2,7 @@ import type { PlaceCategory } from '../api/client';
 import { PlaceTone } from './PlacesParts';
 
 // Чатта табылған орындар → «Мекемелер» картасы (қарапайым ортақ күй).
-export type PlaceDetail = { id: string; title: string; subtitle: string; cert: string; tone: PlaceTone; badge: string; lat?: number; lon?: number; address?: string; category?: PlaceCategory; dist?: string; image?: string; until?: string; m?: number }; // m — қашықтығы, метр
+export type PlaceDetail = { id: string; title: string; subtitle: string; cert: string; tone: PlaceTone; badge: string; lat?: number; lon?: number; address?: string; category?: PlaceCategory; tags?: string; dist?: string; image?: string; until?: string; m?: number }; // m — қашықтығы, метр
 let current: PlaceDetail[] = [];
 let picked = 0; // чатта басылған орын
 /** Чаттан «Бәрін картадан көру» басылғанда: іздеу сөзі, санат және көрінетін аймақ. */

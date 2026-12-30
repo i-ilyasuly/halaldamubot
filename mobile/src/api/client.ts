@@ -57,6 +57,7 @@ export type BrandCheck = { org: string; title: string; verdict: Verdict; total: 
 export type PlaceCategory = 'restaurant' | 'store' | 'manufacturer' | 'other';
 export type ApiPlace = { image_url?: string; id: string; title: string; address: string; region: string; status: 'active' | 'expired' | 'revoked'; date_end: string; lat: number | null; lon: number | null; distance_m: number | null; // null — мекенжайы бар, бірақ картадағы нүктесі белгісіз
   category?: PlaceCategory;
+  tags?: string; // тағам, қызмет түрі және «Не сатады» кілт сөздері
   approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
 export type ChatTipSlot = 'place' | 'product' | 'fatwa';
