@@ -251,6 +251,95 @@ def barcode(raw, search_fn=None, coords_fn=None, off_fn=None, assess_fn=None):
     return 200, payload
 
 
+# ── ҚМДБ QR-код тексеруі ─────────────────────────────────────────────────────
+
+def _company_status(d, today, key=""):
+    end = str(d.get("certificate_expires_iso") or "")[:10]
+    if d.get("is_stopped"):
+        return "revoked"
+    if end:
+        return "active" if end >= today else stopped.refine("expired", key)
+    return stopped.refine(d.get("status") if d.get("status") in ("active", "expired") else "unknown", key)
+
+
+def _qr_public(it, today):
+    d = it.get("data") or {}
+    key = str(it.get("k") or "")
+    return {
+        "kind": "company",
+        "id": key,
+        "title": d.get("title") or d.get("title_kz") or "",
+        "legal_name": d.get("legal_name") or "",
+        "status": _company_status(d, today, key),
+        "date_end": d.get("certificate_date_end") or "",
+        "region": d.get("region_name") or "",
+        "address": d.get("address") or "",
+        "lat": d.get("lat"),
+        "lon": d.get("lon"),
+        "image_url": d.get("image_url") or "",
+    }
+
+
+def qr_lookup(raw_url, items, today):
+    """ҚМДБ halaldamu.kz QR сілтемесін тірі базадан тексереді -> (status, payload)."""
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    raw = str(raw_url or "").strip()
+    if not raw or len(raw) > 512:
+        return 400, {"error": "empty_qr"}
+    try:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    except ValueError:
+        return 200, {"qmdb": False, "match": "none", "item": None}
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host != "halaldamu.kz" and not host.endswith(".halaldamu.kz"):
+        return 200, {"qmdb": False, "match": "none", "item": None}
+
+    qs = parse_qs(parsed.query)
+    nums = []
+    for k in ("id", "company_id", "p", "cert", "certificate"):
+        for v in qs.get(k, ()):
+            d = re.sub(r"\D+", "", v)
+            if d:
+                nums.append(d)
+    segs = [unquote(s).strip() for s in parsed.path.split("/") if s.strip()]
+    for seg in reversed(segs):
+        if seg.isdigit():
+            nums.append(seg)
+        else:
+            m = re.search(r"(\d{3,})", seg)
+            if m:
+                nums.append(m.group(1))
+    num_set = set(nums)
+    slugs = {re.sub(r"[^a-zа-яәғқңөұүһі0-9]+", "", s.lower()) for s in segs if len(s) >= 3 and s.lower() not in ("kk", "kz", "ru", "en", "companies", "company", "cert", "certificate", "certificates", "kassiporyndar", "mekemeler")}
+
+    # 1) Нақты ID / source_ids бойынша
+    if num_set:
+        for it in items:
+            key = str(it.get("k") or "")
+            bare = re.sub(r"^c_", "", key)
+            d = it.get("data") or {}
+            sids = {str(x) for x in (d.get("source_ids") or [])}
+            if bare in num_set or str(d.get("id") or "") in num_set or (sids & num_set):
+                return 200, {"qmdb": True, "match": "id", "item": _qr_public(it, today)}
+        # 2) Сертификат нөмірі бойынша
+        for it in items:
+            d = it.get("data") or {}
+            cert_digits = re.sub(r"\D+", "", str(d.get("certificate") or ""))
+            if cert_digits and cert_digits in num_set:
+                return 200, {"qmdb": True, "match": "cert", "item": _qr_public(it, today)}
+
+    # 3) URL slug бойынша
+    if slugs:
+        for it in items:
+            d = it.get("data") or {}
+            cand = re.sub(r"[^a-zа-яәғқңөұүһі0-9]+", "", str(d.get("slug") or "").lower())
+            if cand and cand in slugs:
+                return 200, {"qmdb": True, "match": "slug", "item": _qr_public(it, today)}
+
+    return 200, {"qmdb": True, "match": "none", "item": None}
+
+
 # ---------------------------------------------------------------------------
 # Жақын орындар (Мекемелер): синхрондалған Gold снапшотынан, GPS бойынша.
 # Телефон нөмірі ешқашан қайтарылмайды.

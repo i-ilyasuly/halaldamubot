@@ -89,6 +89,7 @@ export const api = {
     match: 'none' | 'possible' | 'product';
     candidates: ApiItem[];
     products?: ApiProduct[];
+    product?: { name: string; brands: string; ingredients_text: string } | null;
     disclaimer: string;
     ingredient_check?: {
       risk: 'clean' | 'doubtful' | 'haram' | 'insufficient_info';
@@ -99,8 +100,12 @@ export const api = {
       has_suspicious_ecodes?: boolean;
     };
   }>(`/v1/barcode/${code}`),
-  /** Тауарларының бәрі бірдей расталмаған брендтер: ҚМДБ жазбасының нөмірі → неге. */
-  brands: () => get<{ careful: Record<string, Verdict> }>('/v1/brands'),
+  /** Зерттелген штрих-кодтардың ықшам офлайн пакеті (дүкен ішінде интернетсіз 0 мс тексеру үшін). */
+  barcodes: () => get<{ count: number; barcodes: Record<string, ApiProduct> }>('/v1/barcodes'),
+  /** ҚМДБ halaldamu.kz QR-кодын тірі базадан тексеру. */
+  qr: (url: string) => get<{ qmdb: boolean; match: 'id' | 'cert' | 'slug' | 'none'; item: (ApiItem & { image_url?: string }) | null }>('/v1/qr', { url }),
+  /** Тауарларының бәрі бірдей расталмаған брендтер + паспорттардағы қосымша атаулар (алиастар). */
+  brands: () => get<{ careful: Record<string, Verdict>; aliases?: Record<string, string[]> }>('/v1/brands'),
   /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */
   refresh: () => fetch(`${BASE}/v1/sync/refresh`, { method: 'POST' }),
   manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number } }>('/v1/sync/manifest'),
@@ -109,12 +114,21 @@ export const api = {
 };
 
 // ---- Сканер: бір тауардың қиылған суреті (POST /v1/identify) ----
+export type IdentifyScreen = {
+  photo_side: string;
+  readability: number;
+  halal_mark: 'none' | 'qmdb' | 'other';
+  has_haram_text: boolean;
+  is_fake_logo: boolean;
+};
 export type Identified = {
   /** brand/maker/link — базада расталған; guess — модельдің өз білімі ғана; none — базада жоқ. */
   match: 'brand' | 'maker' | 'link' | 'guess' | 'none';
   item: (ApiItem & { image_url?: string }) | null;
   /** Бренді зерттелген болса: дәл осы тауарларының мәртебесі. */
   studied?: BrandCheck;
+  hint?: 'not_product' | 'blurry' | 'ingredients_back';
+  screen?: IdentifyScreen;
   seen: { is_product: boolean; brand: string; product: string; halal_mark: 'none' | 'qmdb' | 'other'; confidence: number };
 };
 export async function identifyProduct(jpegB64: string, installId: string): Promise<Identified> {

@@ -31,13 +31,30 @@ export function ScanCell({ frame, tone }: { frame: Rect4; tone: ScanTone }) {
   );
 }
 
-export function ScanLabel({ frame, tone, text }: { frame: Rect4; tone: ScanTone; text: string }) {
-  // Белгі ұяшықтың үстіңгі шетінен 17px жоғары, көлденең ортада; ені мәтінге қарай.
+export function ScanLabel({ frame, tone, text, flip }: { frame: Rect4; tone: ScanTone; text: string; flip?: boolean }) {
+  // Белгі әдепкіде ұяшық үстінен 17px жоғары тұрады; тауар экран төбесіне тақалса (flip), ішіне түседі — статус-бар мен Бета астына кірмейді.
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: frame.x + frame.w / 2 - 200, width: 400, top: frame.y - 17, alignItems: 'center' }}>
+    <View pointerEvents="none" style={{ position: 'absolute', left: frame.x + frame.w / 2 - 200, width: 400, top: flip ? frame.y + 8 : frame.y - 17, alignItems: 'center' }}>
       <View style={{ paddingVertical: 4, paddingHorizontal: 9, borderRadius: 9, backgroundColor: labelBg[tone], boxShadow: '0px 4px 14px rgba(0,0,0,0.18)' }}>
         <Text numberOfLines={1} style={{ ...type.labelStrong, color: labelText[tone] }}>{text}</Text>
       </View>
+    </View>
+  );
+}
+
+/** Бос камерадағы нәзік бұрыш бағыттауышы: тауар танылған сәтте өшеді. */
+export function Viewfinder({ size = 236 }: { size?: number }) {
+  const c = 28, r = 16, W = size - 4, H = size - 4;
+  const corner = (x: number, y: number, sx: number, sy: number) => {
+    const X = (v: number) => (x + sx * v).toFixed(2), Y = (v: number) => (y + sy * v).toFixed(2);
+    return `M${X(0)} ${Y(c)}V${Y(r)}Q${X(0)} ${Y(0)} ${X(r)} ${Y(0)}H${X(c)}`;
+  };
+  const d = corner(0, 0, 1, 1) + corner(W, 0, -1, 1) + corner(W, H, -1, -1) + corner(0, H, 1, -1);
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
+      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} fill="none">
+        <Path transform="translate(2 2)" d={d} stroke="rgba(255,255,255,0.62)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
     </View>
   );
 }

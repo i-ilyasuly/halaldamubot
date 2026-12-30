@@ -21,21 +21,24 @@ const GENERIC = new Set((
   'тәтті tatti sweet fresh sabi baby original оригинал kazakhstan қазақстан алматы almaty астана astana'
 ).split(' ').map(brandKey));
 
-export type BrandRow = { title: string; status: string };
+export type BrandRow = { id?: string; title: string; status: string };
 export type BrandIndex<T> = { rows: Map<string, T[]>; byLen: Map<number, string[]> };
 
-export function buildBrands<T extends BrandRow>(list: T[]): BrandIndex<T> {
+export function buildBrands<T extends BrandRow>(list: T[], aliases?: Record<string, string[]>): BrandIndex<T> {
   const rows = new Map<string, T[]>();
+  const add = (name: string, row: T) => {
+    for (const part of name.split(/[,/]/)) {
+      const k = brandKey(part);
+      if (k.length < 4 || GENERIC.has(k)) continue;
+      const have = rows.get(k);
+      if (!have) rows.set(k, [row]); else if (!have.includes(row)) have.push(row);
+    }
+  };
   for (const row of list) {
     const quoted = [...row.title.matchAll(/[«"“]([^»"”]+)[»"”]/g)].map((m) => m[1]);
-    for (const name of quoted.length ? quoted : [row.title.replace(/\(.*/, '')]) {
-      for (const part of name.split(/[,/]/)) {
-        const k = brandKey(part);
-        if (k.length < 4 || GENERIC.has(k)) continue;
-        const have = rows.get(k);
-        if (!have) rows.set(k, [row]); else if (!have.includes(row)) have.push(row);
-      }
-    }
+    for (const name of quoted.length ? quoted : [row.title.replace(/\(.*/, '')]) add(name, row);
+    const bareId = row.id?.replace(/^c_|#.*$/g, '');
+    if (bareId && aliases?.[bareId]) for (const extra of aliases[bareId]) add(extra, row);
   }
   // Ескірген жазбаның атауы басқа, қолданыстағы көп сөзді атаудың бір бөлігі болса (ABAYA ↔ Doner na Abaya),
   // қиылған маңдайшадан қате «мерзімі өткен» шықпауы үшін ол алынбайды.

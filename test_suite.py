@@ -5403,6 +5403,129 @@ class TestChatTips(unittest.TestCase):
         self.assertNotIn("Bahandi — это халяль?", ru_places)
 
 
+class TestScannerUpgrades(unittest.TestCase):
+    def test_qr_lookup_matches_id_cert_slug_and_rejects_foreign(self):
+        import mobile_search
+
+        items = [
+            {
+                "k": "c_18907",
+                "data": {
+                    "id": "18907",
+                    "title": "«Bahandi»",
+                    "legal_name": "ЖШС Bahandi",
+                    "slug": "bahandi-almaty",
+                    "certificate": "QMDB-004512",
+                    "certificate_expires_iso": "2027-06-01",
+                    "certificate_date_end": "01.06.2027",
+                    "region_name": "Алматы",
+                },
+            },
+            {
+                "k": "c_20001",
+                "data": {
+                    "id": "20001",
+                    "title": "«Ескі Кафе»",
+                    "certificate_expires_iso": "2025-01-01",
+                    "certificate_date_end": "01.01.2025",
+                    "is_stopped": True,
+                },
+            },
+        ]
+
+        # 1) ID арқылы актив мекеме
+        st, p = mobile_search.qr_lookup("https://halaldamu.kz/kk/companies/18907", items, "2026-12-30")
+        self.assertEqual((st, p["qmdb"], p["match"]), (200, True, "id"))
+        self.assertEqual((p["item"]["title"], p["item"]["status"]), ("«Bahandi»", "active"))
+
+        # 2) Сертификат нөмірі арқылы
+        st, p = mobile_search.qr_lookup("https://halaldamu.kz/cert?cert=004512", items, "2026-12-30")
+        self.assertEqual((st, p["match"], p["item"]["id"]), (200, "cert", "c_18907"))
+
+        # 3) Slug арқылы
+        st, p = mobile_search.qr_lookup("https://halaldamu.kz/companies/bahandi-almaty", items, "2026-12-30")
+        self.assertEqual((st, p["match"], p["item"]["id"]), (200, "slug", "c_18907"))
+
+        # 4) Тоқтатылған мекеменің QR-коды -> revoked
+        st, p = mobile_search.qr_lookup("https://halaldamu.kz/company/20001", items, "2026-12-30")
+        self.assertEqual((st, p["item"]["status"]), (200, "revoked"))
+
+        # 5) Бөтен домен -> qmdb=False
+        st, p = mobile_search.qr_lookup("https://evil-halaldamu.kz/companies/18907", items, "2026-12-30")
+        self.assertEqual((st, p["qmdb"], p["item"]), (200, False, None))
+
+    def test_identify_ingredients_back_fast_path_skips_vision_llm(self):
+        import mobile_identify as mi
+
+        idx = lambda _db: (mi.build_index([]), {})
+        st, payload = mi.handle(
+            None,
+            {"image_b64": "aGk="},
+            admit_fn=lambda *_: True,
+            load_fn=idx,
+            look_fn=lambda *_: self.fail("ingredients_back кезінде ауыр vision LLM шақырылмауы керек"),
+            screen_fn=lambda *_: {
+                "ok": True,
+                "is_product": True,
+                "is_blurry": False,
+                "photo_side": "ingredients_back",
+                "readability": 1.9,
+                "halal_mark": "none",
+                "has_haram_text": True,
+                "is_fake_logo": False,
+            },
+        )
+        self.assertEqual((st, payload["match"], payload["hint"]), (200, "none", "ingredients_back"))
+        self.assertTrue(payload["screen"]["has_haram_text"])
+        self.assertEqual(payload["ms"]["vision"], 0)
+
+    def test_org_catalog_brand_aliases_and_barcode_pack(self):
+        import org_catalog
+
+        saved = dict(org_catalog._S)
+        try:
+            orgs = {
+                "natige-milk": {
+                    "k": "natige-milk",
+                    "t": "«Нәтиже» сүт фабрикасы",
+                    "ids": ["101"],
+                    "at": "2026-12-30",
+                    "f": [
+                        ("Басқа атаулары", "Natige, Нәтиже Сүт, +7 777 123 45 67", "", ""),
+                        ("Басқа атаулары", "Нәтиже Голд", "", ""),
+                    ],
+                }
+            }
+            products = {
+                "p1": {
+                    "i": "p1",
+                    "o": "natige-milk",
+                    "q": "101",
+                    "n": "Айран 2,5%",
+                    "c": "Сүт",
+                    "w": "900 г",
+                    "p": "450 ₸",
+                    "b": "4870001234567",
+                    "h": "listed",
+                    "t": "",
+                    "f": ["1", "2"],
+                }
+            }
+            org_catalog._install(orgs, products)
+            aliases = org_catalog.brand_aliases()
+            self.assertIn("101", aliases)
+            self.assertIn("Нәтиже Голд", aliases["101"])
+            self.assertFalse(any("777" in a for a in aliases["101"]))
+
+            pack = org_catalog.barcode_pack(today="2026-12-30")
+            self.assertIn("4870001234567", pack)
+            self.assertEqual(pack["4870001234567"]["name"], "Айран 2,5%")
+            self.assertEqual(len(pack["4870001234567"]["photos"]), 1)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved)
+
+
 if __name__ == '__main__':
     unittest.main()
 

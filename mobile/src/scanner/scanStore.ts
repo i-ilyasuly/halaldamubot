@@ -43,7 +43,17 @@ export const scanStore = {
     if (accountKey) AsyncStorage.setItem(accountKey, JSON.stringify(items)).catch(() => {});
   },
   get: () => items,
-  clear: () => { items = []; view = 'camera'; emit(); },
+  remove: (code: string) => {
+    items = items.filter((x) => x.code !== code);
+    emit();
+    if (accountKey) AsyncStorage.setItem(accountKey, JSON.stringify(items)).catch(() => {});
+  },
+  clear: () => {
+    items = [];
+    view = 'camera';
+    emit();
+    if (accountKey) AsyncStorage.removeItem(accountKey).catch(() => {});
+  },
   getView: () => view,
   setView: (v: 'camera' | 'history') => { view = v; emit(); },
   toggleView: () => { view = view === 'camera' ? 'history' : 'camera'; emit(); },

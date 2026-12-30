@@ -367,6 +367,35 @@ def careful_brands(today=None):
     return out
 
 
+def brand_aliases():
+    """Паспорттардағы «Басқа атаулары» -> {ҚМДБ id: [алиас, ...]}. Сканердің офлайн OCR индексін кеңейтеді (телефонсыз)."""
+    out = {}
+    for o in (_S.get("orgs") or {}).values():
+        raw = [fv for fn, fv, _, _ in (o.get("f") or []) if fn == "Басқа атаулары" and fv and not _PHONE.search(fv)]
+        parts = [s.strip() for chunk in raw for s in re.split(r"[,;/()«»]+", chunk) if len(s.strip()) >= 3]
+        if not parts:
+            continue
+        uniq = list(dict.fromkeys(parts))[:8]
+        for qid in o.get("ids") or []:
+            key = str(qid)
+            out[key] = list(dict.fromkeys((out.get(key) or []) + uniq))[:8]
+    return out
+
+
+def barcode_pack(today=None):
+    """Зерттелген штрих-кодтардың ықшам пакеті -> {code: ApiProduct}. Дүкен ішінде интернетсіз 0 мс тексеру үшін."""
+    out = {}
+    products = _S.get("products") or {}
+    for code, pid in (_S.get("codes") or {}).items():
+        p = products.get(pid)
+        if not p:
+            continue
+        c = card(p, today)
+        c["photos"] = c["photos"][:1]
+        out[code] = c
+    return out
+
+
 def brand_check(qmdb_id="", names="", product="", today=None):
     """Сканер қаптаманы оқыды: names — көрінген атаулар (бренд, өндіруші), product — тауар түрі -> {org, title, named, verdict, total, products} не None.
 

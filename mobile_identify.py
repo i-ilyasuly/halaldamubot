@@ -292,8 +292,12 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
             screen = None
     t_screen = time.time()
 
-    if screen and (not screen.get("is_product", True) or screen.get("is_blurry")):
-        hint = "not_product" if not screen.get("is_product", True) else "blurry"
+    if screen and (not screen.get("is_product", True) or screen.get("is_blurry") or screen.get("photo_side") == "ingredients_back"):
+        hint = (
+            "not_product" if not screen.get("is_product", True)
+            else "blurry" if screen.get("is_blurry")
+            else "ingredients_back"
+        )
         seen_fast = {
             "is_product": bool(screen.get("is_product", False)),
             "brand": "",

@@ -1,74 +1,91 @@
-// Ш-018: тірі камера. Қаптамадағы бренд жазуына не штрих-кодқа бөлек «ұяшық» жабысады, статусы ұяшық үстінде тұрады,
-// базада бар болса астында карточка шыға келеді; өнім кадрдан кетсе, белгілері де өшеді.
+// Ш-018: тірі камера. Қаптамадағы бренд жазуына, штрих-кодқа не ҚМДБ QR-кодына бөлек «ұяшық» жабысады,
+// статусы ұяшық үстінде тұрады, төменде карточка шығады; қолды түсіргенде соңғы карточка оқуға ыңғайлы сақталып тұрады.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Dimensions, Image, Linking, Pressable, ScrollView, Text, useWindowDimensions, Vibration, View } from 'react-native';
+import { AppState, Dimensions, Linking, Pressable, ScrollView, Text, useWindowDimensions, Vibration, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
+import { font } from '../theme/fonts';
 import { Key, t } from '../i18n';
-import { api, ApiItem, ApiProduct, Verdict } from '../api/client';
+import { api, ApiItem, ApiProduct, identifyProduct, Verdict } from '../api/client';
 import { careful } from './careful';
-import { Icon } from '../components/Icon';
+import { barcodeCache } from './barcodeCache';
+import { Icon, IconName } from '../components/Icon';
 import { useTabSpace } from '../components/TabBar';
-import { Status } from '../components/Status';
 import { TINTS } from '../theme/tiles';
 import { toCardModel } from '../components/cardModel';
 import { CameraDenied } from '../states/StateParts';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
 import { chatStore } from '../chat/store';
-import { ask } from '../chat/send';
-import { ScanCell, ScanLabel } from './ScanParts';
+import { ask, Photo } from '../chat/send';
+import { ScanCell, ScanLabel, Viewfinder } from './ScanParts';
+import { Found, hasCard, labelFor, ScannerCard } from './ScannerCard';
+import { ManualBarcodeModal } from './ManualBarcodeModal';
 import HalalOcr, { OcrFrame, OcrMove, OcrProducts } from '../../modules/halal-ocr';
 import { BaseItem, loadCompanies, offlineStore, useOffline } from '../offline';
 import { BrandIndex, buildBrands, findBrands } from './brands';
 import { Box, inside, sameThing } from './boxes';
 import { cloudConsent, useCloudConsent } from './cloudConsent';
-import { identifyProduct } from '../api/client';
 import { installId } from '../chat/installId';
 import type { ScanTone } from './scanTheme';
 import { ScanRecord, scanStore } from './scanStore';
 import { productAsk, productView } from '../products/model';
-import { ProductBadge, ProductPhoto } from '../products/ProductList';
 
-// product — штрихкоды бойынша дәл табылған тауар; why — брендтің кей тауары халал емес болса, соның түсіндірмесі.
-type Found = { tone: ScanTone; item?: ApiItem & { image_url?: string }; product?: ApiProduct; why?: Key; error?: boolean; brand?: boolean; label?: Key; text?: string; hidden?: boolean };
 type Track = { code: string; x: number; y: number; w: number; h: number; seen: number; read?: number; held?: boolean; centre?: boolean }; // held: ұяшықты телефондағы бақылаушы ұстап тұр
 
-const LOST_MS = 650;        // осынша уақыт көрінбесе, ұяшық өшеді
-const WARM_MS = 120_000;    // табтан шыққан соң камера осынша уақыт дайын тұрады (қайта ашу лезде)
+const LOST_MS = 650;        // осынша уақыт көрінбесе, ұяшық өшеді (карточка sticky күйде сақталады)
+const WARM_MS = 10_000;     // табтан шыққан соң камера 10 с қана дайын тұрады (жасыл нүкте ұзақ жанбайды)
 const MAX_TRACKS = 4;
 const LOST_TEXT_MS = 1400;  // жазу баяуырақ оқылады; баяу телефонда бұдан да ұзарады (pace)
-const REFIND_MS = 3_500;      // тауар осынша уақыт қайта табылмаса, ұяшығы өшеді
-const ASK_MAX = 3;            // серверге бір мезгілде кететін сұрау
-const ASK_TRIES = 3;          // атауы көрінбеген тауарды қайта сұрау саны
-const REREAD_MS = 12_000;    // бақылауда тұрса да, осы уақыт ішінде бір рет қайта оқылмаса, өшеді
+const REFIND_MS = 3_500;    // тауар осынша уақыт қайта табылмаса, ұяшығы өшеді
+const ASK_MAX = 3;          // серверге бір мезгілде кететін сұрау
+const ASK_TRIES = 3;        // атауы көрінбеген тауарды қайта сұрау саны
+const REREAD_MS = 12_000;   // бақылауда тұрса да, осы уақыт ішінде бір рет қайта оқылмаса, өшеді
 const CONFIRM_MS = 2500;    // бренд осы уақыт ішінде екі кадрда оқылса ғана көрсетіледі
-const LABEL: Record<ScanTone, Key> = { searching: 'scan.searching', halal: 'scan.maybeHalal', soon: 'scan.soon', expired: 'scan.expired', missing: 'scan.notFound' };
 
 const toneOfItem = (item?: ApiItem): ScanTone => {
   if (!item) return 'missing';
+  if (item.kind === 'company' && item.status === 'revoked') return 'haram';
   const m = toCardModel(item);
-  return m.tone === 'halal' ? 'halal' : m.tone === 'warn' || m.tone === 'doubt' ? 'soon' : 'expired';
+  return m.tone === 'halal' ? 'halal' : m.tone === 'haram' ? 'haram' : m.tone === 'doubt' ? 'soon' : m.tone === 'warn' ? 'expired' : 'missing';
 };
 
-const foundProduct = (p: ApiProduct): Found => {
+const foundProduct = (p: ApiProduct, subtitle?: string): Found => {
   const v = productView(p);
-  return { product: p, text: v.short, tone: v.kind === 'active' ? 'halal' : v.kind === 'soon' || v.kind === 'doubt' ? 'soon' : 'expired' };
+  const tone: ScanTone = v.kind === 'active' ? 'halal' : v.kind === 'haram' ? 'haram' : v.kind === 'soon' || v.kind === 'doubt' ? 'soon' : 'expired';
+  return { product: p, text: v.short, tone, subtitle };
 };
+
 const productRecord = (p: ApiProduct): Pick<ScanRecord, 'title' | 'tone'> => {
   const { kind } = productView(p);
   return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : kind === 'active' ? 'halal' : kind === 'doubt' ? 'check' : kind === 'soon' || kind === 'expired' ? kind : 'missing' };
 };
+
 /** Бренд базада бар, бірақ тауарларының бәрі бірдей емес (бірі халал, бірінде шошқа еті көрсетілген): бүкіл брендке «халал» делінбейді. */
 const WHY: Partial<Record<Verdict, Key>> = { mixed: 'scan.mixed', pork: 'scan.porkBrand', expired: 'scan.expiredBrand', none: 'scan.noProof', unclear: 'scan.noProof' };
 const byBrand = (f: Found, v?: Verdict): Found => {
-  const why = v && f.tone !== 'expired' && WHY[v];
-  return why ? { ...f, why, tone: v === 'expired' ? 'expired' : 'soon', label: v === 'expired' ? 'scan.expired' : 'scan.verify' } : f;
+  const why = v && f.tone !== 'expired' && f.tone !== 'haram' && WHY[v];
+  if (!why) return f;
+  if (v === 'pork') return { ...f, why, tone: 'haram', label: 'scan.verify' };
+  return { ...f, why, tone: v === 'expired' ? 'expired' : 'soon', label: v === 'expired' ? 'scan.expired' : 'scan.verify' };
 };
-const recordTone = (f: Found): ScanRecord['tone'] => (f.tone === 'searching' ? 'missing' : f.why && f.tone === 'soon' ? 'check' : f.tone);
+
+const recordTone = (f: Found): ScanRecord['tone'] =>
+  f.tone === 'searching' ? 'missing' : f.tone === 'haram' ? 'pork' : f.why && f.tone === 'soon' ? 'check' : f.tone === 'soon' ? 'soon' : f.tone;
+
+function formatFlags(chk?: { flags?: string[]; has_pork_or_alcohol?: boolean; has_gelatin?: boolean; has_carmine_or_insect?: boolean; has_suspicious_ecodes?: boolean }): string {
+  if (!chk) return '';
+  const list: string[] = [];
+  if (chk.has_pork_or_alcohol) list.push(t('scan.flagPork'));
+  if (chk.has_gelatin) list.push(t('scan.flagGelatin'));
+  if (chk.has_carmine_or_insect) list.push(t('scan.flagCarmine'));
+  if (chk.has_suspicious_ecodes) list.push(t('scan.flagEcode'));
+  if (!list.length && chk.flags?.length) list.push(...chk.flags.slice(0, 3));
+  return list.join(', ');
+}
 
 const NO_FRAMES = 'no camera frames';
 
@@ -77,33 +94,41 @@ export function LiveScanner() {
   const insets = useSafeAreaInsets();
   const space = useTabSpace();
   const { width } = useWindowDimensions();
+  const camRef = useRef<CameraView>(null);
   const [perm, request] = useCameraPermissions();
   const [camera, setCamera] = useState(false); // камера қосулы ма
   const [focused, setFocused] = useState(false);
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [torch, setTorch] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [snapping, setSnapping] = useState(false);
+  const [toast, setToast] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
   const [found, setFound] = useState<Record<string, Found>>({});
+  const [sticky, setSticky] = useState<{ code: string; f: Found } | null>(null);
   const offline = useOffline();
   const [preparing, setPreparing] = useState(false);
+  const [aliasRev, setAliasRev] = useState(0);
   const brands = useRef<BrandIndex<BaseItem> | null>(null);
-  const builtFor = useRef<string | number | undefined>(undefined); // brands базаның қай нұсқасынан жасалған
+  const builtFor = useRef<string | undefined>(undefined); // brands базаның қай нұсқасы мен алиастарынан жасалған
   const maybe = useRef(new Map<string, number>()); // бір рет көрінген, әлі расталмаған брендтер
   const size = useRef({ w: 0, h: 0 });
-  const [reader, setReader] = useState<'wait' | 'ok' | 'text' | { problem: string }>('wait'); // жазу оқудың күйі: экрандағы нұсқау осыдан
+  const [reader, setReader] = useState<'wait' | 'ok' | 'text' | { problem: string }>('wait');
   const [baseFail, setBaseFail] = useState(false);
   const consent = useCloudConsent();
-  const pending = useRef<{ box: Box; at: number }[]>([]); // бір рет қана көрінген тауарлар
-  const recent = useRef<{ box: Box; found: Found; at: number }[]>([]); // жаңа ғана жоғалған тауар қайта табылса, қайта сұралмайды
+  const pending = useRef<{ box: Box; at: number }[]>([]);
+  const recent = useRef<{ box: Box; found: Found; at: number }[]>([]);
   const asks = useRef(new Map<string, number>());
   const flying = useRef(0);
   const nextId = useRef(1);
-  const blind = useRef({ since: 0, triedAt: 0 }); // табушы ештеңе көрмей тұрған уақыт
-  const textAt = useRef(0); // кадрда жазу соңғы рет қашан көрінді
+  const blind = useRef({ since: 0, triedAt: 0 });
+  const textAt = useRef(0);
   const lastHit = useRef(0);
-  const ms = useRef({ fast: '–', deep: '–' });
-  const movers = useRef(new Map<string, (x: number, y: number) => void>()); // ұяшықты React-ті қайта салмай жылжытады
-  const [speed, setSpeed] = useState(''); // УАҚЫТША: бір кадрды оқу уақыты, нақты телефонда өлшеу үшін
-  const pace = useRef(0); // осы телефонда бір кадр неше мс оқылады
+  const lastQr = useRef<{ raw: string; at: number }>({ raw: '', at: 0 });
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const movers = useRef(new Map<string, (x: number, y: number) => void>());
+  const pace = useRef(0);
   const view = useRef({ k: 1, fw: 1080, fh: 1440 });
   const live = useRef(new Map<string, Track>());
   const results = useRef(new Map<string, Found>());
@@ -111,8 +136,29 @@ export function LiveScanner() {
   const cool = useRef<ReturnType<typeof setTimeout> | null>(null);
   const painted = useRef(0);
 
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 2600);
+  }, []);
+
+  // Қосымша фонға кетсе (Home / экран өшсе), камера мен OCR бірден тоқтайды.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const ok = state === 'active';
+      setAppActive(ok);
+      if (!ok) {
+        setTorch(false);
+        live.current.clear();
+        setTracks([]);
+      }
+    });
+    return () => { sub.remove(); if (toastTimer.current) clearTimeout(toastTimer.current); };
+  }, []);
+
   useFocusEffect(useCallback(() => {
-    careful.refresh();
+    careful.refresh().then((updated) => { if (updated) setAliasRev((v) => v + 1); });
+    barcodeCache.refresh();
     if (cool.current) clearTimeout(cool.current);
     setFocused(true);
     setCamera(true);
@@ -125,41 +171,142 @@ export function LiveScanner() {
     };
   }, []));
   useEffect(() => () => { if (cool.current) clearTimeout(cool.current); }, []);
-  // Камера рұқсаты тек сканер беті ашылғанда сұралады (бет фонда алдын ала салынады).
+  // Камера рұқсаты тек сканер беті ашылғанда сұралады.
   useFocusEffect(useCallback(() => {
     if (perm && !perm.granted && perm.canAskAgain && !asked.current) { asked.current = true; request(); }
   }, [perm, request]));
 
-  const lookup = useCallback(async (code: string) => {
+  const pinSticky = useCallback((code: string, f: Found) => {
+    if (hasCard(f)) setSticky({ code, f });
+  }, []);
+
+  const settle = useCallback((code: string, f: Found) => {
+    results.current.set(code, f);
+    setFound((v) => ({ ...v, [code]: f }));
+    if (hasCard(f)) setSticky({ code, f });
+  }, []);
+
+  const lookup = useCallback(async (code: string, opts?: { pin?: boolean }) => {
     const known = results.current.get(code);
-    if (known && !known.error) return;
-    const put = (f: Found) => { results.current.set(code, f); setFound((v) => ({ ...v, [code]: f })); };
+    if (known && !known.error) {
+      if (opts?.pin) pinSticky(code, known);
+      return;
+    }
+    const put = (f: Found) => {
+      results.current.set(code, f);
+      setFound((v) => ({ ...v, [code]: f }));
+      if (opts?.pin || hasCard(f)) pinSticky(code, f);
+    };
+    // 1) Алдымен офлайн зерттелген штрих-код кэшінен (0 мс, интернетсіз де істейді).
+    const cached = barcodeCache.get(code);
+    if (cached) {
+      const f = foundProduct(cached, t('scan.offlineHit'));
+      put(f);
+      scanStore.add({ code, at: Date.now(), ...productRecord(cached) });
+      Vibration.vibrate(30);
+      return;
+    }
     put({ tone: 'searching' });
+    if (opts?.pin) showToast(t('scan.checking'));
     try {
-      const { candidates, products } = await api.barcode(code);
+      const res = await api.barcode(code);
+      if (opts?.pin) setToast('');
+      const { candidates, products, product: offProduct, ingredient_check: chk } = res;
       if (products?.[0]) {
+        barcodeCache.put(code, products[0]);
         put(foundProduct(products[0]));
         scanStore.add({ code, at: Date.now(), ...productRecord(products[0]) });
         Vibration.vibrate(30);
         return;
       }
+      const flags = formatFlags(chk);
       const item = candidates?.[0];
-      const tone = toneOfItem(item);
-      put({ tone, item });
-      scanStore.add({ code, at: Date.now(), title: item?.title ?? code, tone: tone === 'searching' ? 'missing' : tone });
-      Vibration.vibrate(30);
+      if (item) {
+        let tone = toneOfItem(item);
+        let label: Key | undefined;
+        let whyText: string | undefined;
+        if (chk?.risk === 'haram') {
+          tone = 'haram';
+          label = 'scan.haram';
+          whyText = t('scan.ingHaram', { f: flags || t('scan.flagPork') });
+        } else if (chk?.risk === 'doubtful' && tone === 'halal') {
+          tone = 'soon';
+          label = 'scan.verify';
+          whyText = t('scan.ingDoubt', { f: flags || t('scan.flagEcode') });
+        }
+        const f: Found = { tone, item, label, whyText, subtitle: code };
+        put(f);
+        scanStore.add({ code, at: Date.now(), title: item.title, tone: recordTone(f) });
+        Vibration.vibrate(30);
+        return;
+      }
+      // ҚМДБ базасында жоқ, бірақ OpenFoodFacts өнім мен құрамын (және gemini-decision-2 қаупін) тапса:
+      if (offProduct && (offProduct.name || offProduct.brands)) {
+        const title = [offProduct.brands, offProduct.name].filter(Boolean).join(' — ');
+        let f: Found;
+        if (chk?.risk === 'haram') {
+          f = { tone: 'haram', label: 'scan.haram', title, whyText: t('scan.ingHaram', { f: flags || t('scan.flagPork') }), subtitle: code, askQuery: title, canSnap: true };
+        } else if (chk?.risk === 'doubtful') {
+          f = { tone: 'soon', label: 'scan.verify', title, whyText: t('scan.ingDoubt', { f: flags || t('scan.flagEcode') }), subtitle: code, askQuery: title, canSnap: true };
+        } else {
+          f = { tone: 'missing', title, whyText: chk?.risk === 'clean' ? t('scan.ingClean') : t('scan.notInDb'), subtitle: code, askQuery: title, canSnap: true };
+        }
+        put(f);
+        scanStore.add({ code, at: Date.now(), title, tone: f.tone === 'haram' ? 'pork' : f.tone === 'soon' ? 'check' : 'missing' });
+        Vibration.vibrate(30);
+        return;
+      }
+      // Базада мүлде жоқ штрих-код: бейтарап сұр карточка + Чатта сұрау / Құрамын түсіру.
+      const f: Found = { tone: 'missing', title: code, why: 'scan.notInDb', askQuery: code, canSnap: true };
+      put(f);
+      scanStore.add({ code, at: Date.now(), title: code, tone: 'missing' });
+      Vibration.vibrate(25);
     } catch {
-      put({ tone: 'missing', error: true });
+      if (opts?.pin) setToast('');
+      put({ tone: 'missing', title: code, why: 'scan.error', error: true, askQuery: code, canSnap: true });
     }
-  }, []);
+  }, [pinSticky, showToast]);
+
+  const scanQr = useCallback(async (raw: string) => {
+    const now = Date.now();
+    if (lastQr.current.raw === raw && now - lastQr.current.at < 4000) return;
+    lastQr.current = { raw, at: now };
+    if (!/halaldamu\.kz/i.test(raw)) {
+      showToast(t('scan.qrNotQmdb'));
+      return;
+    }
+    const key = `qr:${raw}`;
+    showToast(t('scan.checking'));
+    try {
+      const res = await api.qr(raw);
+      setToast('');
+      if (res.item) {
+        const tone = toneOfItem(res.item);
+        const f: Found = { tone, item: res.item, isQr: true, subtitle: t('scan.qrFound') };
+        settle(key, f);
+        scanStore.add({ code: `qr:${res.item.id}`, at: Date.now(), title: res.item.title, tone: recordTone(f) });
+        Vibration.vibrate(35);
+      } else {
+        settle(key, { tone: 'soon', label: 'scan.verify', title: t('scan.qrFound'), why: 'scan.qrMissing', isQr: true, askQuery: raw });
+        Vibration.vibrate(25);
+      }
+    } catch {
+      showToast(t('scan.error'));
+    }
+  }, [settle, showToast]);
 
   const paint = () => { painted.current = Date.now(); setTracks([...live.current.values()]); };
-  const onScan = ({ data, bounds }: BarcodeScanningResult) => {
-    if (!/^\d{6,14}$/.test(data) || !bounds?.size) return;
+  const onScan = ({ type: kind, data, bounds }: BarcodeScanningResult) => {
+    if (!data) return;
+    if (kind === 'qr' || /^https?:\/\//i.test(data) || /halaldamu\.kz/i.test(data)) {
+      scanQr(data);
+      return;
+    }
+    if (!/^\d{6,14}$/.test(data)) return;
+    if (!bounds?.size) return;
     // Код тауар ұяшығының ішінде болса, бөлек ұяшық салынбайды: нәтижесі сол тауарға беріледі.
     const owner = ownerOf(bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2);
     if (owner) {
-      // Штрихкод дәл тауарды білдіреді, сондықтан бренд бойынша табылғаннан жоғары тұрады.
       const give = () => { const r = results.current.get(data), now = results.current.get(owner); if ((r?.product && now?.product !== r.product) || (r?.item && !now?.item && !now?.product)) settle(owner, r); };
       if (results.current.has(data)) give(); else lookup(data).then(give);
       return;
@@ -171,20 +318,22 @@ export function LiveScanner() {
     if (!known) { lookup(data); paint(); }
     else if (Date.now() - painted.current > 60) paint();
   };
-  // Кадрдан шыққан өнімнің белгілерін алып тастаймыз.
+
+  // Кадрдан шыққан өнімнің ұяшығын алып тастаймыз (карточка sticky күйде қалады).
   useEffect(() => {
-    if (!focused) return;
+    if (!focused || !appActive) return;
     const timer = setInterval(() => {
       let changed = false;
       live.current.forEach((tr, code) => { if (Date.now() - tr.seen > (!/^\d/.test(code) ? Math.max(LOST_TEXT_MS, tr.held ? 0 : pace.current * 2.5) : LOST_MS)) { forget(code); HalalOcr?.drop(code); changed = true; } });
       if (changed) paint();
     }, 150);
     return () => clearInterval(timer);
-  }, [focused]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focused, appActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Бренд базасы телефонда тұрады; жоқ болса, бірінші ашқанда өзі жүктеледі (шамамен 2 МБ).
+  // Бренд базасы + паспорт алиастары телефонда тұрады; жоқ болса, бірінші ашқанда өзі жүктеледі.
   useEffect(() => {
-    if (!HalalOcr || !focused || (brands.current && builtFor.current === offline?.version)) return;
+    const stamp = `${offline?.version ?? 'none'}:${aliasRev}`;
+    if (!HalalOcr || !focused || (brands.current && builtFor.current === stamp)) return;
     let gone = false;
     (async () => {
       let list = await loadCompanies();
@@ -196,14 +345,14 @@ export function LiveScanner() {
       if (gone) return;
       if (!list?.length) { setBaseFail(true); return; }
       setBaseFail(false);
-      brands.current = buildBrands(list);
-      builtFor.current = offline?.version;
+      brands.current = buildBrands(list, careful.aliases());
+      builtFor.current = stamp;
       results.current.forEach((_, code) => { if (code.startsWith('brand:') && !live.current.has(code)) results.current.delete(code); });
     })();
     return () => { gone = true; setPreparing(false); };
-  }, [focused, offline?.version]);
+  }, [focused, offline?.version, aliasRev]);
 
-  const reading = focused && !!perm?.granted;
+  const reading = focused && appActive && !!perm?.granted;
   useEffect(() => {
     if (!HalalOcr || !reading) return;
     setReader('wait');
@@ -217,7 +366,6 @@ export function LiveScanner() {
     return () => { clearTimeout(silent); sub.remove(); move.remove(); prod.remove(); crop.remove(); bad.remove(); pending.current = []; asks.current.clear(); HalalOcr!.stop(); maybe.current.clear(); };
   }, [reading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const settle = (code: string, f: Found) => { results.current.set(code, f); setFound((v) => ({ ...v, [code]: f })); };
   const ownerOf = (x: number, y: number) => {
     for (const [code, tr] of live.current) if (code.startsWith('p:') && inside(tr, x, y)) return code;
     return null;
@@ -238,6 +386,7 @@ export function LiveScanner() {
     const { k, fw, fh } = view.current;
     HalalOcr?.crop(code, tr.w / k / fw, tr.h / k / fh);
   };
+
   const askServer = async (code: string, jpeg: string) => {
     const f = results.current.get(code);
     if (!live.current.has(code) || (f && f.tone !== 'searching') || cloudConsent.get() !== 'yes') return;
@@ -247,23 +396,53 @@ export function LiveScanner() {
       const r = await identifyProduct(jpeg, await installId());
       const had = results.current.get(code);
       if (!live.current.has(code) || had?.item || had?.product) return; // телефон бұрын тапты не тауар кетті
-      const { seen, match, item } = r;
+      const { seen, match, item, hint, screen } = r;
+
+      // 1) gemini-decision-2 жылдам сүзгісінің сигналдары
+      if (hint === 'blurry') {
+        const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
+        settle(code, { tone: 'searching', label: 'scan.blurry' });
+        if (!last) setTimeout(() => wantCrop(code), 1800);
+        return;
+      }
+      if (hint === 'ingredients_back') {
+        if (screen?.has_haram_text) {
+          settle(code, { tone: 'haram', label: 'scan.haram', title: t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
+          Vibration.vibrate(40);
+        } else {
+          settle(code, { tone: 'soon', label: 'scan.backSide', title: t('scan.backSide'), why: 'scan.backSideWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
+        }
+        return;
+      }
       if (item && (match === 'brand' || match === 'maker' || match === 'link')) {
-        const f = byBrand({ tone: toneOfItem(item), item, brand: true }, r.studied?.verdict);
-        settle(code, f);
-        scanStore.add({ code: `brand:${item.id}`, at: Date.now(), title: item.title, tone: recordTone(f) });
+        let res = byBrand({ tone: toneOfItem(item), item, brand: true, photoB64: jpeg }, r.studied?.verdict);
+        if (screen?.has_haram_text && res.tone !== 'haram') {
+          res = { ...res, tone: 'haram', label: 'scan.haram', why: 'scan.haramText' };
+        }
+        settle(code, res);
+        scanStore.add({ code: `brand:${item.id}`, at: Date.now(), title: item.title, tone: recordTone(res) });
         Vibration.vibrate(30);
       } else if (!seen.is_product) {
         settle(code, { tone: 'searching', hidden: true }); // қол, сөре, еден: ұяшық көрсетілмейді
+      } else if (screen?.is_fake_logo) {
+        settle(code, { tone: 'haram', label: 'scan.fakeLogo', title: seen.brand || t('scan.fakeLogo'), why: 'scan.fakeLogoWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
+        Vibration.vibrate(40);
+      } else if (screen?.has_haram_text) {
+        settle(code, { tone: 'haram', label: 'scan.haram', title: seen.brand || t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
+        Vibration.vibrate(40);
       } else if (!seen.brand) {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
         settle(code, { tone: 'searching', label: 'scan.unread' });
         if (!last) setTimeout(() => wantCrop(code), 2500);
       } else if (match === 'guess' || seen.halal_mark === 'qmdb') {
         // Дәлел жеткіліксіз не белгісі бар, бірақ базада жоқ: ешқашан жасыл болмайды.
-        settle(code, { tone: 'soon', label: 'scan.verify' });
+        settle(code, {
+          tone: 'soon', label: 'scan.verify', title: seen.brand,
+          why: seen.halal_mark === 'qmdb' ? 'scan.qmdbUnmatched' : 'scan.noProof',
+          photoB64: jpeg, askQuery: seen.brand, canSnap: true,
+        });
       } else {
-        settle(code, { tone: 'missing' });
+        settle(code, { tone: 'missing', title: seen.brand, why: 'scan.missingBrandWhy', photoB64: jpeg, askQuery: seen.brand, canSnap: true });
         scanStore.add({ code: `brand:${seen.brand}`, at: Date.now(), title: seen.brand, tone: 'missing' });
       }
     } catch {
@@ -276,13 +455,12 @@ export function LiveScanner() {
   };
   useEffect(() => { if (consent === 'yes') live.current.forEach((_, code) => { if (code.startsWith('p:')) wantCrop(code); }); }, [consent]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Кез келген тауар: екі рет қатар табылса, ұяшық жабысады (не екені кейін анықталады).
+  // Кез келген тауар: екі рет қатар табылса, ұяшық жабысады.
   const onProducts = (p: OcrProducts) => {
     const { vw, vh, k, ox, oy } = fit(p.width, p.height);
     const now = Date.now();
     let fresh = false;
     const seenBoxes: { box: Box; at: number }[] = [];
-    // Тауар бүкіл экранды толтырса, табушы оны көрмейді. Жазу көрініп тұрса, экранның ортасын тауар деп аламыз.
     const list = p.boxes;
     if (list.length || live.current.size) blind.current.since = 0;
     else if (!blind.current.since) blind.current.since = now;
@@ -306,7 +484,6 @@ export function LiveScanner() {
         const [code, tr] = mine;
         if (now - (tr.read ?? 0) > 900 || !tr.held) tr.held = hold(code);
         const mx = tr.x + tr.w / 2, my = tr.y + tr.h / 2;
-        // Рамка секіріп тұрмауы үшін өлшемі біртіндеп жақындайды.
         tr.w += (box.w - tr.w) * 0.4; tr.h += (box.h - tr.h) * 0.4;
         tr.x = mx - tr.w / 2; tr.y = my - tr.h / 2;
         if (!tr.held) { tr.x = box.x; tr.y = box.y; }
@@ -326,19 +503,15 @@ export function LiveScanner() {
     if (fresh) paint();
   };
 
-  // Камера кадры экранды толтырып тұрады (артығы шетінен қиылады): кадр нүктесі → экран нүктесі.
   const fit = (fw: number, fh: number) => {
-    // Өлшем оқиғасы келмей қалса да, терезе өлшемі бар: жазу ешқашан үнсіз лақтырылмайды.
     const win = Dimensions.get('window');
     const vw = size.current.w || win.width, vh = size.current.h || win.height;
     const k = Math.max(vw / fw, vh / fh);
     view.current = { k, fw, fh };
     return { vw, vh, k, ox: (vw - fw * k) / 2, oy: (vh - fh * k) / 2 };
   };
-  // Экран шетінде ұяшық пен жазуы сыртқа шығып кетпейді.
   const cellX = (cx: number, w: number, vw: number) => (w + 12 < vw ? Math.min(Math.max(cx - w / 2, 6), vw - w - 6) : cx - w / 2);
 
-  // Секундына ~20 рет: бақылаушы ұяшықты тауармен бірге жылжытады, оқуды күтпейді.
   const onMove = (m: OcrMove) => {
     const { vw, k, ox, oy } = fit(m.width, m.height);
     const now = Date.now();
@@ -361,8 +534,6 @@ export function LiveScanner() {
     const { vw, vh, k, ox, oy } = fit(f.width, f.height);
     const now = Date.now();
     if (f.reader === 'deep') pace.current = f.ms;
-    ms.current[f.reader] = (f.ms / 1000).toFixed(1);
-    setSpeed(`${ms.current.fast} / ${ms.current.deep}`);
     if (!index) { setReader('ok'); return; }
     let fresh = false;
     if (f.lines.some((l) => l.score > 0.5 && l.text.trim().length > 2)) textAt.current = now;
@@ -375,49 +546,68 @@ export function LiveScanner() {
       if (!known) {
         const first = maybe.current.get(code);
         maybe.current.set(code, now);
-        // Дәл әрі анық оқылған атау бірден шығады; күмәнділеу екі кадрда расталуы керек.
-        const sure = hit.exact && hit.line.score >= (f.reader === 'fast' ? 0.6 : 0.8); // ML Kit сенімділікті төменірек бағалайды
+        const sure = hit.exact && hit.line.score >= (f.reader === 'fast' ? 0.6 : 0.8);
         if (live.current.size >= MAX_TRACKS) continue;
         if (!sure && (first === undefined || now - first > Math.max(CONFIRM_MS, pace.current * 2.5))) continue;
       }
       const xs = [0, 2, 4, 6].map((i) => hit.line.corners[i] * k + ox), ys = [1, 3, 5, 7].map((i) => hit.line.corners[i] * k + oy);
       const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
       if (cx < 0 || cy < 0 || cx > vw || cy > vh) continue;
-      // Телефон атауды тауар ұяшығының ішінен оқыды: серверді күтпей, сол ұяшықтың өзін бояймыз.
       const owner = ownerOf(cx, cy);
       if (owner) {
         if (known) { live.current.delete(code); HalalOcr?.drop(code); fresh = true; }
         if (!results.current.get(owner)?.item && !results.current.get(owner)?.product) {
           const rows = index.rows.get(hit.key)!;
           const item = rows.find((r) => r.status === 'active') ?? rows[0];
-          const f = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
-          settle(owner, f);
-          scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(f) });
+          const res = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
+          settle(owner, res);
+          scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(res) });
           Vibration.vibrate(30);
         }
         continue;
       }
       const w = Math.max(Math.max(...xs) - Math.min(...xs) + 40, 140), h = Math.max(Math.max(...ys) - Math.min(...ys) + 56, 116);
       const held = !!HalalOcr?.follow(code, f.shot, [(cx - ox) / k / f.width, (cy - oy) / k / f.height, (Math.max(...xs) - Math.min(...xs)) / k / f.width, (Math.max(...ys) - Math.min(...ys)) / k / f.height]);
-      // Оқу біткенше камера жылжып кетеді: бақылаудағы ұяшықтың орнын ескі кадрдан емес, бақылаушыдан аламыз.
       const stay = held && known?.held;
       live.current.set(code, { code, w, h, x: stay ? known.x + (known.w - w) / 2 : cellX(cx, w, vw), y: stay ? known.y + (known.h - h) / 2 : cy - h / 2, seen: now, read: now, held });
       fresh = true;
       if (!results.current.has(code)) {
-        // Бір брендтің бірнеше жазбасы болса, қолданыстағы сертификат бірінші алынады.
         const rows = index.rows.get(hit.key)!;
         const item = rows.find((r) => r.status === 'active') ?? rows[0];
-        const found = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
-        results.current.set(code, found);
-        setFound((v) => ({ ...v, [code]: found }));
-        scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(found) });
+        const res = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
+        settle(code, res);
+        scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(res) });
       }
       if (!known) Vibration.vibrate(30);
     }
     if (fresh) paint();
   };
 
-  const askChat = (q: string) => { chatStore.newChat(); router.navigate('/chat'); ask(q); };
+  const askChat = (q: string, photo?: Photo) => {
+    chatStore.newChat();
+    router.navigate('/chat');
+    ask(q, photo);
+  };
+
+  const sendPhotoToChat = (b64: string, prompt?: string) => {
+    askChat(prompt || t('scan.snapPrompt'), { uri: `data:image/jpeg;base64,${b64}`, base64: b64, mime: 'image/jpeg' });
+  };
+
+  const snapToAi = async (prompt?: string) => {
+    if (snapping || !camRef.current) return;
+    setSnapping(true);
+    try {
+      const pic = await camRef.current.takePictureAsync({ base64: true, quality: 0.7 });
+      if (pic?.base64) {
+        Vibration.vibrate(20);
+        askChat(prompt || t('scan.snapPrompt'), { uri: pic.uri, base64: pic.base64, mime: 'image/jpeg' });
+      }
+    } catch {
+      showToast(t('scan.error'));
+    } finally {
+      setSnapping(false);
+    }
+  };
 
   if (!perm) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   if (!perm.granted) {
@@ -427,47 +617,108 @@ export function LiveScanner() {
       </View>
     );
   }
-  const round = (icon: 'bolt' | 'chevL20', label: string, on: () => void, lit?: boolean) => (
+
+  const roundBtn = (icon: IconName, label: string, on: () => void, lit?: boolean) => (
     <Pressable onPress={on} accessibilityRole="button" accessibilityLabel={label}
-      style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: lit ? '#ffffff' : 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}>
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: lit ? '#ffffff' : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
       <Icon name={icon} color={lit ? TINTS.light.amber : '#ffffff'} size={18} />
     </Pressable>
   );
-  // Карточка: кадрда тұрған және базадан табылғандар.
+
+  // Кадрда тұрған карточкалар (бір өнім екі рет шықпауы үшін бірегей кілтпен сүзіледі).
   const codes = tracks.map((x) => x.code);
-  const hint = !HalalOcr ? t('scan.hint') : preparing ? t('scan.base') : baseFail ? t('scan.baseFail')
-    : typeof reader === 'object' ? `${t('scan.readFail')} (${reader.problem})` : t(reader === 'wait' ? 'scan.warm' : 'scan.hintText') + (reader !== 'wait' && speed ? ` · ${speed} с` : '');
-  const idOf = (code: string) => found[code]?.product?.id ?? found[code]?.item?.id;
-  const cards = codes.filter((code, i) => idOf(code) && codes.findIndex((x) => idOf(x) === idOf(code)) === i);
+  const keyOf = (code: string) => {
+    const f = found[code];
+    if (!hasCard(f)) return undefined;
+    return f.product?.id ?? f.item?.id ?? `${f.tone}:${f.title ?? code}`;
+  };
+  const liveCardCodes = codes.filter((code, i) => keyOf(code) && codes.findIndex((x) => keyOf(x) === keyOf(code)) === i);
+  const showSticky = !liveCardCodes.length && !!sticky;
+  const displayCards: { code: string; f: Found; isSticky?: boolean }[] = liveCardCodes.length
+    ? liveCardCodes.map((code) => ({ code, f: found[code] }))
+    : showSticky ? [{ code: sticky.code, f: sticky.f, isSticky: true }] : [];
+
+  // 2+ тауар қатар тұрғанда ұяшық пен карточканы 1, 2, 3 деп нөмірлейміз.
+  const numMap = new Map<string, number>();
+  if (liveCardCodes.length > 1) liveCardCodes.forEach((code, i) => numMap.set(code, i + 1));
+
+  const hint = toast || (
+    !HalalOcr ? t('scan.hint')
+      : preparing ? t('scan.base')
+        : baseFail ? t('scan.baseFail')
+          : typeof reader === 'object' ? `${t('scan.readFail')} (${reader.problem})`
+            : t(reader === 'wait' ? 'scan.warm' : reader === 'text' ? 'scan.noBrand' : 'scan.hintText')
+  );
+  const safeTop = insets.top + 68;
+
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; }} />
-      {camera ? (
-        <CameraView style={{ position: 'absolute', inset: 0 }} facing="back" enableTorch={torch}
-          onBarcodeScanned={focused ? onScan : undefined}
-          barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e'] }} />
+      {camera && appActive ? (
+        <CameraView
+          ref={camRef}
+          style={{ position: 'absolute', inset: 0 }}
+          facing="back"
+          enableTorch={torch}
+          zoom={zoomed ? 0.25 : 0}
+          onBarcodeScanned={focused && appActive ? onScan : undefined}
+          barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'qr'] }}
+        />
       ) : null}
+
+      {!tracks.length && !displayCards.length && consent !== 'unknown' ? <Viewfinder /> : null}
+
       {tracks.map((tr) => {
         const f = found[tr.code];
         if (f?.hidden) return null;
-        return <Frame key={tr.code} movers={movers.current} tr={tr} tone={f?.tone ?? 'searching'} label={f?.text ?? t(f?.label ?? (f?.error ? 'scan.error' : LABEL[f?.tone ?? 'searching']))} />;
+        const n = numMap.get(tr.code);
+        const text = labelFor(f);
+        return (
+          <Frame
+            key={tr.code}
+            movers={movers.current}
+            tr={tr}
+            tone={f?.tone ?? 'searching'}
+            label={n ? `${n} · ${text}` : text}
+            flip={tr.y < safeTop}
+          />
+        );
       })}
+
+      {/* Жоғарғы панель: сол жақта Тарих, ортада BetaNote (scanner.tsx), оң жақта Шам. */}
       <View style={{ position: 'absolute', left: 14, right: 14, top: insets.top + 8, flexDirection: 'row', justifyContent: 'space-between' }}>
-        {round('chevL20', t('prof.back'), () => router.navigate('/chat'))}
-        {round('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
+        {roundBtn('history', t('scan.history'), () => scanStore.setView('history'))}
+        {roundBtn('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
+      </View>
+
+      {/* Оң жақ қалқымалы құралдар: 1×/2× зум, қолмен штрих-код енгізу, құрамын ЖИ-ге түсіру. */}
+      <View style={{ position: 'absolute', right: 14, top: insets.top + 66, gap: 8, alignItems: 'center' }}>
+        <Pressable onPress={() => setZoomed((v) => !v)} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
+          style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? '#ffffff' : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
+          <Text allowFontScaling={false} style={{ fontFamily: font.bold, fontSize: 12, color: zoomed ? '#111111' : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
+        </Pressable>
+        {roundBtn('keypad', t('scan.manual'), () => setManualOpen(true))}
+        {roundBtn('cam24', t('scan.snapAi'), () => snapToAi())}
       </View>
 
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 10, right: 10, bottom: space + 8, gap: 8 }}>
-        {/* Ш-018: біреу — кең, екеу — қатар, үшеу және көп — сырғытып (келесісі шетінен көрініп тұрады). */}
-        {cards.length ? (
-          <ScrollView horizontal scrollEnabled={cards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {cards.map((code) => (
-              <Card key={code} f={found[code]} narrow={cards.length > 1}
-                width={cards.length === 1 ? width - 20 : cards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25}
-                onPress={() => { const { product, item } = found[code]; askChat(product ? productAsk(product) : item!.title); }} />
+        {displayCards.length ? (
+          <ScrollView horizontal scrollEnabled={displayCards.length > 2} style={{ flexGrow: 0 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {displayCards.map(({ code, f, isSticky }, idx) => (
+              <ScannerCard
+                key={code}
+                f={f}
+                narrow={displayCards.length > 1}
+                width={displayCards.length === 1 ? width - 20 : displayCards.length === 2 ? (width - 28) / 2 : (width - 28) / 2.25}
+                num={displayCards.length > 1 ? idx + 1 : undefined}
+                onAsk={(q) => askChat(q)}
+                onCheckPhoto={f.photoB64 ? () => sendPhotoToChat(f.photoB64!, f.askQuery) : f.canSnap ? () => snapToAi(f.askQuery) : undefined}
+                onDismiss={isSticky ? () => setSticky(null) : undefined}
+              />
             ))}
           </ScrollView>
         ) : null}
+
         {consent === 'unknown' && HalalOcr ? (
           <View style={{ padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase }}>
             <Text style={{ ...type.chatStrong, color: c.textPrimary }}>{t('scan.cloudTitle')}</Text>
@@ -478,14 +729,27 @@ export function LiveScanner() {
             </View>
           </View>
         ) : null}
-        {!cards.length && !tracks.length ? <Text style={{ ...type.body, textAlign: 'center', color: '#ffffff', textShadowColor: '#000', textShadowRadius: 6 }}>{hint}</Text> : null}
+
+        {(toast || (!displayCards.length && !tracks.length)) ? (
+          <View pointerEvents="none" style={{ alignItems: 'center' }}>
+            <View style={{ paddingVertical: 6, paddingHorizontal: 14, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.58)', maxWidth: width - 32 }}>
+              <Text numberOfLines={2} style={{ ...type.labelStrong, textAlign: 'center', color: '#ffffff' }}>{hint}</Text>
+            </View>
+          </View>
+        ) : null}
       </View>
+
+      <ManualBarcodeModal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        onSubmit={(code) => lookup(code, { pin: true })}
+      />
     </View>
   );
 }
 
 // Ұяшық өніммен бірге жылжиды; қозғалысы жұмсартылған.
-function Frame({ tr, tone, label, movers }: { movers: Map<string, (x: number, y: number) => void>; tr: Track; tone: ScanTone; label: string }) {
+function Frame({ tr, tone, label, flip, movers }: { movers: Map<string, (x: number, y: number) => void>; tr: Track; tone: ScanTone; label: string; flip: boolean }) {
   const x = useSharedValue(tr.x), y = useSharedValue(tr.y);
   useEffect(() => { x.set(withTiming(tr.x, { duration: 90 })); y.set(withTiming(tr.y, { duration: 90 })); }, [tr.x, tr.y, x, y]);
   useEffect(() => {
@@ -497,40 +761,7 @@ function Frame({ tr, tone, label, movers }: { movers: Map<string, (x: number, y:
   return (
     <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, width: rect.w, height: rect.h }, st]}>
       <ScanCell frame={rect} tone={tone} />
-      <ScanLabel frame={rect} tone={tone} text={label} />
+      <ScanLabel frame={rect} tone={tone} text={label} flip={flip} />
     </Animated.View>
-  );
-}
-
-function Card({ f, narrow, width, onPress }: { f: Found; narrow: boolean; width: number; onPress: () => void }) {
-  const { c } = useTheme();
-  const box = { width, flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, padding: 12, borderRadius: 18, backgroundColor: c.bgBase, alignItems: narrow ? 'flex-start' : 'center' } as const;
-  if (f.product) {
-    const v = productView(f.product);
-    return (
-      <Pressable onPress={onPress} accessibilityRole="button" style={box}>
-        <ProductPhoto url={f.product.photos[0]} size={narrow ? 48 : 72} />
-        <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
-          <Text numberOfLines={2} style={{ ...type.bodyStrong, color: c.textPrimary }}>{f.product.name}</Text>
-          <ProductBadge v={v} short={narrow} />
-          <Text numberOfLines={narrow ? 6 : 4} style={{ ...type.micro, color: c.textSecondary }}>{v.why}</Text>
-        </View>
-      </Pressable>
-    );
-  }
-  const item = f.item!;
-  const m = toCardModel(item);
-  const kind = f.why ? (f.tone === 'expired' ? 'expired' : 'doubt') : m.kind ?? 'none';
-  const logo = narrow ? 40 : 52;
-  return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={box}>
-      {item.image_url ? <Image source={{ uri: item.image_url }} resizeMode="contain" style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: '#ffffff' }} />
-        : <View style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}><Icon name="store" color={c.textTertiary} size={22} /></View>}
-      <View style={{ gap: 4, ...(narrow ? { alignSelf: 'stretch' } : { flex: 1 }) }}>
-        <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>{m.title}</Text>
-        <Status kind={kind} text={t(f.label ?? LABEL[toneOfItem(item)])} />
-        <Text numberOfLines={narrow ? 5 : 2} style={{ ...type.micro, color: c.textSecondary }}>{t(f.why ?? (f.brand ? 'scan.brandOnly' : 'scan.possible'))}</Text>
-      </View>
-    </Pressable>
   );
 }

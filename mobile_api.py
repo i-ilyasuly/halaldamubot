@@ -87,11 +87,30 @@ def route(db, method, path, args, app_schema=None):
         status, payload = mobile_search.barcode(code)
         return status, payload, (300 if status == 200 else 0)
 
-    if path == "/v1/brands":  # телефон брендті өзі таныса да, қайсысына «халал» демеу керегін білуі үшін
+    if path == "/v1/barcodes":  # зерттелген штрих-кодтар пакеті (дүкен ішінде офлайн 0 мс тексеру үшін)
         import org_catalog
         from db_core import load_cache
         load_cache()
-        return 200, {"careful": org_catalog.careful_brands() if org_catalog.ready(db) else {}}, 300
+        ready = org_catalog.ready(db)
+        items = org_catalog.barcode_pack() if ready else {}
+        return 200, {"count": len(items), "barcodes": items}, 300
+
+    if path == "/v1/qr":
+        import datetime
+        import mobile_search
+        snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
+        status, payload = mobile_search.qr_lookup(args.get("url", ""), snap.get("items", []), datetime.date.today().isoformat())
+        return status, payload, (60 if status == 200 else 0)
+
+    if path == "/v1/brands":  # телефон брендті өзі таныса да, қайсысына «халал» демеу керегін және қосымша алиастарын білуі үшін
+        import org_catalog
+        from db_core import load_cache
+        load_cache()
+        ready = org_catalog.ready(db)
+        return 200, {
+            "careful": org_catalog.careful_brands() if ready else {},
+            "aliases": org_catalog.brand_aliases() if ready else {},
+        }, 300
 
     if path == "/v1/places":
         import datetime
