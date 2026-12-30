@@ -10,6 +10,7 @@
 #   ignore                     қосымша серверінің триггері intake/ өзгерісін елемейтін болады
 #   health                     қызмет тірі ме, есігі жабық па
 #   load <json> <zip>          паспорттарды жіберу: json қалтасы, сурет zip-терінің қалтасы
+#   pasport <арг...>                  паспортты тексеру және HTML/zip дайындау (INTAKE_GEMINI_API_KEY болса decision-2 QC қосылады)
 #   tekseru <қадам> <толық жол> ...   паспортты тексеру құралы (intake/tekseru.py): салыстыр, сурет, qc, парақ, дайында
 #   send <жұмыс қалтасы> <кілт> ...   тексеріліп, «дайында»-дан өткен паспорттарды жіберу
 #   approve <кілт> [кілт...]   жариялау (тек тексерістен өткен кілттер)
@@ -84,6 +85,14 @@ case "$step" in
       "$PY" -c 'import glob,sys,zipfile; [zipfile.ZipFile(z).extractall(sys.argv[2]) for z in glob.glob(sys.argv[1])]' "$zips/${k}_*.zip" "$d"
       "$PY" pasport.py --жіберу "$j" "$d" | grep -v '^ЕСКЕРТУ' || true
     done ;;
+
+  pasport)
+    dir="$(pwd)"; venv
+    if [ -z "${INTAKE_GEMINI_API_KEY:-}" ] && have gcloud; then
+      INTAKE_GEMINI_API_KEY="$(secret INTAKE_GEMINI_API_KEY 2>/dev/null || true)"
+      [ -n "$INTAKE_GEMINI_API_KEY" ] && export INTAKE_GEMINI_API_KEY
+    fi
+    (cd "$OLDPWD" && "$PY" "$dir/pasport.py" "$@") ;;
 
   tekseru)
     venv

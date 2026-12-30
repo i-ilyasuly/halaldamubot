@@ -462,6 +462,29 @@ class TestDecisionQC(unittest.TestCase):
             self.assertIn("5% бақылау", s_out)
             self.assertNotIn("p_17.jpg", s_out)  # 🔴 авто-жасырылған параққа түспейді
 
+    def test_photo_links_quality_warnings(self):
+        """Төмен ажыратымдылықты photo_links (w300/300x300) пен өнім көп болып сурет аз болса жұмсақ ескерту шығады (қате емес)."""
+        d = passport()
+        d["photos"] = []
+        d["products"] = [dict(d["products"][0], name=f"Өнім {i}") for i in range(6)]
+        d["photo_links"] = [
+            {"product": "Өнім 0", "url": "https://images.satu.kz/231239334_w300_h300_syr.jpg"},
+            {"product": "Өнім 1", "url": "https://media.shop.anvar.kz/x/300x300/pic.jpg"},
+        ]
+        err, warn = pasport.check_text(d)
+        self.assertEqual(err, [])
+        joined = "\n".join(warn)
+        self.assertIn("төмен ажыратымдылықтағы", joined)
+        self.assertIn("сурет сілтемесі аз", joined)
+
+        # Жоғары сапалы >=3 сурет болса ескерту шықпайды
+        d["photo_links"] = [
+            {"product": f"Өнім {i}", "url": f"https://images.satu.kz/img_{i}_w640_h640_ok.jpg"}
+            for i in range(3)
+        ]
+        err2, warn2 = pasport.check_text(d)
+        self.assertEqual((err2, warn2), ([], []))
+
 
 if __name__ == "__main__":
     unittest.main()

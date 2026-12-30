@@ -85,6 +85,16 @@ def check_text(d):
         if p['kind'] not in KIND: err.append(f"{n}: түрі қате («{p['kind']}»)")
         if not p['source'] or not p['url']: err.append(f'{n}: дереккөзі не сілтемесі жоқ')
         if not p['use'] and not p['flag']: err.append(f'{n}: жарамайды делінген, себебі жазылмаған')
+    links = d.get('photo_links') or []
+    low_res = [
+        (x.get('url', '') if isinstance(x, dict) else str(x))
+        for x in links
+        if re.search(r'(?:_w[123]\d\d_h[123]\d\d_|/[123]\d\dx[123]\d\d/|[?&](?:w|width)=[123]\d\d\b)', (x.get('url', '') if isinstance(x, dict) else str(x)), re.I)
+    ]
+    if low_res:
+        warn.append(f'photo_links: төмен ажыратымдылықтағы сілтеме бар ({len(low_res)} дана, мысалы w300/300x300) — мүмкін болса үлкен нұсқасын (w640/600xauto) ал')
+    if len(d['products']) >= 5 and len(links) + len(d['photos']) < 3:
+        warn.append(f'өнім көп ({len(d["products"])}), бірақ сурет сілтемесі аз ({len(links)}) — дүкендерден (magnum.kz, shop.anvar.kz, kaspi.kz, satu.kz, 2gis) сурет бар-жоғын тексер')
     return err, warn
 
 def find(folder, name):
@@ -193,9 +203,13 @@ if __name__ == '__main__':
     if len(A) == 4 and A[0] == '--парақ': contact(load(A[1]), A[2], A[3]); sys.exit()
     force_qc = '--qc' in A
     A = [x for x in A if x != '--qc']
+    text_only = len(A) == 2 and A[0] == '--мәтін'
     sending = len(A) == 3 and A[0] == '--жіберу'
-    if not sending and len(A) != 3: sys.exit(__doc__)
-    src, folder = (A[1], A[2]) if sending else (A[0], A[1]); d = load(src); err, warn = check(d, folder)
+    if not text_only and not sending and len(A) != 3: sys.exit(__doc__)
+    src = A[1] if (text_only or sending) else A[0]
+    folder = None if text_only else (A[2] if sending else A[1])
+    d = load(src)
+    err, warn = check_text(d) if text_only else check(d, folder)
     try:
         import qc_decision
         if force_qc or qc_decision.is_enabled():
@@ -207,6 +221,9 @@ if __name__ == '__main__':
     for x in warn: print('ЕСКЕРТУ:', x)
     for x in err: print('ҚАТЕ:', x)
     if err: sys.exit(f'{len(err)} қате. Файл жасалған жоқ, ештеңе жіберілген жоқ.')
+    if text_only:
+        print('МӘТІН ТАЗА:', d['key'], '· өріс', len(d['fields']), '· өнім', len(d['products']), '· photo_links', len(d.get('photo_links') or []))
+        sys.exit()
     if sending: send(d, folder); sys.exit()
     out = A[2]; os.makedirs(out, exist_ok=True); open(os.path.join(out, d['key'] + '.html'), 'w', encoding='utf-8').write(page(d))
     print('ДАЙЫН:', d['key'] + '.html', *zips(d, folder, out)); print('өріс', len(d['fields']), '· өнім', len(d['products']), '· сурет', len(d['photos']), '· жарайды', sum(p['use'] for p in d['photos']))
