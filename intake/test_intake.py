@@ -486,5 +486,118 @@ class TestDecisionQC(unittest.TestCase):
         self.assertEqual((err2, warn2), ([], []))
 
 
+class TestRadar(Base):
+    """ҚМДБ жаңару радары: топтау, 4 санаттағы diff, авто-жабу, құжат мәтіні және POST /radar."""
+
+    def test_group_records_html_unescape_and_twins(self):
+        import radar
+        recs = [
+            {"id": 28726, "title": "«N&#8217;MEDOV»", "legal_name": "ИП N’MEDOV", "slug": "n-medov", "certificate_status": "active", "region": {"name": "Алматы", "slug": "almaty-ru"}, "category_type": "food"},
+            {"id": 28728, "title": "«N’MEDOV»", "legal_name": "ЖК N’MEDOV", "slug": "n-medov-kz", "certificate_status": "active", "region": {"name": "Алматы қ.", "slug": "almaty"}, "category_type": "food"},
+        ]
+        groups = radar.group_records(recs)
+        self.assertEqual(len(groups), 1)
+        g = next(iter(groups.values()))
+        self.assertEqual(g["ids"], [28726, 28728])
+        self.assertTrue(g["is_active"])
+        self.assertIn("https://halaldamu.kz/company/n-medov/", g["urls"])
+        self.assertIn("https://halaldamu.kz/kz/company/n-medov-kz/", g["urls"])
+
+    def test_compute_diff_four_buckets_guard_and_autoresolve(self):
+        import datetime
+        import radar
+
+        dt = datetime.datetime(2026, 12, 31, 6, 0, tzinfo=datetime.timezone.utc)
+        # 1. API тым аз қайтарса, жалған «жоғалды» бермейді
+        prev = {"baseline_ids": [100], "last_active": {"100": {"title": "Ескі", "region": "Алматы", "url": ""}}}
+        st_bad, rep_bad = radar.compute_diff([{"id": 100, "title": "Ескі"}], prev_state=prev, min_live=50)
+        self.assertFalse(rep_bad["ok"])
+        self.assertEqual(rep_bad["error"], "live_too_small")
+        self.assertEqual(st_bad, prev)
+
+        # 2. 4 санаттың бәрі бір уақытта: жаңа бренд, бар брендтің жаңа ID-і, қайта белсенді 5-топ, жоғалған белсенді
+        prev_full = {
+            "baseline_ids": [100, 200, 300],
+            "baseline_brands": {
+                "бар бренд": {"title": "Бар бренд", "key": "bar-brend", "was_active": True, "group": "1"},
+                "ескі мекеме": {"title": "Ескі мекеме", "key": "eski-mekeme", "was_active": False, "group": "5"},
+                "жоғалған": {"title": "Жоғалған", "key": "zhogalgan", "was_active": True, "group": "1"},
+            },
+            "last_active": {
+                "100": {"title": "Бар бренд", "region": "Алматы", "url": "https://halaldamu.kz/company/bar/"},
+                "300": {"title": "Жоғалған", "region": "Астана", "url": "https://halaldamu.kz/company/gone/"},
+            },
+        }
+        live = [
+            {"id": 100, "title": "Бар бренд", "slug": "bar", "certificate_status": "active", "region": {"name": "Алматы", "slug": "almaty-ru"}},
+            {"id": 105, "title": "Бар бренд", "slug": "bar-2", "certificate_status": "active", "region": {"name": "Шымкент", "slug": "shymkent-ru"}},
+            {"id": 200, "title": "Ескі мекеме", "slug": "eski", "certificate_status": "active", "region": {"name": "Атырау", "slug": "atyrau-ru"}},
+            {"id": 400, "title": "«Тайпа МК»", "slug": "taipa-mk", "legal_name": "ТОО Тайпа", "certificate_status": "active", "region": {"name": "Алматы", "slug": "almaty-ru"}},
+            {"id": 401, "title": "«Тайпа МК»", "slug": "taipa-mk-kz", "legal_name": "ЖШС Тайпа", "certificate_status": "active", "region": {"name": "Алматы қ.", "slug": "almaty"}},
+        ]
+        state1, rep1 = radar.compute_diff(live, prev_state=prev_full, orgs_list=[], drafts_list=[], now=dt, min_live=3)
+        self.assertTrue(rep1["ok"])
+        self.assertEqual(rep1["pending_new"], 1)
+        self.assertEqual(rep1["pending_brand_ids"], 1)
+        self.assertEqual(rep1["pending_reactivated"], 1)
+        self.assertEqual(rep1["disappeared"], 1)
+        self.assertEqual(state1["pending_new"][0]["ids"], [400, 401])
+        self.assertEqual(state1["pending_brand_ids"][0]["new_ids"], [105])
+        self.assertEqual(state1["pending_reactivated"][0]["title"], "Ескі мекеме")
+        self.assertEqual(state1["disappeared"][0]["ids"], [300])
+
+        txt = radar.render_doc_text(state1)
+        self.assertIn("14. ҚМДБ жаңару радары", txt)
+        self.assertIn("«Тайпа МК»", txt)
+        self.assertIn("105", txt)
+        self.assertIn("Ескі мекеме", txt)
+        self.assertIn("Жоғалған", txt)
+
+        # 3. «Тайпа МК» жарияланған соң orgs ішінде пайда болады → авто-жабылып архивке түседі
+        orgs = [("taipa-mk", {"title": "Тайпа МК", "qmdb_ids": [400, 401], "halal_counts": {"Жарамды": 5}, "approved_at": "2026-12-31T10:00:00+00:00"})]
+        state2, rep2 = radar.compute_diff(live, prev_state=state1, orgs_list=orgs, drafts_list=[], now=dt, min_live=3)
+        self.assertEqual(rep2["pending_new"], 0)
+        self.assertEqual(len(state2["resolved"]), 1)
+        self.assertEqual(state2["resolved"][0]["kind"], "new_brand")
+
+    def test_http_radar_auth_seed_and_scan(self):
+        import radar
+        # Кілтсіз және қарапайым кілтпен — 401, GET — 405
+        self.assertEqual(self.call("POST", "/radar", {})[0], 401)
+        self.assertEqual(self.call("POST", "/radar", {}, key="k1")[0], 401)
+        self.assertEqual(self.call("GET", "/radar", admin="a1")[0], 405)
+
+        # Seed арқылы бастапқы тірек пен doc_id сақтау
+        code, res = self.call(
+            "POST",
+            "/radar",
+            {"doc_id": "doc-radar-14", "seed": {"baseline_ids": [10, 20], "baseline_brands": {"сынақ": {"title": "Сынақ", "was_active": True}}}},
+            admin="a1",
+        )
+        self.assertEqual(code, 200, res)
+        self.assertEqual(res["seeded_ids"], 2)
+        self.assertEqual(res["doc_id"], "doc-radar-14")
+
+        # Scan: Firestore-да сақталған doc_id автоматты қолданылады
+        synced = []
+        old_fetch, old_sync, old_min = radar.fetch_live_companies, radar.sync_google_doc, radar.MIN_LIVE_RECORDS
+        try:
+            radar.MIN_LIVE_RECORDS = 1
+            radar.fetch_live_companies = lambda: [
+                {"id": 10, "title": "Сынақ", "slug": "synaq", "certificate_status": "active", "region": {"name": "Алматы", "slug": "almaty-ru"}},
+                {"id": 99, "title": "Жаңа мекеме", "slug": "zhana", "certificate_status": "active", "region": {"name": "Астана", "slug": "astana-ru"}},
+            ]
+            radar.sync_google_doc = lambda did, txt: (synced.append((did, txt)) or {"synced": True, "doc_id": did, "chars": len(txt)})
+            code2, rep = self.call("POST", "/radar", {}, admin="a1")
+        finally:
+            radar.fetch_live_companies, radar.sync_google_doc, radar.MIN_LIVE_RECORDS = old_fetch, old_sync, old_min
+
+        self.assertEqual(code2, 200, rep)
+        self.assertEqual(rep["pending_new"], 1)
+        self.assertTrue(rep["doc"]["synced"])
+        self.assertEqual(synced[0][0], "doc-radar-14")
+        self.assertIn("Жаңа мекеме", synced[0][1])
+
+
 if __name__ == "__main__":
     unittest.main()

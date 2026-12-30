@@ -13,6 +13,7 @@
   GET  /photo?org=&file=[&size=1080]   келген суреттің кіші нұсқасы: көзбен қарауға          X-Intake-Key
   POST /approve?org=&by=       жарияланады: orgs, org_products, ашық суреттер                X-Intake-Admin-Key
   POST /return?org=&by=        қайтарылады, себебімен: {"reason": "..."}                     X-Intake-Admin-Key
+  POST /radar                  ҚМДБ жаңару радары: тірі API diff → Firestore + 14-құжат      X-Intake-Admin-Key
 
 Firestore:  org_drafts/{кілт} + /photos/{сурет}  келген күйі;  orgs/{кілт} + /history/{нұсқа}  жарияланғаны;
             org_products/{штрих-код не кілт-хэш}  бір тауар, бір құжат.
@@ -30,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 import functions_framework
 
 import pasport
+import radar
 
 MAX_JSON, MAX_PHOTO = 900_000, 15_000_000  # Firestore құжатының шегі 1 МБ
 SIZES = (1080, 320)
@@ -274,7 +276,7 @@ def handle(request):
     path, method = (request.path or "/").rstrip("/") or "/", request.method
     if path == "/health" and method == "GET":
         return 200, {"ok": True, "ready": all(os.environ.get(k) for k in ("ORIGINALS_BUCKET", "PUBLIC_BUCKET", "INTAKE_KEY", "INTAKE_ADMIN_KEY"))}
-    admin = path in ("/approve", "/return")
+    admin = path in ("/approve", "/return", "/radar")
     if not admin and path not in ("/passport", "/photo", "/finish", "/status", "/draft"):
         return 404, {"error": "not_found"}
     if method not in {"/status": ("GET",), "/draft": ("GET",), "/photo": ("GET", "POST")}.get(path, ("POST",)):
@@ -283,6 +285,22 @@ def handle(request):
         return 401, {"error": "key"}
     if (request.content_length or 0) > (MAX_PHOTO if path == "/photo" else 3 * MAX_JSON):
         return 413, {"error": "too_big"}
+    if path == "/radar":
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return 400, {"error": "json"}
+        doc_id = body.get("doc_id") or request.args.get("doc_id") or None
+        seed = body.get("seed")
+        if isinstance(seed, dict):
+            res = radar.seed_state(
+                store(),
+                seed.get("baseline_ids") or [],
+                seed.get("baseline_brands") or {},
+                doc_id=doc_id or "",
+            )
+            if not body.get("scan"):
+                return 200, res
+        return radar.run_radar(store(), doc_id=doc_id)
     if path == "/passport":
         d = request.get_json(silent=True)
         return take_passport(store(), d) if isinstance(d, dict) else (400, {"error": "json"})

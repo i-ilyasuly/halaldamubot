@@ -15,6 +15,7 @@
 #   send <жұмыс қалтасы> <кілт> ...   тексеріліп, «дайында»-дан өткен паспорттарды жіберу
 #   approve <кілт> [кілт...]   жариялау (тек тексерістен өткен кілттер)
 #   audit [кілт...]            жарияланғанын тексеру, тек оқиды
+#   radar [scan|seed|preview|remote]  ҚМДБ жаңару радары (Firestore + 14-құжат)
 #   backup                     Firestore-дың күнделікті сақтық көшірмесі
 set -euo pipefail
 P=momyn-t1; R=us-central1; ORIG=momyn-t1-org-originals; PUB=momyn-t1-org-photos
@@ -116,9 +117,27 @@ case "$step" in
   audit)
     venv; GOOGLE_CLOUD_PROJECT=$P ORIGINALS_BUCKET=$ORIG PUBLIC_BUCKET=$PUB "$PY" audit.py "$@" ;;
 
+  radar)
+    if [ "${1:-}" = "remote" ]; then
+      shift
+      u="$(url)"; admin="$(secret INTAKE_ADMIN_KEY)"
+      body="${1:-{}}"
+      curl -sf -X POST -H "X-Intake-Admin-Key: $admin" -H "Content-Type: application/json" -d "$body" "$u/radar"; echo
+    elif [ "${1:-}" = "seed-remote" ]; then
+      shift
+      [ $# -ge 1 ] || { echo "radar seed-remote <queue.csv> [qmdb_queue.csv] [doc_id]"; exit 2; }
+      q_csv="$1"; qm_csv="${2:-}"; doc_id="${3:-}"
+      u="$(url)"; admin="$(secret INTAKE_ADMIN_KEY)"; tmp="$(mktemp)"
+      trap 'rm -f "$tmp"' EXIT
+      python3 -c 'import json,sys,radar; ids,brands=radar.parse_queue_baseline(sys.argv[1], sys.argv[2] or None); json.dump({"doc_id": sys.argv[3], "seed": {"baseline_ids": ids, "baseline_brands": brands}}, open(sys.argv[4],"w",encoding="utf-8"), ensure_ascii=False)' "$q_csv" "$qm_csv" "$doc_id" "$tmp"
+      curl -sf -X POST -H "X-Intake-Admin-Key: $admin" -H "Content-Type: application/json" --data-binary "@$tmp" "$u/radar"; echo
+    else
+      venv; GOOGLE_CLOUD_PROJECT=$P ORIGINALS_BUCKET=$ORIG PUBLIC_BUCKET=$PUB "$PY" radar.py "$@"
+    fi ;;
+
   backup)
     got="$(gcloud firestore backups schedules list --project=$P --database='(default)' --format='value(name)')"
     if [ -n "$got" ]; then say "кесте бұрыннан бар: $got"; else gcloud firestore backups schedules create --project=$P --database='(default)' --recurrence=daily --retention=7d; fi ;;
 
-  *) sed -n '2,17p' "$(basename "$0")"; exit 2 ;;
+  *) sed -n '2,19p' "$(basename "$0")"; exit 2 ;;
 esac
