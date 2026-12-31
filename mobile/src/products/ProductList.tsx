@@ -134,10 +134,12 @@ export function ProductList({
   items,
   onPhoto,
   onOpenOrg,
+  onSelectProduct,
 }: {
   items: ApiProduct[];
   onPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+  onSelectProduct?: (p: ApiProduct) => void;
 }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
@@ -182,7 +184,8 @@ export function ProductList({
             p={p}
             showPhoto={showPhotos}
             onPress={() => {
-              if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));
+              if (onSelectProduct) onSelectProduct(p);
+              else if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));
               else if (p.org && onOpenOrg) onOpenOrg(p.org, p.org_title);
             }}
           />

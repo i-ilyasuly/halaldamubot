@@ -37,9 +37,10 @@ import { toTurns } from '../../src/chat/turns';
 import { TAIL, overlong, useTurnScroll } from '../../src/chat/useTurnScroll';
 import { nearestFirst, ask, choose, Photo, radius, retry, sendLocation, shareLocation, stop } from '../../src/chat/send';
 import { installId } from '../../src/chat/installId';
-import { sendFeedback } from '../../src/api/client';
+import { ApiProduct, sendFeedback } from '../../src/api/client';
 import { authStore } from '../../src/auth/authStore';
 import { openRoute } from '../../src/places/actions';
+import { ProductDetailModal } from '../../src/places/detail/OrgTabsContent';
 import type { Message } from '../../src/chat/types';
 import { prefsStore, usePrefs } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
@@ -153,6 +154,7 @@ export default function ChatScreen() {
   const [cityFor, setCityFor] = useState<string | null>(null); // қала таңдау: қайта жіберілетін сұрақ
   const [inputH, setInputH] = useState(66);
   const [zoom, setZoom] = useState<string | null>(null); // толық экранда ашылған сурет
+  const [pickedProduct, setPickedProduct] = useState<ApiProduct | null>(null); // чаттағы тауар карточкасын басқанда ашылатын төменгі терезе
   const [restH, setRestH] = useState(66);   // бос жазу жолағының биіктігі
   const [bar, setBar] = useState({ y: 4, h: 56 });
   const [areaH, setAreaH] = useState(0);
@@ -381,6 +383,11 @@ export default function ChatScreen() {
       placePageStore.open({ id: orgKey, title: orgTitle || orgKey, subtitle: '', cert: '', tone: 'halal', badge: '' });
       router.push({ pathname: '/place', params: { id: orgKey } });
     },
+    onSelectProduct: (p) => {
+      Keyboard.dismiss();
+      setPlus(false);
+      setPickedProduct(p);
+    },
     onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
     onCardButton: (card) => {
       if (card.place) openRoute(card.place).then((ok) => { if (!ok) Alert.alert(t('place.routeFail')); });
@@ -481,6 +488,13 @@ export default function ChatScreen() {
           </Animated.View>
         </>
       ) : null}
+      <ProductDetailModal
+        product={pickedProduct}
+        variant={pickedProduct?.status === 'restaurant' ? 'place' : 'manufacturer'}
+        onClose={() => setPickedProduct(null)}
+        onZoomPhoto={(uri) => { setPickedProduct(null); openPhoto(uri); }}
+        onAskAi={(q) => send(q)}
+      />
       <PhotoViewer uri={zoom} onClose={() => setZoom(null)} />
       <OptionSheet visible={cityFor !== null} title={t('chat.city')} options={CITIES.map((x) => ({ value: x, label: x }))}
         onClose={() => setCityFor(null)}

@@ -5622,7 +5622,7 @@ class TestScannerUpgrades(unittest.TestCase):
         try:
             org_catalog._DETAIL_CACHE.clear()
             db_core.CACHE["companies_by_id"] = {
-                "18907": {"id": "18907", "title": "Bahandi", "certificate_number": "000255", "certificate_expires_iso": "2027-08-24", "category_type": "restaurant", "region_name": "Алматы", "address": "Алматы, Абай даңғ., 44", "source_ids": [18907, 16033]},
+                "18907": {"id": "18907", "title": "Bahandi", "certificate_number": "000255", "certificate_expires_iso": "2027-08-24", "category_type": "restaurant", "region_name": "Алматы", "address": "Алматы, Абай даңғ., 44", "image_url": "https://halaldamu.kz/logo-bahandi.png", "source_ids": [18907, 16033]},
                 "470": {"id": "470", "title": "Рокос", "certificate_number": "000128", "certificate_expires_iso": "2027-02-04", "category_type": "manufacturer", "region_name": "Ақтөбе", "address": "Ақтөбе, Өнеркәсіп аймағы", "source_ids": [470]},
             }
             orgs = {
@@ -5661,6 +5661,8 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(p1["variant"], "place")
             self.assertEqual(p1["kind_label"], "Бургерхана")
             self.assertEqual(p1["cert_number"], "000255")
+            self.assertEqual(p1["cover_photo"], "https://halaldamu.kz/logo-bahandi.png")
+            self.assertEqual(p1["logo_url"], "https://halaldamu.kz/logo-bahandi.png")
             self.assertEqual(p1["counts"]["certified"], 1)
             self.assertEqual(p1["counts"]["uncertified"], 1)
             self.assertEqual(p1["alert"]["level"], "warn")

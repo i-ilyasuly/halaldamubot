@@ -815,7 +815,7 @@ def _build_suggestions(counts, variant, faq, lang):
         if variant == "place":
             out.append("Соусы и напитки халяль?" if ru else "Тұздықтар мен сусындар халал ма?")
         else:
-            out.append("Какие товары с сертификатом?" if ru else "Қай өнімдері сертификатты?")
+            out.append("Какие товары с сертификатом?" if ru else "Қай өнімдерінде сертификат бар?")
     for fallback in (
         ["До какого числа сертификат?", "Все ли товары халяль?", "Где есть филиалы?"] if ru else
         ["Куәлік қашанға дейін?", "Бәрі халал ма?", "Қай жерде филиалдары бар?"]
@@ -1038,21 +1038,15 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
     categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
 
-    # 6. Мұқаба суреті (Hero): тамақтануда алдымен өз тағамы, сосын кез келген өнім суреті, болмаса мекеме суреті
+    # 6. Мұқаба суреті (Hero): брендтің ресми логотипі (рандомды тауар суреті қойылмайды)
     logo_url = str((comp or {}).get("image_url") or "")
-    cover_photo = ""
-    if variant == "place":
-        for p in products:
-            if p["status"] == "restaurant" and p["photos"]:
-                cover_photo = f"{p['photos'][0]}_1080.webp"
+    if not logo_url:
+        for qid in qids:
+            c_alt = snap_by_id.get(qid) or _company(qid)
+            if c_alt and c_alt.get("image_url"):
+                logo_url = str(c_alt["image_url"])
                 break
-    if not cover_photo:
-        for p in products:
-            if p["photos"]:
-                cover_photo = f"{p['photos'][0]}_1080.webp"
-                break
-    if not cover_photo:
-        cover_photo = logo_url
+    cover_photo = logo_url
 
     # 7. Филиалдар мен мекенжай
     branches = _merge_branches(qids, base_id, raw_doc, snapshot_items)

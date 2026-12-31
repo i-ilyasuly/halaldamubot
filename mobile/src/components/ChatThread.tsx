@@ -16,7 +16,7 @@ import { branchParts, rowAddress, sameBrand } from '../places/address';
 import { ProductList } from '../products/ProductList';
 import { useHue } from '../theme/hue';
 import { Icon } from './Icon';
-import type { AgentItem } from '../api/client';
+import type { AgentItem, ApiProduct } from '../api/client';
 import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
@@ -150,6 +150,7 @@ export type ThreadActions = {
   onHold: (m: Message, at: Spot) => void;
   onPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+  onSelectProduct?: (p: ApiProduct) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
@@ -197,7 +198,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const canLike = !m.ask && !m.streaming && !(live && m.html) && !!(m.text || m.html);
     return (
       <View style={{ gap: 14 }}>
-        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} /> : null}
+        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {m.html || m.text ? (
           <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
             {m.html ? (live

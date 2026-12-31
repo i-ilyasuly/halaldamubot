@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct, OrgVariant } from '../../api/client';
+import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct, ApiProduct, OrgVariant } from '../../api/client';
 import { Glyph } from '../../components/Glyph';
 import { Icon } from '../../components/Icon';
 import { Status, statusText } from '../../components/Status';
@@ -17,6 +17,7 @@ import { metres } from '../address';
 import { tap } from '../haptics';
 import { fmtDist } from '../mapPlaces';
 import {
+  cleanBrandTitle,
   filterOrgProducts,
   orgStatusKind,
   positiveBadgeLabel,
@@ -659,7 +660,7 @@ export function ProductDetailModal({
   onZoomPhoto,
   onAskAi,
 }: {
-  product: ApiOrgProduct | null;
+  product: (ApiProduct & { category?: string }) | null;
   variant: OrgVariant;
   onClose: () => void;
   onZoomPhoto: (uri: string) => void;
@@ -667,12 +668,20 @@ export function ProductDetailModal({
 }) {
   const { c, scheme } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
+  const mainPhoto = product?.photos?.[0] ?? '';
+  const [step, setStep] = useState(0);
+  useEffect(() => { setStep(0); }, [mainPhoto]);
+
   if (!product) return null;
 
   const v = productView(product);
-  const cardBadge = productCardBadge(product, variant);
+  const cardBadge = productCardBadge({ ...product, category: product.category ?? '' }, variant);
   const note = productNote(product);
-  const mainPhoto = product.photos?.[0];
+  const hasPhoto = !!mainPhoto && step < 2;
+  const imgUri = hasPhoto ? photo(mainPhoto, step === 0 ? 1080 : 320) : '';
+  const imgW = Math.max(160, Math.round(winW - 38));
+  const subParts = [product.category || cleanBrandTitle(product.org_title), product.weight].filter(Boolean);
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -704,22 +713,29 @@ export function ProductDetailModal({
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-            {mainPhoto ? (
+            {hasPhoto ? (
               <Pressable
-                onPress={() => onZoomPhoto(photo(mainPhoto, 1080))}
+                onPress={() => onZoomPhoto(imgUri)}
                 accessibilityRole="imagebutton"
                 accessibilityLabel={t('photo.open')}
-                style={{ width: '100%', height: 220, borderRadius: 18, backgroundColor: '#ffffff', overflow: 'hidden', borderWidth: 1, borderColor: c.borderDefault }}
+                style={{ width: '100%', height: 220, borderRadius: 18, backgroundColor: '#ffffff', overflow: 'hidden', borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center' }}
               >
-                <Image source={{ uri: photo(mainPhoto, 1080) }} resizeMode="contain" style={{ width: '100%', height: 220 }} accessibilityIgnoresInvertColors />
+                <Image
+                  key={`${imgUri}-${step}`}
+                  source={{ uri: imgUri }}
+                  onError={() => setStep((s) => s + 1)}
+                  resizeMode="contain"
+                  style={{ width: imgW, height: 220 }}
+                  accessibilityIgnoresInvertColors
+                />
               </Pressable>
             ) : null}
 
             <View style={{ gap: 4 }}>
               <Text style={{ ...type.title, color: c.textPrimary }}>{product.name}</Text>
-              {[product.category, product.weight].filter(Boolean).length ? (
+              {subParts.length ? (
                 <Text style={{ ...type.body, color: c.textSecondary }}>
-                  {[product.category, product.weight].filter(Boolean).join(' · ')}
+                  {subParts.join(' · ')}
                 </Text>
               ) : null}
             </View>

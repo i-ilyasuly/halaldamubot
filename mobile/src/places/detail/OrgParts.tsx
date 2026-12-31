@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { SharedValue, useAnimatedStyle, interpolate, Extrapolation } from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import type { ApiOrgAlert, ApiOrgDetail } from '../../api/client';
 import { Glyph } from '../../components/Glyph';
 import { Icon } from '../../components/Icon';
@@ -61,7 +61,7 @@ function AlertHexIcon({ color, size = 20 }: { color: string; size?: number }) {
   );
 }
 
-/** Жоғарғы толық енді мұқаба суреті + артқа және сақтау дөңгелек батырмалары. */
+/** Жоғарғы мұқаба: брендтің ресми логотипі + артқа және сақтау дөңгелек батырмалары. */
 export function OrgHero({
   detail,
   topInset,
@@ -78,42 +78,48 @@ export function OrgHero({
   onPhotoPress?: (uri: string) => void;
 }) {
   const { c, scheme } = useTheme();
+  const { width: winW } = useWindowDimensions();
+  const logoUri = detail.logo_url || detail.cover_photo || '';
   const [imgErr, setImgErr] = useState(false);
-  useEffect(() => { setImgErr(false); }, [detail.cover_photo]);
+  useEffect(() => { setImgErr(false); }, [logoUri]);
   const statusKind = orgStatusKind(detail.status);
   const statusLook = STATUS[scheme][statusKind];
-  const hasPhoto = !!detail.cover_photo && !imgErr;
+  const hasLogo = !!logoUri && !imgErr;
   const circleBg = scheme === 'dark' ? 'rgba(24,28,26,0.92)' : '#ffffff';
+  const circleBorder = scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)';
   const heroH = Math.round(HERO_H + topInset * 0.45);
+  const padTop = topInset + 22;
+  const padBottom = 38;
+  const logoW = Math.max(120, Math.round(winW - 72));
+  const logoH = Math.max(100, heroH - padTop - padBottom);
 
   return (
-    <View style={{ width: '100%', height: heroH, backgroundColor: scheme === 'dark' ? '#171c19' : '#e9ecea', overflow: 'hidden' }}>
-      {hasPhoto ? (
+    <View style={{ width: '100%', height: heroH, backgroundColor: hasLogo ? '#ffffff' : scheme === 'dark' ? '#171c19' : '#e9ecea', overflow: 'hidden' }}>
+      {hasLogo ? (
         <Pressable
-          style={{ width: '100%', height: heroH }}
+          style={{
+            width: '100%',
+            height: heroH,
+            paddingTop: padTop,
+            paddingBottom: padBottom,
+            paddingHorizontal: 36,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#ffffff',
+          }}
           disabled={!onPhotoPress}
-          onPress={() => onPhotoPress?.(detail.cover_photo)}
+          onPress={() => onPhotoPress?.(logoUri)}
           accessibilityRole="imagebutton"
           accessibilityLabel={t('photo.open')}
         >
           <Image
-            key={detail.cover_photo}
-            source={{ uri: detail.cover_photo }}
+            key={logoUri}
+            source={{ uri: logoUri }}
             onError={() => setImgErr(true)}
-            resizeMode="cover"
-            style={{ width: '100%', height: heroH }}
+            resizeMode="contain"
+            style={{ width: logoW, height: logoH }}
             accessibilityIgnoresInvertColors
           />
-          <Svg pointerEvents="none" width="100%" height="100%" style={{ position: 'absolute', inset: 0 }}>
-            <Defs>
-              <LinearGradient id="heroTop" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#000000" stopOpacity="0.34" />
-                <Stop offset="0.38" stopColor="#000000" stopOpacity="0.06" />
-                <Stop offset="1" stopColor="#000000" stopOpacity="0.22" />
-              </LinearGradient>
-            </Defs>
-            <Rect width="100%" height="100%" fill="url(#heroTop)" />
-          </Svg>
         </Pressable>
       ) : (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: scheme === 'dark' ? '#1b221e' : '#e9ecea' }}>
@@ -145,6 +151,8 @@ export function OrgHero({
             height: 40,
             borderRadius: 20,
             backgroundColor: circleBg,
+            borderWidth: 1,
+            borderColor: circleBorder,
             alignItems: 'center',
             justifyContent: 'center',
             opacity: dimmed(pressed),
@@ -164,6 +172,8 @@ export function OrgHero({
             height: 40,
             borderRadius: 20,
             backgroundColor: saved ? STATUS[scheme].active.bg : circleBg,
+            borderWidth: saved ? 0 : 1,
+            borderColor: circleBorder,
             alignItems: 'center',
             justifyContent: 'center',
             opacity: dimmed(pressed),
@@ -761,11 +771,15 @@ export function OrgBottomDock({
   );
 }
 
-/** Тақырып блогы: санат белгішесі + атауы + мекенжайы/түрі + оң жақ мәртебе белгісі (Скриншот 1 және 3). */
+/** Тақырып блогы: брендтің ресми логосы + атауы + мекенжайы/түрі + оң жақ мәртебе белгісі. */
 export function OrgHeaderRow({ detail, subtitle }: { detail: ApiOrgDetail; subtitle: string }) {
   const { c, scheme } = useTheme();
   const kind = orgStatusKind(detail.status);
   const look = STATUS[scheme][kind];
+  const logoUri = detail.logo_url || detail.cover_photo || '';
+  const [logoErr, setLogoErr] = useState(false);
+  useEffect(() => { setLogoErr(false); }, [logoUri]);
+  const hasLogo = !!logoUri && !logoErr;
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -774,13 +788,27 @@ export function OrgHeaderRow({ detail, subtitle }: { detail: ApiOrgDetail; subti
           width: 52,
           height: 52,
           borderRadius: 15,
-          backgroundColor: look.bg,
+          backgroundColor: hasLogo ? '#ffffff' : look.bg,
+          borderWidth: hasLogo ? 1 : 0,
+          borderColor: c.borderDefault,
+          overflow: 'hidden',
           alignItems: 'center',
           justifyContent: 'center',
           flexShrink: 0,
         }}
       >
-        <Glyph name={orgCategoryGlyph(detail)} color={look.icon} size={26} />
+        {hasLogo ? (
+          <Image
+            key={logoUri}
+            source={{ uri: logoUri }}
+            onError={() => setLogoErr(true)}
+            resizeMode="contain"
+            style={{ width: 44, height: 44 }}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <Glyph name={orgCategoryGlyph(detail)} color={look.icon} size={26} />
+        )}
       </View>
 
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

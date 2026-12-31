@@ -110,14 +110,16 @@ export function seedToDetail(p: PlaceDetail): ApiOrgDetail {
 /** Жүктелген ApiOrgDetail ішінен нақты басылған филиалдың мекенжайы мен нүктесін сақтап біріктіреді. */
 export function mergeSeedAndDetail(seed: PlaceDetail | null, remote: ApiOrgDetail): ApiOrgDetail {
   const cleanTitle = cleanBrandTitle(remote.title) || remote.title;
-  if (!seed) return { ...remote, title: cleanTitle };
+  const logo = remote.logo_url || seed?.image || '';
+  if (!seed) return { ...remote, title: cleanTitle, logo_url: logo, cover_photo: logo };
   return {
     ...remote,
     title: cleanTitle,
     address: seed.address || remote.address,
     lat: typeof seed.lat === 'number' ? seed.lat : remote.lat,
     lon: typeof seed.lon === 'number' ? seed.lon : remote.lon,
-    cover_photo: remote.cover_photo || seed.image || '',
+    logo_url: logo,
+    cover_photo: logo,
   };
 }
 

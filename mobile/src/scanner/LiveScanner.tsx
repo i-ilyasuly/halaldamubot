@@ -22,7 +22,6 @@ import { chatStore } from '../chat/store';
 import { ask, Photo } from '../chat/send';
 import { ScanCell, ScanLabel, Viewfinder } from './ScanParts';
 import { Found, hasCard, labelFor, ScannerCard } from './ScannerCard';
-import { ManualBarcodeModal } from './ManualBarcodeModal';
 import HalalOcr, { OcrFrame, OcrProducts, OverlayMeta, ScannerOverlay } from '../../modules/halal-ocr';
 import { BaseItem, loadCompanies, offlineStore, useOffline } from '../offline';
 import { BrandIndex, buildBrands, findBrands } from './brands';
@@ -102,7 +101,6 @@ export function LiveScanner() {
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [torch, setTorch] = useState(false);
   const [zoomed, setZoomed] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false);
   const [snapping, setSnapping] = useState(false);
   const [toast, setToast] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -734,13 +732,12 @@ export function LiveScanner() {
         {roundBtn('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
       </View>
 
-      {/* Оң жақ қалқымалы құралдар: 1×/2× зум, қолмен штрих-код енгізу, құрамын ЖИ-ге түсіру. */}
+      {/* Оң жақ қалқымалы құралдар: 1×/2× зум, құрамын ЖИ-ге түсіру. */}
       <View style={{ position: 'absolute', right: 14, top: insets.top + 66, gap: 8, alignItems: 'center' }}>
         <Pressable onPress={() => setZoomed((v) => !v)} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
           style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? '#ffffff' : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
           <Text allowFontScaling={false} style={{ fontFamily: font.bold, fontSize: 12, color: zoomed ? '#111111' : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
         </Pressable>
-        {roundBtn('keypad', t('scan.manual'), () => setManualOpen(true))}
         {roundBtn('cam24', t('scan.snapAi'), () => snapToAi())}
       </View>
 
@@ -781,12 +778,6 @@ export function LiveScanner() {
           </View>
         ) : null}
       </View>
-
-      <ManualBarcodeModal
-        open={manualOpen}
-        onClose={() => setManualOpen(false)}
-        onSubmit={(code) => lookup(code, { pin: true })}
-      />
     </View>
   );
 }

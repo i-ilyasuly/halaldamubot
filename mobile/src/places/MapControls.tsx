@@ -190,46 +190,51 @@ export function CategoryBar({
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       style={{ marginVertical: -4 }}
-      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4, gap: 8, alignItems: 'center' }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4, alignItems: 'center' }}
     >
-      {onToggleActive ? (
-        <Pressable
-          onPress={onToggleActive}
-          accessibilityRole="button"
-          accessibilityState={{ selected: !!activeOnly }}
-          hitSlop={{ top: 6, bottom: 6 }}
-          style={({ pressed }) => ({
-            height: BAR_H, paddingHorizontal: 12, borderRadius: BAR_H / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
-            backgroundColor: activeOnly ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
-          })}
-        >
-          <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={15} />
-          <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
-        </Pressable>
-      ) : null}
       <View
         style={{ height: BAR_H, borderRadius: BAR_H / 2, backgroundColor: c.bgBase, padding: TAB.inset, flexDirection: 'row', alignItems: 'center', ...lift }}
       >
-        <Animated.View style={[{ position: 'absolute', left: 0, top: TAB.inset, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
-        {CATEGORIES.map((k) => {
-          const on = k === value;
-          return (
+        {onToggleActive ? (
+          <>
             <Pressable
-              key={k}
-              onLayout={(e) => {
-                const { x, width } = e.nativeEvent.layout;
-                setRects((prev) => (prev[k]?.x === x && prev[k]?.w === width ? prev : { ...prev, [k]: { x, w: width } }));
-              }}
-              onPress={() => onChange(k)}
+              onPress={onToggleActive}
               accessibilityRole="button"
-              accessibilityState={{ selected: on }}
+              accessibilityState={{ selected: !!activeOnly }}
               hitSlop={{ top: 6, bottom: 6 }}
-              style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
+              style={({ pressed }) => ({
+                height: TAB.h, paddingHorizontal: 10, borderRadius: TAB.h / 2, flexDirection: 'row', alignItems: 'center', gap: 4,
+                backgroundColor: activeOnly ? green.bg : 'transparent', opacity: dimmed(pressed),
+              })}
             >
-              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+              <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={14} />
+              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
             </Pressable>
-          );
-        })}
+            <View style={{ width: 1, height: 16, backgroundColor: c.borderDefault, marginHorizontal: 3 }} />
+          </>
+        ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Animated.View style={[{ position: 'absolute', left: 0, top: 0, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
+          {CATEGORIES.map((k) => {
+            const on = k === value;
+            return (
+              <Pressable
+                key={k}
+                onLayout={(e) => {
+                  const { x, width } = e.nativeEvent.layout;
+                  setRects((prev) => (prev[k]?.x === x && prev[k]?.w === width ? prev : { ...prev, [k]: { x, w: width } }));
+                }}
+                onPress={() => onChange(k)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                hitSlop={{ top: 6, bottom: 6 }}
+                style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
+              >
+                <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </ScrollView>
   );
