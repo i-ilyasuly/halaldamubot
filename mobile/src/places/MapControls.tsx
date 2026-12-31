@@ -192,6 +192,21 @@ export function CategoryBar({
       style={{ marginVertical: -4 }}
       contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4, gap: 8, alignItems: 'center' }}
     >
+      {onToggleActive ? (
+        <Pressable
+          onPress={onToggleActive}
+          accessibilityRole="button"
+          accessibilityState={{ selected: !!activeOnly }}
+          hitSlop={{ top: 6, bottom: 6 }}
+          style={({ pressed }) => ({
+            height: BAR_H, paddingHorizontal: 12, borderRadius: BAR_H / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
+            backgroundColor: activeOnly ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
+          })}
+        >
+          <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={15} />
+          <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
+        </Pressable>
+      ) : null}
       <View
         style={{ height: BAR_H, borderRadius: BAR_H / 2, backgroundColor: c.bgBase, padding: TAB.inset, flexDirection: 'row', alignItems: 'center', ...lift }}
       >
@@ -216,21 +231,6 @@ export function CategoryBar({
           );
         })}
       </View>
-      {onToggleActive ? (
-        <Pressable
-          onPress={onToggleActive}
-          accessibilityRole="button"
-          accessibilityState={{ selected: !!activeOnly }}
-          hitSlop={{ top: 6, bottom: 6 }}
-          style={({ pressed }) => ({
-            height: BAR_H, paddingHorizontal: 12, borderRadius: BAR_H / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
-            backgroundColor: activeOnly ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
-          })}
-        >
-          <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={15} />
-          <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
-        </Pressable>
-      ) : null}
     </ScrollView>
   );
 }

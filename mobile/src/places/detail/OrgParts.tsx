@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { SharedValue, useAnimatedStyle, interpolate, Extrapolation } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -79,26 +79,29 @@ export function OrgHero({
 }) {
   const { c, scheme } = useTheme();
   const [imgErr, setImgErr] = useState(false);
+  useEffect(() => { setImgErr(false); }, [detail.cover_photo]);
   const statusKind = orgStatusKind(detail.status);
   const statusLook = STATUS[scheme][statusKind];
   const hasPhoto = !!detail.cover_photo && !imgErr;
   const circleBg = scheme === 'dark' ? 'rgba(24,28,26,0.92)' : '#ffffff';
+  const heroH = Math.round(HERO_H + topInset * 0.45);
 
   return (
-    <View style={{ width: '100%', height: HERO_H + topInset * 0.45, backgroundColor: scheme === 'dark' ? '#171c19' : '#262928', overflow: 'hidden' }}>
+    <View style={{ width: '100%', height: heroH, backgroundColor: scheme === 'dark' ? '#171c19' : '#e9ecea', overflow: 'hidden' }}>
       {hasPhoto ? (
         <Pressable
-          style={{ flex: 1 }}
+          style={{ width: '100%', height: heroH }}
           disabled={!onPhotoPress}
           onPress={() => onPhotoPress?.(detail.cover_photo)}
           accessibilityRole="imagebutton"
           accessibilityLabel={t('photo.open')}
         >
           <Image
+            key={detail.cover_photo}
             source={{ uri: detail.cover_photo }}
             onError={() => setImgErr(true)}
             resizeMode="cover"
-            style={{ width: '100%', height: '100%' }}
+            style={{ width: '100%', height: heroH }}
             accessibilityIgnoresInvertColors
           />
           <Svg pointerEvents="none" width="100%" height="100%" style={{ position: 'absolute', inset: 0 }}>
@@ -601,6 +604,8 @@ export function OrgBottomDock({
   bottomOffset: number;
 }) {
   const { c, scheme } = useTheme();
+  const green = STATUS[scheme].active;
+  const routeBg = scheme === 'dark' ? '#258043' : '#1f7a3e';
   const hasText = askValue.trim().length > 0;
   const dockH = scrolled ? (suggestions.length ? 108 : 66) : 66;
 
@@ -643,7 +648,7 @@ export function OrgBottomDock({
                     boxShadow: SHADOW.lift,
                   })}
                 >
-                  <Glyph name="magic-star" color={c.textPrimary} size={15} />
+                  <Glyph name="magic-star" color={green.icon} size={15} />
                   <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 17, color: c.textPrimary }}>
                     {q}
                   </Text>
@@ -667,7 +672,7 @@ export function OrgBottomDock({
             }}
           >
             <View style={{ flexShrink: 0 }}>
-              <Glyph name="magic-star" color={c.textPrimary} size={19} />
+              <Glyph name="magic-star" color={green.icon} size={19} />
             </View>
             <TextInput
               value={askValue}
@@ -676,6 +681,9 @@ export function OrgBottomDock({
               placeholderTextColor={c.textTertiary}
               returnKeyType="send"
               onSubmitEditing={onAskSubmit}
+              selectionColor={c.select}
+              cursorColor={c.halalFg}
+              selectionHandleColor={c.halalFg}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -695,13 +703,13 @@ export function OrgBottomDock({
                 height: 38,
                 borderRadius: 19,
                 flexShrink: 0,
-                backgroundColor: c.tonalBg,
+                backgroundColor: c.halalBg,
                 alignItems: 'center',
                 justifyContent: 'center',
-                opacity: hasText ? dimmed(pressed) : 0.92,
+                opacity: hasText ? dimmed(pressed) : 0.72,
               })}
             >
-              <Glyph name="send-2" color={c.tonalFg} size={18} />
+              <Glyph name="send-2" color={c.halalFg} size={18} />
             </Pressable>
           </View>
         </View>
@@ -717,7 +725,7 @@ export function OrgBottomDock({
               flex: 1,
               height: 50,
               borderRadius: 999,
-              backgroundColor: c.tonalBg,
+              backgroundColor: routeBg,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
@@ -725,8 +733,8 @@ export function OrgBottomDock({
               opacity: dimmed(pressed),
             })}
           >
-            <Glyph name="routing-2" color={c.tonalFg} size={20} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 15.5, lineHeight: 20, color: c.tonalFg }}>
+            <Glyph name="routing-2" color="#ffffff" size={20} />
+            <Text style={{ fontFamily: font.semibold, fontSize: 15.5, lineHeight: 20, color: '#ffffff' }}>
               {t('org.route')}
             </Text>
           </Pressable>

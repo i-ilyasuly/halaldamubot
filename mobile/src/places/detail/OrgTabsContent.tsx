@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct, OrgVariant } from '../../api/client';
@@ -36,9 +36,13 @@ function ProductTile({
   onPress: () => void;
 }) {
   const { c, scheme } = useTheme();
-  const [bad, setBad] = useState(false);
   const url = p.photos?.[0];
-  const hasPhoto = !!url && !bad;
+  // 0 — 320.webp, 1 — 1080.webp (резерв), 2 — ашылмады. URL ауысса күйі тазарады.
+  const [step, setStep] = useState(0);
+  useEffect(() => { setStep(0); }, [url]);
+  const hasPhoto = !!url && step < 2;
+  const imgUri = hasPhoto ? photo(url, step === 0 ? 320 : 1080) : '';
+  const imgSize = Math.max(80, width - 12);
   const badge = productCardBadge(p, variant);
   const look = STATUS[scheme][badge.kind];
   const meta = p.weight || p.price || '';
@@ -69,8 +73,8 @@ function ProductTile({
     >
       <View
         style={{
-          width: '100%',
-          aspectRatio: 1,
+          width: imgSize,
+          height: imgSize,
           borderRadius: 14,
           overflow: 'hidden',
           alignItems: 'center',
@@ -80,10 +84,11 @@ function ProductTile({
       >
         {hasPhoto ? (
           <Image
-            source={{ uri: photo(url, 320) }}
-            onError={() => setBad(true)}
+            key={`${imgUri}-${step}`}
+            source={{ uri: imgUri }}
+            onError={() => setStep((s) => s + 1)}
             resizeMode="contain"
-            style={{ width: '100%', height: '100%' }}
+            style={{ width: imgSize, height: imgSize }}
             accessibilityIgnoresInvertColors
           />
         ) : (
@@ -121,6 +126,77 @@ function ProductTile({
             {badge.label}
           </Text>
         </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Суреті жоқ мекемелер (мыс. тек мәзір тізімі бар кафе) үшін бос сұр төртбұрышсыз жинақы қатар. */
+function CompactProductRow({
+  p,
+  variant,
+  onPress,
+}: {
+  p: ApiOrgProduct;
+  variant: OrgVariant;
+  onPress: () => void;
+}) {
+  const { c, scheme } = useTheme();
+  const badge = productCardBadge(p, variant);
+  const look = STATUS[scheme][badge.kind];
+  const meta = [p.category, p.weight, p.price].filter(Boolean).join(' · ');
+  const badgeGlyph =
+    badge.kind === 'active'
+      ? 'tick-circle-bold'
+      : badge.kind === 'haram'
+        ? 'close-circle-bold'
+        : badge.kind === 'expired'
+          ? 'message-question-bold'
+          : 'close-circle-bold';
+
+  return (
+    <Pressable
+      onPress={() => { tap(8); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={p.name}
+      style={({ pressed }) => ({
+        borderRadius: 16,
+        backgroundColor: c.bgSurface,
+        paddingHorizontal: 13,
+        paddingVertical: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 11,
+        borderWidth: badge.isPork ? 1.5 : 0,
+        borderColor: badge.isPork ? STATUS[scheme].haram.icon : 'transparent',
+        opacity: dimmed(pressed),
+      })}
+    >
+      <View style={{ width: 34, height: 34, borderRadius: 11, backgroundColor: look.bg, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Glyph name={badgeGlyph} color={look.icon} size={18} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={2} style={{ fontFamily: font.semibold, fontSize: 14.5, lineHeight: 19, color: c.textPrimary }}>
+          {p.name}
+        </Text>
+        {meta ? (
+          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12.5, lineHeight: 16.5, color: c.textSecondary }}>
+            {meta}
+          </Text>
+        ) : null}
+      </View>
+      <View
+        style={{
+          flexShrink: 0,
+          paddingHorizontal: 9,
+          paddingVertical: 4,
+          borderRadius: 8,
+          backgroundColor: look.bg,
+        }}
+      >
+        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: look.fg }}>
+          {badge.label}
+        </Text>
       </View>
     </Pressable>
   );
@@ -283,6 +359,7 @@ export function ProductsTab({
         {['all', ...detail.categories].map((cat) => {
           const active = category === cat;
           const label = cat === 'all' ? t('org.all') : cat;
+          const green = STATUS[scheme].active;
           return (
             <Pressable
               key={cat}
@@ -295,7 +372,7 @@ export function ProductsTab({
                 borderRadius: 999,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: active ? c.tonalBg : c.bgSurface,
+                backgroundColor: active ? green.bg : c.bgSurface,
                 opacity: dimmed(pressed),
               })}
             >
@@ -303,7 +380,7 @@ export function ProductsTab({
                 style={{
                   fontFamily: active ? font.semibold : font.medium,
                   fontSize: 13.5,
-                  color: active ? c.tonalFg : c.textPrimary,
+                  color: active ? green.fg : c.textPrimary,
                 }}
               >
                 {label}
@@ -313,7 +390,7 @@ export function ProductsTab({
         })}
       </ScrollView>
 
-      {/* 2 бағанды өнімдер торы */}
+      {/* Суреті бар мекемеде 2 бағанды фото-тор, суреті жоқта — бос шаршысыз жинақы тізім */}
       {filtered.length === 0 ? (
         <View style={{ paddingVertical: 28, alignItems: 'center', gap: 10 }}>
           <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center' }}>{t('org.searchEmpty')}</Text>
@@ -326,10 +403,16 @@ export function ProductsTab({
             </Pressable>
           ) : null}
         </View>
-      ) : (
+      ) : detail.products.some((p) => (p.photos?.length ?? 0) > 0) ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {filtered.map((p) => (
             <ProductTile key={p.id} p={p} variant={detail.variant} width={cardW} onPress={() => onSelectProduct(p)} />
+          ))}
+        </View>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {filtered.map((p) => (
+            <CompactProductRow key={p.id} p={p} variant={detail.variant} onPress={() => onSelectProduct(p)} />
           ))}
         </View>
       )}
@@ -551,15 +634,15 @@ export function BranchesTab({
               height: 36,
               paddingHorizontal: 12,
               borderRadius: 999,
-              backgroundColor: c.tonalBg,
+              backgroundColor: c.halalBg,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 5,
               opacity: dimmed(pressed),
             })}
           >
-            <Glyph name="routing-2" color={c.tonalFg} size={15} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 12.5, color: c.tonalFg }}>{t('org.branchRoute')}</Text>
+            <Glyph name="routing-2" color={c.halalFg} size={15} />
+            <Text style={{ fontFamily: font.semibold, fontSize: 12.5, color: c.halalFg }}>{t('org.branchRoute')}</Text>
           </Pressable>
         </View>
       ))}
@@ -627,7 +710,7 @@ export function ProductDetailModal({
                 accessibilityLabel={t('photo.open')}
                 style={{ width: '100%', height: 220, borderRadius: 18, backgroundColor: '#ffffff', overflow: 'hidden', borderWidth: 1, borderColor: c.borderDefault }}
               >
-                <Image source={{ uri: photo(mainPhoto, 1080) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} accessibilityIgnoresInvertColors />
+                <Image source={{ uri: photo(mainPhoto, 1080) }} resizeMode="contain" style={{ width: '100%', height: 220 }} accessibilityIgnoresInvertColors />
               </Pressable>
             ) : null}
 
@@ -667,7 +750,7 @@ export function ProductDetailModal({
             style={({ pressed }) => ({
               height: 48,
               borderRadius: 999,
-              backgroundColor: c.tonalBg,
+              backgroundColor: c.halalBg,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
@@ -675,8 +758,8 @@ export function ProductDetailModal({
               opacity: dimmed(pressed),
             })}
           >
-            <Glyph name="magic-star" color={c.tonalFg} size={18} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.tonalFg }}>{t('org.askAboutProduct')}</Text>
+            <Glyph name="magic-star" color={c.halalFg} size={18} />
+            <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
           </Pressable>
         </View>
       </View>

@@ -19,7 +19,8 @@ export function productView(p: ApiProduct, now: Date = new Date()): ProductView 
   return { kind: p.status === 'unlisted' || p.status === 'unclear' ? 'doubt' : 'none', badge, short: p.status === 'unlisted' ? t('prod.unlistedShort') : badge, why };
 }
 
-export const photo = (url: string, size: 320 | 1080) => `${url}_${size}.webp`;
+export const photo = (url: string, size: 320 | 1080) =>
+  /\.(webp|jpe?g|png)(\?.*)?$/i.test(url) ? url : `${url}_${size}.webp`;
 /** «Natige · 900 г · 450 ₸» */
 export const productSub = (p: ApiProduct) => [p.org_title, p.weight, p.price].filter(Boolean).join(' · ');
 /** Ескертпесі қазақша жазылған: орысша экранда көрсетілмейді. */

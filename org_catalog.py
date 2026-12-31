@@ -907,11 +907,53 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         except Exception:
             pass
 
+    # 5b. Паспорттағы ашық суреттер (orgs/{key}.photos) ішінен атау айырмашылығына байланысты байланбай қалғандарын (мыс. Эмиль) қосу
+    doc_photos = [ph for ph in ((raw_doc or {}).get("photos") or []) if isinstance(ph, dict) and ph.get("id")]
+    _ph_by_code = {}
+    _ph_tokens = []
+    _SKIP_PH = {"гр", "г", "кг", "мл", "л", "шт", "уп", "п", "конт", "бут", "пак", "тетра", "стакан", "вед", "банка", "пачка", "короб"}
+    org_title_toks = set(_norm(title)) | set(_norm((key or "").replace("-", " ")))
+    if doc_photos:
+        for ph in doc_photos:
+            pid = str(ph.get("id") or "").strip()
+            if not pid:
+                continue
+            bc = str(ph.get("barcode") or "").strip()
+            if bc:
+                _ph_by_code.setdefault(bc, []).append(pid)
+            ptoks = {w for w in _norm(ph.get("product") or "") if len(w) > 1 and w not in _SKIP_PH and w not in org_title_toks and not re.fullmatch(r"\d+(?:gr|g|kg|ml|l)?", w)}
+            if ptoks:
+                _ph_tokens.append((pid, ptoks))
+
+    def _fallback_photos(prod_card):
+        if prod_card["photos"] or not doc_photos or not key:
+            return
+        bc = prod_card.get("barcode") or ""
+        if bc and bc in _ph_by_code:
+            prod_card["photos"] = [f"{PHOTO_URL}/{key}/{pid}" for pid in _ph_by_code[bc][:3]]
+            return
+        ntoks = {w for w in _norm(prod_card.get("name") or "") if len(w) > 1 and w not in _SKIP_PH and w not in org_title_toks and not re.fullmatch(r"\d+(?:gr|g|kg|ml|l)?", w)}
+        if not ntoks:
+            return
+        best_pid, best_score = "", 0.0
+        for pid, ptoks in _ph_tokens:
+            inter = len(ntoks & ptoks)
+            if inter == 0:
+                continue
+            cov_n = inter / len(ntoks)
+            cov_p = inter / len(ptoks)
+            score = (2 * inter) / (len(ntoks) + len(ptoks))
+            if (cov_n >= 0.75 or (inter >= 2 and cov_p >= 0.6)) and score > best_score:
+                best_score, best_pid = score, pid
+        if best_pid:
+            prod_card["photos"] = [f"{PHOTO_URL}/{key}/{best_pid}"]
+
     products = []
     cat_counts = {}
     counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0}
     for p in raw_prods:
         c = card(p, today_iso)
+        _fallback_photos(c)
         cat = _cap_first(p.get("c") or "")
         c["category"] = cat
         products.append(c)

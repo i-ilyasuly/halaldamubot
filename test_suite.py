@@ -5685,6 +5685,16 @@ class TestScannerUpgrades(unittest.TestCase):
                 self.assertEqual(rc, 200)
                 self.assertEqual(body["org_key"], "bahandi")
                 self.assertEqual(ttl, 120)
+
+            # Атау айырмашылығынан org_products-ке байланбай қалған orgs/{key}.photos суреті қалпына келеді
+            org_catalog._DETAIL_CACHE["rokos"] = (time.monotonic(), {
+                "title": "Рокос", "qmdb_ids": ["470"],
+                "photos": [{"id": "abcd1234", "product": "РОКОС ГУРМАН СВИНИНА 400ГР П/П", "barcode": ""}],
+            })
+            st3, p3 = org_catalog.org_detail(None, "470", lang="kz", today="2026-12-31", snapshot_items=snap)
+            self.assertEqual(st3, 200)
+            pork_item = next(x for x in p3["products"] if x["id"] == "r2")
+            self.assertTrue(any("abcd1234" in u for u in pork_item["photos"]))
         finally:
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)

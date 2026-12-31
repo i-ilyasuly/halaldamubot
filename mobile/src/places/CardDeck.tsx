@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { Alert, FlatList, Pressable, useWindowDimensions, View } from 'react-native';
-import Animated, { useAnimatedScrollHandler, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { kindOf } from '../components/AnswerCard';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
-import { dimmed, EASE } from '../theme/motion';
+import { dimmed } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
 import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
@@ -13,7 +13,6 @@ import { openRoute, sharePlace } from './actions';
 import { GisButton } from './GisButton';
 import { tap } from './haptics';
 import { placeSub } from './ListCard';
-import { PagerDots } from './PagerDots';
 import { PlaceHead } from './PlaceHead';
 import { OutlineButton } from './PlacesParts';
 import type { PlaceDetail } from './store';
@@ -86,9 +85,6 @@ export function CardDeck({
   const { width: screen } = useWindowDimensions();
   const w = Math.min(screen - SIDE - GAP - PEEK, 340), step = w + GAP, count = items.length;
   const list = useRef<FlatList<PlaceDetail>>(null);
-  const at = useSharedValue(index);
-  const first = useSharedValue(Math.max(0, Math.min(index, count - 3)));
-  const rest = useSharedValue(Math.max(0, Math.min(index, count - 3))); // first баратын мән
   const near = useSharedValue(index);
   const now = useRef(index);               // карточкалар тұрған орын
   const going = useRef<number | null>(null); // бағдарлама өзі апара жатқан орын: жолдағы карточкалар таңдалмайды
@@ -102,14 +98,7 @@ export function CardDeck({
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
       const p = Math.max(0, Math.min(count - 1, e.contentOffset.x / step)), i = Math.round(p);
-      at.set(p);
       if (i !== near.get()) { near.set(i); scheduleOnRN(passed, i); }
-      const from = Math.max(0, Math.min(i, count - 3));
-      // Карточка орнына тұрды: үш нүкте солға (не оңға) бір қадам жылжиды.
-      if (Math.abs(p - i) < 0.02 && from !== rest.get()) {
-        first.set(Math.abs(rest.get() - from) > 2 ? from : withTiming(from, { duration: 260, easing: EASE }));
-        rest.set(from);
-      }
     },
     onBeginDrag: () => { scheduleOnRN(grab); },
   }, [count, step]);
@@ -137,8 +126,7 @@ export function CardDeck({
         snapToInterval={step} disableIntervalMomentum decelerationRate="fast" overScrollMode="never"
         showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" onScroll={onScroll} scrollEventThrottle={16}
         ItemSeparatorComponent={Space}
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 12, paddingLeft: SIDE, paddingRight: screen - SIDE - w }} style={{ flexGrow: 0 }} />
-      <PagerDots at={at} first={first} count={count} />
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 8, paddingLeft: SIDE, paddingRight: screen - SIDE - w }} style={{ flexGrow: 0 }} />
     </View>
   );
 }
