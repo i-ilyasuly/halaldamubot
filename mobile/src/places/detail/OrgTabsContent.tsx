@@ -45,7 +45,7 @@ function ProductTile({
   const imgSize = Math.max(80, width - 12);
   const badge = productCardBadge(p, variant);
   const look = STATUS[scheme][badge.kind];
-  const meta = p.weight || p.price || '';
+  const meta = p.weight || '';
   const badgeGlyph =
     badge.kind === 'active'
       ? 'tick-circle-bold'
@@ -144,7 +144,7 @@ function CompactProductRow({
   const { c, scheme } = useTheme();
   const badge = productCardBadge(p, variant);
   const look = STATUS[scheme][badge.kind];
-  const meta = [p.category, p.weight, p.price].filter(Boolean).join(' · ');
+  const meta = [p.category, p.weight].filter(Boolean).join(' · ');
   const badgeGlyph =
     badge.kind === 'active'
       ? 'tick-circle-bold'
@@ -428,6 +428,7 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
   const groupedFields = useMemo(() => {
     const map = new Map<string, { name: string; value: string }[]>();
     for (const f of detail.fields) {
+      if (/баға|цена|прайс/i.test(f.name || '')) continue;
       const grp = f.group || t('org.factsTitle');
       const arr = map.get(grp) ?? [];
       arr.push({ name: f.name, value: f.value });
@@ -716,9 +717,9 @@ export function ProductDetailModal({
 
             <View style={{ gap: 4 }}>
               <Text style={{ ...type.title, color: c.textPrimary }}>{product.name}</Text>
-              {[product.category, product.weight, product.price].filter(Boolean).length ? (
+              {[product.category, product.weight].filter(Boolean).length ? (
                 <Text style={{ ...type.body, color: c.textSecondary }}>
-                  {[product.category, product.weight, product.price].filter(Boolean).join(' · ')}
+                  {[product.category, product.weight].filter(Boolean).join(' · ')}
                 </Text>
               ) : null}
             </View>

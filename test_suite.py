@@ -5525,7 +5525,7 @@ class TestScannerUpgrades(unittest.TestCase):
         # 1) ID арқылы актив мекеме
         st, p = mobile_search.qr_lookup("https://halaldamu.kz/kk/companies/18907", items, "2026-12-30")
         self.assertEqual((st, p["qmdb"], p["match"]), (200, True, "id"))
-        self.assertEqual((p["item"]["title"], p["item"]["status"]), ("«Bahandi»", "active"))
+        self.assertEqual((p["item"]["title"], p["item"]["status"]), ("Bahandi", "active"))
 
         # 2) Сертификат нөмірі арқылы
         st, p = mobile_search.qr_lookup("https://halaldamu.kz/cert?cert=004512", items, "2026-12-30")
@@ -5633,6 +5633,7 @@ class TestScannerUpgrades(unittest.TestCase):
                         ("Құрылған жылы", "2015", "", "Негізгі мәлімет"),
                         ("Телефоны", "+7 701 573 11 11", "", "Байланыс"),
                         ("БСН", "220840023974", "", "Негізгі мәлімет"),
+                        ("Бағасы", "1 650 ₸ – 2 500 ₸", "", "Негізгі мәлімет"),
                     ],
                 },
                 "rokos": {
@@ -5666,7 +5667,8 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(p1["alert"]["filter"], "uncertified")
             self.assertEqual(len(p1["branches"]), 1)
             self.assertEqual(p1["address"], "Алматы, Абай даңғ., 44")
-            self.assertFalse(any("701" in f["value"] or f["name"] == "БСН" for f in p1["fields"]))
+            self.assertFalse(any("701" in f["value"] or f["name"] in ("БСН", "Бағасы") for f in p1["fields"]))
+            self.assertTrue(all(x["price"] == "" for x in p1["products"]))
 
             st2, p2 = org_catalog.org_detail(None, "470", lang="kz", today="2026-12-31", snapshot_items=snap)
             self.assertEqual(st2, 200)
@@ -5695,6 +5697,23 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(st3, 200)
             pork_item = next(x for x in p3["products"] if x["id"] == "r2")
             self.assertTrue(any("abcd1234" in u for u in pork_item["photos"]))
+
+            # Брендтің ресми атауын тазарту ережелері
+            cases = [
+                ("Zigi-Zagi, Zigi-Чай, Zigi Cola", "Zigi-Zagi"),
+                ("«Zigi-Zagi», «Zigi-Чай», «Zigi Cola»", "Zigi-Zagi"),
+                ("Nectari (Nectari ЖШС, Қарағанды)", "Nectari"),
+                ("ИП «Пудинов С.Л.» (BELSTAR KZ)", "BELSTAR KZ"),
+                ("ТОО «BM AGROPRODUCT»", "BM AGROPRODUCT"),
+                ("«Flint», «BIG BOB», «JET»", "Flint"),
+                ("Maxi чай, Garden, Daily Fresh, Lime Time, Happy (Galanz bottlers)", "Galanz bottlers"),
+                ("«AS’SORTI»", "AS’SORTI"),
+                ("«SQ» Plov", "SQ Plov"),
+                ("«BAUYRDAQ» Semei", "BAUYRDAQ"),
+                ("Центр пирогов «Marzhan Otegen»", "Центр пирогов «Marzhan Otegen»"),
+            ]
+            for raw_t, want_t in cases:
+                self.assertEqual(org_catalog.clean_brand_title(raw_t), want_t)
         finally:
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)

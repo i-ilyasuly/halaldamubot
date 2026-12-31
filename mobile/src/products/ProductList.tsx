@@ -9,6 +9,7 @@ import { Glyph } from '../components/Glyph';
 import { Icon } from '../components/Icon';
 import { Status } from '../components/Status';
 import { tap } from '../places/haptics';
+import { cleanBrandTitle } from '../places/detail/model';
 import type { ApiProduct } from '../api/client';
 import { photo, ProductView } from './model';
 
@@ -58,7 +59,7 @@ function MiniProductCard({
   useEffect(() => { setStep(0); }, [url]);
   const hasPhoto = showPhoto && !!url && step < 2;
   const imgUri = hasPhoto ? photo(url, step === 0 ? 320 : 1080) : '';
-  const meta = p.weight || p.price || '';
+  const meta = p.weight || '';
 
   return (
     <Pressable
@@ -126,8 +127,8 @@ function MiniProductCard({
 }
 
 /**
- * Чат жауабының басындағы шағын көлденең тауар карточкалары (халал белгісі мен ескертусіз).
- * Үстіңгі оң жақ шетіндегі «Барлығын көру» батырмасы мекеме бетіне (`/place`) апарады.
+ * Чат жауабының басындағы шағын көлденең тауар карточкалары (халал белгісі, баға және ескертусіз).
+ * Үстіңгі оң жақ шетіндегі «Мекемеге өту» батырмасы мекеме бетіне (`/place`) апарады.
  */
 export function ProductList({
   items,
@@ -141,7 +142,8 @@ export function ProductList({
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
   const firstOrg = items.find((p) => p.org)?.org ?? '';
-  const firstOrgTitle = items.find((p) => p.org === firstOrg)?.org_title ?? '';
+  const rawOrgTitle = items.find((p) => p.org === firstOrg)?.org_title ?? '';
+  const firstOrgTitle = cleanBrandTitle(rawOrgTitle) || rawOrgTitle;
   const singleOrg = !!firstOrg && items.every((p) => !p.org || p.org === firstOrg);
   const showPhotos = items.some((p) => (p.photos?.length ?? 0) > 0);
 

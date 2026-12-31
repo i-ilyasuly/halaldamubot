@@ -342,7 +342,7 @@ const dict = {
     'org.barcode': 'Штрих-код',
     'org.loading': 'Мекеме паспорты жүктелуде…',
     'org.filterClear': 'Барлығын көрсету',
-    'prod.viewAll': 'Барлығын көру',
+    'prod.viewAll': 'Мекемеге өту',
   },
   // Figma-да тек қазақша бар; орысша мәтіндер — ҰСЫНЫС (Патша бекітуі керек).
   ru: {
@@ -684,7 +684,7 @@ const dict = {
     'org.barcode': 'Штрих-код',
     'org.loading': 'Загрузка паспорта заведения…',
     'org.filterClear': 'Показать все',
-    'prod.viewAll': 'Смотреть все',
+    'prod.viewAll': 'Перейти к заведению',
   },
 } as const;
 

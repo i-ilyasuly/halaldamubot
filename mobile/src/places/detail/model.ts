@@ -7,6 +7,50 @@ import type { PlaceDetail } from '../store';
 export type OrgTab = 'products' | 'passport' | 'branches';
 export type ProductBucket = 'all' | 'certified' | 'pending' | 'uncertified' | 'pork';
 
+const BRAND_CITIES_RE =
+  /^(?:Алматы|Астана|Шымкент|Қарағанды|Караганда|Ақтөбе|Актобе|Атырау|Ақтау|Актау|Тараз|Түркістан|Туркестан|Павлодар|Семей|Өскемен|Орал|Уральск|Қостанай|Костанай|Қызылорда|Кызылорда|Петропавл|Петропавловск|Көкшетау|Кокшетау|Талдықорған|Талдыкорган|Жезқазған|Жезказган|Есік|Қаскелең|Қордай|Сарыағаш|Екібастұз|Теміртау|Рудный|Беларусь|Ресей|Россия|Өзбекстан|Узбекистан|Түркия|Турция|Қырғызстан|Кыргызстан|БАӘ|ОАЭ|Қытай|Китай|Германия|Польша|Украина)(?:\s+облысы|\s+обл\.?)?$/i;
+
+/** Брендтің ресми негізгі атауы: тауар тізімдері мен қала/заңды жақшаларын алып тастайды («Zigi-Zagi, Zigi-Чай, Zigi Cola» → «Zigi-Zagi»). */
+export function cleanBrandTitle(title: string): string {
+  let s = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const mLegal = /^(?:ИП|ТОО|АО|ЖК|ЖШС|КХ|ФХ|ШҚ|ПК|ТМ|СПК)\s+[«"“]([^«»"“”]+)[»"”]\s*(?:\(([^()]{2,40})\))?$/i.exec(s);
+  if (mLegal) return (mLegal[2] || mLegal[1]).trim();
+
+  const mMulti = /^([^()]+)\(([^()]{2,50})\)$/.exec(s);
+  if (mMulti) {
+    const partsBefore = mMulti[1].split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    const insideFirst = mMulti[2].split(/[,;]/)[0].trim();
+    const insideClean = insideFirst.replace(/\s+(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|LTD|LLC)$/i, '').trim();
+    if (partsBefore.length >= 3 && insideClean && !BRAND_CITIES_RE.test(insideClean) && !/(?:\bоблысы\b|\bобл\b)/i.test(insideClean)) {
+      return insideClean;
+    }
+  }
+
+  const mG = /^«\s*([^«»]+?)\s*»(.*)$/.exec(s) || /^[“"]\s*([^“”"]+?)\s*[”"](.*)$/.exec(s);
+  if (mG) {
+    const inner = mG[1].trim();
+    const rest = mG[2].trim();
+    if (inner.length === 2 && rest && !/^[,;«"“]|^(?:ЖК|ЖШС|ШҚ|ИП|ТОО|АО|ПК)\b/i.test(rest)) {
+      const w = rest.split(/\s+/)[0];
+      if (w && !BRAND_CITIES_RE.test(w)) return `${inner} ${w}`;
+    }
+    if (inner) return inner;
+  }
+
+  const noParen = s.replace(/\s*\([^()]*\)/g, '').trim();
+  if (noParen.length >= 2) s = noParen;
+  s = s.split(/[,;]/)[0].trim();
+  if (s.length >= 2 && ((s.startsWith('«') && s.endsWith('»')) || (/^["“‘]/.test(s) && /["”’]$/.test(s)))) {
+    s = s.slice(1, -1).trim();
+  } else if (s.startsWith('«') && !s.includes('»')) {
+    s = s.replace(/^«+/, '').replace(/[»"”’'\s]+$/, '');
+  } else if (s.endsWith('»') && !s.includes('«')) {
+    s = s.replace(/»+$/, '').trim();
+  }
+  return s.trim();
+}
+
 /** Сервер жауабы келгенше (0 мс) карта карточкасының дерегінен алғашқы бет күйін құрады. */
 export function seedToDetail(p: PlaceDetail): ApiOrgDetail {
   const category = p.category ?? 'other';
@@ -32,7 +76,7 @@ export function seedToDetail(p: PlaceDetail): ApiOrgDetail {
     found: true,
     org_key: '',
     id: p.id,
-    title: p.title,
+    title: cleanBrandTitle(p.title) || p.title,
     variant,
     category,
     kind_label: kindDefault,
@@ -44,7 +88,7 @@ export function seedToDetail(p: PlaceDetail): ApiOrgDetail {
     cert_number: certNum,
     cert_until: certUntil,
     cert_url: '',
-    certificates: certUntil || certNum ? [{ number: certNum, until: certUntil, status, title: p.title, url: '' }] : [],
+    certificates: certUntil || certNum ? [{ number: certNum, until: certUntil, status, title: cleanBrandTitle(p.title) || p.title, url: '' }] : [],
     cover_photo: p.image || '',
     logo_url: p.image || '',
     counts: { total: 0, certified: 0, pending: 0, uncertified: 0, pork: 0, nonfood: 0 },
@@ -65,9 +109,11 @@ export function seedToDetail(p: PlaceDetail): ApiOrgDetail {
 
 /** Жүктелген ApiOrgDetail ішінен нақты басылған филиалдың мекенжайы мен нүктесін сақтап біріктіреді. */
 export function mergeSeedAndDetail(seed: PlaceDetail | null, remote: ApiOrgDetail): ApiOrgDetail {
-  if (!seed) return remote;
+  const cleanTitle = cleanBrandTitle(remote.title) || remote.title;
+  if (!seed) return { ...remote, title: cleanTitle };
   return {
     ...remote,
+    title: cleanTitle,
     address: seed.address || remote.address,
     lat: typeof seed.lat === 'number' ? seed.lat : remote.lat,
     lon: typeof seed.lon === 'number' ? seed.lon : remote.lon,

@@ -1,6 +1,7 @@
 import { ApiItem } from '../api/client';
 import { CardModel } from './AnswerCard';
 import { getLang, t } from '../i18n';
+import { cleanBrandTitle } from '../places/detail/model';
 import type { ShareData } from '../share/shareStore';
 
 // «dd.mm.yyyy» → Date (жергілікті түн ортасы). Қате болса null.
@@ -22,15 +23,17 @@ function shareOf(it: Extract<ApiItem, { kind: 'company' }>, tone: 'halal' | 'war
   if (it.date_end) lines.push({ label: t('share.valid'), value: tone === 'expired' || tone === 'revoked' ? it.date_end : t('card.untilShort', { d: it.date_end }) });
   if (it.region) lines.push({ label: t('share.maker'), value: it.region });
   const d = (n: number) => String(n).padStart(2, '0');
-  return { tone, title: it.title, sub, lines, date: `${d(now.getDate())}.${d(now.getMonth() + 1)}.${now.getFullYear()}` };
+  const title = cleanBrandTitle(it.title) || it.title;
+  return { tone, title, sub, lines, date: `${d(now.getDate())}.${d(now.getMonth() + 1)}.${now.getFullYear()}` };
 }
 
 export function toCardModel(it: ApiItem, now: Date = new Date()): CardModel {
   const m = toCardModelBase(it, now);
   if (it.kind === 'company' && (m.tone === 'halal' || m.tone === 'warn' || m.tone === 'expired')) {
+    const title = cleanBrandTitle(it.title) || it.title;
     m.share = shareOf(it, m.tone, m.subtitle, now);
     if (it.address) {
-      m.place = { id: it.id, title: it.title, subtitle: '', cert: '', tone: m.tone, badge: '', address: it.address, lat: it.lat ?? undefined, lon: it.lon ?? undefined };
+      m.place = { id: it.id, title, subtitle: '', cert: '', tone: m.tone, badge: '', address: it.address, lat: it.lat ?? undefined, lon: it.lon ?? undefined };
       m.buttons = [{ label: t('place.route'), primary: false }];
     }
   } else if (it.kind === 'company' && it.status === 'revoked') {
@@ -61,7 +64,8 @@ function toCardModelBase(it: ApiItem, now: Date): CardModel {
     return { ...base, tone: 'halal', kind: 'allowed', bannerTitle: t('card.halal'), bannerSub: it.info || t('card.halalSub') };
   }
   const place = it.address || it.region;
-  const base = { title: it.title, subtitle: place ? place.replace(/\s*[\r\n]+\s*/g, ' ').replace(/^(ҚР|РК|КР)\s*,\s*/i, '').slice(0, 140) : t('card.company') };
+  const title = cleanBrandTitle(it.title) || it.title;
+  const base = { title, subtitle: place ? place.replace(/\s*[\r\n]+\s*/g, ' ').replace(/^(ҚР|РК|КР)\s*,\s*/i, '').slice(0, 140) : t('card.company') };
   const n = daysLeft(it.date_end, now);
   const over = it.status === 'active' && n !== null && n < 0; // офлайн база ескіріп, мерзімі сол арада бітіп қалған
   if (it.status === 'active' && !over) {

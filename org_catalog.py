@@ -306,11 +306,71 @@ def reader_note(note):
     return " ".join(s for s in re.split(r"(?<=\.)\s+(?=[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ])", note or "") if _FOR_READER.match(s))
 
 
+_BRAND_CITIES = re.compile(
+    r"^(?:Алматы|Астана|Шымкент|Қарағанды|Караганда|Ақтөбе|Актобе|Атырау|Ақтау|Актау|"
+    r"Тараз|Түркістан|Туркестан|Павлодар|Семей|Өскемен|Орал|Уральск|Қостанай|Костанай|"
+    r"Қызылорда|Кызылорда|Петропавл|Петропавловск|Көкшетау|Кокшетау|Талдықорған|Талдыкорган|"
+    r"Жезқазған|Жезказган|Есік|Қаскелең|Қордай|Сарыағаш|Екібастұз|Теміртау|Рудный|"
+    r"Беларусь|Ресей|Россия|Өзбекстан|Узбекистан|Түркия|Турция|Қырғызстан|Кыргызстан|"
+    r"БАӘ|ОАЭ|Қытай|Китай|Германия|Польша|Украина)(?:\s+облысы|\s+обл\.?)?$",
+    re.I,
+)
+
+
+def clean_brand_title(title):
+    """Брендтің ресми негізгі атауы: тауар тізімдері мен қала/заңды жақшаларын алып тастайды («Zigi-Zagi, Zigi-Чай, Zigi Cola» → «Zigi-Zagi»)."""
+    s = re.sub(r"\s+", " ", str(title or "")).strip()
+    if not s:
+        return ""
+    # 1. Заңды тұлға префиксімен келген атау: «ИП «Пудинов С.Л.» (BELSTAR KZ)» → «BELSTAR KZ», «ТОО «BM AGROPRODUCT»» → «BM AGROPRODUCT»
+    m_legal = re.match(
+        r"^(?:ИП|ТОО|АО|ЖК|ЖШС|КХ|ФХ|ШҚ|ПК|ТМ|СПК)\s+[«\"“]([^«»\"“”]+)[»\"”]\s*(?:\(([^()]{2,40})\))?$",
+        s, re.I,
+    )
+    if m_legal:
+        return (m_legal.group(2) or m_legal.group(1)).strip()
+
+    # 2. Үш не одан көп тауар/қосалқы бренд + соңында қала емес өндіруші жақшасы:
+    #    «Maxi чай, Garden, Daily Fresh, Lime Time, Happy (Galanz bottlers)» → «Galanz bottlers»
+    m_multi = re.match(r"^([^()]+)\(([^()]{2,50})\)$", s)
+    if m_multi:
+        before, inside = m_multi.group(1).strip(), m_multi.group(2).strip()
+        parts_before = [x.strip() for x in re.split(r"[,;]", before) if x.strip()]
+        inside_first = re.split(r"[,;]", inside, maxsplit=1)[0].strip()
+        inside_clean = re.sub(r"\s+(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|LTD|LLC)$", "", inside_first, flags=re.I).strip()
+        if len(parts_before) >= 3 and inside_clean and not _BRAND_CITIES.match(inside_clean) and not re.search(r"\bоблысы\b|\bобл\b", inside_clean, re.I):
+            return inside_clean
+
+    # 3. Тырнақшамен басталатын атаулар (ішіндегі «AS’SORTI» / «Al’zara» апострофын үзбейді)
+    m_g = re.match(r"^«\s*([^«»]+?)\s*»(.*)$", s) or re.match(r"^[“\"]\s*([^“”\"]+?)\s*[”\"](.*)$", s)
+    if m_g:
+        inner, rest = m_g.group(1).strip(), m_g.group(2).strip()
+        if len(inner) == 2 and rest and not re.match(r"^[,;«\"“]|^(?:ЖК|ЖШС|ШҚ|ИП|ТОО|АО|ПК)\b", rest, re.I):
+            w = rest.split()[0]
+            if w and not _BRAND_CITIES.match(w):
+                return f"{inner} {w}"
+        if inner:
+            return inner
+
+    # 4. Қала/жақшаны алып тастау, кейін үтірден бөлу
+    no_paren = re.sub(r"\s*\([^()]*\)", "", s).strip()
+    if len(no_paren) >= 2:
+        s = no_paren
+    s = re.split(r"[,;]", s, maxsplit=1)[0].strip()
+    if len(s) >= 2 and ((s[0] == "«" and s[-1] == "»") or (s[0] in "\"“‘" and s[-1] in "\"”’")):
+        s = s[1:-1].strip()
+    elif s.startswith("«") and "»" not in s:
+        s = s.lstrip("«").rstrip("»\"”’' ")
+    elif s.endswith("»") and "«" not in s:
+        s = s.rstrip("»").strip()
+    return s.strip()
+
+
 def card(p, today=None):
-    """Қосымша көрсететін тауар карточкасы."""
+    """Қосымша көрсететін тауар карточкасы (баға көрсетілмейді)."""
     code, date = live_status(p, today)
     org = _S["orgs"].get(p["o"]) or {}
-    return {"id": p["i"], "name": p["n"], "weight": "" if p["w"].lower() in p["n"].lower() else p["w"], "price": p["p"], "barcode": p["b"], "org": p["o"], "org_title": org.get("t", ""),
+    return {"id": p["i"], "name": p["n"], "weight": "" if p["w"].lower() in p["n"].lower() else p["w"], "price": "", "barcode": p["b"], "org": p["o"], "org_title": clean_brand_title(org.get("t", "")),
             "status": code, "until": date, "note": reader_note(p["t"]), "photos": [f"{PHOTO_URL}/{p['o']}/{i}" for i in p["f"]]}  # соңына _320.webp не _1080.webp жалғанады
 
 
@@ -408,7 +468,7 @@ def brand_check(qmdb_id="", names="", product="", today=None):
         return None
     key = key or near[0]["o"]
     mine = [p for p in _S["products"].values() if p["o"] == key]
-    return {"org": key, "title": _S["orgs"][key]["t"], "named": bool(named), "verdict": verdict(near or mine, today), "total": len(mine),
+    return {"org": key, "title": clean_brand_title(_S["orgs"][key]["t"]) or _S["orgs"][key]["t"], "named": bool(named), "verdict": verdict(near or mine, today), "total": len(mine),
             "products": [card(p, today) for p in near], "qmdb_id": next((p["q"] for p in near + mine if p["q"]), "")}
 
 
@@ -500,7 +560,7 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     for k in orgs:
         pork = [p["n"] for p in _S["products"].values() if p["o"] == k and p["h"] == "pork"]
         if pork:
-            title, names = _S["orgs"][k]["t"], "; ".join(pork[:3])
+            title, names = clean_brand_title(_S["orgs"][k]["t"]) or _S["orgs"][k]["t"], "; ".join(pork[:3])
             res.setdefault("warning", []).append(
                 f"У «{title}» есть товары, в названии или составе которых указана свинина ({len(pork)}: {names}). Обязательно скажи об этом одним предложением и посоветуй проверить упаковку." if ru else
                 f"«{title}» тауарларының арасында атауында не құрамында шошқа еті жазылғаны бар ({len(pork)}: {names}). Мұны жауапта бір сөйлеммен міндетті түрде айт, қаптамасын қарауды ескерт.")
@@ -511,7 +571,7 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
         for p in mine:
             s = status_text(*live_status(p, today), lang)
             counts[s] = counts.get(s, 0) + 1
-        entry = {"company": o["t"], "products_total": len(mine), "products_by_status": counts, "certificates": _certificates(o, lang, today)}
+        entry = {"company": clean_brand_title(o["t"]) or o["t"], "products_total": len(mine), "products_by_status": counts, "certificates": _certificates(o, lang, today)}
         entry["about"] = _PHONE.sub("", o["ru"] if ru and o["ru"] else o["kz"])[:1500]
         entry["facts"] = _facts(o)
         res.setdefault("companies", []).append(entry)
@@ -833,7 +893,8 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         fields_raw = []
         desc_list = []
 
-    title = (raw_doc or {}).get("title") or (slim or {}).get("t") or (comp or {}).get("title_kz") or (comp or {}).get("title") or base_id
+    raw_title = (raw_doc or {}).get("title") or (slim or {}).get("t") or (comp or {}).get("title_kz") or (comp or {}).get("title") or base_id
+    title = clean_brand_title(raw_title) or raw_title
     category = (comp or {}).get("category_type") if (comp or {}).get("category_type") in ("restaurant", "store", "manufacturer") else "other"
     if category == "other":
         type_text = " ".join(fv for fn, fv, _, _ in fields_raw if fn in ("Түрі", "Қызмет түрі", "Не сатады"))
@@ -891,7 +952,7 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         if sig in seen_c:
             continue
         seen_c.add(sig)
-        certs.append({"number": c_num, "until": c_dmy, "status": c_st, "title": c.get("title_kz") or c.get("title") or title, "url": _extract_cert_url([], c, qid)})
+        certs.append({"number": c_num, "until": c_dmy, "status": c_st, "title": clean_brand_title(c.get("title_kz") or c.get("title") or "") or title, "url": _extract_cert_url([], c, qid)})
     if not certs and (cert_number or cert_until or cert_status != "none"):
         certs.append({"number": cert_number, "until": cert_until, "status": cert_status, "title": title, "url": cert_url})
 
@@ -912,7 +973,7 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     _ph_by_code = {}
     _ph_tokens = []
     _SKIP_PH = {"гр", "г", "кг", "мл", "л", "шт", "уп", "п", "конт", "бут", "пак", "тетра", "стакан", "вед", "банка", "пачка", "короб"}
-    org_title_toks = set(_norm(title)) | set(_norm((key or "").replace("-", " ")))
+    org_title_toks = set(_norm(raw_title)) | set(_norm(title)) | set(_norm((key or "").replace("-", " ")))
     if doc_photos:
         for ph in doc_photos:
             pid = str(ph.get("id") or "").strip()
@@ -1010,11 +1071,11 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     lat = (picked_branch or {}).get("lat") if (picked_branch and picked_branch.get("lat") is not None) else (comp or {}).get("lat")
     lon = (picked_branch or {}).get("lon") if (picked_branch and picked_branch.get("lon") is not None) else (comp or {}).get("lon")
 
-    # 8. Паспорт өрістері (телефон, БСН, бақылаушы, сертификатсыз)
+    # 8. Паспорт өрістері (телефон, БСН, бақылаушы, сертификат, бағасыз)
     safe_fields = [
         {"group": grp or ("Общие сведения" if ru else "Негізгі мәлімет"), "name": fn, "value": _PHONE.sub("", fv).strip()}
         for fn, fv, _, grp in fields_raw
-        if grp != "Сертификат" and fn and fv and not _HIDDEN.search(fn) and not _PHONE.search(fv)
+        if grp != "Сертификат" and fn and fv and not _HIDDEN.search(fn) and not re.search(r"баға|цена|прайс", fn, re.I) and not _PHONE.search(fv)
     ][:32]
 
     conflicts = (raw_doc or {}).get("conflicts") or []

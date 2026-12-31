@@ -41,13 +41,24 @@ def _status_code(status_text, table, default):
     return default
 
 
+def _clean_title(title):
+    raw = str(title or "").strip()
+    if not raw:
+        return ""
+    try:
+        import org_catalog
+        return org_catalog.clean_brand_title(raw) or raw
+    except Exception:
+        return raw
+
+
 def to_api_item(item, extract_coords=None):
     """format_item_dict нәтижесін қосымшаға ыңғайлы, телефонсыз форматқа айналдырады."""
     if item.get("type") == "Мекеме":
         out = {
             "kind": "company",
             "id": str(item.get("id") or ""),
-            "title": item.get("title") or "",
+            "title": _clean_title(item.get("title") or ""),
             "legal_name": item.get("desc") or "",
             "status": stopped.refine(_status_code(item.get("status"), _COMPANY_STATUS, "unknown"), item.get("id")),
             "date_start": item.get("date_start") or "",
@@ -268,7 +279,7 @@ def _qr_public(it, today):
     return {
         "kind": "company",
         "id": key,
-        "title": d.get("title") or d.get("title_kz") or "",
+        "title": _clean_title(d.get("title") or d.get("title_kz") or ""),
         "legal_name": d.get("legal_name") or "",
         "status": _company_status(d, today, key),
         "date_end": d.get("certificate_date_end") or "",
@@ -382,6 +393,9 @@ def _place_tags(key, d):
         elif isinstance(src, str) and src.strip():
             parts.append(src.strip())
     t_kz = (d.get("title_kz") or d.get("title") or "").strip()
+    t_clean = _clean_title(t_kz)
+    if t_kz and t_clean and t_kz.lower() != t_clean.lower():
+        parts.append(t_kz)
     t_ru = (d.get("title_ru") or "").strip()
     if t_ru and t_ru.lower() != t_kz.lower():
         parts.append(t_ru)
@@ -407,7 +421,7 @@ def _place(it, d, status, lat, lon, dist):
     key = str(it.get("k") or "")
     row = {
         "id": key,
-        "title": d.get("title_kz") or d.get("title") or "",
+        "title": _clean_title(d.get("title_kz") or d.get("title") or ""),
         "image_url": d.get("image_url") or "", "address": d.get("address") or "",
         "region": d.get("region_name") or d.get("region") or "",
         "status": status,

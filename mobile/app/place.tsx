@@ -15,6 +15,7 @@ import { openRoute, RouteApp, sharePlace } from '../src/places/actions';
 import { tap } from '../src/places/haptics';
 import {
   alertFilterToBucket,
+  cleanBrandTitle,
   demoOrgDetail,
   mergeSeedAndDetail,
   orgSubtitle,
@@ -233,8 +234,10 @@ export default function PlacePage() {
       if (!q) return;
       Keyboard.dismiss();
       setAskText('');
-      const hasName = q.toLowerCase().includes(detail.title.toLowerCase());
-      const full = hasName ? q : `${detail.title}: ${q}`;
+      const brand = cleanBrandTitle(detail.title) || detail.title;
+      const lowQ = q.toLowerCase();
+      const hasName = lowQ.includes(brand.toLowerCase()) || lowQ.includes(detail.title.toLowerCase());
+      const full = hasName ? q : `${brand}: ${q}`;
       chatStore.newChat();
       router.navigate('/chat');
       ask(full);
