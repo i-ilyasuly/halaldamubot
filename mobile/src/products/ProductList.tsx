@@ -1,73 +1,191 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
-import { type } from '../theme/type';
+import { font } from '../theme/fonts';
+import { dimmed } from '../theme/motion';
+import { STATUS } from '../theme/status';
 import { t } from '../i18n';
+import { Glyph } from '../components/Glyph';
 import { Icon } from '../components/Icon';
 import { Status } from '../components/Status';
-import { OutlineButton } from '../places/PlacesParts';
+import { tap } from '../places/haptics';
 import type { ApiProduct } from '../api/client';
-import { photo, productNote, productSub, productView, ProductView } from './model';
+import { photo, ProductView } from './model';
 
-const FIRST = 4; // одан көбі «Тағы N» арқылы ашылады
-const PHOTO = 64;
+const CARD_W = 108;
+const IMG_SIZE = CARD_W - 10; // 98×98 нақты сандық өлшем (Android Fabric үшін қауіпсіз)
 
 export const ProductBadge = ({ v, short }: { v: ProductView; short?: boolean }) => <Status kind={v.kind} text={short ? v.short : v.badge} />;
 
 /** Тауардың суреті. Ақ фонда тұрады: қаптама суреттерінің көбі ақ фонда түсірілген. Жоқ болса не ашылмаса, бос белгі. */
 export function ProductPhoto({ url, size, onPress }: { url?: string; size: number; onPress?: () => void }) {
   const { c } = useTheme();
-  const [bad, setBad] = useState(false);
-  const has = !!url && !bad;
+  const [step, setStep] = useState(0);
+  useEffect(() => { setStep(0); }, [url]);
+  const has = !!url && step < 2;
+  const uri = has ? photo(url, step === 0 ? 320 : 1080) : '';
   return (
     <Pressable disabled={!has || !onPress} onPress={onPress} accessibilityRole="imagebutton" accessibilityLabel={t('photo.open')}
       style={{ width: size, height: size, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: has ? '#ffffff' : c.bgSurface2 }}>
-      {has ? <Image source={{ uri: photo(url, 320) }} onError={() => setBad(true)} resizeMode="contain" style={{ width: size, height: size }} accessibilityIgnoresInvertColors />
-        : <Icon name="image" color={c.textTertiary} size={18} />}
+      {has ? (
+        <Image
+          key={`${uri}-${step}`}
+          source={{ uri }}
+          onError={() => setStep((s) => s + 1)}
+          resizeMode="contain"
+          style={{ width: size, height: size }}
+          accessibilityIgnoresInvertColors
+        />
+      ) : (
+        <Icon name="image" color={c.textTertiary} size={18} />
+      )}
     </Pressable>
   );
 }
 
-function ProductRow({ p, only, onPhoto }: { p: ApiProduct; only: boolean; onPhoto: (uri: string) => void }) {
-  const { c } = useTheme();
-  const [open, setOpen] = useState(only);
-  const v = productView(p);
-  const note = productNote(p);
-  const big = (url: string) => () => onPhoto(photo(url, 1080));
+function MiniProductCard({
+  p,
+  showPhoto,
+  onPress,
+}: {
+  p: ApiProduct;
+  showPhoto: boolean;
+  onPress: () => void;
+}) {
+  const { c, scheme } = useTheme();
+  const url = p.photos?.[0];
+  const [step, setStep] = useState(0);
+  useEffect(() => { setStep(0); }, [url]);
+  const hasPhoto = showPhoto && !!url && step < 2;
+  const imgUri = hasPhoto ? photo(url, step === 0 ? 320 : 1080) : '';
+  const meta = p.weight || p.price || '';
+
   return (
-    <Pressable onPress={() => setOpen((x) => !x)} accessibilityRole="button" accessibilityState={{ expanded: open }}
-      style={({ pressed }) => ({ padding: 10, gap: 10, borderRadius: 14, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface })}>
-      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-        <ProductPhoto url={p.photos[0]} size={PHOTO} onPress={p.photos[0] ? big(p.photos[0]) : undefined} />
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text numberOfLines={open ? undefined : 2} style={{ ...type.bodyStrong, color: c.textPrimary }}>{p.name}</Text>
-          <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{productSub(p)}</Text>
-          <ProductBadge v={v} />
-        </View>
-      </View>
-      {open ? (
-        <View style={{ gap: 8 }}>
-          <Text style={{ ...type.label, color: c.textSecondary }}>{v.why}</Text>
-          {note ? <Text style={{ ...type.label, color: c.textSecondary }}>{note}</Text> : null}
-          {p.photos.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {p.photos.slice(1).map((u) => <ProductPhoto key={u} url={u} size={72} onPress={big(u)} />)}
-            </ScrollView>
-          ) : null}
+    <Pressable
+      onPress={() => { tap(8); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={p.name}
+      style={({ pressed }) => ({
+        width: showPhoto ? CARD_W : 128,
+        borderRadius: 14,
+        backgroundColor: c.bgSurface,
+        padding: showPhoto ? 5 : 9,
+        paddingBottom: 8,
+        gap: showPhoto ? 6 : 3,
+        opacity: dimmed(pressed),
+      })}
+    >
+      {showPhoto ? (
+        <View
+          style={{
+            width: IMG_SIZE,
+            height: IMG_SIZE,
+            borderRadius: 10,
+            overflow: 'hidden',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: hasPhoto ? '#ffffff' : scheme === 'dark' ? c.bgSurface2 : '#e5e9e6',
+          }}
+        >
+          {hasPhoto ? (
+            <Image
+              key={`${imgUri}-${step}`}
+              source={{ uri: imgUri }}
+              onError={() => setStep((s) => s + 1)}
+              resizeMode="contain"
+              style={{ width: IMG_SIZE, height: IMG_SIZE }}
+              accessibilityIgnoresInvertColors
+            />
+          ) : (
+            <Glyph name="gallery" color={c.textTertiary} size={22} />
+          )}
         </View>
       ) : null}
+
+      <View style={{ paddingHorizontal: showPhoto ? 3 : 0, gap: 2 }}>
+        <Text
+          numberOfLines={2}
+          style={{
+            fontFamily: font.medium,
+            fontSize: 12,
+            lineHeight: 15.5,
+            color: c.textPrimary,
+            minHeight: showPhoto ? 31 : undefined,
+          }}
+        >
+          {p.name}
+        </Text>
+        {meta ? (
+          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 11, lineHeight: 14, color: c.textTertiary }}>
+            {meta}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
 
-/** Сұралған тауарлар: суреті, мекемесі, мәртебесі. Басқанда неге солай екені мен қалған суреттері ашылады. */
-export function ProductList({ items, onPhoto }: { items: ApiProduct[]; onPhoto: (uri: string) => void }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? items : items.slice(0, items.length <= FIRST + 1 ? items.length : FIRST);
+/**
+ * Чат жауабының басындағы шағын көлденең тауар карточкалары (халал белгісі мен ескертусіз).
+ * Үстіңгі оң жақ шетіндегі «Барлығын көру» батырмасы мекеме бетіне (`/place`) апарады.
+ */
+export function ProductList({
+  items,
+  onPhoto,
+  onOpenOrg,
+}: {
+  items: ApiProduct[];
+  onPhoto: (uri: string) => void;
+  onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+}) {
+  const { c, scheme } = useTheme();
+  const green = STATUS[scheme].active;
+  const firstOrg = items.find((p) => p.org)?.org ?? '';
+  const firstOrgTitle = items.find((p) => p.org === firstOrg)?.org_title ?? '';
+  const singleOrg = !!firstOrg && items.every((p) => !p.org || p.org === firstOrg);
+  const showPhotos = items.some((p) => (p.photos?.length ?? 0) > 0);
+
   return (
     <View style={{ gap: 6 }}>
-      {shown.map((p) => <ProductRow key={p.id} p={p} only={items.length === 1} onPhoto={onPhoto} />)}
-      {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
+      {firstOrg && onOpenOrg ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 }}>
+          <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
+            {singleOrg ? firstOrgTitle : ''}
+          </Text>
+          <Pressable
+            onPress={() => { tap(10); onOpenOrg(firstOrg, firstOrgTitle); }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t('prod.viewAll')}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: dimmed(pressed) })}
+          >
+            <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 17, color: green.fg }}>
+              {t('prod.viewAll')}
+            </Text>
+            <Icon name="chevR" color={green.fg} size={14} />
+          </Pressable>
+        </View>
+      ) : null}
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        style={{ marginHorizontal: -16 }}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+      >
+        {items.map((p) => (
+          <MiniProductCard
+            key={p.id}
+            p={p}
+            showPhoto={showPhotos}
+            onPress={() => {
+              if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));
+              else if (p.org && onOpenOrg) onOpenOrg(p.org, p.org_title);
+            }}
+          />
+        ))}
+      </ScrollView>
     </View>
   );
 }

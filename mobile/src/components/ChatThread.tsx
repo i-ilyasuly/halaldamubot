@@ -149,6 +149,7 @@ export type ThreadActions = {
   onMore: (m: Message, y: number) => void;
   onHold: (m: Message, at: Spot) => void;
   onPhoto: (uri: string) => void;
+  onOpenOrg?: (orgKey: string, orgTitle: string) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
@@ -196,6 +197,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const canLike = !m.ask && !m.streaming && !(live && m.html) && !!(m.text || m.html);
     return (
       <View style={{ gap: 14 }}>
+        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} /> : null}
         {m.html || m.text ? (
           <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
             {m.html ? (live
@@ -204,7 +206,6 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
               : <AssistantText text={m.text} />}
           </DoubleTapLike>
         ) : null}
-        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} /> : null}
         {m.card && (!m.html || (!m.streaming && !live)) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}

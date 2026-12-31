@@ -27,6 +27,7 @@ import { overlayStore } from '../../src/menu/overlayStore';
 import { shareStore } from '../../src/share/shareStore';
 import { savedStore } from '../../src/saved/savedStore';
 import { placesStore } from '../../src/places/store';
+import { placePageStore } from '../../src/places/placePageStore';
 import { chatStore, uid, useChats } from '../../src/chat/store';
 import { Drawer } from '../../src/chat/Drawer';
 import { SlideOver } from '../../src/components/FadeIn';
@@ -375,6 +376,11 @@ export default function ChatScreen() {
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onPhoto: openPhoto,
+    onOpenOrg: (orgKey, orgTitle) => {
+      Keyboard.dismiss();
+      placePageStore.open({ id: orgKey, title: orgTitle || orgKey, subtitle: '', cert: '', tone: 'halal', badge: '' });
+      router.push({ pathname: '/place', params: { id: orgKey } });
+    },
     onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
     onCardButton: (card) => {
       if (card.place) openRoute(card.place).then((ok) => { if (!ok) Alert.alert(t('place.routeFail')); });
