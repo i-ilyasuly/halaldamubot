@@ -14,6 +14,7 @@ import { prefsStore } from '../prefs';
 import { searchOffline } from '../offline';
 import { matchCity } from '../places/cities';
 import { branchParts, metres, rowAddress, sameBrand } from '../places/address';
+import type { ThinkKind } from '../theme/glyphs';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
@@ -118,16 +119,33 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     barcode: 'barcode',
     think: 'think',
   } as const;
+  const pickThinkIcon = (step: string, label: string): ThinkKind => {
+    const s = label.toLowerCase();
+    if (/қара тізім|ч[её]рн\w* спис|бұзуш|нарушител/.test(s)) return 'blacklist';
+    if (/fatua|пәтуа|фетв|мүфтият|муфтият/.test(s)) return 'fatwa';
+    if (/тауар|өнім|товар|продукт|мәзір|меню|паспорт/.test(s)) return 'products';
+    if (/қоспа|добавк|құрам|состав|\be\s?\d{3}/i.test(s)) return 'additive';
+    if (/байланыс|контакт|телефон|нөмір|номер/.test(s)) return 'contact';
+    if (/сертификат|куәлік|реестр/.test(s)) return 'cert';
+    if (step === 'barcode' || /штрих|barcode/.test(s)) return 'barcode';
+    if (step === 'photo' || /сурет|фото/.test(s)) return 'photo';
+    if (step === 'places' || /жақын|филиал|қала|орын|карта|город|рядом/.test(s)) return 'places';
+    if (step === 'web' || /сайт|интернет|веб/.test(s)) return 'web';
+    if (step === 'search' || /база|ізделуде|поиск/.test(s)) return code ? 'barcode' : 'base';
+    if (/жазылуда|пишет|печатает/.test(s)) return 'write';
+    return STEP_ICON[step as keyof typeof STEP_ICON] ?? 'think';
+  };
   let begun = false;
   const handlers = {
-    onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'think'); },
+    onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'write'); },
     onStatus: (step: string, label?: string) => {
       if ((code || photo) && !begun && step === 'think') return; // сурет не штрихкод жіберілсе, алғашқы қадамы — соны қарау
       begun = true;
       if (stopper.signal.aborted) return;
       const key = step as keyof typeof STEPS;
       const clean = (label || '').trim();
-      chatStore.setBusy(chatId, clean || t(STEPS[key] ?? 'step.think'), STEP_ICON[key] ?? 'think');
+      const text = clean || t(STEPS[key] ?? 'step.think');
+      chatStore.setBusy(chatId, text, pickThinkIcon(step, text));
     },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),

@@ -129,7 +129,7 @@ function Links({ links }: { links: { title: string; url: string }[] }) {
 }
 
 function Busy({ status }: { status: BusyState }) {
-  return <Thinking label={status.label} icon={status.icon} />;
+  return <Thinking label={status.label} icon={status.icon} history={status.history} />;
 }
 
 export type ThreadActions = {

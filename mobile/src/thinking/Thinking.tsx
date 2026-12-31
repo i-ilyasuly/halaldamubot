@@ -1,15 +1,33 @@
 import React, { useCallback, useId, useMemo } from 'react';
 import { PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { FrameInfo, SharedValue, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue } from 'react-native-reanimated';
+import Animated, { FrameInfo, Keyframe, SharedValue, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 import Svg, { Defs, G, LinearGradient, Mask, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import type { BusyStep } from '../chat/store';
 import { font } from '../theme/fonts';
 import type { ThinkKind } from '../theme/glyphs';
+import { EASE } from '../theme/motion';
 import { useTheme } from '../theme/useTheme';
 import { ASCENT, DESCENT } from './metrics';
 import { bandCenter, bandLevel, COLOR, EM, Glyph, hueAt, hueStops, Line, measure } from './model';
-import { StepIcon } from './StepIcon';
+import { MutedStepIcon, StepIcon } from './StepIcon';
 
 const fill = { position: 'absolute' as const, left: 0, top: 0 };
+
+// Тұманды тік лентаның байсалды қимылы (Ш-025 + motion.ts ережесі: серіппесіз, жұмсақ 6 dp көтерілу).
+const reelActiveIn = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: 6 }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }], easing: EASE },
+}).duration(220);
+
+const reelPrevIn = new Keyframe({
+  0: { opacity: 0.85, transform: [{ translateY: 6 }] },
+  100: { opacity: 0.46, transform: [{ translateY: 0 }], easing: EASE },
+}).duration(240);
+
+const reelGhostIn = new Keyframe({
+  0: { opacity: 0.42, transform: [{ translateY: 5 }] },
+  100: { opacity: 0.18, transform: [{ translateY: 0 }], easing: EASE },
+}).duration(240);
 
 // Бұлдыр жарық: Android көлеңке радиусын экран пикселімен алады (sigma = 0.57735·r + 0.5), басқалары dp-мен (sigma = r / 2).
 function glowRadius(sigma: number) {
@@ -100,23 +118,94 @@ export function useShineClock() {
   return { clock, still };
 }
 
-/** Күту белгісі: қадамның иконкасы және үстімен жарық жүгіретін жазу, фонсыз, чат бетінің үстінде (Ш-025, Ш-052). */
-export const Thinking = React.memo(function Thinking({ label, icon }: { label: string; icon: ThinkKind }) {
+/** Тұманды тік лентадағы жоғары қарай еріп бара жатқан алдыңғы қадам жолы (өз иконкасымен). */
+const FadedRow = React.memo(function FadedRow({
+  step, slotWidth, gap, fontSize, opacity, ghost, still, color,
+}: {
+  step: BusyStep; slotWidth: number; gap: number; fontSize: number; opacity: number; ghost?: boolean; still: boolean; color: string;
+}) {
+  const iconSize = Math.round(ghost ? slotWidth * 0.68 : slotWidth * 0.74);
+  const rowHeight = Math.round(ghost ? fontSize * 1.35 : fontSize * 1.48);
+  return (
+    <Animated.View
+      key={step.id}
+      entering={still ? undefined : ghost ? reelGhostIn : reelPrevIn}
+      style={{ flexDirection: 'row', alignItems: 'center', height: rowHeight, opacity }}
+    >
+      <View style={{ width: slotWidth, alignItems: 'center', justifyContent: 'center' }}>
+        <MutedStepIcon kind={step.icon} size={iconSize} color={color} />
+      </View>
+      <Text
+        allowFontScaling={false}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={{ marginLeft: gap, flexShrink: 1, fontFamily: font.regular, fontSize, lineHeight: rowHeight, color }}
+      >
+        {step.label}
+      </Text>
+    </Animated.View>
+  );
+});
+
+/** Тұманды тік лента (Fading Step Reel): алдыңғы қадамдар өз иконкасымен жоғары қарай тұманға ериді,
+ *  белсенді қадам 3 түсті сәулемен жарқырайды, ал жауап дайын болғанда компонент толық жоқ болады. */
+export const Thinking = React.memo(function Thinking({ label, icon, history }: { label: string; icon: ThinkKind; history?: readonly BusyStep[] }) {
   const { width: screen, fontScale } = useWindowDimensions();
-  const { scheme } = useTheme();
+  const { scheme, c } = useTheme();
+  const mistId = `mist${useId().replace(/\W/g, '')}`;
   const L = useMemo(() => measure(label, fontScale, screen, PixelRatio.roundToNearestPixel), [label, fontScale, screen]);
   const { icon: size, textEm } = L;
   const { clock, still } = useShineClock();
   // Қозғалыс азайтылған телефонда иконка тұрады, жарық жазудың дәл ортасында.
   const center = useDerivedValue(() => (still ? textEm / 2 : bandCenter(clock.get(), textEm)));
 
+  const trail = history && history.length ? history : [{ id: 0, label, icon }];
+  const activeStep = trail[trail.length - 1];
+  const prevStep = trail.length >= 2 ? trail[trail.length - 2] : null;
+  const ghostStep = trail.length >= 3 ? trail[trail.length - 3] : null;
+  const mutedFont = Math.max(11.5, Math.round(L.em * 0.88 * 2) / 2);
+  const ghostFont = Math.max(10.5, Math.round(L.em * 0.8 * 2) / 2);
+  const mistHeight = ghostStep ? 28 : 14;
+
   return (
-    <View accessible accessibilityRole="text" accessibilityLiveRegion="polite" accessibilityLabel={label}
-      style={{ alignSelf: 'flex-start', flexDirection: 'row', width: L.width, height: L.height }}>
-      <View style={{ width: size, height: size, marginTop: L.top }}>
-        <StepIcon kind={icon} scheme={scheme} size={size} clock={clock} still={still} />
-      </View>
-      <View style={{ marginLeft: L.gap }}><ShineText line={L} center={center} /></View>
+    <View
+      accessible
+      accessibilityRole="text"
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={label}
+      style={{ alignSelf: 'flex-start', maxWidth: screen - 32 }}
+    >
+      {prevStep ? (
+        <View style={{ position: 'relative', overflow: 'hidden', gap: 2, marginBottom: 3 }}>
+          {ghostStep ? (
+            <FadedRow key={ghostStep.id} step={ghostStep} slotWidth={size} gap={L.gap} fontSize={ghostFont} opacity={0.18} ghost still={still} color={c.textTertiary} />
+          ) : null}
+          <FadedRow key={prevStep.id} step={prevStep} slotWidth={size} gap={L.gap} fontSize={mutedFont} opacity={0.46} still={still} color={c.textTertiary} />
+          {/* Жоғарғы тұман градиенті: өтіп кеткен қадамдар бет фонына (күндіз ақ, түнде қара) жұмсақ сіңіп жоғалады. */}
+          <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: mistHeight }}>
+            <Svg width="100%" height={mistHeight} preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id={mistId} x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={c.bgBase} stopOpacity={0.96} />
+                  <Stop offset="0.55" stopColor={c.bgBase} stopOpacity={0.45} />
+                  <Stop offset="1" stopColor={c.bgBase} stopOpacity={0} />
+                </LinearGradient>
+              </Defs>
+              <Rect width="100%" height={mistHeight} fill={`url(#${mistId})`} />
+            </Svg>
+          </View>
+        </View>
+      ) : null}
+      <Animated.View
+        key={prevStep ? activeStep.id : 'single'}
+        entering={still || !prevStep ? undefined : reelActiveIn}
+        style={{ flexDirection: 'row', width: L.width, height: L.height }}
+      >
+        <View style={{ width: size, height: size, marginTop: L.top }}>
+          <StepIcon kind={icon} scheme={scheme} size={size} clock={clock} still={still} />
+        </View>
+        <View style={{ marginLeft: L.gap }}><ShineText line={L} center={center} /></View>
+      </Animated.View>
     </View>
   );
 });

@@ -308,10 +308,17 @@ export const STATUS_GLYPH = {
 export const THINK_GLYPH = {
   'think': 'lamp-charge',
   'base': 'data-2',
+  'products': 'box',
+  'blacklist': 'danger',
+  'fatwa': 'book-open',
+  'additive': 'microscope',
   'web': 'telescope',
   'places': 'routing-2',
   'photo': 'eye',
   'barcode': 'scan-barcode',
+  'contact': 'call',
+  'cert': 'verify',
+  'write': 'message-text-1',
 } as const;
 
 export type RowIcon = keyof typeof ROW_GLYPH;

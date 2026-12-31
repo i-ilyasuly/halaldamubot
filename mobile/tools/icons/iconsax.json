@@ -55,10 +55,17 @@
  "think": {
   "think": "notifications/lamp-charge:bulk",
   "base": "programming/data-2:bulk",
+  "products": "delivery/box:bulk",
+  "blacklist": "essential/danger:bulk",
+  "fatwa": "school-learning/book-open:bulk",
+  "additive": "microscope",
   "web": "computers-devices-electronics/telescope:bulk",
   "places": "location/routing-2:bulk",
   "photo": "security/eye:bulk",
-  "barcode": "security/scan-barcode:bulk"
+  "barcode": "security/scan-barcode:bulk",
+  "contact": "call/call:bulk",
+  "cert": "essential/verify:bulk",
+  "write": "emails-messages/message-text-1:bulk"
  },
  "row": {
   "languages": "type-paragraph-character/translate:bulk",

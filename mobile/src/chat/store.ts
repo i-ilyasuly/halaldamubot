@@ -4,7 +4,10 @@ import { splitTitle } from './topics';
 import type { Chat, Message } from './types';
 import type { ThinkKind } from '../theme/glyphs';
 
-export type BusyState = { label: string; icon: ThinkKind };
+export type BusyStep = { id: number; label: string; icon: ThinkKind };
+export type BusyState = { label: string; icon: ThinkKind; history: BusyStep[] };
+
+let busyStepSeq = 1;
 
 // Чаттар тек осы телефонда, әр аккаунтқа бөлек сақталады.
 const MAX_CHATS = 60;
@@ -131,8 +134,16 @@ export const chatStore = {
       return { ...c, memory: [...c.memory, { role: 'user' as const, text: user, of }, { role: 'model' as const, text: model, of }].slice(-12) };
     }),
   setBusy: (id: string, label: string | null, icon: ThinkKind = 'think') => {
+    const prev = state.busy[id];
+    if (label && prev && prev.label === label && prev.icon === icon) return;
     const busy = { ...state.busy };
-    if (label) busy[id] = { label, icon }; else delete busy[id];
+    if (label) {
+      const nextStep: BusyStep = { id: busyStepSeq++, label, icon };
+      const history = [...(prev?.history ?? []), nextStep].slice(-6);
+      busy[id] = { label, icon, history };
+    } else {
+      delete busy[id];
+    }
     set({ busy });
   },
   rename: (id: string, title: string) => edit(id, (c) => ({ ...c, title: title.trim().slice(0, 60) || c.title })),

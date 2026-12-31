@@ -7,16 +7,23 @@ import { show } from '../theme/motion';
 import type { ColorScheme } from '../theme/tokens';
 import { COLOR } from './model';
 
-// Әр қадамның өз иконкасы мен қимылы (Патша таңдаған, 2026-12-29). Үш түс кезектеседі, сондықтан бірінен кейін бірі келетін
-// екі қадам ешқашан бір түсті болмайды: ойлану сары, база жасыл, сайттар көк, орындар жасыл, сурет көк, штрихкод сары.
+// Әр қадамның өз иконкасы мен қимылы. Үш түс кезектеседі, сондықтан бірінен кейін бірі келетін
+// екі қадам көбіне әртүрлі түсте болады: ойлану сары, база жасыл, тауар сары, қара тізім сары, пәтуа көк, қоспа көк, сайттар көк, орындар жасыл, сурет көк, штрихкод сары, байланыс жасыл, сертификат жасыл, жазу көк.
 const BLUE = 0, GREEN = 1, YELLOW = 2;
 const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' }> = {
   think: { hue: YELLOW, move: 'glow' },
   base: { hue: GREEN, move: 'wave' },
+  products: { hue: YELLOW, move: 'wave' },
+  blacklist: { hue: YELLOW, move: 'wave' },
+  fatwa: { hue: BLUE, move: 'wave' },
+  additive: { hue: BLUE, move: 'wave' },
   web: { hue: BLUE, move: 'scan' },
   places: { hue: GREEN, move: 'wave' },
   photo: { hue: BLUE, move: 'blink' },
   barcode: { hue: YELLOW, move: 'wave' },
+  contact: { hue: GREEN, move: 'wave' },
+  cert: { hue: GREEN, move: 'wave' },
+  write: { hue: BLUE, move: 'wave' },
 };
 const fill = { position: 'absolute' as const, left: 0, top: 0 };
 
@@ -65,9 +72,16 @@ function Moving({ kind, size, clock, still, children }: Part & { kind: 'scan' | 
   return <Animated.View style={style}>{children}</Animated.View>;
 }
 
+/** Тұманды лентадағы алдыңғы (өтіп кеткен) қадамның тыныш, анимациясыз иконкасы. */
+export const MutedStepIcon = React.memo(function MutedStepIcon({ kind, size, color }: { kind: ThinkKind; size: number; color: string }) {
+  const layers = GLYPHS[THINK_GLYPH[kind] ?? THINK_GLYPH.think];
+  return <Art layers={layers} size={size} color={color} />;
+});
+
 /** Ойлану қадамының иконкасы. Қадам ауысқанда жаңасы жұмсақ шығады. */
 export const StepIcon = React.memo(function StepIcon({ kind, scheme, size, clock, still }: Part & { kind: ThinkKind; scheme: ColorScheme }) {
-  const { hue, move } = PLAN[kind], color = COLOR[scheme].light[hue], layers = GLYPHS[THINK_GLYPH[kind]];
+  const entry = PLAN[kind] ?? PLAN.think;
+  const { hue, move } = entry, color = COLOR[scheme].light[hue], layers = GLYPHS[THINK_GLYPH[kind] ?? THINK_GLYPH.think];
   const part = { size, clock, still };
   return (
     <Animated.View key={kind} entering={show} style={{ width: size, height: size }}>
