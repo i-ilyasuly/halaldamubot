@@ -185,6 +185,9 @@ export function productCardBadge(p: ApiOrgProduct, variant: OrgVariant): { kind:
   if (p.status === 'expired') {
     return { kind: 'expired', label: t('scan.expired'), isPork: false };
   }
+  if (p.status === 'water') {
+    return { kind: 'allowed', label: t('prod.waterShort'), isPork: false };
+  }
   if (p.status === 'nonfood') {
     return { kind: 'none', label: t('prod.nonfood'), isPork: false };
   }

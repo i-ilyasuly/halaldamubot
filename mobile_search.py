@@ -180,7 +180,7 @@ def _studied_product(code):
     load_cache()  # мәртебесі сертификаттың бүгінгі мерзімінен шығады
     c = org_catalog.card(found)
     # Телефондағы ескі нұсқа тек candidates-ті біледі: онда расталған ғана «халал» болып көрінеді.
-    old = {"listed": "active", "restaurant": "active", "expired": "expired"}.get(c["status"], "unknown")
+    old = {"listed": "active", "restaurant": "active", "water": "active", "expired": "expired"}.get(c["status"], "unknown")
     return {"barcode": code, "country_hint": _PREFIX_HINTS.get(code[:3]), "match": "product", "products": [c],
             "product": {"name": c["name"], "brands": c["org_title"], "ingredients_text": ""}, "disclaimer": "",
             "candidates": [{"kind": "company", "id": c["id"], "title": c["name"], "legal_name": c["org_title"], "status": old, "date_start": "", "date_end": c["until"], "region": "",

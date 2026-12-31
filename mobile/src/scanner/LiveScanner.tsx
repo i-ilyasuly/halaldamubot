@@ -55,13 +55,13 @@ const toneOfItem = (item?: ApiItem): ScanTone => {
 
 const foundProduct = (p: ApiProduct, subtitle?: string): Found => {
   const v = productView(p);
-  const tone: ScanTone = v.kind === 'active' ? 'halal' : v.kind === 'haram' ? 'haram' : v.kind === 'soon' || v.kind === 'doubt' ? 'soon' : 'expired';
+  const tone: ScanTone = v.kind === 'active' || v.kind === 'allowed' ? 'halal' : v.kind === 'haram' ? 'haram' : v.kind === 'soon' || v.kind === 'doubt' ? 'soon' : 'expired';
   return { product: p, text: v.short, tone, subtitle };
 };
 
 const productRecord = (p: ApiProduct): Pick<ScanRecord, 'title' | 'tone'> => {
   const { kind } = productView(p);
-  return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : kind === 'active' ? 'halal' : kind === 'doubt' ? 'check' : kind === 'soon' || kind === 'expired' ? kind : 'missing' };
+  return { title: productAsk(p), tone: p.status === 'pork' ? 'pork' : kind === 'active' || kind === 'allowed' ? 'halal' : kind === 'doubt' ? 'check' : kind === 'soon' || kind === 'expired' ? kind : 'missing' };
 };
 
 /** Бренд базада бар, бірақ тауарларының бәрі бірдей емес (бірі халал, бірінде шошқа еті көрсетілген): бүкіл брендке «халал» делінбейді. */

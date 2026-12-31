@@ -48,7 +48,7 @@ function ProductTile({
   const look = STATUS[scheme][badge.kind];
   const meta = p.weight || '';
   const badgeGlyph =
-    badge.kind === 'active'
+    badge.kind === 'active' || badge.kind === 'allowed'
       ? 'tick-circle-bold'
       : badge.kind === 'haram'
         ? 'close-circle-bold'

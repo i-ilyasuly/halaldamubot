@@ -331,7 +331,7 @@ export default function ChatScreen() {
     }
     const prod = m.products?.[0];
     if (prod) {
-      const tone = prod.status === 'listed' || prod.status === 'restaurant' ? 'halal' : prod.status === 'pork' ? 'haram' : prod.status === 'expired' ? 'expired' : 'doubt';
+      const tone = prod.status === 'listed' || prod.status === 'restaurant' || prod.status === 'water' ? 'halal' : prod.status === 'pork' ? 'haram' : prod.status === 'expired' ? 'expired' : 'doubt';
       savedStore.add({ key: `prod|${prod.id}`, group: 'product', title: prod.name, sub: prod.org_title, badge: prod.until ? t('place.until', { d: prod.until }) : t('card.company'), tone });
       showToast(t('menu.saved'));
       return;

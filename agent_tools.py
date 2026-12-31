@@ -463,6 +463,25 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             studied = _studied(ctx, clean_q)
             if studied:
                 return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
+            try:
+                import org_catalog
+                if org_catalog.is_plain_water_query(clean_q):
+                    return {
+                        "query": clean_q,
+                        "items": [],
+                        "plain_water": True,
+                        "note": (
+                            "По позиции ДУМК «Халал Даму» на обычную питьевую и природную минеральную воду без добавок "
+                            "халяль-сертификат не выдаётся и не требуется. Не говори «нет сертификата / отсутствует в базе» с оттенком сомнения — "
+                            "спокойно объясни эту позицию ДУМК (и уточни, что для воды со вкусами, ароматизаторами или сахаром состав проверяется отдельно)."
+                            if ctx.lang == "ru"
+                            else "ҚМДБ «Халал Даму» ұстанымы бойынша қоспасыз кәдімгі ауыз суға және табиғи минералды суға "
+                            "халал сертификаты берілмейді және талап етілмейді. «Сертификат алмаған / базада жоқ» деп күмән тудырмай, "
+                            "ҚМДБ-ның осы ұстанымын байсалды түсіндір (ал дәмдеуіш, хош иістендіргіш не қант қосылған сусын болса, бөлек тексерілетінін айт)."
+                        ),
+                    }
+            except Exception:
+                pass
         all_cities = _detect_distinct_cities(companies)
         all_nationwide = bool(companies) and all(is_nationwide_manufacturer(i) for i in companies)
 

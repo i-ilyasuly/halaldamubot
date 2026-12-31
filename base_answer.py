@@ -49,6 +49,12 @@ def _plain(text):
 
 def _company(args, res, w, esc):
     name = f"<b>{esc(args.get('query'))}</b>: "
+    if res.get("plain_water"):
+        return name + (
+            "по позиции ДУМК на обычную питьевую воду без добавок халяль-сертификат не выдаётся и не требуется."
+            if w is _RU
+            else "ҚМДБ ұстанымы бойынша қоспасыз кәдімгі ауыз суға халал сертификаты берілмейді және талап етілмейді."
+        )
     if res.get("needs_user_city"):
         return name + w["city"]
     total, active = int(res.get("total_found") or 0), int(res.get("active_count") or 0)

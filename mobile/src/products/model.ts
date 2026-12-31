@@ -15,6 +15,7 @@ export function productView(p: ApiProduct, now: Date = new Date()): ProductView 
     return n !== null && n <= 30 ? { kind: 'soon', badge: t('prod.soon', { n }), short: t('scan.soonLong'), why } : { kind: 'active', badge: t('prod.listed', { d: p.until }), short: t('scan.halal'), why };
   }
   if (p.status === 'expired') return { kind: 'expired', badge: t('prod.expired', { d: p.until }), short: t('scan.expired'), why };
+  if (p.status === 'water') return { kind: 'allowed', badge: t('prod.water'), short: t('prod.waterShort'), why };
   const badge = t(`prod.${p.status}` as Key);
   if (p.status === 'pork') return { kind: 'haram', badge, short: badge, why };
   return { kind: p.status === 'unlisted' || p.status === 'unclear' ? 'doubt' : 'none', badge, short: p.status === 'unlisted' ? t('prod.unlistedShort') : badge, why };

@@ -4968,7 +4968,7 @@ class TestOrgCatalog(unittest.TestCase):
         from brand_names import BrandIndex
         base = [{"id": "3", "title": "«Акнар»"}, {"id": "900", "title": "«Алтын Дала»"}, {"id": "901", "title": "«Арман»"}]
         with mock.patch.dict("db_core.CACHE", {"companies": base}), mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex(base)):
-            self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "4": "mixed", "900": "pork"})  # аттас мекемеге де «халал» делінбейді
+            self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "900": "pork"})  # «4» (Zigi-Zagi) тек қара суы («Zigi Su вода») үшін ескертуге түспейді; аттас мекемеге де «халал» делінбейді
         with mock.patch.dict("db_core.CACHE", {"companies_by_id": {"50": {"id": "50", "source_ids": ["3", "50"]}, "3": {"id": "50"}}}):
             self.assertEqual((self.c.org_of("c_50#b2"), self.c.org_of("51"), self.c.org_of("")), ("aknar-kulinar", "", ""))  # бірнеше жазбасы біріктірілген мекеме
             with mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex([])):
@@ -5790,6 +5790,68 @@ class TestScannerUpgrades(unittest.TestCase):
             ]
             for raw_t, want_t in cases:
                 self.assertEqual(org_catalog.clean_brand_title(raw_t), want_t)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
+    def test_plain_drinking_water_policy_not_marked_uncertified(self):
+        """ҚМДБ қоспасыз қарапайым ауыз суға сертификат бермейді: ол «сертификатсыз» емес «water» болады; дәмді сусындар сақталады."""
+        import agent_tools, base_answer, db_core, org_catalog
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            org_catalog._DETAIL_CACHE.clear()
+            db_core.CACHE["companies_by_id"] = {
+                "19901": {"id": "19901", "title": "«Zigi-Zagi»", "certificate_number": "KZ00499", "certificate_expires_iso": "2027-09-04", "category_type": "manufacturer", "region_name": "Астана", "source_ids": [19901]},
+            }
+            orgs = {
+                "zigi-zagi": {"k": "zigi-zagi", "t": "Zigi-Zagi, Zigi-Чай, Zigi Cola", "ids": ["19901"], "at": "2026-12-30", "kz": "Сусын өндіруші.", "ru": "Производитель напитков.", "f": []},
+            }
+            products = {
+                "z1": {"i": "z1", "o": "zigi-zagi", "q": "19901", "n": "Zigi-Чай персик 1,25 л", "c": "Салқын шай", "w": "1,25 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
+                "z2": {"i": "z2", "o": "zigi-zagi", "q": "", "n": "Zigi Su вода негазированная 0,5 л", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "z3": {"i": "z3", "o": "zigi-zagi", "q": "", "n": "Вода Sevens без газа", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "z4": {"i": "z4", "o": "zigi-zagi", "q": "", "n": "Bonaqua без газа", "c": "Сусын", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "z5": {"i": "z5", "o": "zigi-zagi", "q": "", "n": "Вода Sevens клубника", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "z6": {"i": "z6", "o": "zigi-zagi", "q": "", "n": "Вода Sevens лайм-мята", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+            }
+            org_catalog._install(orgs, products)
+
+            # Қара сулар -> 'water', ал дәмдеуішті сулар -> 'none'
+            self.assertEqual(org_catalog.live_status(products["z2"], "2026-12-31")[0], "water")
+            self.assertEqual(org_catalog.live_status(products["z3"], "2026-12-31")[0], "water")
+            self.assertEqual(org_catalog.live_status(products["z4"], "2026-12-31")[0], "water")
+            self.assertEqual(org_catalog.live_status(products["z5"], "2026-12-31")[0], "none")
+            self.assertEqual(org_catalog.live_status(products["z6"], "2026-12-31")[0], "none")
+            self.assertFalse(org_catalog.is_plain_water({"n": "Суп куриный", "c": "Тағам", "t": ""}))
+            self.assertFalse(org_catalog.is_plain_water({"n": "Суши Филадельфия", "c": "Суши", "t": ""}))
+            self.assertFalse(org_catalog.is_plain_water({"n": "Zigi-Чай зелёный чай, манго и ромашка", "c": "Салқын шай", "t": ""}))
+
+            # Тек сертификатты тауар + таза қара су -> verdict='ok' және org_detail-де «сертификатсыз» дабылы шықпайды!
+            self.assertEqual(org_catalog.verdict([products["z1"], products["z2"]], "2026-12-31"), "ok")
+            org_catalog._install(orgs, {"z1": products["z1"], "z2": products["z2"]})
+            st, det = org_catalog.org_detail(None, "zigi-zagi", lang="kz", today="2026-12-31", snapshot_items=[])
+            self.assertEqual(st, 200)
+            self.assertEqual((det["counts"]["certified"], det["counts"]["water"], det["counts"]["uncertified"]), (1, 1, 0))
+            self.assertIsNone(det["alert"])
+
+            # Базада жоқ қара су брендтері (Tassay, Bonaqua, Turan) -> plain_water=True + байсалды ҚМДБ түсіндірмесі
+            self.assertTrue(org_catalog.is_plain_water_query("Tassay суы халал ма?"))
+            self.assertTrue(org_catalog.is_plain_water_query("Bonaqua без газа"))
+            self.assertFalse(org_catalog.is_plain_water_query("Вода Sevens клубника"))
+            self.assertFalse(org_catalog.is_plain_water_query("Coca-Cola"))
+            ctx = agent_tools.AgentToolContext(chat_id=880, lang="kz", is_mobile=True)
+            tools = agent_tools.build_agent_tools(ctx)
+            with mock.patch("search_logic.search_data", return_value=[]):
+                wres = tools["search_qmdb_companies"]("Tassay суы")
+                self.assertTrue(wres.get("plain_water"))
+                self.assertIn("сертификаты берілмейді", wres.get("note", ""))
+                fallback = base_answer.compose([{"tool": "search_qmdb_companies", "args": {"query": "Tassay суы"}, "result": wres}], lang="kz")
+                self.assertIn("сертификаты берілмейді", fallback)
         finally:
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)

@@ -46,8 +46,8 @@ export type ApiItem =
 /** Зерттелген мекеменің тауары (сервердегі org_catalog.py). photos — соңына `_320.webp` не `_1080.webp` жалғанатын адрестер. */
 export type ApiProduct = {
   id: string; name: string; weight: string; price: string; barcode: string; org: string; org_title: string;
-  /** listed — ҚМДБ тізімінде; restaurant — мейрамхана сертификаты; unlisted — өндірушісінде сертификат бар, тауар тізімі жарияланбаған. */
-  status: 'listed' | 'restaurant' | 'unlisted' | 'expired' | 'none' | 'unclear' | 'nonfood' | 'pork';
+  /** listed — ҚМДБ тізімінде; restaurant — мейрамхана сертификаты; unlisted — өндірушісінде сертификат бар, тауар тізімі жарияланбаған; water — кәдімгі қоспасыз ауыз су (сертификат талап етілмейді). */
+  status: 'listed' | 'restaurant' | 'unlisted' | 'expired' | 'none' | 'unclear' | 'nonfood' | 'water' | 'pork';
   until: string; note: string; photos: string[];
 };
 /** Брендтің тауарларының мәртебесі бірдей ме: ok мен unlisted-тен басқасында брендке қарап «халал» деуге болмайды. */
@@ -94,7 +94,7 @@ export type ApiOrgDetail = {
   certificates: ApiOrgCert[];
   cover_photo: string;
   logo_url: string;
-  counts: { total: number; certified: number; pending: number; uncertified: number; pork: number; nonfood: number };
+  counts: { total: number; certified: number; pending: number; uncertified: number; pork: number; nonfood: number; water?: number };
   alert: ApiOrgAlert | null;
   products: ApiOrgProduct[];
   categories: string[];
