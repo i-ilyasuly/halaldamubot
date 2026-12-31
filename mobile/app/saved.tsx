@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { router } from 'expo-router';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
 import { Icon } from '../src/components/Icon';
 import { useHue } from '../src/theme/hue';
 import { goBack } from '../src/profile/ProfileParts';
+import { placePageStore } from '../src/places/placePageStore';
 import { savedStore, useSaved, SavedItem } from '../src/saved/savedStore';
 import { kindOf, Tone } from '../src/components/AnswerCard';
 import { Status } from '../src/components/Status';
@@ -44,8 +46,21 @@ export default function Saved() {
       <ScrollView style={{ position: 'absolute', left: 0, right: 0, top: 192 + dy, bottom: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24, gap: 10 }}>
         {list.length === 0 ? (
           <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(tab === 'product' ? 'saved.empty' : 'saved.emptyPlaces')}</Text>
-        ) : list.map((i) => (
-          <View key={i.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: c.bgSurface }}>
+        ) : list.map((i) => {
+          const isPlace = i.group === 'place' && i.key.startsWith('place|');
+          return (
+          <Pressable
+            key={i.key}
+            disabled={!isPlace}
+            onPress={() => {
+              if (!isPlace) return;
+              const id = i.key.slice(6);
+              const tone = i.tone === 'haram' || i.tone === 'expired' || i.tone === 'warn' ? i.tone : 'halal';
+              placePageStore.open({ id, title: i.title, subtitle: i.sub, cert: '', tone, badge: i.badge, address: i.sub });
+              router.push({ pathname: '/place', params: { id } });
+            }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: c.bgSurface }}
+          >
             <View style={{ width: 56, height: 56, borderRadius: 14, backgroundColor: scheme === 'dark' ? c.bgSurface2 : '#e6eae6', alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="savedImg" color="#a5a5ad" />
             </View>
@@ -54,11 +69,12 @@ export default function Saved() {
               <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{i.sub}</Text>
               <Status kind={i.kind ?? kindOf(i.tone)} text={i.badge} />
             </View>
-            <Pressable onPress={() => savedStore.remove(i.key)} hitSlop={10} accessibilityRole="button" accessibilityLabel="remove">
+            <Pressable onPress={(e) => { e.stopPropagation?.(); savedStore.remove(i.key); }} hitSlop={10} accessibilityRole="button" accessibilityLabel="remove">
               <Icon name="bookmark" color={hue('bookmark', c.textPrimary)} size={22} />
             </Pressable>
-          </View>
-        ))}
+          </Pressable>
+          );
+        })}
       </ScrollView>
     </View>
   );

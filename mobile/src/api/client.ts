@@ -60,6 +60,53 @@ export type ApiPlace = { image_url?: string; id: string; title: string; address:
   tags?: string; // тағам, қызмет түрі және «Не сатады» кілт сөздері
   approx?: boolean }; // нүкте дәл үйі емес, көрші үй: қашықтық «≈» белгісімен
 
+export type OrgVariant = 'place' | 'manufacturer';
+export type OrgAlertFilter = 'pork' | 'uncertified' | 'pending' | null;
+export type ApiOrgProduct = ApiProduct & { category?: string };
+export type ApiOrgAlert = {
+  level: 'pork' | 'warn' | 'expired' | 'revoked';
+  title: string;
+  short_title: string;
+  body: string;
+  cta: string;
+  filter: OrgAlertFilter;
+};
+export type ApiOrgCert = { number: string; until: string; status: 'active' | 'expired' | 'revoked' | 'soon' | 'none'; title: string; url: string };
+export type ApiOrgField = { group: string; name: string; value: string };
+export type ApiOrgFaq = { q: string; a: string };
+export type ApiOrgBranch = { id: string; name: string; city: string; address: string; lat: number | null; lon: number | null; note?: string };
+export type ApiOrgDetail = {
+  found: boolean;
+  org_key: string;
+  id: string;
+  title: string;
+  variant: OrgVariant;
+  category: PlaceCategory;
+  kind_label: string;
+  city: string;
+  address: string;
+  lat: number | null;
+  lon: number | null;
+  status: 'active' | 'soon' | 'expired' | 'revoked' | 'none';
+  cert_number: string;
+  cert_until: string;
+  cert_url: string;
+  certificates: ApiOrgCert[];
+  cover_photo: string;
+  logo_url: string;
+  counts: { total: number; certified: number; pending: number; uncertified: number; pork: number; nonfood: number };
+  alert: ApiOrgAlert | null;
+  products: ApiOrgProduct[];
+  categories: string[];
+  desc: string[];
+  fields: ApiOrgField[];
+  conflicts: string[];
+  faq: ApiOrgFaq[];
+  branches: ApiOrgBranch[];
+  suggestions: string[];
+  verified_at: string;
+};
+
 export type ChatTipSlot = 'place' | 'product' | 'fatwa';
 export type ChatTipTod = 'any' | 'morning' | 'lunch' | 'evening';
 export type ChatTipSeason = 'any' | 'winter' | 'summer' | 'ramadan' | 'qurban';
@@ -83,6 +130,8 @@ export const api = {
   // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
   places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string, stopped = false) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}), ...(stopped ? { stopped: 1 } : {}) }),
+  /** Мекеме бетінің толық паспорты: екі санат түрі, өнімдер, сертификаттар, филиалдар және ескертулер. */
+  org: (id: string, lang: 'kz' | 'ru' = 'kz') => get<ApiOrgDetail>('/v1/org', { id, lang }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[]; rescued_category?: string }>('/v1/search', { q }),
   barcode: (code: string) => get<{
     barcode: string;

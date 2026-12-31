@@ -544,3 +544,455 @@ def _org_words(orgs):
 def _asks_product(text, orgs):
     name = _org_words(orgs)
     return bool([w for w in _tokens(text) if w not in name and w in (_S["index"] or ({},))[0]])
+
+
+# ── Мекеме беті (/v1/org) ────────────────────────────────────────────────────
+
+_DETAIL_CACHE = {}  # key -> (monotonic_ts, raw_org_doc)
+_DETAIL_TTL_S = 300
+_DETAIL_MAX = 256
+_MANUF_RE = re.compile(r"өндіруші|өндіріс|зауыт|фабрика|комбинат|цех|производ|завод|птицефабрик|молзавод|құс\s+фабрик|шұжық\s+өнд", re.I)
+_REST_RE = re.compile(r"кафе|мейрамхана|ресторан|бургер|фаст|асхана|донер|пицц|суши|кофейн|шайхана|кондитер|пекарн|наубайхана|кулинар|тамақтан|қоғамдық|стрит-фуд", re.I)
+_STORE_RE = re.compile(r"дүкен|магазин|маркет|супермаркет|бутик|лавка", re.I)
+
+
+def _cap_first(s):
+    s = (s or "").strip()
+    return s[0].upper() + s[1:] if s else ""
+
+
+def _short_kind(fields, category, lang):
+    """Карточка тақырыбының астындағы қысқа қызмет түрі («Бургерхана», «Шұжық өндірушісі»)."""
+    ru = lang == "ru"
+    for fn, fv, _, _ in fields:
+        if fn in ("Түрі", "Қызмет түрі") and fv:
+            parts = [p.strip() for p in re.split(r"[,;/]+", fv) if p.strip()]
+            # Егер «стрит-фуд, бургерхана желісі» болса — нақтырақ атауын таңдаймыз
+            pick = parts[-1] if len(parts) > 1 and len(parts[-1]) <= 28 else parts[0]
+            pick = re.sub(r"\s+желісі$", "", pick, flags=re.I).strip()
+            if 2 <= len(pick) <= 34:
+                return _cap_first(pick)
+    defaults = {
+        "restaurant": "Ресторан / кафе" if ru else "Кафе · тамақтану",
+        "store": "Магазин" if ru else "Дүкен",
+        "manufacturer": "Производитель" if ru else "Өндіруші",
+        "other": "Заведение" if ru else "Мекеме",
+    }
+    return defaults.get(category, defaults["other"])
+
+
+def _extract_cert_number(fields, company):
+    num = str((company or {}).get("certificate_number") or "").strip()
+    if not num:
+        for fn, fv, _, grp in fields:
+            if grp == "Сертификат" and re.search(r"нөмір|номер", fn or "", re.I) and fv and not re.search(r"тізімде жоқ|табылмады", fv, re.I):
+                num = str(fv).strip()
+                break
+    return re.sub(r"^(?:№\s*|#\s*)", "", num).strip()
+
+
+def _extract_cert_url(fields, company, qmdb_id=""):
+    url = str((company or {}).get("url") or (company or {}).get("halaldamu_url") or "").strip()
+    if not url:
+        for fn, fv, _, grp in fields:
+            if grp == "Сертификат" and "http" in str(fv or ""):
+                m = re.search(r"https?://\S+", str(fv))
+                if m:
+                    url = m.group(0).rstrip(").,;")
+                    break
+    if not url and qmdb_id and str(qmdb_id).isdigit():
+        url = f"https://halaldamu.kz/company/{qmdb_id}/"
+    return url
+
+
+def _fetch_full_org(db, key):
+    now = time.monotonic()
+    hit = _DETAIL_CACHE.get(key)
+    if hit and now - hit[0] < _DETAIL_TTL_S:
+        return hit[1]
+    if db is None:
+        return None
+    try:
+        snap = db.collection("orgs").document(key).get()
+        doc = snap.to_dict() if snap.exists else None
+    except Exception:
+        doc = None
+    if doc:
+        if len(_DETAIL_CACHE) >= _DETAIL_MAX:
+            _DETAIL_CACHE.clear()
+        _DETAIL_CACHE[key] = (now, doc)
+    return doc
+
+
+def _merge_branches(qmdb_ids, base_id, raw_doc, snapshot_items):
+    """ҚМДБ снапшотындағы геокодталған филиалдар мен паспорттағы branches тізімін біріктіреді."""
+    want = {str(i) for i in qmdb_ids if i}
+    if base_id:
+        want.add(str(base_id))
+    out, seen = [], set()
+
+    def _add(bid, name, city, address, lat, lon, note=""):
+        addr = _PHONE.sub("", str(address or "")).strip()
+        if not addr:
+            return
+        norm_k = re.sub(r"\W+", "", addr.lower())
+        if norm_k in seen:
+            return
+        seen.add(norm_k)
+        out.append({
+            "id": str(bid or f"b{len(out)}"),
+            "name": str(name or "").strip(),
+            "city": str(city or "").strip(),
+            "address": addr,
+            "lat": lat if isinstance(lat, (int, float)) else None,
+            "lon": lon if isinstance(lon, (int, float)) else None,
+            **({"note": str(note).strip()} if note else {}),
+        })
+
+    for it in snapshot_items or []:
+        k = str(it.get("k") or "")
+        d = it.get("data") or {}
+        sids = {str(x) for x in (d.get("source_ids") or [])}
+        if k not in want and not (sids & want):
+            continue
+        region = d.get("region_name") or d.get("region") or ""
+        branches = [b for b in (d.get("branches") or []) if isinstance(b, dict) and b.get("address")]
+        if branches:
+            for idx, b in enumerate(branches):
+                b_city = str(b.get("city") or region).strip()
+                b_addr = str(b.get("address") or "").strip()
+                full_addr = b_addr if (not b_city or b_city.lower() in b_addr.lower()) else f"{b_city}, {b_addr}"
+                _add(f"{k}#{idx}", b.get("name") or "", b_city, full_addr, b.get("lat"), b.get("lon"))
+        elif d.get("address"):
+            _add(k, "", region, d.get("address"), d.get("lat"), d.get("lon"))
+
+    for idx, b in enumerate((raw_doc or {}).get("branches") or []):
+        if isinstance(b, dict) and b.get("address"):
+            _add(f"org#{idx}", b.get("name") or b.get("type") or "", b.get("city") or "", b.get("address"), b.get("lat"), b.get("lon"))
+    return out[:120]
+
+
+def _build_alert(counts, org_status, cert_until, conflicts, products, lang):
+    """Экрандағы ескерту жолағы: қызыл (шошқа еті / тоқтатылған) немесе сары (сертификатсыз / мерзімі өткен / тізімсіз)."""
+    ru = lang == "ru"
+    clean_conflicts = [_PHONE.sub("", str(c)).strip() for c in (conflicts or []) if str(c).strip() and not _HIDDEN.search(str(c))]
+    if counts["pork"] > 0:
+        n = counts["pork"]
+        pork_names = [p["name"] for p in products if p["status"] == "pork"][:3]
+        pork_conflict = next((c for c in clean_conflicts if re.search(r"шошқ|свин|бекон|шпик", c, re.I)), "")
+        if ru:
+            title = f"Найдено {n} товаров со свининой" if n > 1 else "Найден товар со свининой"
+            body = f"В продаже встречаются позиции со свининой ({', '.join(pork_names)}). Проверяйте производителя и состав на упаковке."
+            cta = "Показать эти товары →"
+        else:
+            title = f"Шошқа еті бар {n} өнім табылды"
+            body = pork_conflict or f"Осы маркамен шошқа еті көрсетілген өнімдер де кездеседі ({', '.join(pork_names)}). Сатып алғанда қаптамадағы өндірушіні тексеріңіз."
+            cta = "Сол өнімдерді көру →"
+        return {"level": "pork", "title": title, "short_title": title, "body": body[:240], "cta": cta, "filter": "pork"}
+
+    if org_status == "revoked":
+        return {
+            "level": "revoked",
+            "title": "Сертификат ДУМК приостановлен" if ru else "ҚМДБ сертификаты тоқтатылған",
+            "short_title": "Сертификат приостановлен" if ru else "Сертификаты тоқтатылған",
+            "body": "ДУМК приостановил сертификат этого заведения. Сейчас его нельзя назвать халяль." if ru else "ҚМДБ бұл мекеменің сертификатын тоқтатқан. Қазір халал деп айта алмаймыз.",
+            "cta": "", "filter": None,
+        }
+
+    if counts["uncertified"] > 0 and org_status in ("active", "soon"):
+        n = counts["uncertified"]
+        uncert_conflict = next((c for c in clean_conflicts if not re.search(r"бсн|жсн|сайт.*ескі|80-нен|13 қала", c, re.I)), "")
+        uncert_cats = list(dict.fromkeys(_cap_first(p.get("category") or "") for p in products if p["status"] in ("none", "expired") and p.get("category")))[:3]
+        if ru:
+            title = f"Обратите внимание: {n} без сертификата"
+            short = f"{n} без сертификата" + (f" · {', '.join(uncert_cats[:2])}" if uncert_cats else "")
+            body = f"Часть позиций в меню или продаже ({', '.join(uncert_cats) if uncert_cats else f'{n} шт.'}) не найдена в базе сертификатов ДУМК."
+            cta = "Какие товары? →"
+        else:
+            title = f"Назар аударыңыз: {n} өнім сертификатсыз"
+            short = f"{n} өнім сертификатсыз" + (f" · {', '.join(uncert_cats[:2])}" if uncert_cats else "")
+            body = uncert_conflict or f"Сатылымдағы кей өнімдер ({', '.join(uncert_cats) if uncert_cats else f'{n} атау'}) ҚМДБ сертификат базасынан табылмады."
+            cta = "Қай өнімдер? →"
+        return {"level": "warn", "title": title, "short_title": short[:64], "body": body[:240], "cta": cta, "filter": "uncertified"}
+
+    if org_status == "expired":
+        return {
+            "level": "expired",
+            "title": (f"Срок сертификата истёк ({cert_until})" if cert_until else "Срок сертификата истёк") if ru else (f"Сертификат мерзімі өткен ({cert_until})" if cert_until else "Сертификат мерзімі өткен"),
+            "short_title": "Срок сертификата истёк" if ru else "Сертификат мерзімі өткен",
+            "body": "Сейчас нельзя подтвердить халяльность. Уточните новый сертификат у производителя." if ru else "Қазір халал деп айта алмаймыз. Жаңа сертификатты өндірушіден сұраңыз.",
+            "cta": "", "filter": None,
+        }
+
+    if counts["pending"] > 0 and counts["certified"] == 0 and org_status in ("active", "soon"):
+        return {
+            "level": "warn",
+            "title": "Перечень товаров не опубликован ДУМК" if ru else "Тауар тізімі ҚМДБ бетінде жарияланбаған",
+            "short_title": "Перечень товаров не опубликован" if ru else "Тауар тізімі жарияланбаған",
+            "body": "У производителя есть действующий сертификат ДУМК, но список конкретных товаров не опубликован. Проверяйте знак на упаковке." if ru else "Мекеменің ҚМДБ сертификаты белсенді, бірақ нақты қай тауарларға берілгені жарияланбаған. Қаптамадан ҚМДБ белгісін қараңыз.",
+            "cta": "Посмотреть товары →" if ru else "Өнімдерді көру →", "filter": "pending",
+        }
+    return None
+
+
+def _build_suggestions(counts, variant, faq, lang):
+    """Төменгі ЖИ жолағының үстіндегі жылдам сұрақтар (2–3 қысқа чип)."""
+    ru = lang == "ru"
+    out = []
+    if counts["pork"] > 0:
+        out.append("В каких товарах свинина?" if ru else "Шошқа еті қайсысында?")
+    if not ru and faq:
+        for item in faq:
+            q = str((item or {}).get("q") or "").strip()
+            if q and len(q) <= 38 and q not in out:
+                out.append(q)
+                if len(out) >= 2:
+                    break
+    if counts["uncertified"] > 0 and len(out) < 2:
+        if variant == "place":
+            out.append("Соусы и напитки халяль?" if ru else "Тұздықтар мен сусындар халал ма?")
+        else:
+            out.append("Какие товары с сертификатом?" if ru else "Қай өнімдері сертификатты?")
+    for fallback in (
+        ["До какого числа сертификат?", "Все ли товары халяль?", "Где есть филиалы?"] if ru else
+        ["Куәлік қашанға дейін?", "Бәрі халал ма?", "Қай жерде филиалдары бар?"]
+    ):
+        if fallback not in out:
+            out.append(fallback)
+        if len(out) >= 3:
+            break
+    return out[:3]
+
+
+def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
+    """Мекеме бетінің толық дерегі: екі санат түрі (place | manufacturer), өнімдер, паспорт, филиалдар, ескерту."""
+    ru = lang == "ru"
+    today_iso = today or datetime.date.today().isoformat()
+    raw = str(raw_id or "").strip()
+    if not raw:
+        return 400, {"error": "missing_id"}
+
+    branch_part = raw.split("#", 1)[1] if "#" in raw else ""
+    base_id = re.sub(r"^c_|#.*$", "", raw)
+
+    # 1. Зерттелген паспорт кілтін табу
+    key = base_id if base_id in (_S.get("orgs") or {}) else org_of(base_id)
+    raw_doc = _fetch_full_org(db, key) if key else None
+    if not key and db is not None and not base_id.isdigit():
+        raw_doc = _fetch_full_org(db, base_id)
+        if raw_doc:
+            key = base_id
+    slim = (_S.get("orgs") or {}).get(key) if key else None
+
+    # 2. ҚМДБ компания жазбасын табу (снапшоттан не CACHE-тен)
+    snap_by_id = {}
+    for it in snapshot_items or []:
+        k = str(it.get("k") or "")
+        d = it.get("data") or {}
+        if k:
+            snap_by_id[k] = d
+        for sid in d.get("source_ids") or []:
+            snap_by_id[str(sid)] = d
+
+    qids = [str(i) for i in ((raw_doc or {}).get("qmdb_ids") or (slim or {}).get("ids") or []) if i]
+    comp = snap_by_id.get(base_id) or _company(base_id)
+    if not comp:
+        for qid in qids:
+            comp = snap_by_id.get(qid) or _company(qid)
+            if comp:
+                break
+
+    if not slim and not raw_doc and not comp:
+        return 404, {"error": "not_found"}
+
+    # 3. Өрістер мен сипаттама
+    if raw_doc:
+        empty = lambda v: not v or str(v).lower().startswith("табылмады")
+        fields_raw = [
+            [f.get("name") or "", str(f.get("value") or "")[:260], f.get("date") or "", f.get("group") or ""]
+            for f in (raw_doc.get("fields") or []) if not empty(f.get("value"))
+        ]
+        desc_list = [
+            _PHONE.sub("", str(p)).strip()
+            for p in ((raw_doc.get("desc_ru") if ru and raw_doc.get("desc_ru") else raw_doc.get("desc_kz")) or [])
+            if str(p).strip()
+        ]
+    elif slim:
+        fields_raw = slim.get("f") or []
+        d_txt = _PHONE.sub("", slim["ru"] if ru and slim.get("ru") else slim.get("kz") or "").strip()
+        desc_list = [d_txt] if d_txt else []
+    else:
+        fields_raw = []
+        desc_list = []
+
+    title = (raw_doc or {}).get("title") or (slim or {}).get("t") or (comp or {}).get("title_kz") or (comp or {}).get("title") or base_id
+    category = (comp or {}).get("category_type") if (comp or {}).get("category_type") in ("restaurant", "store", "manufacturer") else "other"
+    if category == "other":
+        type_text = " ".join(fv for fn, fv, _, _ in fields_raw if fn in ("Түрі", "Қызмет түрі", "Не сатады"))
+        if _MANUF_RE.search(type_text):
+            category = "manufacturer"
+        elif _REST_RE.search(type_text):
+            category = "restaurant"
+        elif _STORE_RE.search(type_text):
+            category = "store"
+    variant = "manufacturer" if category == "manufacturer" else "place"
+    kind_label = _short_kind(fields_raw, category, lang)
+
+    # 4. Сертификаттың тірі күйі
+    cert_status = "none"
+    cert_until = ""
+    if comp:
+        end = str(comp.get("certificate_expires_iso") or "")[:10]
+        cert_until = ".".join(reversed(end.split("-"))) if end else ""
+        if comp.get("is_stopped") or str(comp.get("status") or "") in ("stopped", "revoked"):
+            cert_status = "revoked"
+        elif end:
+            if end < today_iso:
+                cert_status = "expired"
+            else:
+                try:
+                    days = (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(today_iso)).days
+                except ValueError:
+                    days = 999
+                cert_status = "soon" if days <= 30 else "active"
+        elif comp.get("is_active_live"):
+            cert_status = "active"
+    else:
+        for fn, fv, _, grp in fields_raw:
+            if grp == "Сертификат" and re.search(r"мәртебе", fn or "", re.I):
+                low = fv.lower()
+                cert_status = "revoked" if "тоқтат" in low else "expired" if "өткен" in low else "active" if "белсенді" in low or "актив" in low else "none"
+            if grp == "Сертификат" and re.search(r"мерзім|аяқтал", fn or "", re.I):
+                m = re.search(r"\d{2}\.\d{2}\.\d{4}", fv)
+                if m:
+                    cert_until = m.group(0)
+
+    cert_number = _extract_cert_number(fields_raw, comp)
+    cert_url = _extract_cert_url(fields_raw, comp, qids[0] if qids else base_id)
+
+    certs, seen_c = [], set()
+    for qid in (qids or ([base_id] if base_id.isdigit() else []))[:8]:
+        c = snap_by_id.get(qid) or _company(qid)
+        if not c:
+            continue
+        c_end = str(c.get("certificate_expires_iso") or "")[:10]
+        c_dmy = ".".join(reversed(c_end.split("-"))) if c_end else ""
+        c_num = _extract_cert_number([], c)
+        c_st = "revoked" if (c.get("is_stopped") or str(c.get("status") or "") in ("stopped", "revoked")) else ("expired" if (c_end and c_end < today_iso) else ("active" if c_end else "none"))
+        sig = (c_num or c.get("title") or "", c_dmy, c_st)
+        if sig in seen_c:
+            continue
+        seen_c.add(sig)
+        certs.append({"number": c_num, "until": c_dmy, "status": c_st, "title": c.get("title_kz") or c.get("title") or title, "url": _extract_cert_url([], c, qid)})
+    if not certs and (cert_number or cert_until or cert_status != "none"):
+        certs.append({"number": cert_number, "until": cert_until, "status": cert_status, "title": title, "url": cert_url})
+
+    # 5. Тауарлар (жадтан немесе Firestore-дан) + тірі мәртебе
+    raw_prods = [p for p in (_S.get("products") or {}).values() if key and p["o"] == key]
+    if not raw_prods and key and db is not None:
+        try:
+            from google.cloud.firestore_v1.base_query import FieldFilter
+            for d in db.collection("org_products").where(filter=FieldFilter("org", "==", key)).stream():
+                v = d.to_dict() or {}
+                if not v.get("gone"):
+                    raw_prods.append(slim_product(d.id, v))
+        except Exception:
+            pass
+
+    products = []
+    cat_counts = {}
+    counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0}
+    for p in raw_prods:
+        c = card(p, today_iso)
+        cat = _cap_first(p.get("c") or "")
+        c["category"] = cat
+        products.append(c)
+        counts["total"] += 1
+        st = c["status"]
+        if st in ("listed", "restaurant"):
+            counts["certified"] += 1
+        elif st == "pork":
+            counts["pork"] += 1
+        elif st in ("unlisted", "unclear"):
+            counts["pending"] += 1
+        elif st == "nonfood":
+            counts["nonfood"] += 1
+        else:
+            counts["uncertified"] += 1
+        if cat:
+            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+
+    # Реті: сертификатты (суреті бары алда) → шошқа еті → анықталуда → сертификатсыз → басқа
+    rank = {"listed": 0, "restaurant": 0, "pork": 1, "unlisted": 2, "unclear": 2, "none": 3, "expired": 4, "nonfood": 5}
+    products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
+    categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
+
+    # 6. Мұқаба суреті (Hero): алдымен ең жақсы тауар суреті, болмаса мекеме суреті
+    logo_url = str((comp or {}).get("image_url") or "")
+    cover_photo = ""
+    for p in products:
+        if p["photos"]:
+            cover_photo = f"{p['photos'][0]}_1080.webp"
+            break
+    if not cover_photo:
+        cover_photo = logo_url
+
+    # 7. Филиалдар мен мекенжай
+    branches = _merge_branches(qids, base_id, raw_doc, snapshot_items)
+    picked_branch = None
+    if branch_part.isdigit() and int(branch_part) < len(branches):
+        picked_branch = branches[int(branch_part)]
+    city = (picked_branch or {}).get("city") or (comp or {}).get("region_name") or (comp or {}).get("region") or ""
+    if not city:
+        city = next((fv for fn, fv, _, _ in fields_raw if re.search(r"қала|өңір|город", fn or "", re.I)), "")
+    address = (picked_branch or {}).get("address") or (comp or {}).get("address") or (branches[0]["address"] if branches else "")
+    lat = (picked_branch or {}).get("lat") if picked_branch else (comp or {}).get("lat")
+    lon = (picked_branch or {}).get("lon") if picked_branch else (comp or {}).get("lon")
+
+    # 8. Паспорт өрістері (телефон, БСН, бақылаушы, сертификатсыз)
+    safe_fields = [
+        {"group": grp or ("Общие сведения" if ru else "Негізгі мәлімет"), "name": fn, "value": _PHONE.sub("", fv).strip()}
+        for fn, fv, _, grp in fields_raw
+        if grp != "Сертификат" and fn and fv and not _HIDDEN.search(fn) and not _PHONE.search(fv)
+    ][:32]
+
+    conflicts = (raw_doc or {}).get("conflicts") or []
+    faq = [
+        {"q": str(x.get("q") or "").strip(), "a": _PHONE.sub("", str(x.get("a") or "")).strip()}
+        for x in ((raw_doc or {}).get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")
+    ][:12]
+    alert = _build_alert(counts, cert_status, cert_until, conflicts, products, lang)
+    suggestions = _build_suggestions(counts, variant, faq, lang)
+
+    return 200, {
+        "found": True,
+        "org_key": key or "",
+        "id": raw,
+        "title": title,
+        "variant": variant,
+        "category": category,
+        "kind_label": kind_label,
+        "city": city,
+        "address": address,
+        "lat": lat if isinstance(lat, (int, float)) else None,
+        "lon": lon if isinstance(lon, (int, float)) else None,
+        "status": cert_status,
+        "cert_number": cert_number,
+        "cert_until": cert_until,
+        "cert_url": cert_url,
+        "certificates": certs,
+        "cover_photo": cover_photo,
+        "logo_url": logo_url,
+        "counts": counts,
+        "alert": alert,
+        "products": products,
+        "categories": categories,
+        "desc": desc_list,
+        "fields": safe_fields,
+        "conflicts": [_PHONE.sub("", str(c)).strip() for c in conflicts if str(c).strip()][:8],
+        "faq": faq,
+        "branches": branches,
+        "suggestions": suggestions,
+        "verified_at": str((raw_doc or {}).get("reviewed_at") or (raw_doc or {}).get("researched_at") or "")[:10],
+    }
+

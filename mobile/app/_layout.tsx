@@ -74,6 +74,7 @@ export default function RootLayout() {
         <Stack.Screen name="login" options={{ animation: 'fade' }} />
         <Stack.Screen name="telegram" />
         <Stack.Screen name="tglogin" options={{ animation: 'fade' }} />
+        <Stack.Screen name="place" />
       </Stack>
       <OverlayHost />
       <UpdateGate />

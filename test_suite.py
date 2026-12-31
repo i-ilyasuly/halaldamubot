@@ -5614,6 +5614,79 @@ class TestScannerUpgrades(unittest.TestCase):
             org_catalog._S.clear()
             org_catalog._S.update(saved)
 
+    def test_org_detail_two_variants_and_route(self):
+        import db_core, mobile_api, org_catalog
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            org_catalog._DETAIL_CACHE.clear()
+            db_core.CACHE["companies_by_id"] = {
+                "18907": {"id": "18907", "title": "Bahandi", "certificate_number": "000255", "certificate_expires_iso": "2027-08-24", "category_type": "restaurant", "region_name": "Алматы", "address": "Алматы, Абай даңғ., 44", "source_ids": [18907, 16033]},
+                "470": {"id": "470", "title": "Рокос", "certificate_number": "000128", "certificate_expires_iso": "2027-02-04", "category_type": "manufacturer", "region_name": "Ақтөбе", "address": "Ақтөбе, Өнеркәсіп аймағы", "source_ids": [470]},
+            }
+            orgs = {
+                "bahandi": {
+                    "k": "bahandi", "t": "Bahandi", "ids": ["18907"], "at": "2026-12-30", "kz": "Бургерхана желісі.", "ru": "Сеть бургерных.",
+                    "f": [
+                        ("Түрі", "стрит-фуд, бургерхана желісі", "", "Негізгі мәлімет"),
+                        ("Құрылған жылы", "2015", "", "Негізгі мәлімет"),
+                        ("Телефоны", "+7 701 573 11 11", "", "Байланыс"),
+                        ("БСН", "220840023974", "", "Негізгі мәлімет"),
+                    ],
+                },
+                "rokos": {
+                    "k": "rokos", "t": "Рокос", "ids": ["470"], "at": "2026-12-30", "kz": "Шұжық өндірушісі.", "ru": "Производитель колбас.",
+                    "f": [("Түрі", "шұжық өндірушісі", "", "Негізгі мәлімет")],
+                },
+            }
+            products = {
+                "b1": {"i": "b1", "o": "bahandi", "q": "18907", "n": "Чизбургер говядина", "c": "бургер", "w": "260 г", "p": "1 650 ₸", "b": "", "h": "restaurant", "t": "", "f": ["ph1"]},
+                "b2": {"i": "b2", "o": "bahandi", "q": "", "n": "Heinz кетчуп", "c": "қосымша", "w": "25 г", "p": "200 ₸", "b": "", "h": "none", "t": "", "f": ["ph2"]},
+                "r1": {"i": "r1", "o": "rokos", "q": "470", "n": "Колбаса вареная говяжья", "c": "шұжық", "w": "1 кг", "p": "", "b": "", "h": "listed", "t": "", "f": ["ph3"]},
+                "r2": {"i": "r2", "o": "rokos", "q": "", "n": "Гурман Свинина", "c": "деликатес", "w": "400 г", "p": "", "b": "", "h": "pork", "t": "", "f": []},
+            }
+            org_catalog._install(orgs, products)
+            snap = [
+                {"k": "18907", "data": {**db_core.CACHE["companies_by_id"]["18907"], "branches": [{"city": "Алматы", "address": "Абай даңғ., 44", "lat": 43.24, "lon": 76.91}]}},
+                {"k": "470", "data": db_core.CACHE["companies_by_id"]["470"]},
+            ]
+
+            st1, p1 = org_catalog.org_detail(None, "18907#0", lang="kz", today="2026-12-31", snapshot_items=snap)
+            self.assertEqual(st1, 200)
+            self.assertEqual(p1["variant"], "place")
+            self.assertEqual(p1["kind_label"], "Бургерхана")
+            self.assertEqual(p1["cert_number"], "000255")
+            self.assertEqual(p1["counts"]["certified"], 1)
+            self.assertEqual(p1["counts"]["uncertified"], 1)
+            self.assertEqual(p1["alert"]["level"], "warn")
+            self.assertEqual(p1["alert"]["filter"], "uncertified")
+            self.assertEqual(len(p1["branches"]), 1)
+            self.assertFalse(any("701" in f["value"] or f["name"] == "БСН" for f in p1["fields"]))
+
+            st2, p2 = org_catalog.org_detail(None, "470", lang="kz", today="2026-12-31", snapshot_items=snap)
+            self.assertEqual(st2, 200)
+            self.assertEqual(p2["variant"], "manufacturer")
+            self.assertEqual(p2["counts"]["pork"], 1)
+            self.assertEqual(p2["alert"]["level"], "pork")
+            self.assertEqual(p2["alert"]["filter"], "pork")
+            self.assertIn("Шошқа еті", p2["alert"]["title"])
+            self.assertIn("Шошқа еті қайсысында?", p2["suggestions"])
+
+            with mock.patch("db_core.load_cache"), \
+                 mock.patch("org_catalog.ready", return_value=True), \
+                 mock.patch("sync_core.fetch_snapshot", return_value={"items": snap}):
+                rc, body, ttl = mobile_api.route(None, "GET", "/v1/org/18907", {"lang": "kz"})
+                self.assertEqual(rc, 200)
+                self.assertEqual(body["org_key"], "bahandi")
+                self.assertEqual(ttl, 120)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
 
 if __name__ == '__main__':
     unittest.main()

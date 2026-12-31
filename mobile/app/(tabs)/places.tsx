@@ -30,6 +30,7 @@ import { ListCard, placeItem } from '../../src/places/ListCard';
 import { toPoints } from '../../src/places/points';
 import { MAP_FULL, PrimaryButton } from '../../src/places/PlacesParts';
 import { PlaceDetail, placesStore } from '../../src/places/store';
+import { placePageStore } from '../../src/places/placePageStore';
 import { shortName } from '../../src/places/tags';
 import { savedStore, useSaved } from '../../src/saved/savedStore';
 import { t } from '../../src/i18n';
@@ -380,7 +381,12 @@ export default function Places() {
             index={idx}
             savedIds={savedIds}
             onIndex={swiped}
-            onPress={choose}
+            onPress={(p) => {
+              tap(10);
+              Keyboard.dismiss();
+              placePageStore.open(p);
+              router.push({ pathname: '/place', params: { id: p.id } });
+            }}
             onToggleSave={toggleSave}
             onRouteMenu={setRouteFor}
           />

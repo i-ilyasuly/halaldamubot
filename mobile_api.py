@@ -127,6 +127,18 @@ def route(db, method, path, args, app_schema=None):
             args.get("radius_km", "2"), args.get("limit", "3"), today, args.get("kind", ""), args.get("brand", "")[:400], args.get("stopped") == "1")
         return status, payload, 0
 
+    if path == "/v1/org" or path.startswith("/v1/org/"):
+        import datetime
+        import org_catalog
+        from db_core import load_cache
+        load_cache()
+        org_catalog.ready(db)
+        raw_id = path[len("/v1/org/"):] if path.startswith("/v1/org/") else args.get("id", "")
+        lang = "ru" if args.get("lang") == "ru" else "kz"
+        snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
+        status, payload = org_catalog.org_detail(db, raw_id, lang=lang, today=datetime.date.today().isoformat(), snapshot_items=snap.get("items", []))
+        return status, payload, (120 if status == 200 else 0)
+
     if path == "/v1/auth/config":
         import mobile_auth
         status, payload = mobile_auth.handle_config()
