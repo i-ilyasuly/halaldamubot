@@ -588,6 +588,7 @@ def _extract_cert_number(fields, company):
             if grp == "Сертификат" and re.search(r"нөмір|номер", fn or "", re.I) and fv and not re.search(r"тізімде жоқ|табылмады", fv, re.I):
                 num = str(fv).strip()
                 break
+    num = re.split(r"[;(,\n]", num, maxsplit=1)[0].strip()
     return re.sub(r"^(?:№\s*|#\s*)", "", num).strip()
 
 
@@ -650,11 +651,13 @@ def _merge_branches(qmdb_ids, base_id, raw_doc, snapshot_items):
         })
 
     for it in snapshot_items or []:
-        k = str(it.get("k") or "")
+        k_raw = str(it.get("k") or "")
+        k_clean = re.sub(r"^c_", "", k_raw)
         d = it.get("data") or {}
-        sids = {str(x) for x in (d.get("source_ids") or [])}
-        if k not in want and not (sids & want):
+        sids = {re.sub(r"^c_", "", str(x)) for x in (d.get("source_ids") or [])}
+        if k_raw not in want and k_clean not in want and not (sids & want):
             continue
+        bid_prefix = k_clean or k_raw
         region = d.get("region_name") or d.get("region") or ""
         branches = [b for b in (d.get("branches") or []) if isinstance(b, dict) and b.get("address")]
         if branches:
@@ -662,9 +665,9 @@ def _merge_branches(qmdb_ids, base_id, raw_doc, snapshot_items):
                 b_city = str(b.get("city") or region).strip()
                 b_addr = str(b.get("address") or "").strip()
                 full_addr = b_addr if (not b_city or b_city.lower() in b_addr.lower()) else f"{b_city}, {b_addr}"
-                _add(f"{k}#{idx}", b.get("name") or "", b_city, full_addr, b.get("lat"), b.get("lon"))
+                _add(f"{bid_prefix}#{idx}", b.get("name") or "", b_city, full_addr, b.get("lat"), b.get("lon"))
         elif d.get("address"):
-            _add(k, "", region, d.get("address"), d.get("lat"), d.get("lon"))
+            _add(bid_prefix, "", region, d.get("address"), d.get("lat"), d.get("lon"))
 
     for idx, b in enumerate((raw_doc or {}).get("branches") or []):
         if isinstance(b, dict) and b.get("address"):
@@ -788,11 +791,16 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     snap_by_id = {}
     for it in snapshot_items or []:
         k = str(it.get("k") or "")
+        k_clean = re.sub(r"^c_", "", k)
         d = it.get("data") or {}
         if k:
             snap_by_id[k] = d
+        if k_clean:
+            snap_by_id[k_clean] = d
         for sid in d.get("source_ids") or []:
-            snap_by_id[str(sid)] = d
+            s = str(sid)
+            snap_by_id[s] = d
+            snap_by_id[re.sub(r"^c_", "", s)] = d
 
     qids = [str(i) for i in ((raw_doc or {}).get("qmdb_ids") or (slim or {}).get("ids") or []) if i]
     comp = snap_by_id.get(base_id) or _company(base_id)
@@ -927,13 +935,19 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
     categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
 
-    # 6. Мұқаба суреті (Hero): алдымен ең жақсы тауар суреті, болмаса мекеме суреті
+    # 6. Мұқаба суреті (Hero): тамақтануда алдымен өз тағамы, сосын кез келген өнім суреті, болмаса мекеме суреті
     logo_url = str((comp or {}).get("image_url") or "")
     cover_photo = ""
-    for p in products:
-        if p["photos"]:
-            cover_photo = f"{p['photos'][0]}_1080.webp"
-            break
+    if variant == "place":
+        for p in products:
+            if p["status"] == "restaurant" and p["photos"]:
+                cover_photo = f"{p['photos'][0]}_1080.webp"
+                break
+    if not cover_photo:
+        for p in products:
+            if p["photos"]:
+                cover_photo = f"{p['photos'][0]}_1080.webp"
+                break
     if not cover_photo:
         cover_photo = logo_url
 
@@ -942,12 +956,17 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     picked_branch = None
     if branch_part.isdigit() and int(branch_part) < len(branches):
         picked_branch = branches[int(branch_part)]
+    elif branches:
+        picked_branch = branches[0]
     city = (picked_branch or {}).get("city") or (comp or {}).get("region_name") or (comp or {}).get("region") or ""
     if not city:
         city = next((fv for fn, fv, _, _ in fields_raw if re.search(r"қала|өңір|город", fn or "", re.I)), "")
-    address = (picked_branch or {}).get("address") or (comp or {}).get("address") or (branches[0]["address"] if branches else "")
-    lat = (picked_branch or {}).get("lat") if picked_branch else (comp or {}).get("lat")
-    lon = (picked_branch or {}).get("lon") if picked_branch else (comp or {}).get("lon")
+    raw_comp_addr = str((comp or {}).get("address") or "").strip()
+    if len(raw_comp_addr) > 140 and ("\n" in raw_comp_addr or " · " in raw_comp_addr):
+        raw_comp_addr = re.split(r"[\r\n]+", raw_comp_addr)[0].strip()
+    address = (picked_branch or {}).get("address") or raw_comp_addr
+    lat = (picked_branch or {}).get("lat") if (picked_branch and picked_branch.get("lat") is not None) else (comp or {}).get("lat")
+    lon = (picked_branch or {}).get("lon") if (picked_branch and picked_branch.get("lon") is not None) else (comp or {}).get("lon")
 
     # 8. Паспорт өрістері (телефон, БСН, бақылаушы, сертификатсыз)
     safe_fields = [

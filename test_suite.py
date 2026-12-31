@@ -5637,7 +5637,10 @@ class TestScannerUpgrades(unittest.TestCase):
                 },
                 "rokos": {
                     "k": "rokos", "t": "Рокос", "ids": ["470"], "at": "2026-12-30", "kz": "Шұжық өндірушісі.", "ru": "Производитель колбас.",
-                    "f": [("Түрі", "шұжық өндірушісі", "", "Негізгі мәлімет")],
+                    "f": [
+                        ("Түрі", "шұжық өндірушісі", "", "Негізгі мәлімет"),
+                        ("Сертификат нөмірі", "000128 (Ақтөбе); № 000999 (Алматы)", "", "Сертификат"),
+                    ],
                 },
             }
             products = {
@@ -5648,8 +5651,8 @@ class TestScannerUpgrades(unittest.TestCase):
             }
             org_catalog._install(orgs, products)
             snap = [
-                {"k": "18907", "data": {**db_core.CACHE["companies_by_id"]["18907"], "branches": [{"city": "Алматы", "address": "Абай даңғ., 44", "lat": 43.24, "lon": 76.91}]}},
-                {"k": "470", "data": db_core.CACHE["companies_by_id"]["470"]},
+                {"k": "c_18907", "data": {**db_core.CACHE["companies_by_id"]["18907"], "address": "Алматы:\r\nАпорт · Ташкентский тракт\r\n" + "x" * 160, "branches": [{"city": "Алматы", "address": "Абай даңғ., 44", "lat": 43.24, "lon": 76.91}]}},
+                {"k": "c_470", "data": {**db_core.CACHE["companies_by_id"]["470"], "certificate_number": ""}},
             ]
 
             st1, p1 = org_catalog.org_detail(None, "18907#0", lang="kz", today="2026-12-31", snapshot_items=snap)
@@ -5662,11 +5665,13 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(p1["alert"]["level"], "warn")
             self.assertEqual(p1["alert"]["filter"], "uncertified")
             self.assertEqual(len(p1["branches"]), 1)
+            self.assertEqual(p1["address"], "Алматы, Абай даңғ., 44")
             self.assertFalse(any("701" in f["value"] or f["name"] == "БСН" for f in p1["fields"]))
 
             st2, p2 = org_catalog.org_detail(None, "470", lang="kz", today="2026-12-31", snapshot_items=snap)
             self.assertEqual(st2, 200)
             self.assertEqual(p2["variant"], "manufacturer")
+            self.assertEqual(p2["cert_number"], "000128")
             self.assertEqual(p2["counts"]["pork"], 1)
             self.assertEqual(p2["alert"]["level"], "pork")
             self.assertEqual(p2["alert"]["filter"], "pork")
