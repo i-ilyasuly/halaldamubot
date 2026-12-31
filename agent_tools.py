@@ -437,7 +437,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         clean_city = _safe_str(city, 80)
         safe_lim = _safe_limit(limit, default=8, lo=1, hi=15)
 
-        from search_logic import search_data, extract_city_from_text
+        from search_logic import search_data, extract_city_from_text, is_nationwide_manufacturer
         effective_city_raw = clean_city or ctx.user_city
         effective_city = ""
         city_stems = None
@@ -464,9 +464,11 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             if studied:
                 return {"query": clean_q, "found_by_another_spelling": True, "items": [], "studied": studied}
         all_cities = _detect_distinct_cities(companies)
+        all_nationwide = bool(companies) and all(is_nationwide_manufacturer(i) for i in companies)
 
-        # Егер пайдаланушы қаласы белгісіз болса және бренд 2+ қалада болса (тіпті 1 жазбада 10 қала жазылса да!) -> қаласын сұраймыз!
-        if not effective_city and len(all_cities) >= 2:
+        # Егер пайдаланушы қаласы белгісіз болса және мекеме (кафе/дүкен) 2+ қалада болса -> қаласын сұраймыз.
+        # Ал қапталған тауар өндірушісі (зауыт/бренд) болса — өнімі бүкіл елде сатылады, қала сұрамаймыз!
+        if not effective_city and len(all_cities) >= 2 and not all_nationwide:
             ctx.needs_city_clarification = True
             ctx.available_cities = list(all_cities[:12])
             return {
@@ -482,24 +484,49 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             }
 
         other_cities_count = 0
+        nationwide_bypass = False
+        branch_city_stems = city_stems
+        branch_effective_city = effective_city
         if city_stems:
             city_filtered = [i for i in companies if _match_company_city(i, city_stems)]
             if city_filtered:
                 other_cities_count = len(companies) - len(city_filtered)
                 companies = city_filtered
             else:
-                # Сақталған қалада филиал табылмады — басқа қалаларда бар екенін нақты хабарлаймыз
-                ctx.available_cities = list(all_cities[:10])
-                return {
-                    "query": clean_q,
-                    "city_filter": effective_city,
-                    "total_found_in_city": 0,
-                    "total_found_other_cities": len(companies),
-                    "available_cities": all_cities[:10],
-                    "items": [],
-                    # Цехы басқа қалада болса да, тауары мұнда сатылуы мүмкін: сертификаты сол тауарға да жүреді.
-                    **({"studied": studied} if (studied := _studied(ctx, clean_q)) else {}),
-                }
+                # Қалада тікелей зауыты/филиалы табылмады — бірақ тауар өндірушісі болса, оның өнімдері барлық қалада сатылады!
+                nationwide_hits = [i for i in companies if is_nationwide_manufacturer(i)]
+                if nationwide_hits:
+                    nationwide_bypass = True
+                    other_cities_count = len(nationwide_hits)
+                    companies = nationwide_hits
+                    branch_city_stems = None
+                    branch_effective_city = ""
+                else:
+                    # Сақталған қалада кафе/дүкен филиалы табылмады — басқа қалаларда бар екенін нақты хабарлаймыз
+                    ctx.available_cities = list(all_cities[:10])
+                    other_preview = [_compact_item(i) for i in companies[:3]]
+                    cities_str = ", ".join(all_cities[:6]) or (other_preview[0].get("region") if other_preview else "")
+                    out_miss = {
+                        "query": clean_q,
+                        "city_filter": effective_city,
+                        "total_found_in_city": 0,
+                        "total_found_other_cities": len(companies),
+                        "available_cities": all_cities[:10],
+                        "items": [],
+                        "other_city_items": other_preview,
+                        "note": (
+                            f"В городе {effective_city} филиал не найден, но запись есть в других регионах ({cities_str}). "
+                            "Если в other_city_items указан производитель товаров, назови его сертификат напрямую; "
+                            f"если это кафе или магазин — уточни, что филиала в {effective_city} нет, и укажи статус в {cities_str}."
+                            if ctx.lang == "ru"
+                            else f"{effective_city} қаласында филиалы табылмады, бірақ басқа өңірде тіркелген ({cities_str}). "
+                            "Егер other_city_items ішіндегі мекеме тауар өндірушісі болса, сертификатын тікелей айт; "
+                            f"ал кафе не дүкен болса — {effective_city} қаласында филиалы тіркелмегенін, бірақ {cities_str} өңіріндегі мәртебесін нақты көрсет."
+                        ),
+                        # Цехы басқа қалада болса да, тауары мұнда сатылуы мүмкін: сертификаты сол тауарға да жүреді.
+                        **({"studied": studied} if (studied := _studied(ctx, clean_q)) else {}),
+                    }
+                    return out_miss
 
         if active_only:
             companies = [i for i in companies if "Белсенді" in str(i.get("status") or "")]
@@ -509,7 +536,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             companies = exact_only
 
         # Көп-филиалды мекемелерді (Hani, Bahandi, Okadzaki т.б.) әр филиалы бөлек карточка болатындай ашамыз!
-        companies = _expand_companies_to_branches(companies, city_stems=city_stems, effective_city=effective_city)
+        companies = _expand_companies_to_branches(companies, city_stems=branch_city_stems, effective_city=branch_effective_city)
 
         total = len(companies)
         active_cnt = sum(1 for i in companies if "Белсенді" in str(i.get("status") or ""))
@@ -541,8 +568,28 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "expired_or_other_count": expired_cnt,
             "all_active": (total >= 2 and active_cnt == total),
             "numbered_buttons_attached": (len(shown) >= 2 and not ctx.is_mobile),
-            "items": [_compact_item(i, city_stems=city_stems, effective_city=effective_city) for i in shown],
+            "items": [_compact_item(i, city_stems=branch_city_stems, effective_city=branch_effective_city) for i in shown],
         }
+        if nationwide_bypass or all_nationwide:
+            res["nationwide_manufacturer"] = True
+            if nationwide_bypass:
+                regions_str = ", ".join(all_cities[:6]) or (res["items"][0].get("region") if res["items"] else "")
+                res["city_filter_bypassed_for_manufacturer"] = True
+                res["manufacturer_regions"] = all_cities[:6]
+                res["note"] = (
+                    f"Это производитель упакованных товаров (производство: {regions_str}). "
+                    "Даже если завод находится в другом городе, продукция продаётся по всему Казахстану и сертификат ДУМК действует во всех городах. "
+                    f"НИКОГДА не говори «в городе {effective_city} не найдено / не зарегистрировано» — сразу назови статус и срок сертификата "
+                    f"(при необходимости уточни регион производства: {regions_str})."
+                    if ctx.lang == "ru"
+                    else f"Бұл — қапталған тауар өндірушісі (өндіріс орны: {regions_str}). "
+                    "Зауыты/цехы басқа қалада орналасса да, өнімдері Қазақстан бойынша сатылады және ҚМДБ сертификаты барлық қаладағы тауарына бірдей жүреді. "
+                    f"«{effective_city} қаласында жоқ / тіркелмеген» деп ЕШҚАШАН айтпа — сертификаты мен мерзімін тікелей айт "
+                    f"(қажет болса өндірісі {regions_str} өңірінде тіркелгенін қоса атап өт)."
+                )
+                studied = _studied(ctx, clean_q)
+                if studied:
+                    res["studied"] = studied
         if total >= 2 and not ctx.is_mobile:
             more_part = (
                 f" Қалған филиалдарды төмендегі «Келесі» батырмасы арқылы көруге болады."
@@ -619,14 +666,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         else:
             ctx.notify("Санат бойынша ізделуде…", "Ищу по категории…")
 
-        from search_logic import detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
+        from search_logic import NATIONWIDE_PRODUCT_CATEGORIES, detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
         cat_key = detect_category_key_for_item(clean_cat) or clean_cat.lower()
         city_stems = None
         if clean_city:
             _, city_stems = extract_city_from_text(clean_city)
             if not city_stems:
                 city_stems = [clean_city.lower()[:5]]
-        items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=500)
+        include_nw = cat_key in NATIONWIDE_PRODUCT_CATEGORIES
+        items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=500, include_nationwide=include_nw)
         items = [i for i in items if "Белсенді" in str(i.get("status") or "")]  # базадағы белгі ескірсе де, бүгінгі күнмен есептелген мәртебе шешеді
         items[:5] = [_only_in_city(i, city_stems) for i in items[:5]]
         ctx.record_items_hints(items[:5], category=cat_key)
@@ -638,6 +686,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": len(items) >= 2,
             "items": [_compact_item(i) for i in items[:min(safe_lim, 5)]],
         }
+        if include_nw and city_stems and items and any(not _match_company_city(i, city_stems) for i in items[:min(safe_lim, 5)]):
+            res["includes_nationwide_manufacturers"] = True
+            res["note"] = (
+                "В списке есть сертифицированные производители из других регионов Казахстана — их упакованные товары продаются по всей стране, "
+                "поэтому не говори, что их нет в городе пользователя."
+                if ctx.lang == "ru"
+                else "Тізімде Қазақстанның басқа өңірлеріндегі сертификатты өндірушілер де бар — олардың қапталған өнімдері бүкіл елде сатылады, "
+                "сондықтан «сіздің қалаңызда жоқ» демей, өндіріс өңірін қажет болса атап көрсет."
+            )
         if cat_key == "store":
             if items:
                 res["note"] = (

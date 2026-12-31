@@ -616,6 +616,23 @@ _REST_RE = re.compile(r"кафе|мейрамхана|ресторан|бург�
 _STORE_RE = re.compile(r"дүкен|магазин|маркет|супермаркет|бутик|лавка", re.I)
 
 
+def is_manufacturer(qmdb_id):
+    """Зерттелген паспорты бойынша ҚМДБ жазбасы қапталған тауар өндірушісі ме -> True / False / None."""
+    key = org_of(qmdb_id)
+    if not key:
+        return None
+    o = (_S.get("orgs") or {}).get(key) or {}
+    type_text = " ".join(fv for fn, fv, _, _ in (o.get("f") or []) if fn in ("Түрі", "Қызмет түрі", "Не сатады"))
+    if _MANUF_RE.search(type_text):
+        return True
+    if _REST_RE.search(type_text) or _STORE_RE.search(type_text):
+        return False
+    prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key]
+    if prods and not any(p["h"] == "restaurant" for p in prods):
+        return True
+    return None
+
+
 def _cap_first(s):
     s = (s or "").strip()
     return s[0].upper() + s[1:] if s else ""

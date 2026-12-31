@@ -621,11 +621,73 @@ def _company_city_blob(c):
     return " ".join(parts).lower()
 
 
-def search_by_category(category_key, city_stems=None, active_only=True, limit=30):
+# Қапталған тауар санаттары: зауыты басқа қалада болса да, өнімі бүкіл Қазақстанда сатылады.
+NATIONWIDE_PRODUCT_CATEGORIES = frozenset({"sausage", "poultry", "dairy", "drinks", "semifinished", "confectionery"})
+
+_FOREIGN_REGION_RE = re.compile(
+    r"росси|рф\b|узбекист|өзбекст|кыргыз|қырғыз|беларус|турц|түрки|оаэ|баә|кита|қытай|"
+    r"герман|польш|украин|малайз|коре[яй]|азербайдж|таджик|тәжік|грузи|монгол|инди[яй]|"
+    r"италия|испания|франция|нидерланд|латвия|литва|эстония|болгария|венгрия|чехия|сша|usa",
+    re.I,
+)
+_MANUF_HINT_RE = re.compile(
+    r"өндіруші|өндіріс|зауыт|фабрика|комбинат|цех|производ|завод|птицефабр|молзавод|"
+    r"ет өңдеу|мясоперераб|құс\s+фабрик|сүт\s+зауыт|шұжық|колбас|полуфабрикат|жартылай\s+фабрикат|"
+    r"bottler|food\s+manufacturer|dairy|meat\s+union|beef\s+export|agroproduct|агропрод|"
+    r"ингредиент|ingredient|дрожжев|ашытқы|сусын|напитк|чипс|снек|макарон|ұн\s+тарт|мукомол|май\s+зауыт|маслозавод",
+    re.I,
+)
+_VENUE_HINT_RE = re.compile(
+    r"кафе|ресторан|мейрамхана|дәмхана|бургер|донер|doner|суши|sushi|пицц|pizza|асхана|кофейн|coffee|"
+    r"шайхана|shaihana|дүкен|магазин|маркет|market|лавка|fast\s*food|фаст\s*фуд|шаурм|shaurma|"
+    r"grill|гриль|мангал|mangal|плов|plov|лагман|lagman|самса|samsa|пирог|bakery|cake|торт|"
+    r"бру?нч|brunch|столов|кулинар|street\s*food|chicken|чикен|кәуап|шашлык|hall|бала\s*парк|park",
+    re.I,
+)
+
+
+def is_nationwide_manufacturer(company):
+    """Мекеме қалаға байланбаған, өнімі бүкіл елде сатылатын өндіруші (зауыт/бренд) ме -> bool."""
+    if not isinstance(company, dict):
+        return False
+    cat_type = str(company.get("category_type") or "").strip().lower()
+    if cat_type == "manufacturer":
+        return True
+    if cat_type in ("restaurant", "store"):
+        return False
+    try:
+        import org_catalog
+        if org_catalog.ready():
+            studied_flag = org_catalog.is_manufacturer(company.get("id"))
+            if studied_flag is not None:
+                return studied_flag
+    except Exception:
+        pass
+    region = str(company.get("region_name") or company.get("region") or "")
+    if _FOREIGN_REGION_RE.search(region):
+        return True
+    cats = company.get("categories") or []
+    cat_text = " ".join((c.get("name", "") if isinstance(c, dict) else str(c)) for c in cats) if isinstance(cats, list) else str(cats)
+    blob = " ".join([
+        str(company.get("title") or ""),
+        str(company.get("title_kz") or ""),
+        str(company.get("legal_name") or ""),
+        str(company.get("desc") or ""),
+        cat_text,
+    ])
+    if _VENUE_HINT_RE.search(blob):
+        return False
+    if _MANUF_HINT_RE.search(blob):
+        return True
+    return False
+
+
+def search_by_category(category_key, city_stems=None, active_only=True, limit=30, include_nationwide=False):
     """
     ҚМДБ базасынан берілген санат бойынша (және қала бойынша, егер көрсетілсе)
     белсенді халал мекемелер мен өндірушілер тізімін қайтарады.
     `category_type` ('store', 'restaurant'), `categories`, `region` және `branches` өрістерін ескереді.
+    include_nationwide=True болса, қапталған тауар санаттарында басқа қаладағы өндірушілер де қосылады (өз қаласы алда).
     """
     load_cache()
     raw_key = str(category_key or "").strip().lower()
@@ -640,6 +702,7 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
             return []
         keywords = [raw_key]
     want_type = _CATEGORY_TYPE_MAP.get(raw_key)
+    allow_nationwide = bool(include_nationwide and raw_key in NATIONWIDE_PRODUCT_CATEGORIES)
 
     from formatters import clean_display_title
     seen = {}
@@ -650,9 +713,11 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
                 continue
 
         # Қала сүзгісі (мекенжай, аймақ, қалалар және филиалдар бойынша)
+        in_city = True
         if city_stems:
             city_blob = _company_city_blob(c)
-            if not any(st in city_blob for st in city_stems):
+            in_city = any(st in city_blob for st in city_stems)
+            if not in_city and not (allow_nationwide and is_nationwide_manufacturer(c)):
                 continue
 
         cat_type = str(c.get("category_type") or "").strip().lower()
@@ -676,15 +741,18 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
 
         item = format_item_dict(c, "Мекеме")
         item["confidence"] = "exact" if in_cat else "fuzzy"
+        item["_in_city"] = in_city
         dedup_key = clean_text(clean_display_title(item["title"]))
         if not dedup_key:
             continue
         prev = seen.get(dedup_key)
-        if not prev or (in_cat and prev.get("confidence") != "exact"):
+        if not prev or (in_city and not prev.get("_in_city")) or (in_city == prev.get("_in_city") and in_cat and prev.get("confidence") != "exact"):
             seen[dedup_key] = item
 
     items = list(seen.values())
-    items.sort(key=lambda x: (0 if x.get("confidence") == "exact" else 1, x.get("title", "")))
+    items.sort(key=lambda x: (0 if x.get("_in_city", True) else 1, 0 if x.get("confidence") == "exact" else 1, x.get("title", "")))
+    for it in items:
+        it.pop("_in_city", None)
     return items[:limit]
 
 

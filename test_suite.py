@@ -5055,9 +5055,83 @@ class TestOrgCatalog(unittest.TestCase):
             self.assertIn("Natige", base_answer.compose([{"tool": "search_qmdb_companies", "args": {"query": "Нәтиже"}, "result": search(query="Нәтиже")}]))
             self.assertNotIn("studied", search(query="Мүлде бөтен атау", city="Алматы"))
         here = {"id": "2", "type": "Мекеме", "title": "Natige", "status": "Белсенді", "region": "Алматы қаласы", "address": "Алматы қ., Абай 1"}
-        with mock.patch("search_logic.search_data", return_value=[here]):
+        with mock.patch("search_logic.search_data", return_value=[here]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
             away = search(query="Нәтиже", city="Астана")
-            self.assertEqual((away["total_found_other_cities"], "Natige" in json.dumps(away["studied"], ensure_ascii=False)), (1, True))
+            self.assertEqual(away["total_found"], 1)
+            self.assertTrue(away.get("nationwide_manufacturer"))
+            self.assertTrue(away.get("city_filter_bypassed_for_manufacturer"))
+            self.assertIn("Natige", json.dumps(away["studied"], ensure_ascii=False))
+
+    def test_nationwide_manufacturers_bypass_city_filter_while_venues_keep_it(self):
+        """Өндіруші (Zigi-Zagi, шетелдік бренд, көп-қалалы зауыт) басқа қаладан да бірден табылады; кафе/дүкен қалаға бекітіледі."""
+        import agent_tools, db_core, search_logic
+
+        zigi = {"id": "901", "type": "Мекеме", "title": "«Zigi-Zagi»", "category_type": "manufacturer",
+                "status": "✅ Белсенді", "date_end": "04.09.2027", "region": "Астана", "address": "Астана, Өнеркәсіп 1"}
+        ctx_alm = agent_tools.AgentToolContext(chat_id=701, lang="kz", user_city="Алматы", is_mobile=True)
+        tools_alm = agent_tools.build_agent_tools(ctx_alm)
+        with mock.patch("search_logic.search_data", return_value=[zigi]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res = tools_alm["search_qmdb_companies"]("Zigi-Zagi")
+            self.assertEqual(res["total_found"], 1)
+            self.assertTrue(res.get("nationwide_manufacturer"))
+            self.assertTrue(res.get("city_filter_bypassed_for_manufacturer"))
+            self.assertEqual(res["items"][0]["region"], "Астана")
+            self.assertNotIn("total_found_other_cities", res)
+            self.assertIn("ЕШҚАШАН айтпа", res.get("note", ""))
+
+        # 2. Көп қалалы өндіруші (қаласы белгісіз қолданушы) -> «Қай қаладасыз?» деп сұрамайды!
+        multi_factory = [
+            {"id": "902", "type": "Мекеме", "title": "«Эмиль»", "category_type": "manufacturer", "status": "✅ Белсенді", "region": "Өскемен"},
+            {"id": "903", "type": "Мекеме", "title": "«Эмиль»", "category_type": "manufacturer", "status": "✅ Белсенді", "region": "Алматы"},
+        ]
+        ctx_nocity = agent_tools.AgentToolContext(chat_id=702, lang="kz", user_city="", is_mobile=True)
+        with mock.patch("search_logic.search_data", return_value=multi_factory), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res2 = agent_tools.build_agent_tools(ctx_nocity)["search_qmdb_companies"]("Эмиль")
+            self.assertFalse(res2.get("needs_user_city"))
+            self.assertEqual(res2["total_found"], 2)
+            self.assertTrue(res2.get("nationwide_manufacturer"))
+
+        # 3. Шетелдік бренд (category_type='other' болса да) -> өндіруші ретінде табылады
+        uz_brand = {"id": "904", "type": "Мекеме", "title": "«Crafers»", "category_type": "other",
+                    "status": "✅ Белсенді", "region": "Республика Узбекистан"}
+        with mock.patch("search_logic.search_data", return_value=[uz_brand]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res3 = tools_alm["search_qmdb_companies"]("Crafers")
+            self.assertEqual(res3["total_found"], 1)
+            self.assertTrue(res3.get("nationwide_manufacturer"))
+
+        # 4. Кафе/мейрамхана басқа қалада -> бұрынғыдай қала бойынша сүзіледі + other_city_items көрсетеді
+        cafe = {"id": "905", "type": "Мекеме", "title": "«Дәмді Кафе»", "category_type": "restaurant",
+                "status": "✅ Белсенді", "region": "Шымкент", "address": "Шымкент, Тәуке хан 10"}
+        with mock.patch("search_logic.search_data", return_value=[cafe]):
+            res4 = tools_alm["search_qmdb_companies"]("Дәмді Кафе")
+            self.assertEqual(res4.get("total_found_in_city"), 0)
+            self.assertEqual(res4.get("total_found_other_cities"), 1)
+            self.assertEqual(res4["other_city_items"][0]["region"], "Шымкент")
+
+        # 5. Санат іздеуі: «сусын» (Ақтау) -> басқа қаладағы өндірушіні де қосады; «кафе» (Ақтау) -> қоспайды
+        saved_companies = list(db_core.CACHE.get("companies") or [])
+        try:
+            db_core.CACHE["companies"] = [
+                {"id": "910", "title": "Zigi-Zagi", "category_type": "manufacturer", "categories": [{"name": "Напитки"}],
+                 "region_name": "Астана", "address": "Астана", "certificate_status": "active"},
+                {"id": "911", "title": "Астана Кафе", "category_type": "restaurant", "categories": [{"name": "Кафе"}],
+                 "region_name": "Астана", "address": "Астана", "certificate_status": "active"},
+            ]
+            ctx_aktau = agent_tools.AgentToolContext(chat_id=703, lang="kz", user_city="Ақтау", is_mobile=True)
+            t_aktau = agent_tools.build_agent_tools(ctx_aktau)
+            with mock.patch("search_logic.load_cache"):
+                drinks = t_aktau["search_by_category"]("сусын", city="Ақтау")
+                cafes = t_aktau["search_by_category"]("кафе", city="Ақтау")
+            self.assertEqual(drinks["total_found"], 1)
+            self.assertEqual(drinks["items"][0]["title"], "Zigi-Zagi")
+            self.assertTrue(drinks.get("includes_nationwide_manufacturers"))
+            self.assertEqual(cafes["total_found"], 0)
+        finally:
+            db_core.CACHE["companies"] = saved_companies
 
     def test_chat_shows_the_product_instead_of_the_company(self):
         import agent_core, agent_tools, mobile_chat
