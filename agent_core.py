@@ -1286,6 +1286,13 @@ def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, ex
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
         city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
         calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
+    if not calls:
+        try:
+            import org_catalog
+            if org_catalog.is_plain_water_query(text):
+                calls = [("search_qmdb_companies", {"query": text.strip()[:120]})]
+        except Exception:
+            pass
     if not calls and allow_fatwa and (route == "fatwa_ruling" or _RULING_ASKED.search(text)) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
         calls = [("search_qmdb_official_sites", {"query": text})]  # «Желатин халал ма?»: дәл осы сұрақтың ресми пәтуасы бар
     if not calls and not ctx.user_location and (route == "category_list" or (_LIST_ASKED.search(text) and not _NOT_LIST.search(text))):
