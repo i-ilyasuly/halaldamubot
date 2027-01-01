@@ -7,7 +7,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { SHADOW } from '../../src/theme/shadow';
-import { useHue } from '../../src/theme/hue';
 import { Snow, useFinger } from '../../src/snow/Snow';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
@@ -91,7 +90,6 @@ function SnowButton({ on, onPress }: { on: boolean; onPress: () => void }) {
 // Басып тұрғанда «Жаңа чат» атауы көрінеді, қолды жібергенде ашылады.
 function NewChatButton({ onPress }: { onPress: () => void }) {
   const { c } = useTheme();
-  const hue = useHue();
   const [hint, setHint] = useState(false);
   const held = useRef(false);
   return (
@@ -109,7 +107,7 @@ function NewChatButton({ onPress }: { onPress: () => void }) {
         delayLongPress={300}
         accessibilityRole="button" accessibilityLabel={t('hist.new')}
         style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}>
-        <Icon name="newchat" color={hue('newchat', c.iconMenu)} size={21} />
+        <Icon name="newchat" color={c.tabIconActive} size={21} />
       </Pressable>
     </View>
   );

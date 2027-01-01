@@ -53,7 +53,7 @@ function AccentPreview() {
           <Text style={{ ...type.labelStrong, color: c.brandSoftFg }}>Halal ma?</Text>
         </View>
         <View style={{ flex: 1 }} />
-        <Knob icon="newchat" color={c.brandSoftFg} />
+        <Knob icon="newchat" color={c.tabIconActive} />
       </View>
 
       {/* Сұрақ көпіршігі мен түсіндірме жауап */}

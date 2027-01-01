@@ -6,7 +6,7 @@ import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
 import { rowAddress } from '../places/address';
 import { ListCard } from '../places/ListCard';
-import { useHue } from '../theme/hue';
+import { VoiceBars } from '../components/VoiceBars';
 import { SHADOW } from '../theme/shadow';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
@@ -46,7 +46,6 @@ function Knob({ icon, color, size = 18 }: { icon: IconName; color: string; size?
 
 export function Sample({ snow }: { snow: boolean }) {
   const { c, scheme } = useTheme();
-  const hue = useHue();
   const html = `<p>${t('look.active', { d: SAMPLE.date_end })}</p><p>Дереккөз: <a href="https://halaldamu.kz">${t('look.src')}</a></p>`;
 
   return (
@@ -61,7 +60,7 @@ export function Sample({ snow }: { snow: boolean }) {
         <Knob icon="menu" color={c.iconMenu} />
         <View style={{ flex: 1 }} />
         <Knob icon={snow ? 'snow' : 'snowoff'} color={snow ? c.blue : c.textTertiary} />
-        <Knob icon="newchat" color={hue('newchat', c.iconMenu)} />
+        <Knob icon="newchat" color={c.tabIconActive} />
       </View>
 
       <View style={{ paddingHorizontal: PAD, paddingBottom: 14, gap: 12 }}>
@@ -85,8 +84,8 @@ export function Sample({ snow }: { snow: boolean }) {
           <Icon name="plus" color={c.iconPlus} size={17} />
         </View>
         <Text numberOfLines={1} style={{ flex: 1, ...type.body, color: c.textTertiary }}>{t('chat.placeholder')}</Text>
-        <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center', opacity: 0.6 }}>
-          <Icon name="arrowup" color={c.brandSoftFg} size={16} />
+        <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c.bgSurface2, alignItems: 'center', justifyContent: 'center' }}>
+          <VoiceBars on={false} color={c.iconPlus} />
         </View>
       </View>
       <View style={{ height: 12 }} />
