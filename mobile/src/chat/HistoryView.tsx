@@ -26,8 +26,8 @@ export function HistoryView({ top }: { top: number }) {
           <Icon name="chevL20" color={c.textPrimary} size={18} />
         </Pressable>
         <View style={{ flex: 1, height: 44, borderRadius: 22, ...field, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
-          <Icon name="search18" color={c.halalFg} size={18} />
-          <TextInput selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
+          <Icon name="search18" color={c.brandSoftFg} size={18} />
+          <TextInput selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg} value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
             accessibilityLabel={t('hist.search')} style={{ flex: 1, minWidth: 0, padding: 0, ...type.chat, lineHeight: undefined, color: c.textPrimary, outlineStyle: 'none' as never }} />
         </View>
       </View>
@@ -37,8 +37,8 @@ export function HistoryView({ top }: { top: number }) {
           : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(needle ? 'hist.results' : 'hist.empty')}</Text>}
       </ScrollView>
       <Pressable onPress={() => chatStore.newChat()} accessibilityRole="button" accessibilityLabel={t('hist.new')}
-        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.halalBg, alignItems: 'center', justifyContent: 'center', boxShadow: SHADOW.lift, opacity: dimmed(pressed) })}>
-        <Icon name="plus" color={c.halalFg} />
+        style={({ pressed }) => ({ position: 'absolute', right: 16, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center', boxShadow: SHADOW.lift, opacity: dimmed(pressed) })}>
+        <Icon name="plus" color={c.brandSoftFg} />
       </Pressable>
     </View>
   );

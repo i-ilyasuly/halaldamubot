@@ -109,9 +109,9 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
       {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
       {placed > 1 && !sorted ? (
         <Pressable disabled={busy} onPress={() => { setBusy(true); onNearest().finally(() => setBusy(false)); }} accessibilityRole="button"
-          style={({ pressed }) => ({ height: 36, borderRadius: 999, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: c.halalBg, opacity: busy || pressed ? 0.6 : 1 })}>
-          <Icon name="locate" color={c.halalFg} size={16} />
-          <Text style={{ ...type.bodyStrong, color: c.halalFg }}>{t('place.toMe')}</Text>
+          style={({ pressed }) => ({ height: 36, borderRadius: 999, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brandSoft, opacity: busy || pressed ? 0.6 : 1 })}>
+          <Icon name="locate" color={c.brandSoftFg} size={16} />
+          <Text style={{ ...type.bodyStrong, color: c.brandSoftFg }}>{t('place.toMe')}</Text>
         </Pressable>
       ) : null}
     </View>

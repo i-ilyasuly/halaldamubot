@@ -44,6 +44,7 @@ export function ScanLabel({ frame, tone, text, flip }: { frame: Rect4; tone: Sca
 
 /** Бос камерадағы нәзік бұрыш бағыттауышы: тауар танылған сәтте өшеді. */
 export function Viewfinder({ size = 236 }: { size?: number }) {
+  const { c: theme } = useTheme();
   const c = 28, r = 16, W = size - 4, H = size - 4;
   const corner = (x: number, y: number, sx: number, sy: number) => {
     const X = (v: number) => (x + sx * v).toFixed(2), Y = (v: number) => (y + sy * v).toFixed(2);
@@ -53,7 +54,7 @@ export function Viewfinder({ size = 236 }: { size?: number }) {
   return (
     <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} fill="none">
-        <Path transform="translate(2 2)" d={d} stroke="rgba(255,255,255,0.62)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+        <Path transform="translate(2 2)" d={d} stroke={theme.scannerFrame} strokeOpacity={0.85} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
       </Svg>
     </View>
   );

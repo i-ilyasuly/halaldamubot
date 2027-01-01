@@ -70,6 +70,7 @@
  "row": {
   "languages": "type-paragraph-character/translate:bulk",
   "sun": "weather/sun:bulk",
+  "palette": "design-tools/color-swatch:bulk",
   "bell": "notifications/notification:bulk",
   "database": "files/folder-open:bulk",
   "cloud-download": "computers-devices-electronics/cloud-add:bulk",

@@ -112,7 +112,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         multiline
         numberOfLines={Platform.OS === 'web' ? 1 : undefined}
         submitBehavior="newline"
-        selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg}
+        selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg}
         style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
           ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: SIDE.right, marginVertical: 9 }) }}
       />
@@ -127,9 +127,9 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
           </Pressable>
         ) : null}
         <Pressable onPress={busy ? onStop : onSend} accessibilityRole="button" accessibilityLabel="send" style={({ pressed }) => ({ opacity: dimmed(pressed) })}>
-          <View style={{ ...circle, backgroundColor: c.halalBg }}>
+          <View style={{ ...circle, backgroundColor: c.brandSoft }}>
             <Animated.View style={sendStyle}>
-              <Appear key={busy ? 'stop' : 'send'}><Icon name={busy ? 'stop' : 'arrowup'} color={c.halalFg} /></Appear>
+              <Appear key={busy ? 'stop' : 'send'}><Icon name={busy ? 'stop' : 'arrowup'} color={c.brandSoftFg} /></Appear>
             </Animated.View>
           </View>
         </Pressable>

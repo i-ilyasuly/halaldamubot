@@ -80,9 +80,9 @@ export default function DataScreen() {
         </Group>
         <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
         <Pressable onPress={update} disabled={busy} accessibilityRole="button" accessibilityState={{ busy }}
-          style={({ pressed }) => ({ height: 50, borderRadius: 999, flexDirection: 'row', gap: 9, backgroundColor: c.halalBg, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-          <UpdateIcon busy={busy} color={c.halalFg} />
-          <Text style={{ ...type.chatStrong, color: c.halalFg }}>{t('data.now')}</Text>
+          style={({ pressed }) => ({ height: 50, borderRadius: 999, flexDirection: 'row', gap: 9, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <UpdateIcon busy={busy} color={c.brandSoftFg} />
+          <Text style={{ ...type.chatStrong, color: c.brandSoftFg }}>{t('data.now')}</Text>
         </Pressable>
       </ScrollView>
     </View>

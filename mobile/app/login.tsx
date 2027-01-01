@@ -6,7 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { fetchAuthConfig } from '../src/auth/api';
 import { AuthErrorView } from '../src/auth/AuthErrorView';
 import { AuthHero } from '../src/auth/AuthHero';
-import { AUTH_THEME } from '../src/auth/authTheme';
+import { useAuthTheme } from '../src/auth/authTheme';
 import { useAuth } from '../src/auth/authStore';
 import { AppleBrandIcon, GoogleBrandIcon, TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { signInWithGoogle } from '../src/auth/google';
@@ -25,7 +25,7 @@ export default function LoginScreen() {
   const auth = useAuth();
   const prefs = usePrefs();
   const { c, scheme } = useTheme();
-  const at = AUTH_THEME[scheme];
+  const at = useAuthTheme();
   const top = useTopInset();
   const ins = useSafeAreaInsets();
 

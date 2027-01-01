@@ -123,6 +123,7 @@ export default function Profile() {
         <Group title={t('prof.gApp')}>
           <Row icon="languages" tint="blue" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
           <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => router.navigate('/look')} />
+          <Row icon="palette" tint="pink" label={t('prof.accent')} value={t(`accent.${prefs.accent}` as const)} chevron onPress={() => router.navigate('/accent')} />
           <Row icon="map-pin" tint="red" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
           <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>

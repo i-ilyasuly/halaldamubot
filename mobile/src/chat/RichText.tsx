@@ -387,7 +387,7 @@ function Inline({ n }: { n: Node | string }) {
       return (
         <Text
           onPress={canOpen ? () => { tap(8); chatCtx.onOpenOrg!(oid, label); } : undefined}
-          style={{ fontFamily: font.semibold, color: canOpen ? STATUS[scheme].active.fg : c.textPrimary }}
+          style={{ fontFamily: font.semibold, color: canOpen ? c.brandLink : c.textPrimary }}
         >
           {kids}
         </Text>
@@ -399,7 +399,7 @@ function Inline({ n }: { n: Node | string }) {
         return (
           <Text
             onPress={onTap}
-            style={{ fontFamily: font.semibold, color: STATUS[scheme].active.fg }}
+            style={{ fontFamily: font.semibold, color: c.brandLink }}
           >
             {kids}
           </Text>

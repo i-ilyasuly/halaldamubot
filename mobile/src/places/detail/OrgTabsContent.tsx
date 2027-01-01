@@ -353,7 +353,6 @@ export function ProductsTab({
         {['all', ...detail.categories].map((cat) => {
           const active = category === cat;
           const label = cat === 'all' ? t('org.all') : cat;
-          const green = STATUS[scheme].active;
           return (
             <Pressable
               key={cat}
@@ -366,14 +365,14 @@ export function ProductsTab({
                 borderRadius: 999,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: active ? green.bg : c.bgSurface,
+                backgroundColor: active ? c.brandSoft : c.bgSurface,
                 opacity: dimmed(pressed),
               })}
             >
               <Text
                 style={{
                   ...(active ? type.footnoteStrong : type.footnoteMedium),
-                  color: active ? green.fg : c.textPrimary,
+                  color: active ? c.brandSoftFg : c.textPrimary,
                 }}
               >
                 {label}
@@ -628,15 +627,15 @@ export function BranchesTab({
               height: 36,
               paddingHorizontal: 12,
               borderRadius: 999,
-              backgroundColor: c.halalBg,
+              backgroundColor: c.brandSoft,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 5,
               opacity: dimmed(pressed),
             })}
           >
-            <Glyph name="routing-2" color={c.halalFg} size={15} />
-            <Text style={{ ...type.footnoteStrong, color: c.halalFg }}>{t('org.branchRoute')}</Text>
+            <Glyph name="routing-2" color={c.brandSoftFg} size={15} />
+            <Text style={{ ...type.footnoteStrong, color: c.brandSoftFg }}>{t('org.branchRoute')}</Text>
           </Pressable>
         </View>
       ))}
@@ -777,7 +776,7 @@ export function ProductDetailModal({
                   opacity: dimmed(pressed),
                 })}
               >
-                <Glyph name="shop" color={c.halalFg} size={18} />
+                <Glyph name="shop" color={c.brandSoftFg} size={18} />
                 <Text numberOfLines={1} style={{ flexShrink: 1, ...type.bodyStrong, color: c.textPrimary }}>
                   {brandTitle ? `${brandTitle} · ${t('prod.viewAll')}` : t('prod.viewAll')}
                 </Text>
@@ -796,7 +795,7 @@ export function ProductDetailModal({
               style={({ pressed }) => ({
                 height: 48,
                 borderRadius: 999,
-                backgroundColor: c.halalBg,
+                backgroundColor: c.brandSoft,
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -804,8 +803,8 @@ export function ProductDetailModal({
                 opacity: dimmed(pressed),
               })}
             >
-              <Glyph name="magic-star" color={c.halalFg} size={18} />
-              <Text style={{ ...type.heading, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
+              <Glyph name="magic-star" color={c.brandSoftFg} size={18} />
+              <Text style={{ ...type.heading, color: c.brandSoftFg }}>{t('org.askAboutProduct')}</Text>
             </Pressable>
           </View>
         </View>

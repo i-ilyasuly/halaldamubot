@@ -5,14 +5,14 @@ import { t } from '../i18n';
 import { SHADOW } from '../theme/shadow';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
-import { AUTH_THEME } from './authTheme';
+import { useAuthTheme } from './authTheme';
 
 const LOGO = require('../../assets/icon.png');
 
 export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: number) => void }) {
   const { width } = useWindowDimensions();
   const { c, scheme } = useTheme();
-  const at = AUTH_THEME[scheme];
+  const at = useAuthTheme();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const floatAnim = useRef(new Animated.Value(0)).current;
   const userTouched = useRef(false);

@@ -85,8 +85,8 @@ export function Sample({ snow }: { snow: boolean }) {
           <Icon name="plus" color={c.iconPlus} size={17} />
         </View>
         <Text numberOfLines={1} style={{ flex: 1, ...type.body, color: c.textTertiary }}>{t('chat.placeholder')}</Text>
-        <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c.halalBg, alignItems: 'center', justifyContent: 'center', opacity: 0.6 }}>
-          <Icon name="arrowup" color={c.halalFg} size={16} />
+        <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center', opacity: 0.6 }}>
+          <Icon name="arrowup" color={c.brandSoftFg} size={16} />
         </View>
       </View>
       <View style={{ height: 12 }} />

@@ -1,10 +1,8 @@
-import { colors, hexAlpha, type ColorScheme } from '../theme/tokens';
+import { colors, hexAlpha, type Colors, type ColorScheme } from '../theme/tokens';
+import { useTheme } from '../theme/useTheme';
 
-// Кіру экрандарының түстері: барлығы palette.ts → tokens.ts жүйесінен алынады (+ Telegram бренд көгі).
-const L = colors.light;
-const D = colors.dark;
-
-export const AUTH_THEME: Record<ColorScheme, {
+// Кіру экрандарының түстері: таңдалған акцент пен palette.ts → tokens.ts жүйесінен алынады (+ Telegram бренд көгі).
+export type AuthTheme = {
   stageTop: string;
   stageMid: string;
   halo: string;
@@ -21,41 +19,36 @@ export const AUTH_THEME: Record<ColorScheme, {
   errSoft: string;
   errFg: string;
   blueAccent: string;
-}> = {
-  light: {
-    stageTop: L.halalBg,
-    stageMid: L.bgSurface,
-    halo: hexAlpha(L.brandPrimary, 0.12),
-    tgBg: L.waterBg,
-    tgFg: L.waterFg,
-    tgBorder: hexAlpha(L.blue, 0.30),
-    segOn: L.brandPrimary,
-    segOff: L.borderDefault,
-    greenBtn: L.brandPrimary,
-    greenBtnFg: L.textOnBrand,
-    greenSoft: L.halalBg,
-    greenFg: L.halalFg,
-    greenIcon: L.halalIcon,
-    errSoft: L.haramBg,
-    errFg: L.haramFg,
-    blueAccent: '#2aabee', // Telegram ресми бренд түсі
-  },
-  dark: {
-    stageTop: D.halalBg,
-    stageMid: D.bgSurface,
-    halo: hexAlpha(D.brandPrimary, 0.14),
-    tgBg: D.waterBg,
-    tgFg: D.waterFg,
-    tgBorder: hexAlpha(D.blue, 0.28),
-    segOn: D.brandPrimary,
-    segOff: D.borderDefault,
-    greenBtn: D.brandPrimary,
-    greenBtnFg: D.textOnBrand,
-    greenSoft: D.halalBg,
-    greenFg: D.halalFg,
-    greenIcon: D.halalIcon,
-    errSoft: D.haramBg,
-    errFg: D.haramFg,
-    blueAccent: '#5bc5f8', // Telegram бренд түсі (түнгі)
-  },
+};
+
+export function authThemeFor(c: Colors, scheme: ColorScheme): AuthTheme {
+  const dark = scheme === 'dark';
+  return {
+    stageTop: c.brandSoft,
+    stageMid: c.bgSurface,
+    halo: hexAlpha(c.brandPrimary, dark ? 0.14 : 0.12),
+    tgBg: c.waterBg,
+    tgFg: c.waterFg,
+    tgBorder: hexAlpha(c.blue, dark ? 0.28 : 0.30),
+    segOn: c.brandPrimary,
+    segOff: c.borderDefault,
+    greenBtn: c.brandPrimary,
+    greenBtnFg: c.textOnBrand,
+    greenSoft: c.brandSoft,
+    greenFg: c.brandSoftFg,
+    greenIcon: c.brandPrimary,
+    errSoft: c.haramBg,
+    errFg: c.haramFg,
+    blueAccent: dark ? '#5bc5f8' : '#2aabee', // Telegram ресми бренд түсі
+  };
+}
+
+export function useAuthTheme(): AuthTheme {
+  const { c, scheme } = useTheme();
+  return authThemeFor(c, scheme);
+}
+
+export const AUTH_THEME: Record<ColorScheme, AuthTheme> = {
+  light: authThemeFor(colors.light, 'light'),
+  dark: authThemeFor(colors.dark, 'dark'),
 };

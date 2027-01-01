@@ -97,8 +97,8 @@ function NewChatButton({ onPress }: { onPress: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {hint ? (
-        <Animated.View entering={show} style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, backgroundColor: c.halalBg, justifyContent: 'center' }}>
-          <Text style={{ ...type.footnoteStrong, color: c.halalFg }}>{t('hist.new')}</Text>
+        <Animated.View entering={show} style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, backgroundColor: c.brandSoft, justifyContent: 'center' }}>
+          <Text style={{ ...type.footnoteStrong, color: c.brandSoftFg }}>{t('hist.new')}</Text>
         </Animated.View>
       ) : null}
       <Pressable

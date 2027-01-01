@@ -142,14 +142,14 @@ export function UpdateGate() {
       {/* Жоғарғы бренд және нұсқа жолағы */}
       <View style={styles.topRow}>
         <View style={styles.brandRow}>
-          <BrandEmblem fg={c.halalFg} bg={c.halalBg} />
+          <BrandEmblem fg={c.brandSoftFg} bg={c.brandSoft} />
           <Text style={[type.heading, { color: c.textPrimary }]}>Halal ma?</Text>
         </View>
         {targetVersion ? (
           <View style={[styles.verPill, { backgroundColor: c.bgSurface, borderColor: c.borderDefault }]}>
             <Text style={[type.label, { color: c.textSecondary }]}>v{APP_VERSION}</Text>
             <Glyph name="arrow-right-02-linear" color={c.textTertiary} size={12} />
-            <Text style={[type.labelStrong, { color: c.halalFg }]}>v{targetVersion}</Text>
+            <Text style={[type.labelStrong, { color: c.brandSoftFg }]}>v{targetVersion}</Text>
           </View>
         ) : null}
       </View>
@@ -162,10 +162,10 @@ export function UpdateGate() {
       >
         {/* Бас тақырып және иконка */}
         <View style={styles.hero}>
-          <View style={[styles.heroTile, { backgroundColor: c.halalBg }]}>
-            <Glyph name="import-arrow-01" color={tints.green} size={32} />
-            <View style={[styles.heroBadge, { backgroundColor: tints.green }]}>
-              <Text style={[type.micro, { color: '#ffffff', fontWeight: '700' }]}>
+          <View style={[styles.heroTile, { backgroundColor: c.brandSoft }]}>
+            <Glyph name="import-arrow-01" color={c.brandPrimary} size={32} />
+            <View style={[styles.heroBadge, { backgroundColor: c.brandPrimary }]}>
+              <Text style={[type.micro, { color: c.textOnBrand, fontWeight: '700' }]}>
                 {targetVersion ? `v${targetVersion.split('.').slice(0, 2).join('.')}` : 'NEW'}
               </Text>
             </View>
@@ -224,9 +224,9 @@ export function UpdateGate() {
         </View>
 
         {/* Деректер сақталатыны туралы сенім жолағы */}
-        <View style={[styles.reassureBar, { backgroundColor: c.halalBg }]}>
-          <Glyph name="shield-tick" color={c.halalFg} size={18} />
-          <Text style={[type.label, styles.reassureText, { color: c.halalFg }]}>
+        <View style={[styles.reassureBar, { backgroundColor: c.brandSoft }]}>
+          <Glyph name="shield-tick" color={c.brandSoftFg} size={18} />
+          <Text style={[type.label, styles.reassureText, { color: c.brandSoftFg }]}>
             {t('update.reassurance')}
           </Text>
         </View>

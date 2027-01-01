@@ -112,8 +112,8 @@ export function ScannerCard({
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
       {saveKey ? (
         <Pressable onPress={toggleSave} accessibilityRole="button" accessibilityLabel={t(isSaved ? 'map.saved' : 'map.save')} hitSlop={8}
-          style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, backgroundColor: isSaved ? c.halalBg : c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name="bookmark" color={isSaved ? c.halalFg : c.textSecondary} size={15} />
+          style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, backgroundColor: isSaved ? c.brandSoft : c.bgSurface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
+          <Icon name="bookmark" color={isSaved ? c.brandSoftFg : c.textSecondary} size={15} />
         </Pressable>
       ) : null}
       {onDismiss ? (

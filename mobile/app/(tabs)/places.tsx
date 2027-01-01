@@ -336,7 +336,6 @@ export default function Places() {
     { value: 'yandex', label: t('map.routeYandex') },
     { value: 'google', label: t('map.routeGoogle') },
   ], []);
-  const green = STATUS[scheme].active;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bgSurface2 }}>
@@ -423,9 +422,9 @@ export default function Places() {
                   const dotColor = STATUS[scheme][kindOf(item.tone)].icon;
                   return (
                     <Pressable key={item.id} onPress={() => { tap(10); target(item); }}
-                      style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: on ? green.bg : c.bgSurface, opacity: dimmed(pressed) })}>
+                      style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: on ? c.brandSoft : c.bgSurface, opacity: dimmed(pressed) })}>
                       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dotColor }} />
-                      <Text numberOfLines={1} style={{ maxWidth: 140, ...type.labelMedium, color: on ? green.fg : c.textPrimary }}>{shortName(item.title)}</Text>
+                      <Text numberOfLines={1} style={{ maxWidth: 140, ...type.labelMedium, color: on ? c.brandSoftFg : c.textPrimary }}>{shortName(item.title)}</Text>
                     </Pressable>
                   );
                 })}

@@ -170,7 +170,7 @@ export function OrgHero({
             width: 40,
             height: 40,
             borderRadius: 20,
-            backgroundColor: saved ? STATUS[scheme].active.bg : circleBg,
+            backgroundColor: saved ? c.brandSoft : circleBg,
             borderWidth: saved ? 0 : 1,
             borderColor: circleBorder,
             alignItems: 'center',
@@ -180,7 +180,7 @@ export function OrgHero({
           })}
         >
           {saved ? (
-            <Icon name="bookmark" color={STATUS[scheme].active.icon} size={19} />
+            <Icon name="bookmark" color={c.brandSoftFg} size={19} />
           ) : (
             <BookmarkPlusIcon color={c.textSecondary} size={20} />
           )}
@@ -553,8 +553,7 @@ export function OrgBottomDock({
   onShare: () => void;
   bottomOffset: number;
 }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   const hasText = askValue.trim().length > 0;
   const dockH = scrolled ? (suggestions.length ? 108 : 66) : 66;
 
@@ -597,7 +596,7 @@ export function OrgBottomDock({
                     boxShadow: SHADOW.lift,
                   })}
                 >
-                  <Glyph name="magic-star" color={green.icon} size={15} />
+                  <Glyph name="magic-star" color={c.brandPrimary} size={15} />
                   <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: c.textPrimary }}>
                     {q}
                   </Text>
@@ -621,7 +620,7 @@ export function OrgBottomDock({
             }}
           >
             <View style={{ flexShrink: 0 }}>
-              <Glyph name="magic-star" color={green.icon} size={19} />
+              <Glyph name="magic-star" color={c.brandPrimary} size={19} />
             </View>
             <TextInput
               value={askValue}
@@ -631,8 +630,8 @@ export function OrgBottomDock({
               returnKeyType="send"
               onSubmitEditing={onAskSubmit}
               selectionColor={c.select}
-              cursorColor={c.halalFg}
-              selectionHandleColor={c.halalFg}
+              cursorColor={c.brandSoftFg}
+              selectionHandleColor={c.brandSoftFg}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -651,13 +650,13 @@ export function OrgBottomDock({
                 height: 38,
                 borderRadius: 19,
                 flexShrink: 0,
-                backgroundColor: c.halalBg,
+                backgroundColor: c.brandSoft,
                 alignItems: 'center',
                 justifyContent: 'center',
                 opacity: hasText ? dimmed(pressed) : 0.72,
               })}
             >
-              <Glyph name="send-2" color={c.halalFg} size={18} />
+              <Glyph name="send-2" color={c.brandSoftFg} size={18} />
             </Pressable>
           </View>
         </View>

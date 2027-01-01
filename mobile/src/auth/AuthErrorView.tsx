@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
-import { AUTH_THEME } from './authTheme';
+import { useAuthTheme } from './authTheme';
 
 export function AuthErrorView({
   message,
@@ -20,8 +20,8 @@ export function AuthErrorView({
   onBack: () => void;
   busy?: boolean;
 }) {
-  const { c, scheme } = useTheme();
-  const at = AUTH_THEME[scheme];
+  const { c } = useTheme();
+  const at = useAuthTheme();
   const top = useTopInset();
   const ins = useSafeAreaInsets();
   return (

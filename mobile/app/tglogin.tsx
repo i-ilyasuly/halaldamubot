@@ -5,7 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { authTelegramOidc, fetchAuthConfig } from '../src/auth/api';
 import { AuthErrorView } from '../src/auth/AuthErrorView';
 import { authStore } from '../src/auth/authStore';
-import { AUTH_THEME } from '../src/auth/authTheme';
+import { useAuthTheme } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { finishTelegramOidc, getOfficialTelegramConfig, startTelegramOidc, TgOidcError } from '../src/auth/telegramLogin';
 import { t } from '../src/i18n';
@@ -15,8 +15,8 @@ import { useTheme } from '../src/theme/useTheme';
 const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
 
 export default function TelegramOidcReturn() {
-  const { c, scheme } = useTheme();
-  const at = AUTH_THEME[scheme];
+  const { c } = useTheme();
+  const at = useAuthTheme();
   const params = useLocalSearchParams<{ code?: string | string[]; error?: string | string[]; state?: string | string[] }>();
   const code = first(params.code);
   const error = first(params.error);

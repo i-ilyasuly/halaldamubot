@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pollTelegramLink, startTelegramLink, TgLinkStart } from '../src/auth/api';
 import { AuthErrorView } from '../src/auth/AuthErrorView';
 import { authStore } from '../src/auth/authStore';
-import { AUTH_THEME } from '../src/auth/authTheme';
+import { useAuthTheme } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { Icon } from '../src/components/Icon';
 import { t } from '../src/i18n';
@@ -25,7 +25,7 @@ export default function TelegramWaitScreen() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const fromProfile = from === 'profile';
   const { c, scheme } = useTheme();
-  const at = AUTH_THEME[scheme];
+  const at = useAuthTheme();
   const top = useTopInset();
   const ins = useSafeAreaInsets();
 

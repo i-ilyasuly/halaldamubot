@@ -12,14 +12,9 @@ import { useTheme } from '../theme/useTheme';
 import { t } from '../i18n';
 import { bandCenter, layoutText, shineLine } from '../thinking/model';
 import { ShineText, Tone, useShineClock } from '../thinking/Thinking';
-import { colors } from '../theme/tokens';
 import { WavingHand } from './WavingHand';
 
-// Сұрғылт жазу, ішімен бірыңғай Emerald түс жүреді.
-const TONE: Record<'light' | 'dark', Tone> = {
-  light: { text: colors.light.textTertiary, light: colors.light.halalIcon },
-  dark: { text: colors.dark.textTertiary, light: colors.dark.halalIcon },
-};
+// Сұрғылт жазу, ішімен таңдалған акцент түсі жүреді.
 const HAND = 1.35, GAP = 0.32; // қол белгісі мен арасы, em
 const ROW = 44, STEM_X = 19, TURN = 6, NODE_X = 27;
 
@@ -103,7 +98,7 @@ export function ChatEmpty({ compact, onPick }: { compact: boolean; onPick: (text
     });
     return () => sub.remove();
   }, []);
-  const tone = TONE[scheme];
+  const tone: Tone = { text: c.textTertiary, light: c.brandPrimary };
   return (
     <Appear style={{ flex: 1 }}>
       <View style={{ flex: 1 }} />

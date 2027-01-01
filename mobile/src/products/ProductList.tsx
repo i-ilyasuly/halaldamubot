@@ -3,7 +3,6 @@ import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { dimmed } from '../theme/motion';
-import { STATUS } from '../theme/status';
 import { t } from '../i18n';
 import { Glyph } from '../components/Glyph';
 import { Icon } from '../components/Icon';
@@ -144,8 +143,7 @@ export function ProductList({
   onSelectProduct?: (p: ApiProduct) => void;
   hideHeader?: boolean;
 }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   const firstOrg = items.find((p) => p.org)?.org ?? '';
   const rawOrgTitle = items.find((p) => p.org === firstOrg)?.org_title ?? '';
   const firstOrgTitle = cleanBrandTitle(rawOrgTitle) || rawOrgTitle;
@@ -166,10 +164,10 @@ export function ProductList({
             accessibilityLabel={t('prod.viewAll')}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: dimmed(pressed) })}
           >
-            <Text style={{ ...type.footnoteStrong, color: green.fg }}>
+            <Text style={{ ...type.footnoteStrong, color: c.brandSoftFg }}>
               {t('prod.viewAll')}
             </Text>
-            <Icon name="chevR" color={green.fg} size={14} />
+            <Icon name="chevR" color={c.brandSoftFg} size={14} />
           </Pressable>
         </View>
       ) : null}

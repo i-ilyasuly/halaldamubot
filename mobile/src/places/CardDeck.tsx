@@ -7,7 +7,6 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
 import { SHADOW } from '../theme/shadow';
-import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
 import { openRoute, sharePlace } from './actions';
 import { GisButton } from './GisButton';
@@ -29,8 +28,7 @@ const Card = React.memo(function Card({
   onToggleSave?: (p: PlaceDetail) => void;
   onRouteMenu?: (p: PlaceDetail) => void;
 }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   return (
     <Pressable onPress={() => onPress(p)} style={{ width: w, padding: 10, gap: 8, borderRadius: 18, backgroundColor: c.bgBase, boxShadow: SHADOW.lift }}>
       <PlaceHead
@@ -45,9 +43,9 @@ const Card = React.memo(function Card({
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={t(saved ? 'map.saved' : 'map.save')}
-            style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: saved ? green.bg : 'transparent', opacity: dimmed(pressed) })}
+            style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: saved ? c.brandSoft : 'transparent', opacity: dimmed(pressed) })}
           >
-            <Icon name="bookmark" color={saved ? green.fg : c.textTertiary} size={18} />
+            <Icon name="bookmark" color={saved ? c.brandSoftFg : c.textTertiary} size={18} />
           </Pressable>
         ) : undefined}
       />

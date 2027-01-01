@@ -734,8 +734,8 @@ export function LiveScanner() {
       {/* Оң жақ қалқымалы құралдар: 1×/2× зум, құрамын ЖИ-ге түсіру. */}
       <View style={{ position: 'absolute', right: 14, top: insets.top + 66, gap: 8, alignItems: 'center' }}>
         <Pressable onPress={() => setZoomed((v) => !v)} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
-          style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? '#ffffff' : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
-          <Text allowFontScaling={false} style={{ ...type.labelStrong, color: zoomed ? '#121815' : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
+          style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? c.brandPrimary : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
+          <Text allowFontScaling={false} style={{ ...type.labelStrong, color: zoomed ? c.textOnBrand : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
         </Pressable>
         {roundBtn('cam24', t('scan.snapAi'), () => snapToAi())}
       </View>

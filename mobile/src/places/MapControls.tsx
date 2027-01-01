@@ -107,26 +107,24 @@ export function CompassButton({ heading, onPress }: { heading: number; onPress: 
 
 /** Картаның үстіндегі ықшам таблетка-батырма («Осы аймақтан іздеу», сұрыптау). */
 export function MapPill({ label, active, icon, onPress }: { label: string; active?: boolean; icon?: IconName; onPress: () => void }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={active === undefined ? undefined : { selected: active }} hitSlop={4}
       style={({ pressed }) => ({
         height: 32, paddingHorizontal: 12, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5,
-        backgroundColor: active ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
+        backgroundColor: active ? c.brandSoft : c.bgBase, opacity: dimmed(pressed), ...lift,
       })}>
-      {icon ? <Icon name={icon} color={active ? green.fg : c.textSecondary} size={14} /> : null}
-      <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: active ? green.fg : c.textPrimary }}>{label}</Text>
+      {icon ? <Icon name={icon} color={active ? c.brandSoftFg : c.textSecondary} size={14} /> : null}
+      <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: active ? c.brandSoftFg : c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }
 
 export function SearchBar({ value, badge, onBadgePress, onChange, onFocus }: { value: string; badge?: string; onBadgePress?: () => void; onChange: (s: string) => void; onFocus: () => void }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   return (
     <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: value ? 4 : 14, gap: 6, ...lift }}>
-      <TextInput selectionColor={c.select} cursorColor={green.fg} selectionHandleColor={green.fg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
+      <TextInput selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
         style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, ...type.callout, color: c.textPrimary, outlineStyle: 'none' } as object} />
       {value ? (
@@ -141,7 +139,7 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus }: { v
               <Text numberOfLines={1} style={{ ...type.labelMedium, color: c.textSecondary }}>{badge}</Text>
             </Pressable>
           ) : null}
-          <Icon name="search18" color={green.fg} size={19} />
+          <Icon name="search18" color={c.brandSoftFg} size={19} />
         </View>
       )}
     </View>
@@ -201,17 +199,17 @@ export function CategoryBar({
               hitSlop={{ top: 6, bottom: 6 }}
               style={({ pressed }) => ({
                 height: TAB.h, paddingHorizontal: 10, borderRadius: TAB.h / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
-                backgroundColor: activeOnly ? green.bg : 'transparent', opacity: dimmed(pressed),
+                backgroundColor: activeOnly ? c.brandSoft : 'transparent', opacity: dimmed(pressed),
               })}
             >
               <Glyph name={STATUS_GLYPH.active} color={activeOnly ? green.icon : c.textSecondary} size={15} />
-              <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
+              <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: activeOnly ? c.brandSoftFg : c.textSecondary }}>{t('map.activeOnly')}</Text>
             </Pressable>
             <View style={{ width: 1, height: 16, backgroundColor: c.borderDefault, marginHorizontal: 3 }} />
           </>
         ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Animated.View style={[{ position: 'absolute', left: 0, top: 0, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: green.bg }, pill]} />
+          <Animated.View style={[{ position: 'absolute', left: 0, top: 0, height: TAB.h, borderRadius: TAB.h / 2, backgroundColor: c.brandSoft }, pill]} />
           {CATEGORIES.map((k) => {
             const on = k === value;
             return (
@@ -227,7 +225,7 @@ export function CategoryBar({
                 hitSlop={{ top: 6, bottom: 6 }}
                 style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
               >
-                <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+                <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: on ? c.brandSoftFg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
               </Pressable>
             );
           })}

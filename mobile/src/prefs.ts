@@ -1,21 +1,23 @@
 import { useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { detectLang, Lang, setLang } from './i18n';
+import { AccentId, DEFAULT_ACCENT, resolveAccent } from './theme/palette';
 
 // Пайдаланушы баптаулары — тек осы телефонда.
 // city — чат жауабына керек қала (орналасудан өзі де анықталады); area — профильде қолмен таңдалғаны: картада соның ғана
 // мекемелері тұрады (Патша, 2026-12-29). '' — телефонның орны бойынша, ALL_KZ — бүкіл Қазақстан.
 // textSize — чаттағы сұрақ пен жауаптың өлшемі, пайызбен (Патша, 2026-12-29).
 // snow — чаттағы қар; null — әлі ешкім баспаған: телефонда қозғалыс азайтылмаған болса, жауып тұрады.
-export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; city: string; area: string; name: string; autoData: boolean; snow: boolean | null; textSize: number };
+// accent — пайдаланушы таңдаған қосымшаның акцент түсі (green | blue | amber | rose | mono | ramadan).
+export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; accent: AccentId; city: string; area: string; name: string; autoData: boolean; snow: boolean | null; textSize: number };
 export const ALL_KZ = '*';
 const KEY = 'prefs.v1';
-const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', city: '', area: '', name: '', autoData: true, snow: null, textSize: 100 });
+const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', accent: DEFAULT_ACCENT, city: '', area: '', name: '', autoData: true, snow: null, textSize: 100 });
 let prefs: Prefs = initial();
 let loading: Promise<void> | null = null;
 let touched: Partial<Prefs> = {};
 const subs = new Set<() => void>();
-const apply = (next: Prefs) => { prefs = next; setLang(next.lang); subs.forEach((f) => f()); };
+const apply = (next: Prefs) => { prefs = { ...next, accent: resolveAccent(next.accent) }; setLang(prefs.lang); subs.forEach((f) => f()); };
 function load() {
   loading ??= AsyncStorage.getItem(KEY)
     .then((s) => { if (s) apply({ ...prefs, ...(JSON.parse(s) as Partial<Prefs>), ...touched }); })

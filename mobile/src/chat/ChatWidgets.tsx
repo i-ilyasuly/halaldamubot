@@ -37,14 +37,13 @@ function VsBrandColumn({
   side: ApiComparisonSide;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [imgErr, setImgErr] = useState(false);
   const title = cleanBrandTitle(side.title) || side.title;
   const navKey = side.org_key || side.id;
   const canOpen = !!navKey && !!onOpenOrg;
   const hasLogo = !!side.logo_url && !imgErr;
   const kind = sideStatusKind(side.status);
-  const green = STATUS[scheme].active;
   const counts = side.counts;
 
   return (
@@ -128,10 +127,10 @@ function VsBrandColumn({
 
       {canOpen ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, marginTop: 'auto' }}>
-          <Text style={{ ...type.labelStrong, color: green.fg }}>
+          <Text style={{ ...type.labelStrong, color: c.brandSoftFg }}>
             {t('chat.vsOpen')}
           </Text>
-          <Icon name="chevR" color={green.fg} size={13} />
+          <Icon name="chevR" color={c.brandSoftFg} size={13} />
         </View>
       ) : null}
     </Pressable>
@@ -306,8 +305,7 @@ export function FollowUpChips({
   suggestions: string[];
   onSuggest?: (q: string) => void;
 }) {
-  const { c, scheme } = useTheme();
-  const green = STATUS[scheme].active;
+  const { c } = useTheme();
   if (!suggestions.length || !onSuggest) return null;
 
   return (
@@ -332,7 +330,7 @@ export function FollowUpChips({
             opacity: dimmed(pressed),
           })}
         >
-          <Text style={{ ...type.footnoteMedium, color: green.fg }}>
+          <Text style={{ ...type.footnoteMedium, color: c.brandSoftFg }}>
             ↳
           </Text>
           <Text style={{ flex: 1, ...type.footnote, color: c.textPrimary }}>

@@ -49,7 +49,7 @@ export function Drawer() {
           <Text style={{ flex: 1, ...type.display, color: c.textPrimary }}>Halal ma?</Text>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.setView('history'); })} accessibilityRole="button" accessibilityLabel={t('hist.search')}
             style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgBase })}>
-            <Icon name="search18" color={c.halalFg} size={21} />
+            <Icon name="search18" color={c.brandSoftFg} size={21} />
           </Pressable>
         </View>
         {nav('bookmark', 'amber', t('hist.saved'), () => router.navigate('/saved'))}
@@ -62,9 +62,9 @@ export function Drawer() {
         </ScrollView>
         <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingTop: 12 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
-            style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.halalBg, opacity: dimmed(pressed) })}>
-            <Icon name="newchat" color={c.halalFg} size={21} />
-            <Text style={{ ...type.heading, color: c.halalFg }}>{t('hist.new')}</Text>
+            style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.brandSoft, opacity: dimmed(pressed) })}>
+            <Icon name="newchat" color={c.brandSoftFg} size={21} />
+            <Text style={{ ...type.heading, color: c.brandSoftFg }}>{t('hist.new')}</Text>
           </Pressable>
         </View>
       </Animated.View>
