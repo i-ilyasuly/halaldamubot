@@ -3940,6 +3940,32 @@ class TestMobileChat(unittest.TestCase):
             self.assertIn("<blockquote>⚠️", note)
             self.assertIn("1511", note)
 
+    def test_clean_brand_title_never_returns_city_and_filters_store_suggestions(self):
+        import org_catalog, mobile_chat
+        # Қала атауы (Бішкек, Қара-Балта т.б.) ешқашан бренд атауы болып кетпеуі керек
+        self.assertEqual(org_catalog.clean_brand_title("«Ал-Халал», «Рахат», «Тума», «Умка» (Бішкек)"), "Ал-Халал")
+        self.assertEqual(org_catalog.clean_brand_title("ОсОО «Ал-Халал» (Бішкек)"), "Ал-Халал")
+        self.assertEqual(org_catalog.clean_brand_title("Maxi чай, Garden, Daily Fresh, Lime Time (Galanz bottlers)"), "Galanz bottlers")
+
+        # Мекеме бетінің ұсыныстарынан «қай дүкендерден табуға болады?» сұрақтары сүзіледі
+        org_sugs = org_catalog._build_suggestions(
+            {"total": 10},
+            "manufacturer",
+            [
+                {"q": "Ал-Халал өнімдерін қай дүкендерден табуға болады?"},
+                {"q": "Өнімдерін қайдан сатып алуға болады?"},
+                {"q": "Қандай шұжық түрлері бар?"},
+            ],
+            "kz",
+        )
+        self.assertIn("Қандай шұжық түрлері бар?", org_sugs)
+        self.assertFalse(any("дүкен" in s.lower() or "сатып ал" in s.lower() for s in org_sugs))
+
+        # Чат ұсыныстарынан да «қай дүкендерден / где купить» сүзіледі
+        res = self._result(suggestions=["Бұл өнімдерін қай дүкендерден табуға болады?", "Где купить эти колбасы?", "Ал-Халал тағы қандай шұжық шығарады?"])
+        chat_sugs = mobile_chat.build_suggestions("Ал-Халал", res, [], [], [], [], None, False, False, lang="kz")
+        self.assertEqual(chat_sugs, ["Ал-Халал тағы қандай шұжық шығарады?"])
+
     def test_comparison_table_of_additives_is_kept(self):
         import mobile_chat
         table = "<table><tr><td>E120</td><td>E162</td></tr></table>"

@@ -576,10 +576,23 @@ _BRAND_CITIES = re.compile(
     r"Тараз|Түркістан|Туркестан|Павлодар|Семей|Өскемен|Орал|Уральск|Қостанай|Костанай|"
     r"Қызылорда|Кызылорда|Петропавл|Петропавловск|Көкшетау|Кокшетау|Талдықорған|Талдыкорган|"
     r"Жезқазған|Жезказган|Есік|Қаскелең|Қордай|Сарыағаш|Екібастұз|Теміртау|Рудный|"
-    r"Беларусь|Ресей|Россия|Өзбекстан|Узбекистан|Түркия|Турция|Қырғызстан|Кыргызстан|"
-    r"БАӘ|ОАЭ|Қытай|Китай|Германия|Польша|Украина)(?:\s+облысы|\s+обл\.?)?$",
+    r"Қонаев|Конаев|Қапшағай|Капчагай|Талғар|Талгар|Балқаш|Балхаш|Жаңаөзен|Жанаозен|"
+    r"Құлсары|Кульсары|Сәтбаев|Сатпаев|Степногорск|Риддер|Ақсу|Аксу|Шу|Арыс|Жетісай|Жетысай|"
+    r"Меркі|Мерке|Аягөз|Аягоз|Зайсан|Байқоңыр|Байконур|Ақсай|Аксай|Кентау|Ленгер|Шардара|"
+    r"Жаркент|Текелі|Текели|Үшарал|Ушарал|Арал|Қазалы|Казалы|Хромтау|Қандыағаш|Кандыагаш|"
+    r"Шалқар|Шалкар|Лисаковск|Арқалық|Аркалык|Щучинск|Бурабай|Атбасар|Шахтинск|Саран|"
+    r"Бішкек|Бишкек|Ош|Жалал-Абад|Чүй|Чуй|Токмок|Қарақол|Каракол|"
+    r"Ташкент|Самарқанд|Самарканд|Бұхара|Бухара|Ферғана|Фергана|Наманган|Андижан|"
+    r"Мәскеу|Москва|Санкт-Петербург|Новосибирск|Омбы|Омск|Барнаул|Екатеринбург|Челябинск|"
+    r"Қазан|Казань|Уфа|Самара|Краснодар|Красноярск|Тюмень|Томск|Пермь|Белгород|Воронеж|"
+    r"Ростов|Саратов|Волгоград|Орынбор|Оренбург|Астрахань|Ставрополь|Минск|Гродно|Брест|"
+    r"Ыстамбұл|Стамбул|Анкара|Дубай|Баку|Тбилиси|Киев|"
+    r"Қазақстан|Казахстан|Беларусь|Ресей|Россия|Өзбекстан|Узбекистан|Түркия|Турция|"
+    r"Қырғызстан|Кыргызстан|БАӘ|ОАЭ|Қытай|Китай|Германия|Польша|Украина|РФ|КР|ҚР|РК)(?:\s+облысы|\s+обл\.?|\s+қ\.|\s+қаласы)?$",
     re.I,
 )
+_BRAND_LOC_MARKER = re.compile(r"(?:\bоблысы\b|\bобл\.?|\bауданы\b|\bқаласы\b|\bқ\.|\bг\.|\bгород\b|\bрайон\b|\bр-н\b)", re.I)
+_BRAND_CO_MARKER = re.compile(r"(?:\bЖШС\b|\bТОО\b|\bАО\b|\bИП\b|\bЖК\b|\bПК\b|\bООО\b|\bОсОО\b|\bОАО\b|\bЗАО\b|\bLTD\b|\bLLC\b|bottlers|group|foods|factory|holding|company|зауыт|завод|комбинат|фабрик)", re.I)
 
 
 def clean_brand_title(title):
@@ -587,23 +600,36 @@ def clean_brand_title(title):
     s = re.sub(r"\s+", " ", str(title or "")).strip()
     if not s:
         return ""
-    # 1. Заңды тұлға префиксімен келген атау: «ИП «Пудинов С.Л.» (BELSTAR KZ)» → «BELSTAR KZ», «ТОО «BM AGROPRODUCT»» → «BM AGROPRODUCT»
+    # 1. Заңды тұлға префиксімен келген атау: «ИП «Пудинов С.Л.» (BELSTAR KZ)» → «BELSTAR KZ»,
+    #    бірақ жақшада қала/ел тұрса («ОсОО «Ал-Халал» (Бішкек)») → «Ал-Халал»!
     m_legal = re.match(
-        r"^(?:ИП|ТОО|АО|ЖК|ЖШС|КХ|ФХ|ШҚ|ПК|ТМ|СПК)\s+[«\"“]([^«»\"“”]+)[»\"”]\s*(?:\(([^()]{2,40})\))?$",
+        r"^(?:ИП|ТОО|АО|ЖК|ЖШС|КХ|ФХ|ШҚ|ПК|ТМ|СПК|ООО|ОсОО|ОАО|ЗАО)\s+[«\"“]([^«»\"“”]+)[»\"”]\s*(?:\(([^()]{2,40})\))?$",
         s, re.I,
     )
     if m_legal:
-        return (m_legal.group(2) or m_legal.group(1)).strip()
+        g1 = m_legal.group(1).strip()
+        g2 = (m_legal.group(2) or "").strip()
+        if g2 and not _BRAND_CITIES.match(g2) and not _BRAND_LOC_MARKER.search(g2):
+            return g2
+        return g1
 
     # 2. Үш не одан көп тауар/қосалқы бренд + соңында қала емес өндіруші жақшасы:
-    #    «Maxi чай, Garden, Daily Fresh, Lime Time, Happy (Galanz bottlers)» → «Galanz bottlers»
+    #    «Maxi чай, Garden, Daily Fresh, Lime Time, Happy (Galanz bottlers)» → «Galanz bottlers»,
+    #    бірақ ««Ал-Халал», «Рахат», «Тума», «Умка» (Бішкек)» сияқты қала жақшасын ЕШҚАШАН бренд ретінде алмайды!
     m_multi = re.match(r"^([^()]+)\(([^()]{2,50})\)$", s)
     if m_multi:
         before, inside = m_multi.group(1).strip(), m_multi.group(2).strip()
         parts_before = [x.strip() for x in re.split(r"[,;]", before) if x.strip()]
         inside_first = re.split(r"[,;]", inside, maxsplit=1)[0].strip()
-        inside_clean = re.sub(r"\s+(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|LTD|LLC)$", "", inside_first, flags=re.I).strip()
-        if len(parts_before) >= 3 and inside_clean and not _BRAND_CITIES.match(inside_clean) and not re.search(r"\bоблысы\b|\bобл\b", inside_clean, re.I):
+        inside_clean = re.sub(r"\s+(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|ОсОО|ОАО|ЗАО|LTD|LLC)$", "", inside_first, flags=re.I).strip()
+        quoted_before = before.startswith(("«", "\"", "“"))
+        if (
+            len(parts_before) >= 3
+            and inside_clean
+            and not _BRAND_CITIES.match(inside_clean)
+            and not _BRAND_LOC_MARKER.search(inside_clean)
+            and (not quoted_before or _BRAND_CO_MARKER.search(inside_first))
+        ):
             return inside_clean
 
     # 3. Тырнақшамен басталатын атаулар (ішіндегі «AS’SORTI» / «Al’zara» апострофын үзбейді)
@@ -1069,6 +1095,17 @@ def _build_alert(counts, org_status, cert_until, conflicts, products, lang):
     return None
 
 
+_SKIP_ORG_SUGGESTION_RE = re.compile(
+    r"шошқ|свин|сертификатсыз|"
+    r"қай\s+(?:дүкен|маркет|базар|сауда|жерд\w*\s+(?:сатып|таб))|"
+    r"дүкен\w*\s+(?:таб|сатыл|бар\s+ма|ала\s+ал)|"
+    r"қайдан\s+(?:сатып|таб|ала\s+ал)|сатып\s+алуға\s+бола|"
+    r"где\s+(?:купить|найти\s+(?:в\s+продаже|продукт|товар|эти)|прода[её]т|приобрест)|"
+    r"в\s+каких\s+магазинах|точки?\s+продаж|в\s+продаже",
+    re.I,
+)
+
+
 def _build_suggestions(counts, variant, faq, lang):
     """Төменгі ЖИ жолағының үстіндегі жылдам сұрақтар (2–3 қысқа чип)."""
     ru = lang == "ru"
@@ -1076,14 +1113,23 @@ def _build_suggestions(counts, variant, faq, lang):
     if not ru and faq:
         for item in faq:
             q = str((item or {}).get("q") or "").strip()
-            if q and len(q) <= 38 and not re.search(r"шошқ|свин|сертификатсыз", q, re.I) and q not in out:
+            if q and len(q) <= 38 and not _SKIP_ORG_SUGGESTION_RE.search(q) and q not in out:
                 out.append(q)
                 if len(out) >= 2:
                     break
-    for fallback in (
-        ["До какого числа сертификат?", "Где есть филиалы?", "Какие товары есть в продаже?"] if ru else
-        ["Куәлік қашанға дейін?", "Қай жерде филиалдары бар?", "Қандай өнімдері бар?"]
-    ):
+    if variant == "manufacturer":
+        fallbacks = (
+            ["До какого числа сертификат?", "Какие продукты есть в каталоге?", "Какие категории товаров выпускает?"]
+            if ru
+            else ["Куәлік қашанға дейін?", "Қандай өнімдері бар?", "Қай санаттағы тауарлары бар?"]
+        )
+    else:
+        fallbacks = (
+            ["До какого числа сертификат?", "Где есть филиалы?", "Какие блюда есть в меню?"]
+            if ru
+            else ["Куәлік қашанға дейін?", "Қай жерде филиалдары бар?", "Мәзірінде қандай тағамдар бар?"]
+        )
+    for fallback in fallbacks:
         if fallback not in out:
             out.append(fallback)
         if len(out) >= 3:
