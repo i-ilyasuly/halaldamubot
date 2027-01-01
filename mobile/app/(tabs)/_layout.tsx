@@ -1,7 +1,7 @@
 // Medeo қосымшасындағыдай: табтар арасы анимациясыз, бірден; беттердің бәрі алдын ала салынады (lazy=false,
 // сондықтан карта фонда дайын тұрады); таб-бар экрандардың үстінде, қасиеттері шағын қойма арқылы беріледі.
 import React, { useEffect, useSyncExternalStore } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { useAuth } from '../../src/auth/authStore';
@@ -47,7 +47,7 @@ export default function TabsLayout() {
   const { c } = useTheme();
   const auth = useAuth();
   if (!auth.ready) return null;
-  if (!auth.user) return <Redirect href="/login" />;
+  if (!auth.user && Platform.OS !== 'web') return <Redirect href="/login" />;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <View style={{ flex: 1 }}>

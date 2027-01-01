@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Linking, Pressable, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pollTelegramLink, startTelegramLink, TgLinkStart } from '../src/auth/api';
@@ -52,6 +52,10 @@ export default function TelegramWaitScreen() {
   }, [pulse]);
 
   const openBotUrl = useCallback(async (info: TgLinkStart) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.open(info.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const openedNative = await Linking.openURL(info.app).then(() => true, () => false);
     if (!openedNative) {
       await Linking.openURL(info.url).then(() => true, () => false);
@@ -131,10 +135,19 @@ export default function TelegramWaitScreen() {
     const sub = AppState.addEventListener('change', (st) => {
       if (st === 'active') void check();
     });
+    const onVis = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void check();
+    };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis);
+    }
     return () => {
       alive = false;
       clearInterval(id);
       sub.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis);
+      }
     };
   }, [finishSuccess, fromProfile]);
 

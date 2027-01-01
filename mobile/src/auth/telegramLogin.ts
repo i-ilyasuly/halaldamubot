@@ -27,6 +27,9 @@ const hex = (n: number) => Array.from(Crypto.getRandomBytes(n), (b) => b.toStrin
 const form = (o: Record<string, string>) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
 
 export function getOfficialTelegramConfig(cfg: AuthConfig): TgLoginConfig | null {
+  // Ресми OIDC redirect_uri (app...-login.tg.dev) Android App Links арқылы APK-ға оралады —
+  // веб-браузерде жұмыс істемейді, сондықтан вебте бот арқылы растауға (/telegram) өтеміз.
+  if (Platform.OS === 'web') return null;
   const tg = cfg.telegramLogin;
   const host = (Constants.expoConfig?.extra as { tgLoginHost?: string | null } | undefined)?.tgLoginHost;
   if (!tg || !host) return null;
