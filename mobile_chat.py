@@ -833,6 +833,8 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         and _mentions_known_entity(params.get("text", ""))
                     ):
                         gate["allowed"] = True
+                        if gate.get("route") == "dialog_only":
+                            gate["route"] = ""
                     else:
                         res = _offtopic_result(gate.get("reason") or "offtopic_general", params["lang"])
                         sc = callbacks.get("stream_callback")

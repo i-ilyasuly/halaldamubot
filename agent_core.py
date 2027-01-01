@@ -1785,7 +1785,27 @@ def run_halal_agent(
 
 
 def _maybe_attach_post_alternatives(ctx, clean_text: str):
-    """Сұралған өнім/бренд базада жоқ, мерзімі өткен, шошқа етті немесе аралас шошқа цехынан болса, таза халал баламалар қосады."""
+    """Салыстыру VS карточкасын толықтырады және сұралған өнім базада жоқ/мерзімі өткен/шошқа етті болса, таза халал баламалар қосады."""
+    if ctx.comparison is None and _COMPARE_BRANDS_RE.search(clean_text):
+        try:
+            import org_catalog
+            from search_logic import search_data
+            if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+                org_catalog.ready()
+            pair = list(_brand_index().names(clean_text))
+            if len(pair) < 2 and org_catalog._S.get("orgs"):
+                for ok in org_catalog.orgs_in(clean_text):
+                    sn = org_catalog.short_name(ok)
+                    if sn and sn.lower() not in {x.lower() for x in pair}:
+                        pair.append(sn)
+            if len(pair) >= 2:
+                sa = org_catalog.org_vs_side(pair[0], search_data(pair[0]) or [], ctx.lang)
+                sb = org_catalog.org_vs_side(pair[1], search_data(pair[1]) or [], ctx.lang)
+                if sa and sb and (sa.get("id") != sb.get("id") or sa.get("title") != sb.get("title")):
+                    ctx.comparison = {"left": sa, "right": sb}
+        except Exception as e:
+            print(f"[agent_core] post-turn comparison fallback error: {e}")
+
     if ctx.alternatives or ctx.comparison or "pick_example_products" in ctx.tools_called:
         return
     try:
@@ -1804,7 +1824,7 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
                 alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=True, limit=3)
                 if alts:
                     ctx.show_alternatives(alts)
-        elif "search_qmdb_companies" in ctx.tools_called and not ctx.needs_city_clarification:
+        elif ("search_qmdb_companies" in ctx.tools_called or "search_studied_products" in ctx.tools_called) and not ctx.needs_city_clarification:
             has_active_comp = any("Белсенді" in str(it.get("status") or "") for it in ctx.last_items)
             if not has_active_comp:
                 alts = org_catalog.halal_alternatives(clean_text, strict_clean_facility=True, limit=3)
