@@ -13,9 +13,10 @@ import { ProductList } from '../products/ProductList';
 import { dimmed } from '../theme/motion';
 import { useHue } from '../theme/hue';
 import { STATUS } from '../theme/status';
+import { TINTS } from '../theme/tiles';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
-import { kindAfter, MARK, MARK_CHAR, SOURCE_MARK, statusLead, wholeStatus } from './marks';
+import { ANY_MARK, kindAfter, LEADING_RICH, MARK_CHAR, RICH_ICON_MAP, RichIconMeta, SOURCE_MARK, statusLead, wholeStatus } from './marks';
 import { CELL, gapBetween, gridOf, HEAD, LIST, statusWidth } from './answerStyle';
 import { useSelectable } from './DoubleTapLike';
 import { useTextSize } from './textSize';
@@ -117,12 +118,20 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
 
 const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' || n.tag === 'cards' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
 
-// Ағаштың алғашқы `left` таңбасын ғана қалдырады (тегтер бұзылмайды).
+// Ағаштың алғашқы `left` таңбасын ғана қалдырады (тегтер мен UTF-16 смайлик жұптары бұзылмайды).
 function cut(n: Node, budget: { left: number }): Node {
   const children: (Node | string)[] = [];
   for (const k of n.children) {
     if (budget.left <= 0) break;
-    if (typeof k === 'string') { children.push(k.slice(0, budget.left)); budget.left -= k.length; }
+    if (typeof k === 'string') {
+      let take = Math.min(k.length, budget.left);
+      if (take > 0 && take < k.length) {
+        const last = k.charCodeAt(take - 1);
+        if (last >= 0xD800 && last <= 0xDBFF) take += 1;
+      }
+      children.push(k.slice(0, take));
+      budget.left -= take;
+    }
     else if (k.tag === 'br' || k.tag === 'hr' || k.tag === 'cards') { children.push(k); budget.left -= 1; }
     else if (k.tag === 'table') children.push(cutTable(k, budget));
     else {
@@ -146,13 +155,41 @@ function cutTable(n: Node, budget: { left: number }): Node {
   return { ...n, children: rows, full: n };
 }
 
+// Тақырып, тізім тармағы немесе дәйексөз басындағы мағыналық смайликті бөліп алады (нақты 2 қабатты Iconsax Bulk SVG салу үшін).
+const LEAD_WRAP = new Set(['b', 'strong', 'i', 'em', 'span', 'u']);
+function extractLeadingRich(nodes: (Node | string)[], descendP = false): { meta: RichIconMeta; rest: (Node | string)[] } | null {
+  for (let i = 0; i < nodes.length; i++) {
+    const k = nodes[i];
+    if (typeof k === 'string') {
+      if (!k.trim()) continue;
+      const m = LEADING_RICH.exec(k);
+      if (!m) return null;
+      const meta = RICH_ICON_MAP[m[1]];
+      if (!meta) return null;
+      const tail = k.slice(m[0].length);
+      const rest = [...nodes.slice(0, i), ...(tail ? [tail] : []), ...nodes.slice(i + 1)];
+      return { meta, rest };
+    }
+    if (LEAD_WRAP.has(k.tag) || (descendP && k.tag === 'p')) {
+      const inner = extractLeadingRich(k.children, false);
+      if (!inner) return null;
+      const hasContent = inner.rest.some((x) => (typeof x === 'string' ? x.length > 0 : true));
+      const rest = [...nodes.slice(0, i), ...(hasContent ? [{ ...k, children: inner.rest }] : []), ...nodes.slice(i + 1)];
+      return { meta: inner.meta, rest };
+    }
+    return null;
+  }
+  return null;
+}
+
 // Қатар тұрған абзацтар мен тақырыптар бір Text болады: белгілеу (select) арасынан үзілмей өтеді.
 const FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const SAFE_URL = /^(https?:|tel:|tg:)/i;
 const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((BLOCK.has(k.tag) && k.tag !== 'p') || hasBox(k)));
 const hasSafeLink = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((k.tag === 'a' && SAFE_URL.test(k.attrs.href ?? '')) || hasSafeLink(k)));
 const isSourceChips = (n: Node) => n.tag === 'p' && isSource(n) && hasSafeLink(n);
-const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n));
+const isRichHead = (n: Node) => n.tag in HEAD && !!extractLeadingRich(n.children, false);
+const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n) && !isRichHead(n));
 const FULL_BLEED = new Set(['table', 'details', 'cards']);
 
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте, callout, аккордеон карточкамен бір шетте). */
@@ -267,16 +304,28 @@ function trim(run: (Node | string)[]) {
   return r;
 }
 
-/** Сөйлем ішіндегі ✅ ⚠ ❌ — Iconsax белгісі + қасындағы мәртебе сөзі өз түсімен ерекшеленеді. */
+/** Сөйлем ішіндегі ✅ ⚠ ❌ және мағыналық иконкалар — Iconsax белгісі + Halal Sage & Emerald түсімен. */
 function Marks({ s }: { s: string }) {
   const { scheme } = useTheme();
-  const parts = s.split(MARK); // [мәтін, белгі, мәтін, белгі, …]
+  const parts = s.split(ANY_MARK); // [мәтін, белгі, мәтін, белгі, …]
   if (parts.length === 1) return <>{s}</>;
   const nodes: React.ReactNode[] = [];
   if (parts[0]) nodes.push(parts[0]);
   for (let i = 1; i < parts.length; i += 2) {
     const sign = parts[i];
     const after = parts[i + 1] ?? '';
+    const rich = RICH_ICON_MAP[sign];
+    if (rich) {
+      const gap = after && !/^[,.;:!?)\]]/.test(after) ? '\u00a0' : null;
+      nodes.push(
+        <React.Fragment key={i}>
+          <Text style={{ fontFamily: 'MarksRich', color: TINTS[scheme][rich.tint] }}>{sign}</Text>
+          {gap}
+        </React.Fragment>,
+      );
+      if (after) nodes.push(after);
+      continue;
+    }
     const kind = kindAfter(sign, after);
     const [family, char] = MARK_CHAR[kind];
     const lead = statusLead(after);
@@ -389,13 +438,28 @@ function quoteTone(txt: string): 'danger' | 'warn' | 'halal' | 'neutral' {
 }
 
 function Callout({ n, style }: { n: Node; style?: TextStyle }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
+  const S = useTextSize();
   const tone = quoteTone(plainOf(n));
   const barColor = tone === 'danger' ? c.quoteHaramBar : tone === 'warn' ? c.quoteWarnBar : tone === 'halal' ? c.quoteHalalBar : c.quoteNeutralBar;
+  const lead = extractLeadingRich(n.children, true);
+  const iconSize = Math.round(18 * S.z);
+  const lh = (style?.lineHeight ?? S.LINE.lineHeight ?? 24) as number;
   return (
     <View style={{ paddingLeft: 14, paddingVertical: 2, marginLeft: 2 }}>
       <View style={{ position: 'absolute', left: 0, top: 3, bottom: 3, width: 3, borderRadius: 2, backgroundColor: barColor }} />
-      <Blocks nodes={n.children} style={style} />
+      {lead ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+          <View style={{ marginTop: Math.max(0, Math.round((lh - iconSize) / 2)) }}>
+            <Glyph name={lead.meta.glyph} color={TINTS[scheme][lead.meta.tint]} size={iconSize} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Blocks nodes={lead.rest} style={style} />
+          </View>
+        </View>
+      ) : (
+        <Blocks nodes={n.children} style={style} />
+      )}
     </View>
   );
 }
@@ -418,11 +482,29 @@ function InlineCardsBlock({ n }: { n: Node }) {
 }
 
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const S = useTextSize();
   if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
   if (n.tag === 'cards') return <InlineCardsBlock n={n} />;
-  if (n.tag in HEAD) return <Blocks nodes={n.children} style={S.HEAD[n.tag]} />;
+  if (n.tag in HEAD) {
+    const headStyle = S.HEAD[n.tag];
+    const lead = extractLeadingRich(n.children, false);
+    if (lead) {
+      const iconSize = Math.round(((headStyle.fontSize as number) ?? 16) * 1.12);
+      const topOffset = Math.max(0, Math.round((((headStyle.lineHeight as number) ?? 24) - iconSize) / 2));
+      return (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
+          <View style={{ marginTop: topOffset }}>
+            <Glyph name={lead.meta.glyph} color={TINTS[scheme][lead.meta.tint]} size={iconSize} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Blocks nodes={lead.rest} style={headStyle} />
+          </View>
+        </View>
+      );
+    }
+    return <Blocks nodes={n.children} style={headStyle} />;
+  }
   if (n.tag === 'ul' || n.tag === 'ol') return <List n={n} style={style} />;
   if (n.tag === 'blockquote') return <Callout n={n} style={style} />;
   if (n.tag === 'pre') return <Code n={n} />;
@@ -433,36 +515,49 @@ function Block({ n, style }: { n: Node; style?: TextStyle }) {
 
 // Белгі мәтіннің сол жағында бөлек тұрады, мәтіннің келесі жолдары өзінің басымен тураланады.
 function List({ n, style, depth = 0 }: { n: Node; style?: TextStyle; depth?: number }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const S = useTextSize();
   const items = n.children.filter((k): k is Node => typeof k !== 'string' && k.tag === 'li');
   const start = parseInt(n.attrs.start ?? '1', 10) || 1;
   const maxDigits = String(start + Math.max(0, items.length - 1)).length;
+  const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
+  const ulLeads = n.tag === 'ul' ? items.map((li) => extractLeadingRich(li.children.filter((k) => !isList(k)), true)) : null;
+  const hasRichBullet = !!ulLeads?.some(Boolean);
+  const iconSize = Math.round(17 * S.z);
+  const lh = (style?.lineHeight ?? S.LINE.lineHeight ?? 24) as number;
   const indent = n.tag === 'ol'
     ? Math.max(LIST.olIndent, Math.ceil((maxDigits * 10 + 16) * fontScale * S.z))
-    : LIST.indent;
-  const isList = (k: Node | string | undefined): k is Node => typeof k === 'object' && (k.tag === 'ul' || k.tag === 'ol');
+    : hasRichBullet
+      ? Math.max(LIST.indent, Math.round(25 * S.z))
+      : LIST.indent;
   return (
     <View>
       {items.map((li, i) => {
         const inner = li.children.filter((k) => !isList(k)), nested = li.children.filter(isList);
+        const lead = ulLeads?.[i] ?? null;
         const after = i === 0 ? 0 : items[i - 1].children.some(isList) ? LIST.nested + 4 : LIST.itemGap;
         const solidDot = depth <= 1;
         return (
           <View key={i} style={{ paddingLeft: indent, marginTop: after }}>
             {n.tag === 'ol'
               ? <Text style={[S.LINE, style, { position: 'absolute', left: indent - LIST.number - 44, top: 0, width: 44, textAlign: 'right', fontFamily: font.regular, color: c.textPrimary, opacity: 0.9 }]}>{start + i}.</Text>
-              : (
-                <View style={{
-                  position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale * S.z,
-                  width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot,
-                  backgroundColor: solidDot ? c.textPrimary : 'transparent',
-                  opacity: solidDot ? 0.88 : 1,
-                  borderWidth: solidDot ? 0 : 1.3, borderColor: c.textSecondary,
-                }} />
-              )}
-            <Blocks nodes={inner} style={style} />
+              : lead
+                ? (
+                  <View style={{ position: 'absolute', left: 0, top: Math.max(0, Math.round((lh - iconSize) / 2)) }}>
+                    <Glyph name={lead.meta.glyph} color={TINTS[scheme][lead.meta.tint]} size={iconSize} />
+                  </View>
+                )
+                : (
+                  <View style={{
+                    position: 'absolute', left: LIST.dotX - LIST.dot / 2, top: (LIST.dotY - LIST.dot / 2) * fontScale * S.z,
+                    width: LIST.dot, height: LIST.dot, borderRadius: LIST.dot,
+                    backgroundColor: solidDot ? c.textPrimary : 'transparent',
+                    opacity: solidDot ? 0.88 : 1,
+                    borderWidth: solidDot ? 0 : 1.3, borderColor: c.textSecondary,
+                  }} />
+                )}
+            <Blocks nodes={lead ? lead.rest : inner} style={style} />
             {nested.map((k, j) => <View key={j} style={{ marginTop: LIST.nested, marginLeft: depth === 0 ? 4 : 2 }}><List n={k} style={style} depth={depth + 1} /></View>)}
           </View>
         );
@@ -592,15 +687,17 @@ function Fade({ side, color }: { side: 'left' | 'right'; color: string }) {
 }
 
 function Details({ n }: { n: Node }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const S = useTextSize();
   const [open, setOpen] = useState(false);
   const summary = n.children.find((k): k is Node => typeof k !== 'string' && k.tag === 'summary');
+  const lead = summary ? extractLeadingRich(summary.children, true) : null;
   return (
     <View style={{ borderRadius: 14, borderWidth: 1, borderColor: c.borderDefault, backgroundColor: c.bgSurface, overflow: 'hidden' }}>
       <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: open }}
         style={({ pressed }) => ({ flexDirection: 'row', gap: 8, alignItems: 'center', paddingHorizontal: 14, paddingVertical: 11, opacity: dimmed(pressed) })}>
-        <View style={{ flex: 1 }} pointerEvents="none"><Blocks nodes={summary?.children ?? []} style={{ ...S.TABLE_LINE, fontFamily: font.semibold }} /></View>
+        {lead ? <Glyph name={lead.meta.glyph} color={TINTS[scheme][lead.meta.tint]} size={Math.round(17 * S.z)} /> : null}
+        <View style={{ flex: 1 }} pointerEvents="none"><Blocks nodes={lead ? lead.rest : (summary?.children ?? [])} style={{ ...S.TABLE_LINE, fontFamily: font.semibold }} /></View>
         <View style={{ transform: [{ rotate: open ? '-90deg' : '90deg' }] }}><Icon name="chevR" color={c.textSecondary} size={16} /></View>
       </Pressable>
       {open ? <View style={{ borderTopWidth: 1, borderTopColor: c.borderDefault, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 }}><Blocks nodes={n.children.filter((k) => k !== summary)} /></View> : null}

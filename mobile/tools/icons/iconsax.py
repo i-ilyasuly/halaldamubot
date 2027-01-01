@@ -22,7 +22,8 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent.parent
 SPEC = json.loads((HERE / "iconsax.json").read_text(encoding="utf8"))
 LUCIDE = json.loads((HERE / "lucide.json").read_text(encoding="utf8"))
-SRC = Path(sys.argv[1]) / "dist" / "data"
+LOCAL_CATALOG = HERE / "catalog"
+SRC = (Path(sys.argv[1]) / "dist" / "data") if len(sys.argv) > 1 else LOCAL_CATALOG
 CATS = {}
 WIDTH = 1.7  # Lucide-тан келтірілгендердің сызығы: Iconsax-тың 1,5-іне көзге тең
 
@@ -63,14 +64,25 @@ def tidy(d):
     return re.sub(r"-?\d*\.\d+", lambda m: num(float(m[0])), d)
 
 
+def _cat_data(cat):
+    if cat not in CATS:
+        CATS[cat] = json.loads((SRC / f"{cat}.json").read_text(encoding="utf8"))
+    return CATS[cat]
+
+
+def _svg_for(cat, icon, style):
+    entry = _cat_data(cat)[icon]
+    if isinstance(entry, str):
+        return entry
+    return entry[style]
+
+
 def layers_of(ref):
     """'санат/ат:стиль' -> [(мөлдірлік, пішін не дайын жол)]"""
     name, style = (ref.split(":") + ["bulk"])[:2]
     cat, icon = name.split("/")
-    if cat not in CATS:
-        CATS[cat] = json.loads((SRC / f"{cat}.json").read_text(encoding="utf8"))
     out = []
-    for raw in re.findall(r"<path\b([^>]*?)/?>", re.sub(r"<defs>.*?</defs>", "", CATS[cat][icon][style], flags=re.S)):
+    for raw in re.findall(r"<path\b([^>]*?)/?>", re.sub(r"<defs>.*?</defs>", "", _svg_for(cat, icon, style), flags=re.S)):
         a = dict(re.findall(r'([\w-]+)="([^"]*)"', raw))
         o = round(float(a.get("opacity", 1)), 2)
         if "stroke" in a:
@@ -127,15 +139,73 @@ tabs = "export const TAB_GLYPH = {\n" + "\n".join(f"  {k}: {{ " + ", ".join(f"{s
     + table("UI_GLYPH", ui) + "\n" + table("ROW_GLYPH", row) + "\n" + table("TOPIC_GLYPH", topics) + "\n" + tabs + "\n" + table("STATUS_GLYPH", status) + "\n" + table("THINK_GLYPH", think)
     + "\nexport type RowIcon = keyof typeof ROW_GLYPH;\nexport type TopicIconName = keyof typeof TOPIC_GLYPH;\nexport type StatusKind = keyof typeof STATUS_GLYPH;\nexport type ThinkKind = keyof typeof THINK_GLYPH;\n", encoding="utf8")
 
-# Мәтін ішіндегі белгі: смайликтің өз кодында біздің иконка тұрады, сондықтан мәтін белгіленіп, көшірілгенде «✅» болып қала береді.
+
+def _ttf_path_for(ref):
+    """TTF қарпінде 1 түсті таза контур алу (bold болса — bold, Lucide болса — сызық/пішін жиынтығы)."""
+    if "/" not in ref:
+        s, p = SPEC["bulk"][ref], LUCIDE.get(ref) or SPEC["bulk"][ref]["paths"]
+        all_lines = [stroked(d, 1.85) for d in p]
+        extra = [shape(d) if kind == "fill" else stroked(d, 1.85) for kind, d in s.get("extra", [])]
+        return [union(all_lines + extra)]
+    name, style = (ref.split(":") + ["bold"])[:2]
+    cat, icon = name.split("/")
+    entry = _cat_data(cat)[icon]
+    if isinstance(entry, dict) and style in entry:
+        return [p for _, p, *_ in layers_of(f"{name}:{style}")]
+    if isinstance(entry, dict) and "bold" in entry:
+        return [p for _, p, *_ in layers_of(f"{name}:bold")]
+    return [p for _, p, *_ in layers_of(f"{name}:bulk")]
+
+
+# Мәтін ішіндегі белгі: смайликтің өз кодында біздің иконка тұрады, сондықтан мәтін белгіленіп, көшірілгенде смайлик болып қала береді.
 BOX, MID = 1120 / 24, 350  # 16 dp мәтінде 18 dp; ортасы бас әріптің ортасында
-FONTS = {"MarksCert": {0x2705: "active", 0x26A0: "expired", 0x274C: "stopped", 0x1F52D: "source"}, "MarksFood": {0x2705: "allowed", 0x26A0: "doubt", 0x274C: "haram"}}
+RICH_CHARS = {
+    0x1F4CD: "location/location:bold",           # 📍
+    0x1F552: "time/clock:bold",                  # 🕒
+    0x23F0:  "time/clock:bold",                  # ⏰
+    0x1F4C5: "time/calendar:bold",               # 📅
+    0x1F4DC: "content-edit/document-text-2:bold",# 📜
+    0x1F4C4: "content-edit/document-text-2:bold",# 📄
+    0x1F52C: "microscope",                       # 🔬
+    0x1F9EA: "design-tools/glass:bold",          # 🧪
+    0x1F4D6: "school-learning/book-open:bold",   # 📖
+    0x1F4DA: "school-learning/book-open:bold",   # 📚
+    0x1F6E1: "security/shield-tick:bold",        # 🛡
+    0x1F4A1: "notifications/lamp-on:bold",       # 💡
+    0x2696:  "essential/judge:bold",             # ⚖
+    0x1F4DE: "call/call:bold",                   # 📞
+    0x1F310: "location/global:bold",             # 🌐
+    0x1F50D: "search/search-status-1:bold",      # 🔍
+    0x2139:  "essential/info-circle:bold",       # ℹ
+    0x1F4A7: "weather/drop:bold",                # 💧
+    0x1F3EA: "shop/shop:bold",                   # 🏪
+    0x1F3ED: "building/building-5:bold",         # 🏭
+    0x1F37D: "essential/reserve:bold",           # 🍽
+    0x2615:  "essential/coffee:bold",            # ☕
+    0x1F95B: "essential/milk:bold",              # 🥛
+    0x1F969: "beef",                             # 🥩
+    0x1F357: "drumstick",                        # 🍗
+    0x1F41F: "fish",                             # 🐟
+    0x1F370: "essential/cake:bold",              # 🍰
+    0x1F35E: "croissant",                        # 🍞
+    0x1F354: "hamburger",                        # 🍔
+    0x1F4E6: "delivery/box:bold",                # 📦
+    0x1F69A: "delivery/truck:bold",              # 🚚
+    0x1F3F7: "shop/barcode:bold",                # 🏷
+    0x1F48A: "pill",                             # 💊
+}
+FONTS = {
+    "MarksCert": {0x2705: "active", 0x26A0: "expired", 0x274C: "stopped", 0x1F52D: "source"},
+    "MarksFood": {0x2705: "allowed", 0x26A0: "doubt", 0x274C: "haram"},
+    "MarksRich": RICH_CHARS,
+}
 for family, chars in FONTS.items():
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
     for code, kind in chars.items():
         pen = TTGlyphPen(None)
+        ref = SPEC["status"].get(kind) or SPEC["mark"].get(kind) or kind
         # SVG-де y төмен қарайды: айналдырғанда бағыты да ауысады, TrueType-қа керегі сол.
-        for _, p, *_rest in layers_of(SPEC["status"].get(kind) or SPEC["mark"][kind]):
+        for p in _ttf_path_for(ref):
             pathops.simplify(p, fix_winding=True).draw(TransformPen(Cu2QuPen(pen, 1.0), (BOX, 0, 0, -BOX, 20, MID + 12 * BOX)))
         glyphs[f"u{code:04X}"] = pen.glyph()
     fb = FontBuilder(1000, isTTF=True)
@@ -150,4 +220,4 @@ for family, chars in FONTS.items():
     fb.font["head"].created = fb.font["head"].modified = 3900000000  # қайта жасалғанда файл өзгермесін
     fb.font.recalcTimestamp = False
     fb.save(APP / f"assets/fonts/{family}.ttf")
-print(len(GLYPHS), "иконка")
+print(len(GLYPHS), "иконка,", len(RICH_CHARS), "MarksRich таңбасы")

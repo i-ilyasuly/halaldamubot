@@ -5,8 +5,9 @@ export const fontAssets = {
   GoogleSans_500Medium: require('../../assets/fonts/GoogleSans_500Medium.ttf'),
   GoogleSans_600SemiBold: require('../../assets/fonts/GoogleSans_600SemiBold.ttf'),
   GoogleSans_700Bold: require('../../assets/fonts/GoogleSans_700Bold.ttf'),
-  // Мәтін ішіндегі мәртебе белгілері (✅ ⚠ ❌ орнына Iconsax): tools/icons/iconsax.py жасайды.
+  // Мәтін ішіндегі мәртебе және семантикалық Iconsax белгілері: tools/icons/iconsax.py жасайды.
   MarksCert: require('../../assets/fonts/MarksCert.ttf'),
   MarksFood: require('../../assets/fonts/MarksFood.ttf'),
+  MarksRich: require('../../assets/fonts/MarksRich.ttf'),
 };
 export const font = { regular: 'GoogleSans_400Regular', medium: 'GoogleSans_500Medium', semibold: 'GoogleSans_600SemiBold', bold: 'GoogleSans_700Bold' } as const;
