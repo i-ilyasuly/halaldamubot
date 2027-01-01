@@ -18,10 +18,13 @@ storage_client = storage.Client()
 PRIMARY_CHAT_MODEL = "gemini-3.8-flash"
 FALLBACK_CHAT_MODEL = "gemini-4-hydrogen"
 VERTEX_FALLBACK_CHAT_MODEL = "gemini-2.5-flash"
+TRANSCRIBE_MODEL = "gemini-transcribe-1"
 CHAT_MODEL_COOLDOWN_SECONDS = 300  # 5 минут (429/лимит кезінде бос күтпеу үшін)
 _CHAT_MODEL_COOLDOWN_UNTIL = {}
 _GENAI_CHAT_CLIENT = None
 _GENAI_CHAT_CLIENT_KEY = None
+_GENAI_TRANSCRIBE_CLIENT = None
+_GENAI_TRANSCRIBE_CLIENT_KEY = None
 
 
 def _get_genai_chat_client():
@@ -39,6 +42,27 @@ def _get_genai_chat_client():
         return _GENAI_CHAT_CLIENT
     except Exception as e:
         print(f"[chat_with_ai] google-genai client init failed: {e}")
+        return None
+
+
+def _get_genai_transcribe_client():
+    """AI Studio v1beta (google-genai) клиентін қайтарады (gemini-transcribe-1 Interactions API үшін)."""
+    global _GENAI_TRANSCRIBE_CLIENT, _GENAI_TRANSCRIBE_CLIENT_KEY
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    if _GENAI_TRANSCRIBE_CLIENT is not None and _GENAI_TRANSCRIBE_CLIENT_KEY == api_key:
+        return _GENAI_TRANSCRIBE_CLIENT
+    try:
+        from google import genai
+        _GENAI_TRANSCRIBE_CLIENT = genai.Client(
+            api_key=api_key,
+            http_options={"api_version": "v1beta", "timeout": 15000},
+        )
+        _GENAI_TRANSCRIBE_CLIENT_KEY = api_key
+        return _GENAI_TRANSCRIBE_CLIENT
+    except Exception as e:
+        print(f"[transcribe_voice_query] google-genai v1beta client init failed: {e}")
         return None
 
 
@@ -951,17 +975,63 @@ def format_comparison_rich(entities, lang="kz"):
     return rich_html, plain
 
 
+_TRANSCRIBE_ALLOWED_MIMES = {
+    "audio/wav", "audio/mp3", "audio/aiff", "audio/aac", "audio/ogg",
+    "audio/flac", "audio/mpeg", "audio/m4a", "audio/l16", "audio/opus",
+    "audio/alaw", "audio/mulaw", "audio/webm",
+}
+
+
 def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
     """
     Дауыстық хабарламадан (1 секундтық болса да) пайдаланушы сұрауын мәтінге айналдырады.
-    Қазақша/орысша Халал Даму контекстімен дәл таниды.
-    AI Studio (GEMINI_API_KEY) болса бірінші тегін API арқылы өңдейді; AGENT_AI_STUDIO_ONLY=1 кезінде Vertex шақырылмайды.
+    1) Негізгі модель: gemini-transcribe-1 (v1beta Interactions API, mode='smart', kk-KZ + ru-RU, store=False)
+    2) Резерв (AI Studio): gemini-3.5-flash-lite → gemini-helium
+    3) Соңғы резерв (Vertex AI, тек AGENT_AI_STUDIO_ONLY өшірулі кезде): gemini-3.5-flash-lite → gemini-2.5-flash
     """
     if not audio_bytes:
         return None
-    norm_mime = (mime_type or "audio/ogg").strip().lower()
-    if norm_mime in ("audio/m4a", "audio/x-m4a", "audio/mp4a-latm"):
-        norm_mime = "audio/mp4"
+    import base64
+
+    raw_mime = (mime_type or "audio/ogg").strip().lower().split(";", 1)[0].strip()
+    if raw_mime in ("audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mp4a-latm"):
+        transcribe_mime = "audio/m4a"
+        genai_mime = "audio/mp4"
+    elif raw_mime in _TRANSCRIBE_ALLOWED_MIMES:
+        transcribe_mime = raw_mime
+        genai_mime = raw_mime
+    else:
+        transcribe_mime = "audio/ogg"
+        genai_mime = raw_mime or "audio/ogg"
+
+    # 1) Арнайы дауыс тану моделі: gemini-transcribe-1 (v1beta Interactions API)
+    transcribe_client = _get_genai_transcribe_client()
+    if transcribe_client is not None and hasattr(transcribe_client, "interactions"):
+        try:
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+            resp = transcribe_client.interactions.create(
+                model=TRANSCRIBE_MODEL,
+                input=[{"type": "audio", "data": audio_b64, "mime_type": transcribe_mime}],
+                generation_config={
+                    "transcription_config": {
+                        "language_codes": ["kk-KZ", "ru-RU"],
+                        "mode": "smart",
+                    }
+                },
+                store=False,
+            )
+            text = (getattr(resp, "output_text", None) or "").strip().strip('"\'«»')
+            if not text and getattr(resp, "outputs", None):
+                parts = [
+                    (getattr(out, "text", None) or (out.get("text") if isinstance(out, dict) else "") or "")
+                    for out in resp.outputs
+                ]
+                text = " ".join(p.strip() for p in parts if p and p.strip()).strip().strip('"\'«»')
+            if len(text) >= 1:
+                return text
+        except Exception as e:
+            print(f"[transcribe_voice_query] {TRANSCRIBE_MODEL} қате: {e}")
+
     prompt = (
         "Бұл Қазақстандағы ҚМДБ «Халал Даму» көмекшісіне жіберілген дауыстық хабарлама. "
         "Пайдаланушы әдетте өнім/бренд атауын (мысалы: Bahandi, Zigi-Zagi, Беккер, Магнум), дәмхананы, E-қоспаны немесе халал санатты сұрайды "
@@ -971,13 +1041,13 @@ def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
         "Тек айтылған мәтінді ғана қайтар, түсіндірме қоспа. Егер мүлдем дыбыс немесе түсінікті сөз жоқ болса бос жол қайтар."
     )
 
-    # 1) Тегін AI Studio (google-genai) — мобильді қосымша мен жалпы қолданысқа бірінші кезекте
+    # 2) Резервтік AI Studio (google-genai generate_content)
     client = _get_genai_chat_client()
     if client is not None:
         try:
             from google.genai import types as gtypes
-            audio_part_genai = gtypes.Part.from_bytes(data=audio_bytes, mime_type=norm_mime)
-            for model_name in ("gemini-2.5-flash", PRIMARY_CHAT_MODEL):
+            audio_part_genai = gtypes.Part.from_bytes(data=audio_bytes, mime_type=genai_mime)
+            for model_name in ("gemini-3.5-flash-lite", "gemini-helium"):
                 try:
                     resp = client.models.generate_content(
                         model=model_name,
@@ -995,9 +1065,9 @@ def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
     if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
         return None
 
-    # 2) Резервтік қабат: Vertex AI
-    audio_part = Part.from_data(data=audio_bytes, mime_type=norm_mime)
-    for model_name in ("gemini-3.6-flash", "gemini-2.5-flash"):
+    # 3) Соңғы резервтік қабат: Vertex AI
+    audio_part = Part.from_data(data=audio_bytes, mime_type=genai_mime)
+    for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
         try:
             model = GenerativeModel(model_name)
             resp = model.generate_content([audio_part, prompt])

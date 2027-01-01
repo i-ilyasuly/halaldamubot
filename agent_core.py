@@ -1,5 +1,5 @@
 """
-agent_core.py — Халал ЖИ Агенті (Vertex AI gemini-2.5-flash → AI Studio gemini-3.8-flash → gemini-4-hydrogen).
+agent_core.py — Халал ЖИ Агенті (көпқабатты: gemini-3.5-flash-lite + gemini-helium).
 ҚМДБ Halal Damu базасының барлық 10 құралын (Function Calling) өздігінен қолданады,
 <tg-thinking> күйін жаңартып отырады, нақты HTMLParser тег-стек сүзгісімен Telegram 10.5 Rich HTML
 және ықшам HTML жауаптарын қауіпсіз дайындайды.
@@ -20,12 +20,13 @@ import fatwas
 from agent_tools import AgentToolContext, build_agent_tools
 
 AGENT_VERTEX_MODEL = "gemini-3.5-flash-lite"
-AGENT_VERTEX_FALLBACK_MODEL = "gemini-3.8-flash"
+AGENT_VERTEX_FALLBACK_MODEL = "gemini-helium"
 AGENT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-AGENT_FALLBACK_MODEL = "gemini-3.8-flash"
-# Тегін тарифтегі өлшем (2026-12-27, 40 минут): 3.5 және 3.1 Flash-Lite үнемі жауап берді, Helium мен 3.8 Flash көбіне 503/504.
-AGENT_FREE_BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-helium")
-RACE_AFTER_SECONDS = 0.9  # негізгі тегін модель осынша үндемесе, келесі тегіні қатар сұралады
+AGENT_SMART_MODEL = "gemini-helium"
+AGENT_FALLBACK_MODEL = "gemini-helium"
+AGENT_FREE_BACKUP_MODELS = ("gemini-3.1-flash-lite",)
+RACE_AFTER_SECONDS = 0.9        # fast қабатта (flash-lite) осынша үндемесе, келесісі қатар сұралады
+RACE_SMART_AFTER_SECONDS = 3.5  # smart қабатта (helium) ойланып үлгеруі үшін сабырлы кідіріс
 AGENT_COOLDOWN_SECONDS = 300
 MAX_TOOL_ROUNDS = 4
 MAX_AGENT_SECONDS = 22.0       # Барлық деңгейлерге ортақ ҚАТАҢ қабырға таймері (ешқашан 22с-тан аспайды)
@@ -1202,37 +1203,73 @@ def _append_structured_ids_to_summary(plain_summary: str, items: list, products:
     return (plain_summary[: max(200, 900 - len(footer))] + footer)[:900]
 
 
-def _get_model_candidates(vertex_client, ai_studio_client) -> list:
+def _select_model_tier(
+    complexity: str = "",
+    route: str = "",
+    image_bytes=None,
+    clean_text: str = "",
+    found=None,
+    is_dialog_only: bool = False,
+    suppress_promo: bool = False,
+):
+    """Сұрақтың күрделілігіне қарай модель қабаты мен ойлану деңгейін таңдайды.
+
+    Қайтарады: (tier, thinking_level):
+      - ('smart', 'medium'): фото/құрам/сөре талдауы, күрделі фиқһ/пәтуа немесе ұзын күрделі сұрау -> gemini-helium
+      - ('smart', 'low'): күрделі салыстыру, пәтуа, «неге?» ереже талқылауы, ренішті қолданушы -> gemini-helium
+      - ('fast', 'minimal'): қысқа сәлемдесу немесе _look_first дайын қарапайым тексеру -> gemini-3.5-flash-lite
+      - ('fast', 'low'): қалыпты сұрау -> gemini-3.5-flash-lite
     """
-    Деңгейлер реті:
-      1) Vertex AI gemini-3.5-flash-lite (1.28с жылдамдық, мінсіз Rich HTML, кәсіби квота!)
-      2) Vertex AI gemini-3.8-flash (ең ақылды Flash резерв)
-      3) AI Studio Free Tier gemini-3.5-flash-lite / gemini-3.8-flash (егер жарамды GEMINI_API_KEY болса)
+    comp = (complexity or "").strip().lower()
+    rt = (route or "").strip().lower()
+    txt = (clean_text or "").strip()
+    has_photo = bool(image_bytes)
+    is_complex = comp == "complex"
+    is_fatwa = rt == "fatwa_ruling"
+    is_concept = bool(txt and not is_dialog_only and _CONCEPT_EXAMPLE_RE.search(txt))
+
+    if has_photo or (is_complex and (is_fatwa or len(txt) > 140)):
+        return "smart", "medium"
+    if is_complex or is_fatwa or suppress_promo or is_concept:
+        return "smart", "low"
+    if is_dialog_only or (comp == "simple" and (bool(found) or len(txt) <= 80)):
+        return "fast", "minimal"
+    return "fast", "low"
+
+
+def _get_model_candidates(vertex_client, ai_studio_client, prefer_smart: bool = False) -> list:
+    """
+    Көпқабатты модель реті:
+      - fast (әдепкі): gemini-3.5-flash-lite → gemini-helium → gemini-3.1-flash-lite
+      - smart (complex/фото/пәтуа): gemini-helium → gemini-3.5-flash-lite → gemini-3.1-flash-lite
     """
     vertex_m = (os.environ.get("AGENT_VERTEX_MODEL") or AGENT_VERTEX_MODEL).strip()
     vertex_fb = (os.environ.get("AGENT_VERTEX_FALLBACK_MODEL") or AGENT_VERTEX_FALLBACK_MODEL).strip()
     primary_m = (os.environ.get("AGENT_PRIMARY_MODEL") or AGENT_PRIMARY_MODEL).strip()
+    smart_m = (os.environ.get("AGENT_SMART_MODEL") or AGENT_SMART_MODEL).strip()
     fallback_m = (os.environ.get("AGENT_FALLBACK_MODEL") or AGENT_FALLBACK_MODEL).strip()
 
     use_ai_studio_first = (os.environ.get("AGENT_PREFER_AI_STUDIO") or "").strip().lower() in ("1", "true", "yes")
 
     vertex_list = []
     if vertex_client is not None:
-        use_tl_v1 = not vertex_m.startswith("gemini-2.")
-        vertex_list.append((f"vertex:{vertex_m}", vertex_m, vertex_client, use_tl_v1))
-        if vertex_fb and vertex_fb != vertex_m:
-            use_tl_v2 = not vertex_fb.startswith("gemini-2.")
-            vertex_list.append((f"vertex:{vertex_fb}", vertex_fb, vertex_client, use_tl_v2))
+        v_order = [vertex_fb, vertex_m] if (prefer_smart and vertex_fb) else [vertex_m, vertex_fb]
+        v_seen = set()
+        for vm in v_order:
+            if vm and vm not in v_seen:
+                v_seen.add(vm)
+                vertex_list.append((f"vertex:{vm}", vm, vertex_client, not vm.startswith("gemini-2.")))
 
     ai_list = []
     if ai_studio_client is not None:
-        if primary_m:
-            ai_list.append((primary_m, primary_m, ai_studio_client, True))
-        if fallback_m and fallback_m != primary_m:
-            ai_list.append((fallback_m, fallback_m, ai_studio_client, True))
+        order = [smart_m, primary_m, fallback_m] if prefer_smart else [primary_m, fallback_m]
         if vertex_client is None and ai_studio_only():
-            # Ақылы резерв жоқ: негізгісі бас тартса (503, лимит), бөлек лимиті бар басқа тегін модельдер көмектеседі.
-            ai_list += [(m, m, ai_studio_client, True) for m in AGENT_FREE_BACKUP_MODELS if m not in {c[0] for c in ai_list}]
+            order.extend(AGENT_FREE_BACKUP_MODELS)
+        seen = set()
+        for m in order:
+            if m and m not in seen:
+                seen.add(m)
+                ai_list.append((m, m, ai_studio_client, True))
 
     return (ai_list + vertex_list) if use_ai_studio_first else (vertex_list + ai_list)
 
@@ -1453,9 +1490,9 @@ def run_halal_agent(
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
-      1) Vertex AI: gemini-3.5-flash-lite (1.3с жылдамдық, мультимодальды, мінсіз Rich HTML)
-      2) Vertex AI: gemini-3.8-flash (резерв)
-      3) AI Studio Free Tier резерв
+      - Fast қабат: gemini-3.5-flash-lite (minimal/low thinking) — қарапайым және жылдам сұраулар
+      - Smart қабат: gemini-helium (low/medium thinking) — фото, пәтуа, күрделі талдау және салыстыру
+      - Резерв: gemini-3.1-flash-lite
     Параллель құрал орындау, Live Streaming Draft, Hybrid Structured UI, қала сүзгісін қолдайды.
     """
     if not is_agent_mode_enabled():
@@ -1471,12 +1508,7 @@ def run_halal_agent(
         trace("genai_import")
     vertex_client = None if ai_studio_only() else _get_vertex_agent_client()
     ai_studio_client = _get_agent_client()
-    candidates = _get_model_candidates(vertex_client, ai_studio_client)
-    if trace:
-        if trace.model and ai_studio_client is not None:
-            candidates = [(trace.model, trace.model, ai_studio_client, True)]
-        trace("clients", models=[c[0] for c in candidates])
-    if not candidates:
+    if vertex_client is None and ai_studio_client is None:
         return None
 
     clean_text = (text or "").strip()
@@ -1622,16 +1654,34 @@ def run_halal_agent(
     deadline = time.monotonic() + MAX_AGENT_SECONDS
     fail_reasons = []
 
-    # gemini-decision-2 бағасы бойынша адаптивті жылдамдық:
+    # gemini-decision-2 бағасы бойынша көпқабатты маршруттау және адаптивті ойлану деңгейі:
     # тек қысқа сәлемдесу/алғыста ғана құралдарды өшіреміз — ал ереже талқылауы мен пікірде модель мысал карточкаларын шақыра алуы тиіс!
     is_dialog_only = bool(look_first and route == "dialog_only" and not image_bytes and not found and _PURE_SMALLTALK_RE.match(clean_text))
-    is_fast_simple = bool(look_first and not image_bytes and (is_dialog_only or (bool(found) and complexity == "simple")))
+    tier, tier_level = _select_model_tier(
+        complexity=complexity,
+        route=route,
+        image_bytes=image_bytes,
+        clean_text=clean_text,
+        found=found,
+        is_dialog_only=is_dialog_only,
+        suppress_promo=suppress_promo,
+    )
+    candidates = _get_model_candidates(
+        vertex_client, ai_studio_client, prefer_smart=(tier == "smart")
+    )
+    if trace:
+        if trace.model and ai_studio_client is not None:
+            candidates = [(trace.model, trace.model, ai_studio_client, True)]
+        trace("clients", models=[c[0] for c in candidates], tier=tier, thinking_level=tier_level)
+    if not candidates:
+        return None
+
     stream_interval = 0.06 if look_first else 0.35
     min_stream_chars = 12 if look_first else 24
 
     def model_config(use_thinking_level):
         # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
-        lvl = trace.level if trace else ("minimal" if is_fast_simple else "low")
+        lvl = trace.level if trace else tier_level
         thinking = gtypes.ThinkingConfig(thinking_level=lvl) if use_thinking_level else gtypes.ThinkingConfig(thinking_budget=0)
         cfg_kwargs = dict(
             system_instruction=system_instruction,
@@ -1642,7 +1692,13 @@ def run_halal_agent(
             cfg_kwargs["tools"] = tool_callables
         return gtypes.GenerateContentConfig(**cfg_kwargs)
 
-    # Қосымша: тегін модельдер жарысады, бірінші сөйлегені жауапты соңына дейін өзі жүргізеді.
+    # Қосымша: модельдер жарысады, бірінші сөйлегені жауапты соңына дейін өзі жүргізеді.
+    # Smart қабатта (gemini-helium) Flash-Lite 0.9с-та сөзді тартып алмауы үшін сабырлы кідіріс береміз.
+    race_wait = (
+        (4.5 if tier_level == "medium" else RACE_SMART_AFTER_SECONDS)
+        if tier == "smart"
+        else RACE_AFTER_SECONDS
+    )
     opening = None
     runners = [c for c in candidates if not _is_model_in_cooldown(c[0])] if look_first and ai_studio_only() else []
     if len(runners) > 1:
@@ -1652,9 +1708,9 @@ def run_halal_agent(
                 stream_callback=None if is_group else stream_callback, stop_check=stop_check, claim=claim,
                 stream_interval=stream_interval, min_stream_chars=min_stream_chars, **({"trace": trace} if trace else {}))
         if trace:
-            trace("prompt", model="race", sys_chars=len(system_instruction), history=len(history_pairs))
+            trace("prompt", model="race", sys_chars=len(system_instruction), history=len(history_pairs), tier=tier, thinking_level=tier_level)
         try:
-            first_key, opening = _race_turns([(c[0], turn(c)) for c in runners], RACE_AFTER_SECONDS, min(deadline, time.monotonic() + PER_CALL_TIMEOUT_SECONDS))
+            first_key, opening = _race_turns([(c[0], turn(c)) for c in runners], race_wait, min(deadline, time.monotonic() + PER_CALL_TIMEOUT_SECONDS))
             candidates = sorted(candidates, key=lambda c: c[0] != first_key)
             if trace:
                 trace("race_won", model=first_key)

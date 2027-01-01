@@ -3358,8 +3358,101 @@ class TestMobileChat(unittest.TestCase):
         import agent_core
         with patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
             self.assertTrue(agent_core.ai_studio_only())
-            keys = [c[0] for c in agent_core._get_model_candidates(None, object())]
-        self.assertEqual(keys, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-helium"])  # бірі бас тартса, келесі тегіні
+            fast_keys = [c[0] for c in agent_core._get_model_candidates(None, object(), prefer_smart=False)]
+            smart_keys = [c[0] for c in agent_core._get_model_candidates(None, object(), prefer_smart=True)]
+        self.assertEqual(fast_keys, ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.1-flash-lite"])
+        self.assertEqual(smart_keys, ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+
+    def test_select_model_tier_routes_fast_and_smart_layers(self):
+        import agent_core
+        # 1A: қысқа сәлемдесу немесе дайын нәтижелі simple сұрау -> fast / minimal
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="simple", route="dialog_only", clean_text="Сәлем", is_dialog_only=True),
+            ("fast", "minimal"),
+        )
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="simple", route="company", clean_text="Bahandi халал ма", found=[{"tool": "x"}]),
+            ("fast", "minimal"),
+        )
+        # 1B: қалыпты сұрау -> fast / low
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="standard", route="company", clean_text="Астанада халал дәмханалар"),
+            ("fast", "low"),
+        )
+        # 2A: complex, fatwa_ruling немесе suppress_promo -> smart / low
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="complex", route="company", clean_text="Екі брендті салыстыр"),
+            ("smart", "low"),
+        )
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="standard", route="fatwa_ruling", clean_text="Желатин үкімі қандай?"),
+            ("smart", "low"),
+        )
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="standard", route="company", clean_text="Неге қате?", suppress_promo=True),
+            ("smart", "low"),
+        )
+        # 2B: фото немесе complex+fatwa / ұзын complex -> smart / medium
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="simple", route="company", image_bytes=b"img", clean_text="Мынау халал ма?"),
+            ("smart", "medium"),
+        )
+        self.assertEqual(
+            agent_core._select_model_tier(complexity="complex", route="fatwa_ruling", clean_text="Қоспалар туралы пәтуа"),
+            ("smart", "medium"),
+        )
+
+    def test_transcribe_voice_query_uses_gemini_transcribe_1_and_falls_back(self):
+        import types
+        import ai_core
+        captured = {}
+
+        class FakeInteractions:
+            def create(self, **kwargs):
+                captured.update(kwargs)
+                return types.SimpleNamespace(output_text="  «Bahandi халал ма?»  ")
+
+        fake_transcribe_client = types.SimpleNamespace(interactions=FakeInteractions())
+        with patch.object(ai_core, "_get_genai_transcribe_client", return_value=fake_transcribe_client):
+            out = ai_core.transcribe_voice_query(b"fake-m4a", mime_type="audio/mp4")
+        self.assertEqual(out, "Bahandi халал ма?")
+        self.assertEqual(captured["model"], "gemini-transcribe-1")
+        self.assertEqual(captured["store"], False)
+        self.assertEqual(captured["input"][0]["mime_type"], "audio/m4a")
+        tcfg = captured["generation_config"]["transcription_config"]
+        self.assertEqual(tcfg["mode"], "smart")
+        self.assertEqual(tcfg["language_codes"], ["kk-KZ", "ru-RU"])
+        self.assertNotIn("custom_vocabulary", tcfg)
+
+        # Fallback: gemini-transcribe-1 сәтсіз болса AI Studio flash-lite шақырылады, AGENT_AI_STUDIO_ONLY=1 кезінде Vertex шақырылмайды
+        class FailingInteractions:
+            def create(self, **kwargs):
+                raise RuntimeError("503 unavailable")
+
+        fallback_models = []
+        class FakeModels:
+            def generate_content(self, model, contents):
+                fallback_models.append(model)
+                if model == "gemini-3.5-flash-lite":
+                    raise RuntimeError("429")
+                return types.SimpleNamespace(text="Зиги Заги сусыны")
+
+        fake_gtypes = types.SimpleNamespace(Part=types.SimpleNamespace(from_bytes=lambda data, mime_type: (data, mime_type)))
+        fake_google = types.SimpleNamespace(genai=types.SimpleNamespace(types=fake_gtypes))
+        with patch.object(ai_core, "_get_genai_transcribe_client", return_value=types.SimpleNamespace(interactions=FailingInteractions())), \
+             patch.object(ai_core, "_get_genai_chat_client", return_value=types.SimpleNamespace(models=FakeModels())), \
+             patch.dict("sys.modules", {"google": fake_google, "google.genai": fake_google.genai, "google.genai.types": fake_gtypes}), \
+             patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
+            out2 = ai_core.transcribe_voice_query(b"fake-ogg", mime_type="audio/ogg")
+        self.assertEqual(out2, "Зиги Заги сусыны")
+        self.assertEqual(fallback_models, ["gemini-3.5-flash-lite", "gemini-helium"])
+
+        # Екеуі де сәтсіз + AGENT_AI_STUDIO_ONLY=1 -> Vertex шақырылмай None қайтарады
+        with patch.object(ai_core, "_get_genai_transcribe_client", return_value=None), \
+             patch.object(ai_core, "_get_genai_chat_client", return_value=None), \
+             patch.object(ai_core, "GenerativeModel", side_effect=AssertionError("Vertex must not be called")), \
+             patch.dict("os.environ", {"AGENT_AI_STUDIO_ONLY": "1"}):
+            self.assertIsNone(ai_core.transcribe_voice_query(b"fake-ogg", mime_type="audio/ogg"))
 
     def test_free_models_race_and_the_first_to_speak_answers(self):
         from agent_core import _race_turns
