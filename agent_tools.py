@@ -610,10 +610,10 @@ def _run_search_paths(paths):
     return None
 
 
-def _studied(ctx: AgentToolContext, query: str):
+def _studied(ctx: AgentToolContext, query: str, qmdb_ids=()):
     """Зерттелген мекемелердегі дерегі (тауарлары карточка болып шығады) не None."""
     import org_catalog
-    found, cards = org_catalog.look(query, ctx.lang)
+    found, cards = org_catalog.look(query, ctx.lang, qmdb_ids)
     ctx.show_products(cards)
     return found
 
@@ -825,6 +825,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": (len(shown) >= 2 and not ctx.is_mobile),
             "items": [_compact_item(i, city_stems=branch_city_stems, effective_city=branch_effective_city) for i in shown],
         }
+        shown_qids = [str(i.get("id") or "").split("#")[0] for i in shown if i.get("id")]
         if nationwide_bypass or all_nationwide:
             res["nationwide_manufacturer"] = True
             if nationwide_bypass:
@@ -842,9 +843,19 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                     f"«{effective_city} қаласында жоқ / тіркелмеген» деп ЕШҚАШАН айтпа — сертификаты мен мерзімін тікелей айт "
                     f"(қажет болса өндірісі {regions_str} өңірінде тіркелгенін қоса атап өт)."
                 )
-                studied = _studied(ctx, clean_q)
+                studied = _studied(ctx, clean_q, qmdb_ids=shown_qids)
                 if studied:
                     res["studied"] = studied
+        if ctx.is_mobile and "search_studied_products" in ctx.extra_tools and not ctx.products and "studied" not in res and shown_qids:
+            try:
+                import org_catalog
+                matched_orgs = org_catalog.orgs_in(clean_q, shown_qids)
+                if len(matched_orgs) == 1:
+                    studied = _studied(ctx, clean_q, qmdb_ids=shown_qids)
+                    if studied:
+                        res["studied"] = studied
+            except Exception:
+                pass
         if total >= 2 and not ctx.is_mobile:
             more_part = (
                 f" Қалған филиалдарды төмендегі «Келесі» батырмасы арқылы көруге болады."

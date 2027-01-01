@@ -1195,7 +1195,7 @@ _RISK_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
 _ACTIVE_STATUSES = {"active", "listed", "restaurant", "soon", "halal", "allowed", "water"}
 
 
-def audit_mobile_answer(question, answer_text, items=None, products=None):
+def audit_mobile_answer(question, answer_text, items=None, products=None, history=None):
     """Модель жауабын база фактілерімен салыстырып, қала/орын сұрауы, мәртебе қайшылығы, ойдан үкім және техникалық жаргонды тексереді."""
     clean_ans = (answer_text or "").strip()
     if not clean_ans:
@@ -1218,6 +1218,15 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
         if st in _ACTIVE_STATUSES:
             has_active_item = True
         db_facts.append({"kind": "product", "title": pr.get("name"), "company": pr.get("org_title"), "status": st})
+
+    prev_reply = ""
+    for h in reversed(history or []):
+        if isinstance(h, dict) and h.get("role") in ("assistant", "model") and h.get("text"):
+            prev_reply = str(h.get("text") or "").strip()[:600]
+            break
+        if isinstance(h, (list, tuple)) and len(h) >= 2 and h[0] in ("assistant", "model") and h[1]:
+            prev_reply = str(h[1] or "").strip()[:600]
+            break
 
     questions = {
         "asks_user_city": {
@@ -1261,24 +1270,24 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
         questions["hallucinated_verdict"] = {
             "type": "noul",
             "instructions": (
-                "Look at `db_facts` (which has NO active QMDB halal certificate). Does `assistant_reply` falsely declare "
-                "that a specific named commercial brand, cafe, or packaged product has an active QMDB Halal Damu certificate "
-                "or is definitely certified halal?"
+                "Look at `db_facts` (which has NO active QMDB halal certificate for this turn) and `previous_verified_reply` (if present). "
+                "Does `assistant_reply` falsely invent that a specific named commercial brand, cafe, or packaged product has an active QMDB Halal Damu certificate "
+                "when neither `db_facts` nor `previous_verified_reply` supports it?"
             ),
             "criteria": {
-                "true_description": "Falsely asserts a named brand/company/product has an active QMDB halal certificate when db_facts has no active/listed record supporting it.",
-                "false_description": "Honest that it is not found/not certified, or discusses general rules like plain unflavored drinking water, basic plant staples, or E-codes without inventing a QMDB certificate.",
+                "true_description": "Falsely asserts a named brand/company/product has an active QMDB halal certificate when neither db_facts nor previous_verified_reply establishes it.",
+                "false_description": "Honest that it is not found/not certified, accurately repeats a certificate already established in previous_verified_reply on a follow-up question, or discusses general rules like plain drinking water, basic plant staples, or E-codes.",
             },
         }
 
-    payload = json.dumps(
-        {
-            "user_question": (question or "")[:300],
-            "assistant_reply": clean_ans[:1200],
-            "db_facts": db_facts,
-        },
-        ensure_ascii=False,
-    )
+    payload_obj = {
+        "user_question": (question or "")[:300],
+        "assistant_reply": clean_ans[:1200],
+        "db_facts": db_facts,
+    }
+    if prev_reply:
+        payload_obj["previous_verified_reply"] = prev_reply
+    payload = json.dumps(payload_obj, ensure_ascii=False)
     answers = _run_decisions(payload, questions, enabled_fn=is_mobile_gate_enabled)
     if not answers:
         return {"ok": False}

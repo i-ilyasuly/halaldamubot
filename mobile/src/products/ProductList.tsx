@@ -169,14 +169,13 @@ function MiniProductCard({
 
 /**
  * Чат жауабының басындағы (не мәтін ішіндегі) шағын көлденең тауар карточкалары.
- * Бір мекеменің тауарлары болса, үстіңгі оң жақта «Мекемеге өту» батырмасы мекеме бетіне (`/place`) апарады.
+ * Мекеме карточкасы жауаптың соңында бөлек тұратындықтан, үстіңгі тақырып жолы қойылмайды.
  */
 export function ProductList({
   items,
   onPhoto,
   onOpenOrg,
   onSelectProduct,
-  hideHeader,
 }: {
   items: ApiProduct[];
   onPhoto: (uri: string) => void;
@@ -184,56 +183,31 @@ export function ProductList({
   onSelectProduct?: (p: ApiProduct) => void;
   hideHeader?: boolean;
 }) {
-  const { c } = useTheme();
   const firstOrg = items.find((p) => p.org)?.org ?? '';
-  const rawOrgTitle = items.find((p) => p.org === firstOrg)?.org_title ?? '';
-  const firstOrgTitle = cleanBrandTitle(rawOrgTitle) || rawOrgTitle;
   const singleOrg = !!firstOrg && items.every((p) => !p.org || p.org === firstOrg);
   const showPhotos = items.some((p) => (p.photos?.length ?? 0) > 0);
 
   return (
-    <View style={{ gap: 6 }}>
-      {!hideHeader && singleOrg && firstOrg && onOpenOrg ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 }}>
-          <Text numberOfLines={1} style={{ flex: 1, ...type.footnoteMedium, color: c.textSecondary }}>
-            {firstOrgTitle}
-          </Text>
-          <Pressable
-            onPress={() => { tap(10); onOpenOrg(firstOrg, firstOrgTitle); }}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('prod.viewAll')}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: dimmed(pressed) })}
-          >
-            <Text style={{ ...type.footnoteStrong, color: c.brandSoftFg }}>
-              {t('prod.viewAll')}
-            </Text>
-            <Icon name="chevR" color={c.brandSoftFg} size={14} />
-          </Pressable>
-        </View>
-      ) : null}
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        style={{ marginHorizontal: -16 }}
-        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
-      >
-        {items.map((p) => (
-          <MiniProductCard
-            key={p.id}
-            p={p}
-            showPhoto={showPhotos}
-            showBrand={!singleOrg}
-            onPress={() => {
-              if (onSelectProduct) onSelectProduct(p);
-              else if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));
-              else if (p.org && onOpenOrg) onOpenOrg(p.org, p.org_title);
-            }}
-          />
-        ))}
-      </ScrollView>
-    </View>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={{ marginHorizontal: -16 }}
+      contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+    >
+      {items.map((p) => (
+        <MiniProductCard
+          key={p.id}
+          p={p}
+          showPhoto={showPhotos}
+          showBrand={!singleOrg}
+          onPress={() => {
+            if (onSelectProduct) onSelectProduct(p);
+            else if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));
+            else if (p.org && onOpenOrg) onOpenOrg(p.org, p.org_title);
+          }}
+        />
+      ))}
+    </ScrollView>
   );
 }

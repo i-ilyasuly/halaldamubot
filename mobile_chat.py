@@ -1184,6 +1184,7 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
             import decision_engine
             audit = decision_engine.audit_mobile_answer(
                 params["text"], ans_plain, items=pub_items, products=prods,
+                history=params.get("history"),
             )
         if isinstance(audit, dict) and audit.get("ok"):
             if trace:

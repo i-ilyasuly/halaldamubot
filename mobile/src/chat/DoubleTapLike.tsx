@@ -2,19 +2,20 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { LayoutChangeEvent, StyleProp, View, ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSequence, withTiming,
+  Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Icon } from '../components/Icon';
 import { useHue } from '../theme/hue';
-import { SHADOW } from '../theme/shadow';
 import { useTheme } from '../theme/useTheme';
 import { haptic } from '../theme/haptics';
 
-const BADGE = 68;
-const IN_MS = 180;
-const HOLD_MS = 340;
-const OUT_MS = 240;
+const ICON_SIZE = 40;
+const ICON_BOX = 48;
+// Екі рет басқан нүктеден солға әрі жоғары ығыстыру — саусақ белгішені жауып қалмайды.
+const OFFSET_LEFT = 42;
+const OFFSET_UP = 52;
+const TOTAL_MS = 900;
 // Android TextView екі рет басқанда сөзді 300 мс аралығында белгілейді; бірінші қысқа түртуден кейін
 // мәтін белгілеуін 340 мс-қа өшіріп, екінші түртуді тек лайкке қалдырамыз. Ұзақ басып тұруға (>260 мс) тиіспейді.
 const LOCK_MS = 340;
@@ -29,29 +30,67 @@ export function useSelectable(): boolean {
 type Burst = { key: number; x: number; y: number };
 
 function LikeBurst({ x, y, onDone }: { x: number; y: number; onDone: () => void }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const hue = useHue();
   const reduce = useReducedMotion();
   const opacity = useSharedValue(0);
-  const scale = useSharedValue(reduce ? 1 : 0.86);
-  const dy = useSharedValue(reduce ? 0 : 6);
+  const scale = useSharedValue(reduce ? 1 : 0.32);
+  const dx = useSharedValue(reduce ? 0 : 12);
+  const dy = useSharedValue(reduce ? 0 : 18);
+  const rot = useSharedValue(reduce ? 0 : -20);
   const color = hue('up', c.brandPrimary);
 
   useEffect(() => {
-    const enter = { duration: IN_MS, easing: Easing.out(Easing.cubic) };
-    const exit = { duration: OUT_MS, easing: Easing.in(Easing.cubic) };
-    opacity.set(withSequence(withTiming(1, enter), withDelay(HOLD_MS, withTiming(0, exit))));
-    if (!reduce) {
-      scale.set(withSequence(withTiming(1, enter), withDelay(HOLD_MS, withTiming(0.95, exit))));
-      dy.set(withSequence(withTiming(0, enter), withDelay(HOLD_MS, withTiming(-6, exit))));
+    if (reduce) {
+      opacity.set(withSequence(
+        withTiming(1, { duration: 150, easing: Easing.out(Easing.cubic) }),
+        withDelay(360, withTiming(0, { duration: 240, easing: Easing.in(Easing.cubic) })),
+      ));
+      const timer = setTimeout(onDone, 780);
+      return () => clearTimeout(timer);
     }
-    const timer = setTimeout(onDone, IN_MS + HOLD_MS + OUT_MS + 40);
+
+    // Байсалды, бірақ жанды әрі қимылшаң қимыл: серпімді шығу + екі жаққа нәзік шайқалу + жоғары баяу қалқып еріп кету.
+    opacity.set(withSequence(
+      withTiming(1, { duration: 135, easing: Easing.out(Easing.cubic) }),
+      withDelay(430, withTiming(0, { duration: 315, easing: Easing.inOut(Easing.cubic) })),
+    ));
+    scale.set(withSequence(
+      withSpring(1.18, { damping: 10, stiffness: 280, mass: 0.72 }),
+      withSpring(0.96, { damping: 13, stiffness: 220, mass: 0.8 }),
+      withTiming(1.04, { duration: 130, easing: Easing.inOut(Easing.sin) }),
+      withTiming(0.86, { duration: 290, easing: Easing.in(Easing.cubic) }),
+    ));
+    dx.set(withSequence(
+      withTiming(-4, { duration: 220, easing: Easing.out(Easing.cubic) }),
+      withTiming(2, { duration: 210, easing: Easing.inOut(Easing.sin) }),
+      withTiming(-6, { duration: 430, easing: Easing.inOut(Easing.quad) }),
+    ));
+    dy.set(withSequence(
+      withTiming(-6, { duration: 210, easing: Easing.out(Easing.back(1.25)) }),
+      withTiming(-16, { duration: 320, easing: Easing.inOut(Easing.sin) }),
+      withTiming(-34, { duration: 340, easing: Easing.in(Easing.quad) }),
+    ));
+    rot.set(withSequence(
+      withTiming(13, { duration: 155, easing: Easing.out(Easing.cubic) }),
+      withTiming(-9, { duration: 135, easing: Easing.inOut(Easing.sin) }),
+      withTiming(5, { duration: 130, easing: Easing.inOut(Easing.sin) }),
+      withTiming(-2, { duration: 140, easing: Easing.inOut(Easing.sin) }),
+      withTiming(-9, { duration: 310, easing: Easing.inOut(Easing.quad) }),
+    ));
+
+    const timer = setTimeout(onDone, TOTAL_MS);
     return () => clearTimeout(timer);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const anim = useAnimatedStyle(() => ({
     opacity: opacity.get(),
-    transform: [{ translateY: dy.get() }, { scale: scale.get() }],
+    transform: [
+      { translateX: dx.get() },
+      { translateY: dy.get() },
+      { rotate: `${rot.get()}deg` },
+      { scale: scale.get() },
+    ],
   }));
 
   return (
@@ -62,27 +101,22 @@ function LikeBurst({ x, y, onDone }: { x: number; y: number; onDone: () => void 
         {
           position: 'absolute',
           zIndex: 10,
-          left: x - BADGE / 2,
-          top: y - BADGE / 2,
-          width: BADGE,
-          height: BADGE,
-          borderRadius: BADGE / 2,
+          left: x - ICON_BOX / 2,
+          top: y - ICON_BOX / 2,
+          width: ICON_BOX,
+          height: ICON_BOX,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: scheme === 'dark' ? 'rgba(21, 27, 24, 0.94)' : 'rgba(243, 246, 244, 0.95)',
-          borderWidth: 1,
-          borderColor: `${color}${scheme === 'dark' ? '40' : '2E'}`,
-          boxShadow: SHADOW.lift,
         },
         anim,
       ]}
     >
-      <Icon name="up" color={color} size={32} />
+      <Icon name="up" color={color} size={ICON_SIZE} />
     </Animated.View>
   );
 }
 
-/** ЖИ жауабының мәтінін екі рет басқанда астындағы «ұнады» батырмасын басып, сол белгішені байсалды көрсетеді. */
+/** ЖИ жауабының мәтінін екі рет басқанда астындағы «ұнады» батырмасын басып, сол белгішені байсалды әрі жанды көрсетеді. */
 export function DoubleTapLike({
   enabled,
   liked,
@@ -135,9 +169,12 @@ export function DoubleTapLike({
     suppressSelect(LOCK_MS);
     haptic.soft();
     const { w, h } = box.current;
-    const pad = BADGE / 2 + 4;
-    const x = w > pad * 2 ? Math.min(w - pad, Math.max(pad, rawX)) : w > 0 ? w / 2 : Math.max(pad, rawX);
-    const y = h > pad * 2 ? Math.min(h - pad, Math.max(pad, rawY)) : h > 0 ? h / 2 : Math.max(pad, rawY);
+    const padX = ICON_BOX / 2 + 4;
+    const shiftedX = rawX - OFFSET_LEFT;
+    const shiftedY = rawY - OFFSET_UP;
+    const x = w > padX * 2 ? Math.min(w - padX, Math.max(padX, shiftedX)) : w > 0 ? Math.max(padX, w * 0.35) : Math.max(padX, shiftedX);
+    // Жоғарғы жақта бірінші жолға тигенде де саусақтан жоғары шығуы үшін аздап теріс top (-20) рұқсат етіледі.
+    const y = h > 0 ? Math.min(h - ICON_BOX / 2, Math.max(-20, shiftedY)) : shiftedY;
     seq.current += 1;
     setBurst({ key: seq.current, x, y });
     // Бұрыннан «ұнады» тұрса (Instagram-дағыдай) өшірмейді және қайта сұрау жібермейді, тек анимацияны көрсетеді.

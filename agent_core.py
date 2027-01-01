@@ -1325,14 +1325,16 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
         return []
     if not _short_question(text):
         return []
-    # Алдыңғы хабарламаның жалғасы («екіншісі ше?», «мерзімі қашан?») болып, жаңа E-код/штрихкод аталмаса —
-    # контексттен модель өзі дәл шешеді.
-    if is_followup and not re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", text):
-        if not _brand_index().names(text):
-            return []
+    # Зерттелген нақты тауар не бренд сұралса (соның ішінде өнім карточкасынан «Осы тауар туралы сұрау» басқанда),
+    # is_followup болса да жадтағы каталогтан (<1 мс) бірден тауып, суреті мен дәл мәртебесін тіркейміз.
     studied = _look_studied(ctx, text)
     if studied and not studied["more"]:
         return [studied["found"]]
+    # Алдыңғы хабарламаның жалғасы («екіншісі ше?», «мерзімі қашан?») болып, жаңа тауар/бренд/E-код/штрихкод аталмаса —
+    # контексттен модель өзі дәл шешеді.
+    if is_followup and not studied and not re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", text):
+        if not _brand_index().names(text):
+            return []
     brands = studied["brands"] if studied else None
     return _look_in_base(
         ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data,

@@ -6758,6 +6758,121 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
         self.assertFalse(body["screen"]["has_pork_or_alcohol"])
         self.assertTrue(body["screen"]["has_doubtful_additive"])
 
+    def test_short_brand_exact_product_followup_and_audit_history(self):
+        """3 әріпті бренд («Тай») және екінші айналымда өнім карточкасынан сұрау (_look_first + exact find + audit history)."""
+        from types import SimpleNamespace
+        import agent_core
+        import decision_engine as de
+        import org_catalog
+        from db_core import CACHE
+
+        saved_s = dict(org_catalog._S)
+        saved_by_id = dict(CACHE.get("companies_by_id") or {})
+        try:
+            CACHE["companies_by_id"] = {
+                **saved_by_id,
+                "16810": {
+                    "id": "16810",
+                    "title": "«Тай»",
+                    "status": "✅ Белсенді",
+                    "certificate_expires_iso": "2027-12-11",
+                    "category_type": "manufacturer",
+                },
+            }
+            orgs = {
+                "tai": {
+                    "k": "tai",
+                    "t": "«Тай» ЖШС",
+                    "ids": ["16810"],
+                    "at": "2026-12-30T00:00:00+00:00",
+                    "kz": "Қарағандыдағы ет өнімдерін өндіруші.",
+                    "ru": "Производитель мясных изделий.",
+                    "f": [["Түрі", "Шұжық өндірушісі", "", "Негізгі"]],
+                }
+            }
+            products = {
+                "p_gov": {
+                    "i": "p_gov", "o": "tai", "n": "Колбаса варёная «Говяжья» Тай 400 г",
+                    "w": "", "p": "", "b": "", "h": "listed", "t": "", "q": "16810", "f": ["tai/gov"], "c": "Шұжық",
+                },
+                "p_hal": {
+                    "i": "p_hal", "o": "tai", "n": "Колбаса варёная «Халал» Тай 400 г",
+                    "w": "", "p": "", "b": "", "h": "listed", "t": "", "q": "16810", "f": ["tai/hal"], "c": "Шұжық",
+                },
+                "p_mol": {
+                    "i": "p_mol", "o": "tai", "n": "Колбаса варёная «Молочная» Тай 400 г",
+                    "w": "", "p": "", "b": "", "h": "listed", "t": "", "q": "16810", "f": ["tai/mol"], "c": "Шұжық",
+                },
+            }
+            org_catalog._install(orgs, products)
+            org_catalog._S["checked"] = 1.0
+
+            # 1) 3-letter org recognized without prefix false positives
+            self.assertEqual(org_catalog.orgs_in("Тай"), ["tai"])
+            self.assertEqual(org_catalog.orgs_in("Колбаса варёная «Говяжья» Тай 400 г"), ["tai"])
+            self.assertEqual(org_catalog.orgs_in("Тай: Колбаса варёная «Говяжья»"), ["tai"])
+            self.assertEqual(org_catalog.orgs_in("Тайландта демалу"), [])
+
+            # 2) Exact product match returns ONLY the exact product instead of sibling sausages
+            found_prods = org_catalog.find("Колбаса варёная «Говяжья» Тай 400 г", ["tai"])
+            self.assertEqual([p["i"] for p in found_prods], ["p_gov"])
+
+            # 3) _look_first resolves studied product even when is_followup=True (tapping product half-sheet button in Turn 2)
+            shown_cards = []
+            ctx = SimpleNamespace(
+                lang="kz",
+                user_city="Алматы",
+                user_location=None,
+                extra_tools={"search_studied_products": lambda query: {}},
+                tools_called=[],
+                notify=lambda *a, **k: None,
+                show_products=lambda cards: shown_cards.extend(cards),
+                is_mobile=True,
+            )
+            with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
+                lf = agent_core._look_first(ctx, {}, "Колбаса варёная «Говяжья» Тай 400 г", is_followup=True)
+            self.assertEqual(len(lf), 1)
+            self.assertEqual(lf[0]["tool"], "search_studied_products")
+            self.assertEqual([c["id"] for c in shown_cards], ["p_gov"])
+            self.assertEqual(shown_cards[0]["status"], "listed")
+
+            # Vague follow-up still skips _look_first
+            ctx2 = SimpleNamespace(
+                lang="kz", user_city="Алматы", user_location=None,
+                extra_tools={"search_studied_products": lambda query: {}},
+                tools_called=[], notify=lambda *a, **k: None, show_products=lambda c: None, is_mobile=True,
+            )
+            with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
+                lf_vague = agent_core._look_first(ctx2, {}, "мерзімі қашан бітеді?", is_followup=True)
+            self.assertEqual(lf_vague, [])
+
+            # 4) audit_mobile_answer includes previous_verified_reply when history is passed
+            seen_payload = {}
+            def _fake_decisions(payload, questions, **_kw):
+                seen_payload["raw"] = payload
+                return {
+                    "asks_user_city": SimpleNamespace(noul=0.01),
+                    "asks_user_location": SimpleNamespace(noul=0.01),
+                    "hallucinated_verdict": SimpleNamespace(noul=0.05),
+                    "jargon_leak": SimpleNamespace(noul=0.01),
+                }
+            with mock.patch.object(de, "_run_decisions", side_effect=_fake_decisions):
+                au = de.audit_mobile_answer(
+                    "Мерзімі қашанға дейін?",
+                    "«Тай» ЖШС сертификаты 11.12.2027 дейін жарамды.",
+                    items=[],
+                    products=[],
+                    history=[{"role": "assistant", "text": "«Тай» ЖШС — ҚМДБ сертификаты №16810, 11.12.2027 дейін жарамды."}],
+                )
+            self.assertTrue(au["ok"])
+            self.assertFalse(au["hallucinated_verdict"])
+            self.assertIn("previous_verified_reply", seen_payload["raw"])
+            self.assertIn("16810", seen_payload["raw"])
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            CACHE["companies_by_id"] = saved_by_id
+
 
 if __name__ == '__main__':
     unittest.main()

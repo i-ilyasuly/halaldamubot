@@ -17,7 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 import packs
-from brand_names import _COMMON, _LATIN, _ORDINARY, BrandIndex
+from brand_names import _ALONE, _COMMON, _LATIN, _ORDINARY, BrandIndex, _key
 
 SHARDS = 16
 REFRESH_S = 600
@@ -157,6 +157,16 @@ def _install(orgs, products):
     titles = sorted(orgs)
     names = lambda o: o["t"] + "," + o["k"].split("-")[0] + "," + ",".join(f[1] for f in o["f"] if f[0] == "Басқа атаулары")  # «Хэппи Кейк», «Айза»
     brands = BrandIndex([{"title": ", ".join(f"«{x.strip()}»" for x in re.split(r"[,;/()«»]", names(orgs[k])) if x.strip())} for k in titles])
+    short_orgs = {}
+    for k, o in orgs.items():
+        cands = [clean_brand_title(o["t"]), o["k"].split("-")[0]] + [f[1] for f in o["f"] if f[0] == "Басқа атаулары"]
+        for raw in cands:
+            for part in re.split(r"[,;/()«»]", str(raw or "")):
+                ws = re.findall(r"[a-z0-9]+", _key(part))
+                if len(ws) == 1 and len(ws[0]) == 3 and ws[0] not in _COMMON and ws[0] not in _ORDINARY and ws[0] not in _ALONE and ws[0] not in _IGNORE:
+                    short_orgs.setdefault(ws[0], [])
+                    if k not in short_orgs[ws[0]]:
+                        short_orgs[ws[0]].append(k)
     prod_cats = {}
     for p in products.values():
         cat = (p.get("c") or "").strip()
@@ -175,7 +185,7 @@ def _install(orgs, products):
             for qid in o.get("ids") or []:
                 tags[str(qid)] = tag_str
     _S.update(orgs=orgs, products=products, stamp=max([o["at"] for o in orgs.values()] or [""]), index=(index, idf, keys), brands=(titles, brands),
-              codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]}, tags=tags)
+              short_orgs=short_orgs, codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]}, tags=tags)
 
 
 def place_tags(qmdb_id):
@@ -764,6 +774,26 @@ def orgs_in(text, qmdb_ids=()):
         return []
     titles, brands = _S["brands"]
     out = [titles[n] for n in brands.asked(text)]
+    short_orgs = _S.get("short_orgs") or {}
+    if short_orgs and text:
+        key_raw = _key(text)
+        ws = re.findall(r"[a-z0-9]+", key_raw)
+        if ws:
+            index = (_S.get("index") or ({},))[0]
+            other_toks = [t for t in _tokens(text) if t in index]
+            for w in dict.fromkeys(ws):
+                if len(w) != 3 or w not in short_orgs:
+                    continue
+                for k in short_orgs[w]:
+                    if k in out:
+                        continue
+                    if len(ws) == 1 or re.search(rf"(?:^|\W){re.escape(w)}\s*:", key_raw):
+                        out.append(k)
+                    elif len(ws) <= 12 and (
+                        other_toks
+                        or re.search(r"халал|халяль|харам|сертификат|өнім|тауар|мекеме|бренд|продукт|товар|halal", text, re.I)
+                    ):
+                        out.append(k)
     out += [k for k in map(org_of, qmdb_ids) if k]
     return list(dict.fromkeys(out))
 
@@ -809,6 +839,20 @@ def find(text, orgs=(), limit=MAX_CARDS):
                 continue
             out.append((-round(s, 3), -len(named.intersection(hit)), not p["f"], len([w for w in words if w not in hit]), len(p["n"]), p["i"]))
     out.sort()
+    if out:
+        q_norm = _norm(text)
+        q_after_colon = _norm(text.split(":", 1)[1]) if ":" in (text or "") else []
+        exact = []
+        for x in out:
+            p = _S["products"][x[-1]]
+            pn = _norm(p["n"])
+            pnw = _norm(f"{p['n']} {p['w']}")
+            if q_norm and (pn == q_norm or pnw == q_norm):
+                exact.append(x)
+            elif q_after_colon and (pn == q_after_colon or pnw == q_after_colon):
+                exact.append(x)
+        if exact:
+            out = exact
     top = {}  # әр мекеменің ең дәл тауары; мекемесі аталмаса, бәріне ортақ біреу
     owner = lambda x: _S["products"][x[-1]]["o"] if orgs else ""
     for x in out:
