@@ -8,7 +8,7 @@ import {
 } from 'expo-audio';
 import type { RecordingOptions } from 'expo-audio';
 import { useSharedValue, withTiming } from 'react-native-reanimated';
-import { tap } from '../places/haptics';
+import { haptic } from '../theme/haptics';
 
 export type VoiceClip = {
   uri: string;
@@ -114,7 +114,7 @@ export function useVoice(
     setElapsedMs(0);
     setSamples(Array(LIVE_BARS).fill(0.14));
     level.set(withTiming(0, { duration: 120 }));
-    tap(8);
+    haptic.warning();
     try {
       await recorder.stop();
     } catch {
@@ -130,12 +130,12 @@ export function useVoice(
     const elapsed = Math.max(0, Date.now() - startedAtRef.current);
     setRecording(false);
     level.set(withTiming(0, { duration: 120 }));
-    tap(12);
     try {
       await recorder.stop();
     } catch {
       await restorePlaybackMode();
       setElapsedMs(0);
+      haptic.warning();
       onFailRef.current('failed');
       return;
     }
@@ -151,13 +151,16 @@ export function useVoice(
     allLevelsRef.current = [];
 
     if (durationMs < MIN_RECORD_MS) {
+      haptic.warning();
       onFailRef.current('too_short');
       return;
     }
     if (!uri) {
+      haptic.warning();
       onFailRef.current('failed');
       return;
     }
+    haptic.soft();
     const mime = Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4';
     onReadyRef.current({ uri, durationMs, mime, peaks });
   }, [clearTimer, level, recorder, restorePlaybackMode]);
@@ -188,7 +191,7 @@ export function useVoice(
       setElapsedMs(0);
       setSamples(Array(LIVE_BARS).fill(0.14));
       setRecording(true);
-      tap(14);
+      haptic.medium();
 
       clearTimer();
       timerRef.current = setInterval(() => {

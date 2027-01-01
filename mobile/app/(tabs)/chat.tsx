@@ -13,6 +13,7 @@ import { useTopInset } from '../../src/theme/useTopInset';
 import { useKeyboardHeight } from '../../src/theme/useKeyboardHeight';
 import { useTabSpace } from '../../src/components/TabBar';
 import { type } from '../../src/theme/type';
+import { haptic } from '../../src/theme/haptics';
 import { dimmed, fromAbove, fromBelow, hide, show } from '../../src/theme/motion';
 import { MenuButton } from '../../src/components/MenuButton';
 import { ChatEmpty } from '../../src/components/ChatEmpty';
@@ -299,6 +300,7 @@ export default function ChatScreen() {
     const q = (value ?? text).trim();
     const pic = at ? null : photo; // ұсыныс өзі ғана жіберіледі: жазылып тұрған мәтін мен сурет орнында қалады
     if ((!q && !pic) || loading) return;
+    haptic.soft();
     void voice.cancel();
     const mid = uid();
     sentAt.current = Date.now();
@@ -368,12 +370,14 @@ export default function ChatScreen() {
   const save = (m: Message) => {
     const cm = m.card;
     if (cm) {
+      haptic.soft();
       savedStore.add({ key: `${cm.title}|${cm.subtitle}`, group: 'product', title: cm.title, sub: cm.subtitle, badge: cm.bannerTitle, tone: cm.tone, kind: cm.kind });
       showToast(t('menu.saved'));
       return;
     }
     const prod = m.products?.[0];
     if (prod) {
+      haptic.soft();
       const tone = prod.status === 'listed' || prod.status === 'restaurant' || prod.status === 'water' ? 'halal' : prod.status === 'pork' ? 'haram' : prod.status === 'expired' ? 'expired' : 'doubt';
       savedStore.add({ key: `prod|${prod.id}`, group: 'product', title: prod.name, sub: prod.org_title, badge: prod.until ? t('place.until', { d: prod.until }) : t('card.company'), tone });
       showToast(t('menu.saved'));
@@ -381,12 +385,15 @@ export default function ChatScreen() {
     }
     const body = asText(m);
     if (body) {
+      haptic.soft();
       const q = questionFor(m) || body.slice(0, 60);
       savedStore.add({ key: `ans|${m.id}`, group: 'product', title: q.slice(0, 80), sub: body.slice(0, 140), badge: t('tab.chat'), tone: 'unknown' });
       showToast(t('menu.saved'));
     }
   };
   const handleFeedback = (m: Message, v: 'up' | 'down') => {
+    if (v === 'up') haptic.soft();
+    else haptic.tick();
     if (id) chatStore.patch(id, m.id, { feedback: v });
     void (async () => {
       const [iid, token] = await Promise.all([installId(), authStore.getAccessToken().catch(() => null)]);
@@ -415,6 +422,7 @@ export default function ChatScreen() {
     onRetry: () => { void retry(id); },
     onPick: (i) => {
       if (i.kind === 'company') {
+        haptic.tick();
         Keyboard.dismiss();
         const tone = i.status === 'revoked' ? 'haram' : i.status === 'expired' ? 'expired' : i.status === 'active' ? 'halal' : 'warn';
         const end = i.status === 'revoked' ? '' : i.date_end;
@@ -439,7 +447,7 @@ export default function ChatScreen() {
     onScan: () => router.navigate('/scanner'),
     onReport: (m) => setReportTarget(m ?? null),
     onFeedback: handleFeedback,
-    onCopy: (m) => { Clipboard.setStringAsync(asText(m)); showToast(t('menu.copied')); },
+    onCopy: (m) => { haptic.success(); Clipboard.setStringAsync(asText(m)); showToast(t('menu.copied')); },
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onPhoto: openPhoto,
@@ -454,7 +462,7 @@ export default function ChatScreen() {
       setPickedProduct(p);
     },
     onSuggest: (q) => send(q),
-    onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
+    onHold: (m, at) => { haptic.medium(); setPlus(false); setOwn({ m, at }); },
     onCardButton: (card) => {
       if (card.place) openRoute(card.place).then((ok) => { if (!ok) Alert.alert(t('place.routeFail')); });
       else ask(t('card.aboutAsk', { c: card.title }));

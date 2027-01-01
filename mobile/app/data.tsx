@@ -9,6 +9,7 @@ import { offlineStore, useOffline } from '../src/offline';
 import { prefsStore, usePrefs } from '../src/prefs';
 import { api } from '../src/api/client';
 import { type } from '../src/theme/type';
+import { haptic } from '../src/theme/haptics';
 import { UpdateIcon } from '../src/profile/UpdateIcon';
 
 const stamp = (iso: string | number) => {
@@ -36,7 +37,7 @@ export default function DataScreen() {
     if (busy) return;
     if (!offlineStore.supported) { Alert.alert(t('data.noWeb')); return; }
     setBusy(true);
-    try { await offlineStore.download(); await check(); } catch { Alert.alert(t('data.fail')); }
+    try { await offlineStore.download(); await check(); haptic.success(); } catch { haptic.error(); Alert.alert(t('data.fail')); }
     setBusy(false);
   };
   const update = async () => {
@@ -44,7 +45,8 @@ export default function DataScreen() {
     setBusy(true);
     const m = await check();
     setBusy(false);
-    if (!m) Alert.alert(t('data.fail'));
+    if (m) haptic.success();
+    else { haptic.error(); Alert.alert(t('data.fail')); }
   };
   const stale = !!(off && server && server.version > off.version);
   const size = off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : '~2 MB';
@@ -75,8 +77,8 @@ export default function DataScreen() {
         </View>
         <Group title={t('data.gOffline')}>
           <Row icon="cloud-download" tint="teal" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />
-          <Row icon="refresh-cw" tint="blue" label={t('data.auto')} toggle={prefs.autoData} onPress={() => prefsStore.set({ autoData: !prefs.autoData })} />
-          {off ? <Row icon="trash-2" tint="red" label={`${t('data.remove')} · ${size}`} danger onPress={() => { offlineStore.remove(); }} /> : <Row icon="clock" tint="slate" label={t('data.time')} value={t('data.timeVal')} />}
+          <Row icon="refresh-cw" tint="blue" label={t('data.auto')} toggle={prefs.autoData} onPress={() => { haptic.tick(); prefsStore.set({ autoData: !prefs.autoData }); }} />
+          {off ? <Row icon="trash-2" tint="red" label={`${t('data.remove')} · ${size}`} danger onPress={() => { haptic.warning(); offlineStore.remove(); }} /> : <Row icon="clock" tint="slate" label={t('data.time')} value={t('data.timeVal')} />}
         </Group>
         <Text style={{ ...type.label, color: c.textTertiary, paddingHorizontal: 4 }}>{t('data.hint')}</Text>
         <Pressable onPress={update} disabled={busy} accessibilityRole="button" accessibilityState={{ busy }}

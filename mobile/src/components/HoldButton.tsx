@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
-import { Pressable, Text, Vibration, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { haptic } from '../theme/haptics';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { Icon, IconName } from './Icon';
@@ -15,8 +16,9 @@ export function HoldButton({ label, hint, icon, onDone }: { label: string; hint:
   const [holding, setHolding] = React.useState(false);
   const start = () => {
     setHolding(true);
+    haptic.tick();
     fill.set(withTiming(1, { duration: HOLD_MS, easing: Easing.linear }));
-    timer.current = setTimeout(() => { timer.current = null; Vibration.vibrate(60); onDone(); stop(); }, HOLD_MS);
+    timer.current = setTimeout(() => { timer.current = null; haptic.warning(); onDone(); stop(); }, HOLD_MS);
   };
   const stop = () => {
     if (timer.current) clearTimeout(timer.current);

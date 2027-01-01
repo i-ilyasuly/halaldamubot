@@ -470,7 +470,7 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
                 ) : null}
                 {cert.url ? (
                   <Pressable
-                    onPress={() => { tap(8); Linking.openURL(cert.url).catch(() => {}); }}
+                    onPress={() => { Linking.openURL(cert.url).catch(() => {}); }}
                     accessibilityRole="link"
                     style={{ alignSelf: 'flex-start', paddingTop: 2 }}
                   >
@@ -524,7 +524,7 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
             return (
               <Pressable
                 key={i}
-                onPress={() => { tap(6); setOpenFaq(open ? null : i); }}
+                onPress={() => setOpenFaq(open ? null : i)}
                 style={{
                   padding: 12,
                   borderRadius: 14,

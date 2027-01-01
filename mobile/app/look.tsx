@@ -8,6 +8,7 @@ import { SizeSlider } from '../src/look/SizeSlider';
 import { ThemeSwitch } from '../src/look/ThemeSwitch';
 import { Prefs, prefsStore, usePrefs } from '../src/prefs';
 import { ProfileTopBar, Toggle } from '../src/profile/ProfileParts';
+import { haptic } from '../src/theme/haptics';
 import { type } from '../src/theme/type';
 import { useTheme } from '../src/theme/useTheme';
 
@@ -23,6 +24,7 @@ export default function Look() {
   // анимация тоқтап қалып, экран аппақ не қап-қара болып қатып қалатын. Енді бірден, іркіліссіз ауысады.
   const pick = (theme: Prefs['theme']) => {
     if (theme === prefs.theme) return;
+    haptic.soft();
     prefsStore.set({ theme });
   };
 
@@ -35,8 +37,8 @@ export default function Look() {
           <ThemeSwitch value={prefs.theme} onPick={pick} />
           <Text style={{ ...type.label, color: c.textSecondary, textAlign: 'center' }}>{t(`look.${prefs.theme}` as const)}</Text>
         </View>
-        <SizeSlider value={size ?? prefs.textSize} onTry={setSize} onDone={(textSize) => { prefsStore.set({ textSize }); setSize(null); }} />
-        <Pressable onPress={() => prefsStore.set({ snow: !snow })} accessibilityRole="switch" accessibilityState={{ checked: snow }}
+        <SizeSlider value={size ?? prefs.textSize} onTry={setSize} onDone={(textSize) => { haptic.tick(); prefsStore.set({ textSize }); setSize(null); }} />
+        <Pressable onPress={() => { haptic.tick(); prefsStore.set({ snow: !snow }); }} accessibilityRole="switch" accessibilityState={{ checked: snow }}
           style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center' }}>
           <Text style={{ flex: 1, ...type.body, color: c.textPrimary }}>{t('look.snow')}</Text>
           <Toggle on={snow} />

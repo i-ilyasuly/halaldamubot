@@ -2,6 +2,7 @@ import React, { ComponentRef, useRef, useState } from 'react';
 import { Image, LayoutChangeEvent, Linking, Pressable, Text, View } from 'react-native';
 import { Appear } from './FadeIn';
 import { useTheme } from '../theme/useTheme';
+import { haptic } from '../theme/haptics';
 import { type } from '../theme/type';
 import { t } from '../i18n';
 import { Actions, AnswerCard, CardActions, CardModel } from './AnswerCard';
@@ -254,8 +255,8 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {cityChips.map((city) => <Chip key={city} label={city} onPress={() => a.onCity(city)} />)}
-            <Chip label={t('place.otherCity')} onPress={() => a.onTypeCity(m.question)} />
+            {cityChips.map((city) => <Chip key={city} label={city} onPress={() => { haptic.tick(); a.onCity(city); }} />)}
+            <Chip label={t('place.otherCity')} onPress={() => { haptic.tick(); a.onTypeCity(m.question); }} />
           </View>
         ) : null}
         {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}

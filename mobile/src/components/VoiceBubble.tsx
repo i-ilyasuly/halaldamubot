@@ -5,7 +5,7 @@ import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
 import { dimmed } from '../theme/motion';
 import { Icon } from './Icon';
-import { tap } from '../places/haptics';
+import { haptic } from '../theme/haptics';
 import { formatDuration } from '../voice/useVoice';
 
 export type VoiceAttachment = {
@@ -72,7 +72,7 @@ export const VoiceBubble = React.memo(function VoiceBubble({
   }, []);
 
   const togglePlay = useCallback(async () => {
-    tap(8);
+    haptic.soft();
     if (playing) {
       player.pause();
       if (stopActivePlayer === myStopRef.current) stopActivePlayer = null;
@@ -105,7 +105,7 @@ export const VoiceBubble = React.memo(function VoiceBubble({
   const seekAt = useCallback((locationX: number) => {
     if (waveWidth <= 0 || totalSec <= 0) return;
     const ratio = Math.min(1, Math.max(0, locationX / waveWidth));
-    tap(6);
+    haptic.tick();
     void player.seekTo(ratio * totalSec);
   }, [player, totalSec, waveWidth]);
 

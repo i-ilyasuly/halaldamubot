@@ -16,6 +16,7 @@ import { ALL_KZ, prefsStore, Prefs, usePrefs } from '../../src/prefs';
 import { CITIES } from '../../src/places/cities';
 import { InputSheet, OptionSheet } from '../../src/components/OptionSheet';
 import { type } from '../../src/theme/type';
+import { haptic } from '../../src/theme/haptics';
 import { HoldButton } from '../../src/components/HoldButton';
 import { useTabSpace } from '../../src/components/TabBar';
 
@@ -126,6 +127,17 @@ export default function Profile() {
           <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => router.navigate('/look')} />
           <Row icon="palette" tint="pink" label={t('prof.accent')} value={t(`accent.${prefs.accent}` as const)} chevron onPress={() => router.navigate('/accent')} />
           <Row icon="map-pin" tint="red" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
+          <Row
+            icon="haptics"
+            tint="violet"
+            label={t('prof.haptics')}
+            toggle={prefs.haptics !== false}
+            onPress={() => {
+              const next = prefs.haptics === false;
+              prefsStore.set({ haptics: next });
+              if (next) haptic.soft();
+            }}
+          />
           <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>
         <Group title={t('prof.gData')}>

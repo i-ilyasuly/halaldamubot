@@ -88,7 +88,8 @@
   "trash-2": "essential/trash:bulk",
   "clock": "time/clock:bulk",
   "flag": "essential/flag:bulk",
-  "shop-add": "shop/shop-add:bulk"
+  "shop-add": "shop/shop-add:bulk",
+  "haptics": "essential/sound:bulk"
  },
  "topic": {
   "milk": "essential/milk:bulk",

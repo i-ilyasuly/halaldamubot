@@ -14,7 +14,7 @@ import { SHADOW } from '../../theme/shadow';
 import { STATUS } from '../../theme/status';
 import { type } from '../../theme/type';
 import { useTheme } from '../../theme/useTheme';
-import { tap } from '../haptics';
+import { haptic, tap } from '../haptics';
 import {
   orgCategoryGlyph,
   orgCertLine,
@@ -141,7 +141,7 @@ export function OrgHero({
         }}
       >
         <Pressable
-          onPress={() => { tap(8); onBack(); }}
+          onPress={onBack}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={t('map.back')}
@@ -162,7 +162,7 @@ export function OrgHero({
         </Pressable>
 
         <Pressable
-          onPress={() => { tap(10); onToggleSave(); }}
+          onPress={() => { haptic.soft(); onToggleSave(); }}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={t(saved ? 'map.saved' : 'map.save')}
@@ -246,7 +246,7 @@ export function OrgStickyHeader({
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Pressable
-          onPress={() => { tap(8); onBack(); }}
+          onPress={onBack}
           hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel={t('map.back')}

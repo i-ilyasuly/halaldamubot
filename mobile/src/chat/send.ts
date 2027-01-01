@@ -15,6 +15,7 @@ import { searchOffline } from '../offline';
 import { matchCity } from '../places/cities';
 import { branchParts, metres, rowAddress, sameBrand } from '../places/address';
 import type { ThinkKind } from '../theme/glyphs';
+import { haptic } from '../theme/haptics';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
 export type VoiceInput = { uri: string; base64: string; mime: string; durationMs: number; peaks: number[] };
@@ -217,16 +218,30 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     };
     if (draft) chatStore.patch(chatId, draft, answer); else chatStore.add(chatId, bot(answer));
     chatStore.remember(chatId, effectiveQuestion || (audio ? t('chat.voiceMsg') : t('chat.photo')), r.memory);
+    // Семантикалық діріл: харам/тоқтатылған не ҚМДБ белгісі расталмаған ескертуде айқын тактильді белгі.
+    const htmlStr = r.html || '';
+    const hasHardDanger =
+      r.items?.some((it) => (it.kind === 'company' && it.status === 'revoked') || (it.kind === 'additive' && it.status === 'haram')) ||
+      /<(?:p|blockquote)[^>]*>\s*❌/i.test(htmlStr);
+    const hasWarn =
+      !hasHardDanger && (
+        r.items?.some((it) => (it.kind === 'company' && it.status === 'expired') || (it.kind === 'additive' && it.status === 'doubtful')) ||
+        /<blockquote[^>]*>\s*⚠️/i.test(htmlStr) ||
+        /<p[^>]*>\s*⚠️/i.test(htmlStr)
+      );
+    if (hasHardDanger) haptic.error();
+    else if (hasWarn) haptic.warning();
   } catch (e) {
     if (stopper.signal.aborted) return;
     if (draft) chatStore.drop(chatId, (m) => m.id === draft);
     try {
-      if (e instanceof DailyLimit) chatStore.add(chatId, bot({ text: t('chat.limit') }));
+      if (e instanceof DailyLimit) { haptic.warning(); chatStore.add(chatId, bot({ text: t('chat.limit') })); }
       else if (e instanceof AgentUnavailable) await classic(chatId, q, photo);
       else throw e instanceof Error && /network|fetch|connect|unable|timeout/i.test(e.message) ? new TypeError(e.message) : e;
     } catch (err) {
       const local = err instanceof TypeError && !photo && !audio ? await searchOffline(q) : null;
       if (local?.length) { chatStore.add(chatId, bot({ text: t('chat.offline'), ...results(local) })); return; }
+      haptic.error();
       chatStore.add(chatId, bot({ state: { kind: err instanceof TypeError ? 'failed' : 'error' } }));
     }
   } finally {
@@ -235,6 +250,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
 }
 
 export function stop(chatId: string) {
+  haptic.medium();
   running.get(chatId)?.abort();
   // Жазылып үлгерген бөлігі қалады және келесі сұрақтар үшін жадқа жазылады.
   const chat = chatStore.get().chats.find((c) => c.id === chatId);

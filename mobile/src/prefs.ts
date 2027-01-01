@@ -9,10 +9,11 @@ import { AccentId, DEFAULT_ACCENT, resolveAccent } from './theme/palette';
 // textSize — чаттағы сұрақ пен жауаптың өлшемі, пайызбен (Патша, 2026-12-29).
 // snow — чаттағы қар; null — әлі ешкім баспаған: телефонда қозғалыс азайтылмаған болса, жауып тұрады.
 // accent — пайдаланушы таңдаған қосымшаның акцент түсі (green | blue | amber | rose | mono | ramadan).
-export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; accent: AccentId; city: string; area: string; name: string; autoData: boolean; snow: boolean | null; textSize: number };
+// haptics — тактильді діріл (әдепкісі қосулы; Профильден өшіруге болады).
+export type Prefs = { lang: Lang; theme: 'system' | 'light' | 'dark'; accent: AccentId; city: string; area: string; name: string; autoData: boolean; snow: boolean | null; textSize: number; haptics: boolean };
 export const ALL_KZ = '*';
 const KEY = 'prefs.v1';
-const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', accent: DEFAULT_ACCENT, city: '', area: '', name: '', autoData: true, snow: null, textSize: 100 });
+const initial = (): Prefs => ({ lang: detectLang(), theme: 'system', accent: DEFAULT_ACCENT, city: '', area: '', name: '', autoData: true, snow: null, textSize: 100, haptics: true });
 let prefs: Prefs = initial();
 let loading: Promise<void> | null = null;
 let touched: Partial<Prefs> = {};

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
+import { haptic } from '../theme/haptics';
 import { type } from '../theme/type';
 import { Key, t } from '../i18n';
 import { OutlineButton, PrimaryButton } from '../places/PlacesParts';
@@ -78,9 +79,11 @@ export function BugReportSheet({ visible, onClose }: { visible: boolean; onClose
     );
     setSending(false);
     if (ok) {
+      haptic.success();
       onClose();
       Alert.alert(t('bug.sentTitle'), t('bug.sentBody'));
     } else {
+      haptic.error();
       Alert.alert(t('bug.title'), t('bug.fail'));
     }
   };
@@ -101,7 +104,7 @@ export function BugReportSheet({ visible, onClose }: { visible: boolean; onClose
             return (
               <Pressable
                 key={k}
-                onPress={() => setSel(i)}
+                onPress={() => { haptic.tick(); setSel(i); }}
                 accessibilityRole="radio"
                 accessibilityState={{ selected: on }}
                 style={{
@@ -245,6 +248,7 @@ export function AddOrgSheet({ visible, initialCity, onClose }: { visible: boolea
     const cleanName = orgName.trim();
     const cleanPhone = phone.trim();
     if (!cleanName || !cleanPhone) {
+      haptic.warning();
       Alert.alert(t('orgReq.title'), t('orgReq.required'));
       return;
     }
@@ -271,9 +275,11 @@ export function AddOrgSheet({ visible, initialCity, onClose }: { visible: boolea
     );
     setSending(false);
     if (ok) {
+      haptic.success();
       onClose();
       Alert.alert(t('orgReq.sentTitle'), t('orgReq.sentBody'));
     } else {
+      haptic.error();
       Alert.alert(t('orgReq.title'), t('orgReq.fail'));
     }
   };

@@ -1,7 +1,9 @@
-import { Platform, Vibration } from 'react-native';
+import { haptic } from '../theme/haptics';
 
-/** Жеңіл тактильді діріл: белгіні басқанда, санат ауыстырғанда не карточканы сырғытқанда. */
+/** Бірыңғай тактильді дірілге көпір: ескі `tap(ms)` шақырулары енді expo-haptics арқылы орындалады. */
 export function tap(ms = 10): void {
-  if (Platform.OS === 'web') return;
-  try { Vibration.vibrate(ms); } catch {}
+  if (ms >= 15) haptic.medium();
+  else haptic.tick();
 }
+
+export { haptic };

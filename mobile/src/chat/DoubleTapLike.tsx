@@ -9,6 +9,7 @@ import { Icon } from '../components/Icon';
 import { useHue } from '../theme/hue';
 import { SHADOW } from '../theme/shadow';
 import { useTheme } from '../theme/useTheme';
+import { haptic } from '../theme/haptics';
 
 const BADGE = 68;
 const IN_MS = 180;
@@ -132,6 +133,7 @@ export function DoubleTapLike({
 
   const trigger = useCallback((rawX: number, rawY: number) => {
     suppressSelect(LOCK_MS);
+    haptic.soft();
     const { w, h } = box.current;
     const pad = BADGE / 2 + 4;
     const x = w > pad * 2 ? Math.min(w - pad, Math.max(pad, rawX)) : w > 0 ? w / 2 : Math.max(pad, rawX);

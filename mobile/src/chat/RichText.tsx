@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { Status } from '../components/Status';
 import { t } from '../i18n';
 import { cleanBrandTitle } from '../places/detail/model';
-import { tap } from '../places/haptics';
+import { haptic, tap } from '../places/haptics';
 import { ProductList } from '../products/ProductList';
 import { dimmed } from '../theme/motion';
 import { useHue } from '../theme/hue';
@@ -107,6 +107,7 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
           if (!liveRef.current) clearInterval(timer);
           return n;
         }
+        haptic.streamTick();
         return Math.min(target.current, n + Math.max(4, Math.ceil((target.current - n) / 6)));
       });
     }, 33);

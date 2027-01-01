@@ -17,6 +17,7 @@ import { useKeyboardVisible } from '../theme/useKeyboard';
 import { type } from '../theme/type';
 import { t, Key } from '../i18n';
 import { TAB_GLYPH } from '../theme/glyphs';
+import { haptic } from '../theme/haptics';
 import { Glyph } from './Glyph';
 import { BetaTag } from './BetaTag';
 import { dimStore } from '../menu/dimStore';
@@ -121,11 +122,17 @@ export function TabBar({ names, active, onTab }: Props) {
     onTab(i);
   };
   const tapTab = (i: number) => {
+    if (i !== active) haptic.tick();
     if (at.get() !== i) moveTo(i);
     select(i, reduce ? 80 : 220);
     goTo(i);
   };
-  const onHover = (k: number) => setTip(k);
+  const onHover = (k: number) => {
+    setTip((prev) => {
+      if (prev !== k) haptic.tick();
+      return k;
+    });
+  };
   function dropOn(i: number) { goTo(i); }
   function backToRest() { if (at.get() !== rest) moveTo(rest); }
 

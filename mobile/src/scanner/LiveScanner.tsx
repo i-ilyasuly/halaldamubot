@@ -1,11 +1,12 @@
 // Ш-018 / Ш-060: тірі камера. Google ML Kit STREAM_MODE (дайын C++ trackingId) + 60–120 FPS натив Canvas оверлейі
 // (ScannerOverlayView): координаттар JS көпірінен өтпей тікелей нативте майдай тегіс салынады.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Dimensions, Linking, Pressable, ScrollView, Text, useWindowDimensions, Vibration, View } from 'react-native';
+import { AppState, Dimensions, Linking, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
+import { haptic } from '../theme/haptics';
 import { type } from '../theme/type';
 import { Key, t } from '../i18n';
 import { api, ApiItem, ApiProduct, identifyProduct, Verdict } from '../api/client';
@@ -204,7 +205,7 @@ export function LiveScanner() {
       const f = foundProduct(cached, t('scan.offlineHit'));
       put(f);
       scanStore.add({ code: rawCode, at: Date.now(), ...productRecord(cached) });
-      Vibration.vibrate(30);
+      haptic.forScanTone(f.tone);
       return;
     }
     put({ tone: 'searching' });
@@ -215,9 +216,10 @@ export function LiveScanner() {
       const { candidates, products, product: offProduct, ingredient_check: chk } = res;
       if (products?.[0]) {
         barcodeCache.put(rawCode, products[0]);
-        put(foundProduct(products[0]));
+        const fp = foundProduct(products[0]);
+        put(fp);
         scanStore.add({ code: rawCode, at: Date.now(), ...productRecord(products[0]) });
-        Vibration.vibrate(30);
+        haptic.forScanTone(fp.tone);
         return;
       }
       const flags = formatFlags(chk);
@@ -238,7 +240,7 @@ export function LiveScanner() {
         const f: Found = { tone, item, label, whyText, subtitle: rawCode };
         put(f);
         scanStore.add({ code: rawCode, at: Date.now(), title: item.title, tone: recordTone(f) });
-        Vibration.vibrate(30);
+        haptic.forScanTone(tone);
         return;
       }
       if (offProduct && (offProduct.name || offProduct.brands)) {
@@ -253,15 +255,16 @@ export function LiveScanner() {
         }
         put(f);
         scanStore.add({ code: rawCode, at: Date.now(), title, tone: f.tone === 'haram' ? 'pork' : f.tone === 'soon' ? 'check' : 'missing' });
-        Vibration.vibrate(30);
+        haptic.forScanTone(f.tone);
         return;
       }
       const f: Found = { tone: 'missing', title: rawCode, why: 'scan.notInDb', askQuery: rawCode, canSnap: true };
       put(f);
       scanStore.add({ code: rawCode, at: Date.now(), title: rawCode, tone: 'missing' });
-      Vibration.vibrate(25);
+      haptic.warning();
     } catch {
       if (opts?.pin) setToast('');
+      haptic.error();
       put({ tone: 'missing', title: rawCode, why: 'scan.error', error: true, askQuery: rawCode, canSnap: true });
     }
   }, [pinSticky, showToast]);
@@ -271,6 +274,7 @@ export function LiveScanner() {
     if (lastQr.current.raw === raw && now - lastQr.current.at < 4000) return;
     lastQr.current = { raw, at: now };
     if (!/halaldamu\.kz/i.test(raw)) {
+      haptic.warning();
       showToast(t('scan.qrNotQmdb'));
       return;
     }
@@ -284,12 +288,13 @@ export function LiveScanner() {
         const f: Found = { tone, item: res.item, isQr: true, subtitle: t('scan.qrFound') };
         settle(key, f);
         scanStore.add({ code: `qr:${res.item.id}`, at: Date.now(), title: res.item.title, tone: recordTone(f) });
-        Vibration.vibrate(35);
+        haptic.forScanTone(tone);
       } else {
         settle(key, { tone: 'soon', label: 'scan.verify', title: t('scan.qrFound'), why: 'scan.qrMissing', isQr: true, askQuery: raw });
-        Vibration.vibrate(25);
+        haptic.warning();
       }
     } catch {
+      haptic.error();
       showToast(t('scan.error'));
     }
   }, [settle, showToast]);
@@ -440,10 +445,10 @@ export function LiveScanner() {
       if (hint === 'ingredients_back') {
         if (hasPorkOrAlc) {
           settle(code, { tone: 'haram', label: 'scan.haram', title: t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
-          Vibration.vibrate(40);
+          haptic.error();
         } else if (hasDoubtfulAdd) {
           settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
-          Vibration.vibrate(25);
+          haptic.warning();
         } else {
           settle(code, { tone: 'soon', label: 'scan.backSide', title: t('scan.backSide'), why: 'scan.backSideWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
         }
@@ -456,18 +461,18 @@ export function LiveScanner() {
         }
         settle(code, res);
         scanStore.add({ code: `brand:${item.id}`, at: Date.now(), title: item.title, tone: recordTone(res) });
-        Vibration.vibrate(30);
+        haptic.forScanTone(res.tone);
       } else if (!seen.is_product) {
         settle(code, { tone: 'searching', hidden: true });
       } else if (screen?.is_fake_logo) {
         settle(code, { tone: 'haram', label: 'scan.fakeLogo', title: seen.brand || t('scan.fakeLogo'), why: 'scan.fakeLogoWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
-        Vibration.vibrate(40);
+        haptic.error();
       } else if (hasPorkOrAlc) {
         settle(code, { tone: 'haram', label: 'scan.haram', title: seen.brand || t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
-        Vibration.vibrate(40);
+        haptic.error();
       } else if (hasDoubtfulAdd) {
         settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: seen.brand || t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), canSnap: true });
-        Vibration.vibrate(25);
+        haptic.warning();
       } else if (!seen.brand) {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
         settle(code, { tone: 'searching', label: 'scan.unread' });
@@ -478,9 +483,11 @@ export function LiveScanner() {
           why: seen.halal_mark === 'qmdb' ? 'scan.qmdbUnmatched' : 'scan.noProof',
           photoB64: jpeg, askQuery: seen.brand, canSnap: true,
         });
+        if (seen.halal_mark === 'qmdb') haptic.warning();
       } else {
         settle(code, { tone: 'missing', title: seen.brand, why: 'scan.missingBrandWhy', photoB64: jpeg, askQuery: seen.brand, canSnap: true });
         scanStore.add({ code: `brand:${seen.brand}`, at: Date.now(), title: seen.brand, tone: 'missing' });
+        haptic.warning();
       }
     } catch {
       if (live.current.has(code) && !results.current.get(code)?.item && !results.current.get(code)?.product) {
@@ -584,7 +591,7 @@ export function LiveScanner() {
           const res = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
           settle(owner, res);
           scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(res) });
-          Vibration.vibrate(30);
+          haptic.forScanTone(res.tone);
         }
         continue;
       }
@@ -605,8 +612,10 @@ export function LiveScanner() {
         const res = byBrand({ tone: toneOfItem(item), item, brand: true }, careful.of(item.id));
         settle(code, res);
         scanStore.add({ code: `brand:${item.id}`, at: now, title: item.title, tone: recordTone(res) });
+        if (!known) haptic.forScanTone(res.tone);
+      } else if (!known) {
+        haptic.forScanTone(results.current.get(code)?.tone ?? 'halal');
       }
-      if (!known) Vibration.vibrate(30);
     }
     if (listChanged) syncTracks();
   };
@@ -627,10 +636,11 @@ export function LiveScanner() {
     try {
       const pic = await camRef.current.takePictureAsync({ base64: true, quality: 0.7 });
       if (pic?.base64) {
-        Vibration.vibrate(20);
+        haptic.soft();
         askChat(prompt || t('scan.snapPrompt'), { uri: pic.uri, base64: pic.base64, mime: 'image/jpeg' });
       }
     } catch {
+      haptic.error();
       showToast(t('scan.error'));
     } finally {
       setSnapping(false);
@@ -737,12 +747,12 @@ export function LiveScanner() {
       {/* Жоғарғы панель: сол жақта Тарих, ортада BetaNote (scanner.tsx), оң жақта Шам. */}
       <View style={{ position: 'absolute', left: 14, right: 14, top: insets.top + 8, flexDirection: 'row', justifyContent: 'space-between' }}>
         {roundBtn('history', t('scan.history'), () => scanStore.setView('history'))}
-        {roundBtn('bolt', t('scan.torch'), () => setTorch((v) => !v), torch)}
+        {roundBtn('bolt', t('scan.torch'), () => { haptic.tick(); setTorch((v) => !v); }, torch)}
       </View>
 
       {/* Оң жақ қалқымалы құралдар: 1×/2× зум, құрамын ЖИ-ге түсіру. */}
       <View style={{ position: 'absolute', right: 14, top: insets.top + 66, gap: 8, alignItems: 'center' }}>
-        <Pressable onPress={() => setZoomed((v) => !v)} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
+        <Pressable onPress={() => { haptic.tick(); setZoomed((v) => !v); }} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
           style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? c.brandPrimary : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
           <Text allowFontScaling={false} style={{ ...type.labelStrong, color: zoomed ? c.textOnBrand : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
         </Pressable>
