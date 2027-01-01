@@ -1290,6 +1290,9 @@ _ING_LIST_TRIGGER_RE = re.compile(
 )
 
 
+_COMPARE_BRANDS_RE = re.compile(r"салыстыр\w*|айырмашыл\w*|сравн\w*|отлич\w*|\bvs\b", re.I)
+
+
 def _look_studied(ctx, text):
     """Зерттелген мекеме не тауар сұралды ма -> {found, more, brands} не None; more — ҚМДБ базасы да қаралсын ба."""
     if "search_studied_products" not in getattr(ctx, "extra_tools", {}) or re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text) or _ING_LIST_TRIGGER_RE.search(text):
@@ -1301,6 +1304,8 @@ def _look_studied(ctx, text):
     names = index.names(text)
     ids = [str((CACHE.get("companies") or [])[n].get("id") or "") for n in index.asked(text)][:20]
     known = org_catalog.orgs_in(text, ids)
+    if (len(names) > 1 or len(known) > 1) and _COMPARE_BRANDS_RE.search(text):
+        return None  # екі брендті тікелей салыстыру -> compare_halal_items
     if len(names) > 1 and not known:
         return None  # салыстыру: қай құрал керегін модель шешеді
     if known:
@@ -1334,10 +1339,24 @@ def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, ex
             calls = [("lookup_barcode", {"barcode": bm.group(1)})]
     if not calls:
         brands = _brand_index().names(text) if brands is None else brands
-        if len(brands) > 1:
+        cmp_pair = list(brands)
+        if len(cmp_pair) < 2 and _COMPARE_BRANDS_RE.search(text):
+            try:
+                import org_catalog
+                if org_catalog._S.get("orgs"):
+                    for ok in org_catalog.orgs_in(text):
+                        sn = org_catalog.short_name(ok)
+                        if sn and sn.lower() not in {x.lower() for x in cmp_pair}:
+                            cmp_pair.append(sn)
+            except Exception:
+                pass
+        if len(cmp_pair) == 2 and "compare_halal_items" in tools_map and _COMPARE_BRANDS_RE.search(text):
+            calls = [("compare_halal_items", {"item_a": cmp_pair[0], "item_b": cmp_pair[1]})]
+        elif len(brands) > 1:
             return []  # салыстыру не тізім: қай құрал керегін модель шешеді
-        city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
-        calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
+        else:
+            city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
+            calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
     if not calls:
         try:
             import org_catalog
@@ -1715,6 +1734,9 @@ def run_halal_agent(
                     rich_html = f"{rich_html}\n<hr/>\n{hybrid_card}"
                     fallback_html = _html_to_compact_telegram_html(rich_html)
 
+            if look_first and not image_bytes and clean_text:
+                _maybe_attach_post_alternatives(ctx, clean_text)
+
             plain_summary = _append_structured_ids_to_summary(plain_summary, ctx.last_items, ctx.products)
             print(
                 f"[agent_core] OK model={model_key} chat_id={user_id} "
@@ -1760,6 +1782,36 @@ def run_halal_agent(
         except Exception:
             pass
     return _answer_from_base(ctx, found, auto_blacklist_warning, lang) if look_first and clean_text and not image_bytes else None
+
+
+def _maybe_attach_post_alternatives(ctx, clean_text: str):
+    """Сұралған өнім/бренд базада жоқ, мерзімі өткен, шошқа етті немесе аралас шошқа цехынан болса, таза халал баламалар қосады."""
+    if ctx.alternatives or ctx.comparison or "pick_example_products" in ctx.tools_called:
+        return
+    try:
+        import org_catalog
+        if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+            org_catalog.ready()
+        if not org_catalog._S.get("products") or org_catalog.is_plain_water_query(clean_text):
+            return
+        if ctx.products:
+            p_sts = {p.get("status") for p in ctx.products if isinstance(p, dict)}
+            mixed_pork_org = any(org_catalog.has_pork_products(p.get("org")) for p in ctx.products if isinstance(p, dict))
+            need_alt = bool(p_sts & {"pork", "expired", "none"}) or (mixed_pork_org and not (p_sts & {"listed", "restaurant"}))
+            if need_alt:
+                excl = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
+                hint = f"{clean_text} {' '.join(str(p.get('name') or '') for p in ctx.products[:2])}".strip()
+                alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=True, limit=3)
+                if alts:
+                    ctx.show_alternatives(alts)
+        elif "search_qmdb_companies" in ctx.tools_called and not ctx.needs_city_clarification:
+            has_active_comp = any("Белсенді" in str(it.get("status") or "") for it in ctx.last_items)
+            if not has_active_comp:
+                alts = org_catalog.halal_alternatives(clean_text, strict_clean_facility=True, limit=3)
+                if alts:
+                    ctx.show_alternatives(alts)
+    except Exception as e:
+        print(f"[agent_core] _maybe_attach_post_alternatives error: {e}")
 
 
 def _answer_from_base(ctx, found, warning, lang):

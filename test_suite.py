@@ -6051,9 +6051,53 @@ class TestScannerUpgrades(unittest.TestCase):
             org_catalog._DETAIL_CACHE.update(saved_cache)
             db_core.CACHE["companies_by_id"] = saved_comp
 
+    def test_known_brand_gate_rescue_and_post_turn_alternatives(self):
+        """Қақпа қателесіп бұғаттаса да нақты бренд сұрағы құтқарылады; базада жоқ өнімге («Микоян шұжығы») таза халал балама қосылады."""
+        import agent_core, agent_tools, mobile_chat, org_catalog, db_core
+        saved_s = dict(org_catalog._S)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            db_core.CACHE["companies_by_id"] = {
+                "501": {"id": "501", "title": "«Эмиль»", "certificate_number": "KZ00901", "certificate_expires_iso": "2027-12-01", "category_type": "manufacturer", "region_name": "Өскемен", "source_ids": [501]},
+                "502": {"id": "502", "title": "«Нәтиже»", "certificate_number": "KZ00902", "certificate_expires_iso": "2027-12-01", "category_type": "manufacturer", "region_name": "Қарағанды", "source_ids": [502]},
+                "503": {"id": "503", "title": "«Таза Халал Шұжық»", "certificate_number": "KZ00903", "certificate_expires_iso": "2027-12-01", "category_type": "manufacturer", "region_name": "Астана", "source_ids": [503]},
+            }
+            orgs = {
+                "emil": {"k": "emil", "t": "Эмиль", "ids": ["501"], "at": "2026-12-30", "kz": "Сүт зауыты.", "ru": "Молочный завод.", "f": []},
+                "natige": {"k": "natige", "t": "Нәтиже", "ids": ["502"], "at": "2026-12-30", "kz": "Сүт фабрикасы.", "ru": "Молочная фабрика.", "f": []},
+                "taza-shuzhyq": {"k": "taza-shuzhyq", "t": "Таза Халал Шұжық", "ids": ["503"], "at": "2026-12-30", "kz": "Таза цех.", "ru": "Чистый цех.", "f": []},
+            }
+            products = {
+                "e1": {"i": "e1", "o": "emil", "q": "501", "n": "Сүт Эмиль 3,2%", "c": "Сүт", "w": "1 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
+                "n1": {"i": "n1", "o": "natige", "q": "502", "n": "Айран Нәтиже", "c": "Сүт", "w": "1 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
+                "s1": {"i": "s1", "o": "taza-shuzhyq", "q": "503", "n": "Шұжық Докторская Халал", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "listed", "t": "", "f": ["s1.jpg"]},
+            }
+            org_catalog._install(orgs, products)
+
+            self.assertTrue(mobile_chat._mentions_known_entity("Эмиль мен Нәтижені салыстыр"))
+
+            ctx_cmp = agent_tools.AgentToolContext(chat_id=992, lang="kz", is_mobile=True)
+            tools_cmp = agent_tools.build_agent_tools(ctx_cmp)
+            tools_cmp.update(agent_tools.studied_tool(ctx_cmp))
+            with mock.patch("search_logic.search_data", return_value=[]):
+                lf = agent_core._look_first(ctx_cmp, tools_cmp, "Эмиль мен Нәтижені салыстыр")
+            self.assertEqual([x["tool"] for x in lf], ["compare_halal_items"])
+            self.assertIsNotNone(ctx_cmp.comparison)
+
+            # Базада жоқ бренд («Микоян шұжығы халал ма?») -> search_qmdb_companies 0 нәтиже -> автоматты түрде таза халал шұжық баламасы қосылады
+            ctx_miss = agent_tools.AgentToolContext(chat_id=993, lang="kz", is_mobile=True)
+            ctx_miss.tools_called.append("search_qmdb_companies")
+            agent_core._maybe_attach_post_alternatives(ctx_miss, "Микоян шұжығы халал ма?")
+            self.assertEqual([a["org"] for a in ctx_miss.alternatives], ["taza-shuzhyq"])
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
 
 if __name__ == '__main__':
     unittest.main()
+
 
 
 

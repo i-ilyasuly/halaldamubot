@@ -757,6 +757,30 @@ def _offtopic_result(reason, lang="kz"):
     )
 
 
+def _mentions_known_entity(text: str) -> bool:
+    """Қысқа сұрақта ҚМДБ не зерттелген паспорт бренді («Эмиль», «Нәтиже», «Рахат» т.б.) аталса, қақпа қателесіп бұғаттамауы тиіс."""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    try:
+        import agent_core
+        if not agent_core._short_question(s):
+            return False
+        if agent_core._brand_index().names(s):
+            return True
+    except Exception:
+        pass
+    try:
+        import org_catalog
+        if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+            org_catalog.ready()
+        if org_catalog.orgs_in(s):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
     gate_extra = {}
     gate_icon = ""
@@ -803,11 +827,18 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         icon=gate.get("chat_icon") or "",
                     )
                 if not gate.get("allowed", True):
-                    res = _offtopic_result(gate.get("reason") or "offtopic_general", params["lang"])
-                    sc = callbacks.get("stream_callback")
-                    if sc:
-                        sc(res.rich_html)
-                    return res
+                    if (
+                        gate.get("reason") != "voice_noise"
+                        and not params.get("image")
+                        and _mentions_known_entity(params.get("text", ""))
+                    ):
+                        gate["allowed"] = True
+                    else:
+                        res = _offtopic_result(gate.get("reason") or "offtopic_general", params["lang"])
+                        sc = callbacks.get("stream_callback")
+                        if sc:
+                            sc(res.rich_html)
+                        return res
                 gate_extra["allow_fatwa"] = bool(gate.get("allow_fatwa", True))
                 if gate.get("suppress_promo"):
                     gate_extra["suppress_promo"] = True
