@@ -316,7 +316,7 @@ export function FollowUpChips({
   if (!suggestions.length || !onSuggest) return null;
 
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: 4 }}>
+    <View style={{ gap: 2, paddingHorizontal: 4, paddingTop: 2 }}>
       {suggestions.slice(0, 3).map((q) => (
         <Pressable
           key={q}
@@ -328,20 +328,19 @@ export function FollowUpChips({
           accessibilityLabel={q}
           style={({ pressed }) => ({
             flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            paddingHorizontal: 12,
+            alignItems: 'flex-start',
+            gap: 9,
+            paddingHorizontal: 8,
             paddingVertical: 7,
-            borderRadius: 999,
-            backgroundColor: pressed ? c.bgSurface2 : c.bgSurface,
-            borderWidth: 1,
-            borderColor: c.borderDefault,
-            maxWidth: '100%',
+            borderRadius: 10,
+            backgroundColor: pressed ? c.bgSurface : 'transparent',
             opacity: dimmed(pressed),
           })}
         >
-          <Glyph name="lamp-charge" color={green.icon} size={13} />
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: font.medium, fontSize: 12.5, lineHeight: 17, color: c.textPrimary }}>
+          <Text style={{ fontFamily: font.medium, fontSize: 14, lineHeight: 19, color: green.fg, marginTop: 0.5 }}>
+            ↳
+          </Text>
+          <Text style={{ flex: 1, fontFamily: font.regular, fontSize: 13.5, lineHeight: 19, color: c.textPrimary }}>
             {q}
           </Text>
         </Pressable>

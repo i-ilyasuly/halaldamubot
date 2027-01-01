@@ -22,7 +22,27 @@ export const Tag = React.memo(function Tag({ title, kind, scheme, on, side = 'ri
   const [bg, icon, fg] = on ? [SOLID[scheme][kind] ?? look.icon, paper, paper] : [look.bg, look.icon, look.fg];
   const lead = size.at - size.icon / 2, left = side === 'left';
   return (
-    <View style={{ width: w, height: size.h, flexDirection: left ? 'row-reverse' : 'row', alignItems: 'center', gap: size.gap, borderRadius: size.h / 2, backgroundColor: bg, ...(left ? { paddingRight: lead } : { paddingLeft: lead }) }}>
+    <View
+      style={{
+        width: w,
+        height: size.h,
+        flexDirection: left ? 'row-reverse' : 'row',
+        alignItems: 'center',
+        gap: size.gap,
+        borderRadius: size.h / 2,
+        backgroundColor: bg,
+        ...(left ? { paddingRight: lead } : { paddingLeft: lead }),
+        ...(on
+          ? {
+              shadowColor: '#000000',
+              shadowOffset: { width: 0, height: 6 },
+              shadowOpacity: scheme === 'dark' ? 0.45 : 0.24,
+              shadowRadius: 8,
+              elevation: 7,
+            }
+          : null),
+      }}
+    >
       <Glyph name={STATUS_GLYPH[kind]} color={icon} size={size.icon} />
       <Text numberOfLines={1} allowFontScaling={false} style={{ fontFamily: font.semibold, fontSize: size.font, lineHeight: size.font + 5, color: fg }}>{text}</Text>
     </View>

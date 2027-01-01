@@ -90,7 +90,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
           <>
             {visible.map((p) => { const pin = NAMED.has(p.kind) ? 30 : 22; return <Image key={p.id} source={pinOf(scheme, p.kind).image} style={{ ...put(p, pin / 2, pin / 2), width: pin, height: pin, zIndex: pinOf(scheme, p.kind).z }} />; })}
             {tags.map(({ p, w: tw, side }) => <Pressable key={`${p.id}-${side}`} testID="tag" onPress={() => onSelect?.(p.id)} style={{ zIndex: 7, ...put(p, side === 'left' ? tw - TAG.at : TAG.at, TAG.h / 2) }}><Tag title={p.title} kind={p.kind} scheme={scheme} side={side} /></Pressable>)}
-            {chosen && NAMED.has(chosen.kind) ? <View testID="chosen" style={{ zIndex: 10, ...put(chosen, TAG_ON.at, TAG_ON.h / 2) }}><Tag title={chosen.title} kind={chosen.kind} scheme={scheme} on /></View> : null}
+            {chosen && NAMED.has(chosen.kind) ? <View testID="chosen" style={{ zIndex: 10, ...put(chosen, TAG_ON.at, TAG_ON.h / 2), transform: [{ translateY: -5 }] }}><Tag title={chosen.title} kind={chosen.kind} scheme={scheme} on /></View> : null}
           </>
         )}
         {me ? <View style={{ zIndex: 9, ...put(me, 7, 7), width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: '#fff', backgroundColor: '#4285f4' }} /> : null}

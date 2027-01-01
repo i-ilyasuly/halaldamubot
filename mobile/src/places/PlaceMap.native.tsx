@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import Constants from 'expo-constants';
 import { font } from '../theme/fonts';
@@ -40,6 +41,9 @@ const CLEAN = [
 ];
 
 const MID = { x: 0.5, y: 0.5 };
+const APPLE_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+const LIFT_MS = 280;
+const ENTER_MS = 220;
 type Look = { lat: number; lon: number; zoom: number; heading: number; pitch: number };
 const KAZAKHSTAN = { latitude: 48.0, longitude: 67.0, latitudeDelta: 18, longitudeDelta: 30 };
 
@@ -50,38 +54,71 @@ const Dot = React.memo(function Dot({ id, lat, lon, kind, show, scheme, onPress 
 });
 
 /**
- * Атауы жазылған белгі. Кітапхана оның суретін қорабы орналасқан сәтте, ішіндегі иконкасы мен жазуы әлі орнына тұрмай
- * салады, сосын сол суреттің (Bitmap) үстінен қайта салады; Google оны көбіне байқамай, белгі бос қорап болып қалатын
- * (Патшаның телефоны, 2026-12-28). Сондықтан кітапхананың өз бақылауы өшірулі, ал қораптың ені REDRAW уақыттарында 1 dp
- * өзгереді: әр өзгеріс — ішіндегісі дайын тұрған жаңа сурет. Біріншісіне дейін белгі көрінбейді, орнында иконкасы тұрады.
+ * Атауы жазылған белгі + Apple Maps Smooth Lift (2-нұсқа):
+ * - Шыққанда 0.86 → 1.0 жұмсақ үлкейіп көрінеді (220ms, cubic-bezier(0.22, 1, 0.36, 1)).
+ * - Таңдалғанда (on=true) секірмей 5px жоғары көтеріліп, астынан жұмсақ көлеңке ашылады (280ms).
+ * - Анимация аяқталғанда tracksViewChanges=false күйіне өтіп, карта 60 FPS сақтайды.
  */
-const REDRAW = [90, 600];
 const Named = React.memo(function Named({ p, on, side = 'right', scheme, onPress }: { p: MapPoint; on?: boolean; side?: TagSide; scheme: ColorScheme; onPress: (id: string) => void }) {
-  const [step, setStep] = useState(0);
-  useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
-  const { w } = tagOf(p.title, on), { at, h } = on ? TAG_ON : TAG, box = w + 1 + (step % 2); // шеттегі бос 1–2 dp
+  const [tracking, setTracking] = useState(true);
+  const progress = useSharedValue(0);
+  useEffect(() => {
+    progress.value = withTiming(1, { duration: on ? LIFT_MS : ENTER_MS, easing: APPLE_EASE });
+    const done = setTimeout(() => setTracking(false), (on ? LIFT_MS : ENTER_MS) + 90);
+    return () => clearTimeout(done);
+  }, [on, progress]);
+  const animStyle = useAnimatedStyle(() => {
+    const t = progress.value;
+    const scale = on ? 0.86 + 0.14 * t : 0.86 + 0.14 * t;
+    const translateY = on ? 3 - 8 * t : 3 * (1 - t);
+    return {
+      opacity: on ? 0.85 + 0.15 * t : t,
+      transform: [{ translateY }, { scale }],
+    };
+  });
+  const { w } = tagOf(p.title, on), { at, h } = on ? TAG_ON : TAG;
+  const padX = on ? 10 : 3;
+  const padTop = on ? 10 : 3;
+  const padBot = on ? 12 : 3;
+  const boxW = w + padX * 2;
+  const boxH = h + padTop + padBot;
   const left = side === 'left';
+  const anchorX = (left ? padX + w - at : padX + at) / boxW;
+  const anchorY = (padTop + h / 2) / boxH;
   return (
-    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: (left ? box - at : at) / box, y: 0.5 }} opacity={step ? 1 : 0} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={false} onPress={() => onPress(p.id)}>
-      <View collapsable={false} style={{ width: box, height: h, alignItems: left ? 'flex-end' : 'flex-start' }}><Tag title={p.title} kind={p.kind} scheme={scheme} on={on} side={side} /></View>
+    <Marker coordinate={{ latitude: p.lat, longitude: p.lon }} anchor={{ x: anchorX, y: anchorY }} zIndex={on ? 10 : p.kind === 'active' ? 7 : 6} tracksViewChanges={tracking} onPress={() => onPress(p.id)}>
+      <View collapsable={false} style={{ width: boxW, height: boxH, paddingTop: padTop, paddingBottom: padBot, paddingHorizontal: padX, alignItems: left ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>
+        <Animated.View style={animStyle}>
+          <Tag title={p.title} kind={p.kind} scheme={scheme} on={on} side={side} />
+        </Animated.View>
+      </View>
     </Marker>
   );
 });
 
-/** Алыс көріністегі санды кластер белгісі: Android-та бос қалмауы үшін REDRAW 1 dp әдісімен салынады. */
+/** Алыс көріністегі санды кластер белгісі: Apple Maps Smooth Lift кіру анимациясымен. */
 const ClusterPin = React.memo(function ClusterPin({ cl, scheme, onPress }: { cl: MapCluster; scheme: ColorScheme; onPress: (cl: MapCluster) => void }) {
-  const [step, setStep] = useState(0);
-  useEffect(() => { const timers = REDRAW.map((ms, i) => setTimeout(() => setStep(i + 1), ms)); return () => timers.forEach(clearTimeout); }, []);
+  const [tracking, setTracking] = useState(true);
+  const progress = useSharedValue(0);
+  useEffect(() => {
+    progress.value = withTiming(1, { duration: ENTER_MS, easing: APPLE_EASE });
+    const done = setTimeout(() => setTracking(false), ENTER_MS + 90);
+    return () => clearTimeout(done);
+  }, [progress]);
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ scale: 0.84 + 0.16 * progress.value }],
+  }));
   const sz = cl.count >= 100 ? 44 : cl.count >= 10 ? 38 : 34;
-  const box = sz + 1 + (step % 2);
+  const box = sz + 8;
   const bg = cl.activeCount > 0 ? STATUS[scheme].active.icon : STATUS[scheme].none.icon;
   const ring = scheme === 'dark' ? '#0e1110' : '#ffffff';
   return (
-    <Marker coordinate={{ latitude: cl.lat, longitude: cl.lon }} anchor={MID} opacity={step ? 1 : 0} zIndex={8} tracksViewChanges={false} onPress={() => { tap(12); onPress(cl); }}>
-      <View collapsable={false} style={{ width: box, height: sz, alignItems: 'center', justifyContent: 'center' }}>
-        <View style={{ width: sz, height: sz, borderRadius: sz / 2, backgroundColor: bg, borderWidth: 2, borderColor: ring, alignItems: 'center', justifyContent: 'center' }}>
+    <Marker coordinate={{ latitude: cl.lat, longitude: cl.lon }} anchor={MID} zIndex={8} tracksViewChanges={tracking} onPress={() => { tap(12); onPress(cl); }}>
+      <View collapsable={false} style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>
+        <Animated.View style={[{ width: sz, height: sz, borderRadius: sz / 2, backgroundColor: bg, borderWidth: 2, borderColor: ring, alignItems: 'center', justifyContent: 'center' }, animStyle]}>
           <Text allowFontScaling={false} style={{ fontFamily: font.bold, fontSize: cl.count >= 100 ? 12 : 13, lineHeight: 16, color: '#ffffff' }}>{cl.count}</Text>
-        </View>
+        </Animated.View>
       </View>
     </Marker>
   );
