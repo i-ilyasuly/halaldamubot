@@ -392,7 +392,7 @@ export function OrgKpiRow({
     label: string;
     circleBg: string;
     iconColor: string;
-    glyph: 'tick-circle-bold' | 'message-question-bold' | 'close-circle-bold';
+    glyph: 'verify-bold' | 'message-question-bold' | 'close-circle-bold';
   }[] = [
     {
       bucket: 'certified',
@@ -400,7 +400,7 @@ export function OrgKpiRow({
       label: positiveBadgeLabel(variant),
       circleBg: STATUS[scheme].active.bg,
       iconColor: STATUS[scheme].active.icon,
-      glyph: 'tick-circle-bold',
+      glyph: 'verify-bold',
     },
     {
       bucket: 'pending',

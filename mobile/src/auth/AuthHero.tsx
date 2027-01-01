@@ -72,7 +72,7 @@ export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: numbe
           </Animated.View>
         </View>
         <Animated.View style={{ position: 'absolute', top: '20%', left: '11%', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', gap: 6, transform: [{ translateY: dyAlt }], ...cardShadow }}>
-          <Glyph name="verify" color={at.greenFg} size={15} />
+          <Glyph name="verify-bold" color={at.greenFg} size={15} />
           <Text style={{ ...type.labelStrong, color: at.greenFg }}>{t('auth.badgeQmdb')}</Text>
         </Animated.View>
         <Animated.View style={{ position: 'absolute', bottom: '20%', right: '10%', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', gap: 6, transform: [{ translateY: dy }], ...cardShadow }}>
@@ -94,7 +94,7 @@ export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: numbe
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>«Bahandi»</Text>
               <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: at.greenSoft, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Glyph name="verify" color={at.greenFg} size={12} />
+                <Glyph name="verify-bold" color={at.greenFg} size={12} />
                 <Text style={{ ...type.microStrong, color: at.greenFg }}>{t('status.active')}</Text>
               </View>
             </View>
@@ -112,7 +112,7 @@ export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: numbe
           <View style={{ alignItems: 'center', gap: 4 }}>
             <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.slide2Title')}</Text>
             <View style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: at.greenSoft, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Glyph name="tick-circle" color={at.greenFg} size={12} />
+              <Glyph name="verify-bold" color={at.greenFg} size={12} />
               <Text style={{ ...type.microStrong, color: at.greenFg }}>{t('status.allowed')}</Text>
             </View>
           </View>
@@ -130,7 +130,7 @@ export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: numbe
           <View style={{ position: 'absolute', top: 120, left: -20, right: -20, height: 8, backgroundColor: scheme === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.45)', transform: [{ rotate: '-10deg' }] }} />
           <View style={{ position: 'absolute', top: -20, bottom: -20, left: '34%', width: 9, backgroundColor: scheme === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.48)' }} />
           <Animated.View style={{ position: 'absolute', left: 18, top: 28, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', gap: 5, transform: [{ translateY: dy }], ...softShadow }}>
-            <Glyph name="verify" color={at.greenFg} size={13} />
+            <Glyph name="verify-bold" color={at.greenFg} size={13} />
             <Text style={{ ...type.labelStrong, color: at.greenFg }}>Bahandi · 350 м</Text>
           </Animated.View>
           <Animated.View style={{ position: 'absolute', right: 18, top: 72, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', gap: 5, transform: [{ translateY: dyAlt }], ...softShadow }}>
@@ -139,7 +139,7 @@ export function AuthHero({ slide, onSlide }: { slide: number; onSlide: (i: numbe
           </Animated.View>
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: 16, padding: 10, borderRadius: 16, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', gap: 10, ...softShadow }}>
             <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: at.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Glyph name="verify" color={at.greenFg} size={18} />
+              <Glyph name="verify-bold" color={at.greenFg} size={18} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={{ ...type.footnoteStrong, color: c.textPrimary }}>{t('auth.slide3CardTitle')}</Text>

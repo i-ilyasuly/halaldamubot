@@ -159,7 +159,7 @@ export const UI_GLYPH = {
   'bookmark': 'archive-tick',
   'pencil': 'edit-2',
   'trash': 'trash',
-  'ok': 'tick-circle',
+  'ok': 'verify-bold',
   'alert': 'info-circle',
   'flask': 'glass',
   'help': 'message-question',
@@ -300,7 +300,7 @@ export const STATUS_GLYPH = {
   'stopped': 'forbidden-2-bold',
   'soon': 'clock-bold',
   'none': 'message-question-bold',
-  'allowed': 'tick-circle-bold',
+  'allowed': 'verify-bold',
   'doubt': 'danger-bold',
   'haram': 'close-circle-bold',
 } as const;

@@ -71,5 +71,5 @@ export function wholeStatus(text: string): { kind: StatusKind; text: string; sub
 export const SOURCE_MARK = '🔭';
 export const MARK_CHAR: Record<StatusKind, readonly [font: 'MarksCert' | 'MarksFood', char: string]> = {
   active: ['MarksCert', '✅'], expired: ['MarksCert', '⚠'], soon: ['MarksCert', '⚠'], stopped: ['MarksCert', '❌'],
-  allowed: ['MarksFood', '✅'], doubt: ['MarksFood', '⚠'], none: ['MarksFood', '⚠'], haram: ['MarksFood', '❌'],
+  allowed: ['MarksCert', '✅'], doubt: ['MarksFood', '⚠'], none: ['MarksFood', '⚠'], haram: ['MarksFood', '❌'],
 };

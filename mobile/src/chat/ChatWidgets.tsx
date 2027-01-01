@@ -180,7 +180,7 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
   const paletteOf = (st: ApiXrayItem['status']) => {
     if (st === 'haram') return { pal: STATUS[scheme].haram, glyph: 'close-circle-bold' as const, bar: c.quoteHaramBar };
     if (st === 'doubtful') return { pal: STATUS[scheme].doubt, glyph: 'danger-bold' as const, bar: c.quoteWarnBar };
-    return { pal: STATUS[scheme].allowed, glyph: 'tick-circle-bold' as const, bar: c.quoteHalalBar };
+    return { pal: STATUS[scheme].allowed, glyph: 'verify-bold' as const, bar: c.quoteHalalBar };
   };
 
   const selected = activeIdx !== null && items[activeIdx] ? items[activeIdx] : null;

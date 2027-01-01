@@ -15,7 +15,7 @@
   "bookmark": "archive/archive-tick:bulk",
   "pencil": "content-edit/edit-2:bulk",
   "trash": "essential/trash:bulk",
-  "ok": "essential/tick-circle:bulk",
+  "ok": "essential/verify:bold",
   "alert": "essential/info-circle:bulk",
   "flask": "design-tools/glass:bulk",
   "help": "support-like-question/message-question:bulk",
@@ -137,7 +137,7 @@
   "stopped": "essential/forbidden-2:bold",
   "soon": "time/clock:bold",
   "none": "support-like-question/message-question:bold",
-  "allowed": "essential/tick-circle:bold",
+  "allowed": "essential/verify:bold",
   "doubt": "essential/danger:bold",
   "haram": "essential/close-circle:bold"
  },

@@ -48,7 +48,7 @@ function ProductTile({
   const meta = p.weight || '';
   const badgeGlyph =
     badge.kind === 'active' || badge.kind === 'allowed'
-      ? 'tick-circle-bold'
+      ? 'verify-bold'
       : badge.kind === 'haram'
         ? 'close-circle-bold'
         : badge.kind === 'expired'
@@ -144,8 +144,8 @@ function CompactProductRow({
   const look = STATUS[scheme][badge.kind];
   const meta = [p.category, p.weight].filter(Boolean).join(' · ');
   const badgeGlyph =
-    badge.kind === 'active'
-      ? 'tick-circle-bold'
+    badge.kind === 'active' || badge.kind === 'allowed'
+      ? 'verify-bold'
       : badge.kind === 'haram'
         ? 'close-circle-bold'
         : badge.kind === 'expired'
