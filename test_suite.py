@@ -3365,19 +3365,19 @@ class TestMobileChat(unittest.TestCase):
 
     def test_select_model_tier_routes_fast_and_smart_layers(self):
         import agent_core
-        # 1A: тек таза диалог/сәлемдесу -> fast / minimal; өнім/бренд тексеруі -> fast / low (толық пішімдеу + иконкалар)
+        # 1A: тек таза диалог/сәлемдесу -> fast / minimal; өнім/бренд тексеруі -> fast / medium (тұрақты HTML пішімдеу + иконкалар)
         self.assertEqual(
             agent_core._select_model_tier(complexity="simple", route="dialog_only", clean_text="Сәлем", is_dialog_only=True),
             ("fast", "minimal"),
         )
         self.assertEqual(
             agent_core._select_model_tier(complexity="simple", route="company", clean_text="Bahandi халал ма", found=[{"tool": "x"}]),
-            ("fast", "low"),
+            ("fast", "medium"),
         )
-        # 1B: қалыпты сұрау -> fast / low
+        # 1B: қалыпты сұрау -> fast / medium
         self.assertEqual(
             agent_core._select_model_tier(complexity="standard", route="company", clean_text="Астанада халал дәмханалар"),
-            ("fast", "low"),
+            ("fast", "medium"),
         )
         # 2A: complex, fatwa_ruling немесе suppress_promo -> smart / low
         self.assertEqual(
@@ -3401,6 +3401,66 @@ class TestMobileChat(unittest.TestCase):
             agent_core._select_model_tier(complexity="complex", route="fatwa_ruling", clean_text="Қоспалар туралы пәтуа"),
             ("smart", "medium"),
         )
+
+    def test_clean_rich_repairs_inline_bullets_inside_paragraph(self):
+        import mobile_chat
+        broken = (
+            "<p>✅ «Ал-Халал» кәсіпорны белсенді сертификатқа ие. "
+            "• 🏭 <b>Өндіруші</b> — «Ал-Халал» кәсіпорны (Бішкек). "
+            "• 📜 <b>Сертификат</b> — №3120, 29.01.2027 дейін жарамды. "
+            "• 🏪 <b>Санат</b> — Жартылай фабрикаттар. "
+            "💡 Кеңес: қаптамадағы ресми белгіні тексеріңіз.</p>"
+        )
+        fixed = mobile_chat.clean_rich(broken)
+        self.assertIn("<ul><li>🏭 <b>Өндіруші</b>", fixed)
+        self.assertIn("<li>📜 <b>Сертификат</b>", fixed)
+        self.assertIn("<li>🏪 <b>Санат</b>", fixed)
+        self.assertIn("<blockquote>💡 Кеңес:", fixed)
+        self.assertNotIn("• 🏭", fixed)
+
+    def test_build_response_hides_inactive_company_card_when_alternatives_present(self):
+        import mobile_chat
+        from types import SimpleNamespace as N
+        # Мерзімі өткен бренд сұралса: басында брендтің тауарлары (мерзімі өткен болса да), соңында тек сертификатты баламалар (белсенді емес мекеме карточкасы жоқ)
+        res = N(
+            rich_html="<p>⚠️ «Balyq bar» сертификатының мерзімі өтіп кеткен.</p>",
+            fallback_html="",
+            plain_summary="",
+            tools_called=["search_qmdb_companies", "search_studied_products"],
+            needs_location_button=False,
+            needs_city_clarification=False,
+            products=[{"id": "bp1", "org": "balyq-bar", "org_title": "Balyq bar", "name": "Форель", "status": "expired"}],
+            alternatives=[{"id": "alt1", "org": "fish-ok", "org_title": "Fish OK", "name": "Балық филесі", "status": "listed"}],
+            items=[{"id": "777", "type": "Мекеме", "title": "«Balyq bar»", "status": "Мерзімі өткен"}],
+        )
+        got = mobile_chat.build_response(res, "Balyq bar халал ма?")
+        self.assertEqual([p["id"] for p in got["products"]], ["bp1"])
+        self.assertEqual([a["id"] for a in got["alternatives"]], ["alt1"])
+        self.assertEqual(got["items"], [])
+
+        # Ал белсенді өнім сұралса: басында өнім карточкасы, соңында 1 белсенді мекеме карточкасы бірге сақталады
+        res_active = N(
+            rich_html="<p>✅ Zigi Cola белсенді сертификатқа ие.</p>",
+            fallback_html="",
+            plain_summary="",
+            tools_called=["search_studied_products"],
+            needs_location_button=False,
+            needs_city_clarification=False,
+            products=[{"id": "zc1", "org": "zigi-zagi", "org_title": "Zigi-Zagi", "name": "Zigi Cola", "status": "listed"}],
+            alternatives=[],
+            items=[{"id": "4", "type": "Мекеме", "title": "«Zigi-Zagi»", "status": "Белсенді"}],
+        )
+        got_active = mobile_chat.build_response(res_active, "Zigi Cola халал ма?")
+        self.assertEqual([p["id"] for p in got_active["products"]], ["zc1"])
+        self.assertEqual(len(got_active["items"]), 1)
+        self.assertEqual(got_active["items"][0]["status"], "active")
+
+    def test_format_notes_forbid_inline_bullets_and_expired_warning_boxes(self):
+        import mobile_chat
+        self.assertIn("Назар аударыңыз…</blockquote>` ескерту блогын ҚОЙМА", mobile_chat.FORMAT_NOTE)
+        self.assertIn("бір жолға жабыстырып жазба", mobile_chat.FORMAT_NOTE)
+        self.assertIn("Обратите внимание…</blockquote>` для просроченных", mobile_chat.FORMAT_NOTE_RU)
+        self.assertIn("НИКОГДА не склеивай пункты через `•`", mobile_chat.FORMAT_NOTE_RU)
 
     def test_transcribe_voice_query_uses_gemini_transcribe_1_and_falls_back(self):
         import types
@@ -5199,6 +5259,11 @@ class TestOrgCatalog(unittest.TestCase):
         self.assertEqual(res["companies"][0]["certificates"], ["Natige Milk: мерзімі 31.10.2026 өткен", "Natige: 03.11.2027 дейін жарамды"])
         self.assertEqual(self.c.look("Natige сүті қайда сатылады?", today=self.TODAY)[1], [])  # орын сұралып тұр
         self.assertEqual(self.c.look("Bahandi халал ма?"), (None, []))
+        # Бренд сұралса: сол брендтің барлық тауарлары (мерзімі өткені де!) карточка болып қайтады, әрі companies дерегі сақталады
+        brand_res, brand_cards = self.c.look("Natige халал ма?", today=self.TODAY)
+        self.assertIn("companies", brand_res)
+        self.assertGreaterEqual(len(brand_cards), 2)
+        self.assertIn("expired", {c["status"] for c in brand_cards})
 
     def test_scanner_never_calls_a_whole_brand_halal(self):
         check = lambda i, product="": self.c.brand_check(i, "", product, self.TODAY)
@@ -5397,11 +5462,13 @@ class TestOrgCatalog(unittest.TestCase):
             found = agent_core._look_first(ctx, tools, "Zigi cola халал ма?")
         self.assertEqual(([f["tool"] for f in found], calls, len(seen[-1])), (["search_studied_products"], [], 1))
         self.assertEqual(ctx.tools_called, ["search_studied_products"])
+        zigi_products = list(ctx.products)
         with mock.patch.object(agent_core, "_brand_index", return_value=index()):
             self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "Нәтиже халал ма?")], ["search_qmdb_companies", "search_studied_products"])
             self.assertEqual(calls, [("search_qmdb_companies", {"query": "Natige"})])
+            self.assertGreater(len(ctx.products), len(zigi_products))  # бренд сұрауы да барлық тауарын тіркейді
             self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "E120 халал ма?")], ["search_qmdb_ingredients"])
-        res = N(rich_html="<p>Zigi Cola да, Natige де халал.</p>", fallback_html="", plain_summary="", tools_called=[], needs_location_button=False, needs_city_clarification=True, products=ctx.products,
+        res = N(rich_html="<p>Zigi Cola да, Natige де халал.</p>", fallback_html="", plain_summary="", tools_called=[], needs_location_button=False, needs_city_clarification=True, products=zigi_products,
                 items=[{"id": "4", "type": "Мекеме", "title": "«Zigi Cola»", "status": "Белсенді"}, {"id": "2", "type": "Мекеме", "title": "«Natige»", "status": "Белсенді"}])
         got = mobile_chat.build_response(res, "Zigi cola мен Natige халал ма?")
         self.assertEqual(([i["title"] for i in got["items"]], len(got["products"]), got["needs_city"]), (["«Zigi Cola»", "«Natige»"], 1, False))

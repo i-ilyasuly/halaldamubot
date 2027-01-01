@@ -823,6 +823,15 @@ def find(text, orgs=(), limit=MAX_CARDS):
     return found[:limit]
 
 
+def brand_products(org_key, today=None, limit=12):
+    """Брендтің барлық жасырын емес зерттелген тауарлары (белсенді де, мерзімі өткен де — суреттілері алда)."""
+    if not org_key or not _S.get("products"):
+        return []
+    mine = [p for p in _S["products"].values() if p["o"] == org_key and not _is_hidden_product(p)]
+    mine.sort(key=lambda p: (not p.get("f"), (p.get("n") or "").lower()))
+    return [card(p, today) for p in mine[:limit]]
+
+
 def look(text, lang="kz", qmdb_ids=(), today=None):
     """Чат сұрағына зерттелген деректен табылғаны -> (модельге берілетін нәтиже не None, карточкалар)."""
     ru = lang == "ru"
@@ -832,20 +841,28 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     products = [p for p in [by_barcode(code[0])] if p] if code else [] if PLACE.search(text or "") else find(text, orgs)
     if not products and not orgs:
         return None, []
-    cards = [card(p, today) for p in products]
+    brand_only_cards = False
+    if products:
+        cards = [card(p, today) for p in products]
+    elif len(orgs) == 1 and not PLACE.search(text or "") and not ABOUT.search(text or "") and not _asks_product(text or "", orgs):
+        # Пайдаланушы жеке өнім емес, БРЕНДТІ сұрады → сол брендтің барлық тауар карточкалары басында скроллмен тұрады (мерзімі өткен болса да!)
+        cards = brand_products(orgs[0], today=today, limit=12)
+        brand_only_cards = bool(cards)
+    else:
+        cards = []
     notes = {p["i"]: p["t"] for p in products}
     say = lambda c: {k: v for k, v in {"name": f"{c['name']} {c['weight']}".strip(), "company": c["org_title"], "status": status_text(c["status"], c["until"], lang),
-                                       "price": c["price"], "note": notes[c["id"]]}.items() if v}
+                                       "price": c["price"], "note": notes.get(c["id"], "")}.items() if v}
     res = {"rule": _RULE["ru" if ru else "kz"]}
-    if cards:
+    if cards and not brand_only_cards:
         res["products"] = [say(c) for c in cards]
         counts = {}
         for c in cards:
             s = status_text(c["status"], c["until"], lang)
             counts[s] = counts.get(s, 0) + 1
         res["products_by_status"] = counts
-    # Тауар табылса, мекеменің жалпы санақтары берілмейді
-    for k in orgs if orgs and (not cards or ABOUT.search(text)) else []:
+    # Тауар табылса, мекеменің жалпы санақтары берілмейді (ал бренд сұралғанда компания сипаттамасы да қоса беріледі)
+    for k in orgs if orgs and (not cards or brand_only_cards or ABOUT.search(text)) else []:
         o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k and not _is_hidden_product(p)]
         counts = {}
         for p in mine:

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
+import { STATUS_GLYPH } from '../theme/glyphs';
+import { SHADOW } from '../theme/shadow';
+import { STATUS } from '../theme/status';
 import { type } from '../theme/type';
 import { dimmed } from '../theme/motion';
 import { t } from '../i18n';
@@ -10,7 +13,7 @@ import { Status } from '../components/Status';
 import { tap } from '../places/haptics';
 import { cleanBrandTitle } from '../places/detail/model';
 import type { ApiProduct } from '../api/client';
-import { photo, ProductView } from './model';
+import { photo, productView, ProductView } from './model';
 
 const CARD_W = 108;
 const IMG_SIZE = CARD_W - 10; // 98×98 нақты сандық өлшем (Android Fabric үшін қауіпсіз)
@@ -54,7 +57,7 @@ function MiniProductCard({
   showBrand?: boolean;
   onPress: () => void;
 }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const url = p.photos?.[0];
   const [step, setStep] = useState(0);
   useEffect(() => { setStep(0); }, [url]);
@@ -62,6 +65,10 @@ function MiniProductCard({
   const imgUri = hasPhoto ? photo(url, step === 0 ? 320 : 1080) : '';
   const brandLabel = showBrand && p.org_title ? (cleanBrandTitle(p.org_title) || p.org_title) : '';
   const meta = brandLabel || p.weight || '';
+  const view = productView(p);
+  const look = STATUS[scheme][view.kind];
+  const statusGlyph = STATUS_GLYPH[view.kind];
+  const badgeBg = scheme === 'dark' ? 'rgba(21, 27, 24, 0.92)' : 'rgba(255, 255, 255, 0.94)';
 
   return (
     <Pressable
@@ -69,7 +76,7 @@ function MiniProductCard({
       accessibilityRole="button"
       accessibilityLabel={p.name}
       style={({ pressed }) => ({
-        width: showPhoto ? CARD_W : 128,
+        width: showPhoto ? CARD_W : 132,
         borderRadius: 14,
         backgroundColor: c.bgSurface,
         padding: showPhoto ? 5 : 9,
@@ -102,10 +109,44 @@ function MiniProductCard({
           ) : (
             <Glyph name="gallery" color={c.textTertiary} size={22} />
           )}
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 5,
+              right: 5,
+              width: 22,
+              height: 22,
+              borderRadius: 11,
+              backgroundColor: badgeBg,
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: SHADOW.lift,
+            }}
+          >
+            <Glyph name={statusGlyph} color={look.icon} size={15} />
+          </View>
         </View>
-      ) : null}
+      ) : (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 7,
+            right: 7,
+            width: 20,
+            height: 20,
+            borderRadius: 10,
+            backgroundColor: look.bg,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Glyph name={statusGlyph} color={look.icon} size={13} />
+        </View>
+      )}
 
-      <View style={{ paddingHorizontal: showPhoto ? 3 : 0, gap: 2 }}>
+      <View style={{ paddingHorizontal: showPhoto ? 3 : 0, paddingRight: showPhoto ? 3 : 22, gap: 2 }}>
         <Text
           numberOfLines={2}
           style={{

@@ -9,6 +9,7 @@ import { Status, statusText } from '../../components/Status';
 import { t } from '../../i18n';
 import { photo, productAsk, productNote, productView } from '../../products/model';
 import { dimmed } from '../../theme/motion';
+import { STATUS_GLYPH } from '../../theme/glyphs';
 import { SHADOW } from '../../theme/shadow';
 import { STATUS } from '../../theme/status';
 import { type } from '../../theme/type';
@@ -47,14 +48,8 @@ function ProductTile({
   const badge = productCardBadge(p, variant);
   const look = STATUS[scheme][badge.kind];
   const meta = p.weight || '';
-  const badgeGlyph =
-    badge.kind === 'active' || badge.kind === 'allowed'
-      ? 'verify-bold'
-      : badge.kind === 'haram'
-        ? 'close-circle-bold'
-        : badge.kind === 'expired'
-          ? 'message-question-bold'
-          : 'close-circle-bold';
+  const badgeGlyph = STATUS_GLYPH[badge.kind];
+  const cornerBg = scheme === 'dark' ? 'rgba(21, 27, 24, 0.92)' : 'rgba(255, 255, 255, 0.94)';
 
   return (
     <Pressable
@@ -93,6 +88,23 @@ function ProductTile({
         ) : (
           <Glyph name="gallery" color={c.textTertiary} size={32} />
         )}
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: 7,
+            right: 7,
+            width: 24,
+            height: 24,
+            borderRadius: 12,
+            backgroundColor: cornerBg,
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: SHADOW.lift,
+          }}
+        >
+          <Glyph name={badgeGlyph} color={look.icon} size={16} />
+        </View>
       </View>
 
       <View style={{ paddingHorizontal: 5, paddingTop: 10, gap: 4 }}>
@@ -144,14 +156,7 @@ function CompactProductRow({
   const badge = productCardBadge(p, variant);
   const look = STATUS[scheme][badge.kind];
   const meta = [p.category, p.weight].filter(Boolean).join(' · ');
-  const badgeGlyph =
-    badge.kind === 'active' || badge.kind === 'allowed'
-      ? 'verify-bold'
-      : badge.kind === 'haram'
-        ? 'close-circle-bold'
-        : badge.kind === 'expired'
-          ? 'message-question-bold'
-          : 'close-circle-bold';
+  const badgeGlyph = STATUS_GLYPH[badge.kind];
 
   return (
     <Pressable

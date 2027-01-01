@@ -282,7 +282,7 @@ export function AlternativesStrip({
   return (
     <View style={{ gap: 7 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 }}>
-        <Glyph name="shield-tick" color={green.icon} size={15} />
+        <Glyph name="verify-bold" color={green.icon} size={15} />
         <Text style={{ ...type.footnoteStrong, color: green.fg }}>
           {t('chat.altTitle')}
         </Text>

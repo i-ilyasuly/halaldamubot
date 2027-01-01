@@ -1235,7 +1235,7 @@ def _select_model_tier(
         return "smart", "low"
     if is_dialog_only:
         return "fast", "minimal"
-    return "fast", "low"
+    return "fast", "medium"
 
 
 def _get_model_candidates(vertex_client, ai_studio_client, prefer_smart: bool = False) -> list:
@@ -1393,8 +1393,10 @@ def _look_studied(ctx, text):
         alts_summary = attach_auto_alternatives(ctx, text, cards)
         if alts_summary:
             result["halal_alternatives"] = alts_summary
-    # Тауар не мекеменің тарихы сұралса, жауабы осы жерде. «Bahandi халал ма?», «Bahandi қайда?» дегенге ҚМДБ базасы да керек.
-    alone = bool(cards or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
+    # Нақты тауар не мекеменің тарихы сұралса, жауабы осы жерде. Ал жалпы бренд сұралса («Bahandi халал ма?», «Нәтиже халал ма?»),
+    # тауар карточкаларымен бірге ҚМДБ базасы (search_qmdb_companies) да міндетті түрде қаралады.
+    specific_products = bool(cards) and "companies" not in result
+    alone = bool(specific_products or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
     return {"found": {"tool": "search_studied_products", "args": {"query": text}, "result": result}, "more": not alone,
             "brands": names or [org_catalog.short_name(k) for k in known[:1]]}
 
@@ -1959,17 +1961,37 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
         except Exception as e:
             print(f"[agent_core] post-turn comparison fallback error: {e}")
 
-    if ctx.alternatives or ctx.comparison or "pick_example_products" in ctx.tools_called:
-        return
     try:
         import org_catalog
         if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
             org_catalog.ready()
         if not org_catalog._S.get("products") or org_catalog.is_plain_water_query(clean_text):
             return
+        # Бренд сұралып, модель тек search_qmdb_companies шақырса — сол брендтің барлық зерттелген тауарларын басына тіркейміз (мерзімі өткен болса да!)
+        if (
+            not ctx.products
+            and not ctx.comparison
+            and not ctx.needs_city_clarification
+            and not org_catalog.PLACE.search(clean_text or "")
+            and not org_catalog.ABOUT.search(clean_text or "")
+            and ctx.last_items
+        ):
+            matched_orgs = []
+            for it in ctx.last_items:
+                ok = org_catalog.org_of(it.get("id"))
+                if ok and ok not in matched_orgs:
+                    matched_orgs.append(ok)
+            if len(matched_orgs) == 1:
+                bprods = org_catalog.brand_products(matched_orgs[0], limit=12)
+                if bprods:
+                    ctx.products = bprods
+
+        if ctx.alternatives or ctx.comparison or "pick_example_products" in ctx.tools_called:
+            return
         if ctx.products:
             p_sts = {p.get("status") for p in ctx.products if isinstance(p, dict)}
-            need_alt = bool(p_sts & {"expired", "none"})
+            has_active_comp = any("Белсенді" in str(it.get("status") or "") for it in ctx.last_items)
+            need_alt = bool(p_sts & {"expired", "none"}) or (bool(ctx.last_items) and not has_active_comp)
             if need_alt:
                 excl = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
                 hint = f"{clean_text} {' '.join(str(p.get('name') or '') for p in ctx.products[:2])}".strip()
