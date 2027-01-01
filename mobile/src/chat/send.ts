@@ -17,8 +17,9 @@ import { branchParts, metres, rowAddress, sameBrand } from '../places/address';
 import type { ThinkKind } from '../theme/glyphs';
 
 export type Photo = { uri: string; base64?: string; mime?: string };
+export type VoiceInput = { uri: string; base64: string; mime: string; durationMs: number; peaks: number[] };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
-type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string; source?: 'voice' };
+type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string; source?: 'voice'; audio?: VoiceInput };
 
 const NEARBY = /жақын|маңай|рядом|ближайш|near/i;
 /** «Маңайда халал кафе бар ма?» — карта. Ал ұзын хабарламаның ішіндегі «ең жақыны» деген сөз әлі сұрақ емес: оған ЖИ жауап береді (Патша, 2026-12-27). */
@@ -39,6 +40,7 @@ const cleanMatch = (s: string) => s.toLowerCase().replace(/[«»"'`.,!?;:()]/g, 
 
 async function classic(chatId: string, q: string, photo?: Photo) {
   if (photo) { chatStore.add(chatId, bot({ text: t('plus.noPhoto') })); return; }
+  if (!q) { chatStore.add(chatId, bot({ state: { kind: 'error' } })); return; }
   if (/^(\d{8}|\d{12,14})$/.test(q)) {
     const b = await api.barcode(q);
     if (b.match === 'product' && b.products?.length) {
@@ -70,19 +72,28 @@ async function classic(chatId: string, q: string, photo?: Photo) {
 
 export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const q = raw.trim();
-  if (!q && !photo) return;
-  const chatId = chatStore.ensure(q || t('chat.photo'));
+  const audio = extra.audio;
+  if (!q && !photo && !audio) return;
+  const chatId = chatStore.ensure(q || (audio ? t('chat.voiceMsg') : t('chat.photo')));
   if (chatStore.get().busy[chatId]) return;
   await prefsStore.ready();
   // Бот «қай қала?» деп сұрағанда жазылған қала есте қалады.
   const asked = chatStore.get().chats.find((c) => c.id === chatId)?.messages.slice(-1)[0]?.cities;
   const typed = matchCity(q);
   if (asked && typed) prefsStore.set({ city: typed });
+  const userMsgId = extra.id ?? uid();
   if (!extra.silent) {
-    const mine: Message = { id: extra.id ?? uid(), role: 'user', text: q, photos: photo ? [photo.uri] : undefined, photoMime: photo?.mime };
+    const mine: Message = {
+      id: userMsgId,
+      role: 'user',
+      text: q,
+      photos: photo ? [photo.uri] : undefined,
+      photoMime: photo?.mime,
+      audio: audio ? { uri: audio.uri, durationMs: audio.durationMs, mime: audio.mime, peaks: audio.peaks } : undefined,
+    };
     if (extra.replace) chatStore.replaceFrom(chatId, extra.replace, mine); else chatStore.add(chatId, mine);
   }
-  if (q && !photo && asksNearby(q) && extra.lat === undefined) {
+  if (q && !photo && !audio && asksNearby(q) && extra.lat === undefined) {
     // Рұқсат бұрын берілген болса — қайта сұрамай, бірден көрсетеміз.
     const granted = await Location.getForegroundPermissionsAsync().then((p) => p.status === 'granted').catch(() => false);
     if (granted) { await shareLocation(chatId, q); return; }
@@ -92,10 +103,15 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   const stopper = new AbortController();
   running.set(chatId, stopper);
   // Сұрақта штрихкод жазылса (8 не 12–14 сан), базадан іздеу — сол штрихкодты тексеру.
-  const code = !photo && /(?<!\d)(\d{8}|\d{12,14})(?!\d)/.test(q);
-  chatStore.setBusy(chatId, t(photo ? 'step.photoRun' : code ? 'step.barcodeRun' : 'step.think'), photo ? 'photo' : code ? 'barcode' : 'think');
+  const code = !photo && !audio && /(?<!\d)(\d{8}|\d{12,14})(?!\d)/.test(q);
+  chatStore.setBusy(
+    chatId,
+    t(audio ? 'step.listenRun' : photo ? 'step.photoRun' : code ? 'step.barcodeRun' : 'step.think'),
+    audio ? 'listen' : photo ? 'photo' : code ? 'barcode' : 'think',
+  );
   // Жауап келе бастағанда бірден көрсетіледі, соңында карточкалармен толықтырылады.
   let draft: string | null = null;
+  let heardText = '';
   const show = (p: Partial<Message>) => {
     if (stopper.signal.aborted) return;
     if (draft) { chatStore.patch(chatId, draft, p); return; }
@@ -104,6 +120,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     chatStore.add(chatId, m);
   };
   const STEPS = {
+    listen: 'step.listenRun',
     search: code ? 'step.barcodeRun' : 'step.searchRun',
     web: 'step.web',
     places: 'step.placesRun',
@@ -112,6 +129,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     think: 'step.think',
   } as const;
   const STEP_ICON = {
+    listen: 'listen',
     search: code ? 'barcode' : 'base',
     web: 'web',
     places: 'places',
@@ -121,6 +139,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   } as const;
   const pickThinkIcon = (step: string, label: string): ThinkKind => {
     const s = label.toLowerCase();
+    if (step === 'listen' || /аудио|дауыс|тыңда|слуша|распозна/.test(s)) return 'listen';
     if (/қара тізім|ч[её]рн\w* спис|бұзуш|нарушител/.test(s)) return 'blacklist';
     if (/fatua|пәтуа|фетв|мүфтият|муфтият/.test(s)) return 'fatwa';
     if (/тауар|өнім|товар|продукт|мәзір|меню|паспорт/.test(s)) return 'products';
@@ -137,7 +156,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   };
   let begun = false;
   const handlers = {
-    onDelta: (html: string) => { show({ html }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'write'); },
+    onDelta: (html: string) => { show({ html, ...(heardText ? { transcript: heardText } : {}) }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'write'); },
     onStatus: (step: string, label?: string) => {
       if ((code || photo) && !begun && step === 'think') return; // сурет не штрихкод жіберілсе, алғашқы қадамы — соны қарау
       begun = true;
@@ -146,6 +165,13 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
       const clean = (label || '').trim();
       const text = clean || t(STEPS[key] ?? 'step.think');
       chatStore.setBusy(chatId, text, pickThinkIcon(step, text));
+    },
+    onTranscript: (tr: string) => {
+      const clean = tr.trim();
+      if (!clean || stopper.signal.aborted) return;
+      heardText = clean;
+      if (!extra.silent) chatStore.patch(chatId, userMsgId, { transcript: clean });
+      show({ transcript: clean });
     },
     // Мекемелер тізімі мәтіннен бұрын келеді: соңында бет өзгеріп кетпейді.
     onItems: (items: AgentItem[]) => show(results(items)),
@@ -160,15 +186,21 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
     const accessToken = await authStore.getAccessToken().catch(() => null);
     const r = await askAgent({
       text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: (chat?.memory ?? []).map(({ role, text }) => ({ role, text })), want_title: !chat?.memory.length,
-      lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined, image_b64: photo?.base64, image_mime: photo?.mime,
-      source: extra.source,
+      lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined,
+      image_b64: photo?.base64, image_mime: photo?.mime,
+      audio_b64: audio?.base64, audio_mime: audio?.mime,
+      source: audio ? 'voice' : extra.source,
     }, await installId(), stopper.signal, handlers, accessToken);
     if (stopper.signal.aborted) return;
     if (r.saved_city) prefsStore.set({ city: r.saved_city });
+    const finalTranscript = (r.transcript || heardText || '').trim();
+    if (finalTranscript && !extra.silent) chatStore.patch(chatId, userMsgId, { transcript: finalTranscript });
+    const effectiveQuestion = q || finalTranscript;
     const hasVs = !!(r.comparison && r.comparison.left && r.comparison.right);
     const answer: Partial<Message> = {
       // Алдын ала шыққан тізім соңғы жауапқа қайшы болса, алынып тасталады; VS карточкасы тұрғанда қайталама тізім шықпайды.
       text: r.text, html: r.html, streaming: false, card: undefined, choices: undefined,
+      transcript: finalTranscript || undefined,
       ...(hasVs ? {} : results(r.items)),
       entities: r.items?.length ? r.items : undefined,
       products: r.products?.length ? r.products : undefined,
@@ -180,11 +212,11 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
       cities: r.needs_city || undefined,
       cityList: r.needs_city && r.available_cities?.length ? r.available_cities : undefined,
       ask: r.needs_location && extra.lat === undefined && !prefsStore.get().city ? true : undefined,
-      question: r.needs_city || r.needs_location ? q : undefined,
+      question: r.needs_city || r.needs_location ? effectiveQuestion : undefined,
       tools: r.tools?.length ? r.tools : undefined,
     };
     if (draft) chatStore.patch(chatId, draft, answer); else chatStore.add(chatId, bot(answer));
-    chatStore.remember(chatId, q || t('chat.photo'), r.memory);
+    chatStore.remember(chatId, effectiveQuestion || (audio ? t('chat.voiceMsg') : t('chat.photo')), r.memory);
   } catch (e) {
     if (stopper.signal.aborted) return;
     if (draft) chatStore.drop(chatId, (m) => m.id === draft);
@@ -193,7 +225,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
       else if (e instanceof AgentUnavailable) await classic(chatId, q, photo);
       else throw e instanceof Error && /network|fetch|connect|unable|timeout/i.test(e.message) ? new TypeError(e.message) : e;
     } catch (err) {
-      const local = err instanceof TypeError && !photo ? await searchOffline(q) : null;
+      const local = err instanceof TypeError && !photo && !audio ? await searchOffline(q) : null;
       if (local?.length) { chatStore.add(chatId, bot({ text: t('chat.offline'), ...results(local) })); return; }
       chatStore.add(chatId, bot({ state: { kind: err instanceof TypeError ? 'failed' : 'error' } }));
     }
@@ -211,7 +243,7 @@ export function stop(chatId: string) {
   const lastPartial = partial[partial.length - 1];
   const lastUser = chat?.messages.filter((m) => m.role === 'user').pop();
   const body = lastPartial ? (lastPartial.text || (lastPartial.html ? lastPartial.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '')) : '';
-  if (lastUser && body) chatStore.remember(chatId, lastUser.text || t('chat.photo'), body.slice(0, 600));
+  if (lastUser && body) chatStore.remember(chatId, lastUser.text || lastUser.transcript || t('chat.photo'), body.slice(0, 600));
   running.delete(chatId);
   chatStore.setBusy(chatId, null);
 }
@@ -229,7 +261,22 @@ export async function retry(chatId: string) {
       if (base64) pic = { uri, base64, mime: last.photoMime ?? 'image/jpeg' };
     } catch { /* кэш суреті өшіп қалған болса, тек мәтінмен қайталаймыз */ }
   }
-  await ask(last.text, pic, { silent: true });
+  let audioIn: VoiceInput | undefined;
+  if (last.audio?.uri) {
+    try {
+      const base64 = await new File(last.audio.uri).base64();
+      if (base64) {
+        audioIn = {
+          uri: last.audio.uri,
+          base64,
+          mime: last.audio.mime ?? 'audio/mp4',
+          durationMs: last.audio.durationMs,
+          peaks: last.audio.peaks ?? [],
+        };
+      }
+    } catch { /* аудио файлы табылмаса */ }
+  }
+  await ask(last.text || (!audioIn ? last.transcript || '' : ''), pic, { silent: true, audio: audioIn });
 }
 
 export function choose(chatId: string, item: AgentItem) {

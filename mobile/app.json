@@ -82,6 +82,12 @@
         }
       ],
       [
+        "expo-audio",
+        {
+          "microphonePermission": "Дауыстық хабарлама жазу үшін микрофон қажет."
+        }
+      ],
+      [
         "expo-speech-recognition",
         {
           "microphonePermission": "Сұрақты дауыспен айту үшін микрофон қажет.",

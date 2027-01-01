@@ -1,5 +1,5 @@
 import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, Linking, Pressable, Share, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -160,18 +160,65 @@ export default function ChatScreen() {
   const [shed, setShed] = useState({ key: 0, h: 0 });
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const sentAt = useRef(0);
-  const fromVoice = useRef(false);
-  const voice = useVoice(
-    (spoken) => { fromVoice.current = !!spoken.trim(); setText(spoken); },
-    () => Alert.alert(t('chat.noVoice')),
-  );
-
   const showToast = useCallback((label: string) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast(label);
     toastTimer.current = setTimeout(() => { setToast(null); toastTimer.current = null; }, 1800);
   }, []);
   useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+
+  const voice = useVoice(
+    useCallback(async (clip) => {
+      const base64 = await readBase64(clip.uri);
+      if (!base64) {
+        Alert.alert(t('chat.noVoice'));
+        return;
+      }
+      Keyboard.dismiss();
+      setPlus(false);
+      const pic = photo;
+      const caption = text.trim();
+      setText('');
+      setPhoto(null);
+      await ask(caption, pic ?? undefined, {
+        source: 'voice',
+        audio: {
+          uri: clip.uri,
+          base64,
+          mime: clip.mime,
+          durationMs: clip.durationMs,
+          peaks: clip.peaks,
+        },
+      });
+    }, [photo, text]),
+    useCallback((reason, canAskAgain) => {
+      if (reason === 'too_short') {
+        showToast(t('chat.tooShort'));
+        return;
+      }
+      if (reason === 'permission') {
+        Alert.alert(
+          t('chat.micDenied'),
+          undefined,
+          canAskAgain === false
+            ? [
+                { text: t('hist.cancel'), style: 'cancel' },
+                { text: t('chat.openSettings'), onPress: () => { void Linking.openSettings(); } },
+              ]
+            : [{ text: 'OK' }],
+        );
+        return;
+      }
+      Alert.alert(t('chat.noVoice'));
+    }, [showToast]),
+  );
+
+  // Басқа экранға өткенде жазылып жатқан аудионы тоқтатып, микрофонды босату.
+  useEffect(() => {
+    if (!focused && voice.recording) {
+      void voice.cancel();
+    }
+  }, [focused, voice]);
 
   const questionFor = useCallback((m?: Message | null): string => {
     const msgs = chat?.messages ?? NO_MESSAGES;
@@ -252,7 +299,7 @@ export default function ChatScreen() {
     const q = (value ?? text).trim();
     const pic = at ? null : photo; // ұсыныс өзі ғана жіберіледі: жазылып тұрған мәтін мен сурет орнында қалады
     if ((!q && !pic) || loading) return;
-    voice.cancel();
+    void voice.cancel();
     const mid = uid();
     sentAt.current = Date.now();
     // Жазылған сұрақ жазу жолағынан, ұсыныс басылған жерінен орнына ұшады.
@@ -264,10 +311,9 @@ export default function ChatScreen() {
       setLaunch({ id: mid, text: q, ...start, land: (h) => head + above - overlong(h + above, room) });
       if (!at) setShed((v) => ({ key: v.key + 1, h: Math.max(0, bar.h - (restH - 10)) }));
     }
-    const viaVoice = !at && value === undefined && fromVoice.current;
-    if (!at) { fromVoice.current = false; setText(''); setPhoto(null); setEdit(null); }
+    if (!at) { setText(''); setPhoto(null); setEdit(null); }
     setPlus(false);
-    ask(q, pic ?? undefined, { id: mid, replace: at ? undefined : edit?.id, source: viaVoice ? 'voice' : undefined });
+    ask(q, pic ?? undefined, { id: mid, replace: at ? undefined : edit?.id });
   };
   const land = () => setLaunch(null);
   const openPhoto = (uri: string) => { Keyboard.dismiss(); setPlus(false); setZoom(uri); };
@@ -277,14 +323,13 @@ export default function ChatScreen() {
     const at = chat?.messages.findIndex((x) => x.id === m.id) ?? -1;
     const more = !!chat?.messages.slice(at + 1).some((x) => x.role === 'user');
     setEdit({ chat: id, id: m.id, more, back: edit ? edit.back : text });
-    fromVoice.current = false;
     setText(m.text);
     const uri = m.photos?.[0];
     const base64 = uri ? await readBase64(uri) : undefined;
     setPhoto(uri && base64 ? { uri, base64, mime: m.photoMime ?? 'image/jpeg' } : null);
     input.current?.focus();
   };
-  const cancelEdit = () => { fromVoice.current = false; if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
+  const cancelEdit = () => { if (edit) setText(edit.back); setPhoto(null); setEdit(null); };
 
   const onPlusPick = async (a: PlusAction) => {
     setPlus(false);
@@ -449,9 +494,11 @@ export default function ChatScreen() {
         <View onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setBar({ y, h: height }); }}>
         <InputBar
           inputRef={input} shed={shed}
-          value={text} onChangeText={(v) => { fromVoice.current = false; setText(v); }} hasAttachment={!!photo} busy={!!loading} listening={voice.listening} level={voice.level}
-          placeholder={voice.listening ? t('chat.listening') : t('chat.placeholder')}
-          plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)} onMic={voice.toggle}
+          value={text} onChangeText={setText} hasAttachment={!!photo} busy={!!loading}
+          listening={voice.recording} elapsedMs={voice.elapsedMs} samples={voice.samples} level={voice.level}
+          placeholder={voice.recording ? t('chat.listening') : t('chat.placeholder')}
+          plusOpen={plus} onPlus={() => setPlus((v) => !v)} onSend={() => send()} onStop={() => stop(id)}
+          onMic={voice.toggle} onCancelRecord={() => { void voice.cancel(); }} onFinishRecord={() => { void voice.finish(); }}
         />
         </View>
       </View>
@@ -483,7 +530,7 @@ export default function ChatScreen() {
         <>
           <Pressable onPress={() => setOwn(null)} accessibilityLabel="close" style={{ position: 'absolute', inset: 0 }} />
           <Animated.View entering={fromAbove} exiting={hide} style={{ position: 'absolute', right: BUBBLE.edge, top: ownTop(activeOwn.at, head, areaH - pad - inputH) }}>
-            <OwnMenu canEdit={!!activeOwn.m.text && !activeOwn.m.text.startsWith('📍')} onCopy={() => { Clipboard.setStringAsync(activeOwn.m.text); }} onEdit={() => startEdit(activeOwn.m)} onClose={() => setOwn(null)} />
+            <OwnMenu canEdit={!!activeOwn.m.text && !activeOwn.m.text.startsWith('📍')} onCopy={() => { const txt = activeOwn.m.text || activeOwn.m.transcript || ''; if (txt) void Clipboard.setStringAsync(txt); }} onEdit={() => startEdit(activeOwn.m)} onClose={() => setOwn(null)} />
           </Animated.View>
         </>
       ) : null}

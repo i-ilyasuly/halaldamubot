@@ -4735,6 +4735,58 @@ class TestMobileChat(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(mobile_chat.handle(self._db(), {"text": "q"}, run_agent=lambda **k: None)[0], 503)
 
+    def test_mobile_chat_audio_transcription_and_stream(self):
+        import base64, json, mobile_chat
+        raw_b64 = base64.b64encode(b"fake-m4a-audio-bytes").decode("ascii")
+
+        # 1) parse_request: аудио мәтінсіз де қабылданады, source='voice' автоматты қойылады
+        params, err = mobile_chat.parse_request({"audio_b64": raw_b64, "audio_mime": "audio/m4a", "lang": "kz"})
+        self.assertIsNone(err)
+        self.assertEqual(params["audio"], b"fake-m4a-audio-bytes")
+        self.assertEqual(params["audio_mime"], "audio/m4a")
+        self.assertEqual(params["source"], "voice")
+
+        # 2) Қате MIME немесе бүлінген base64 -> bad_audio
+        self.assertEqual(mobile_chat.parse_request({"audio_b64": raw_b64, "audio_mime": "video/mp4"})[1], "bad_audio")
+        self.assertEqual(mobile_chat.parse_request({"audio_b64": "@@@", "audio_mime": "audio/mp4"})[1], "bad_audio")
+
+        # 3) status_step: аудио/тыңдау жазулары -> listen
+        self.assertEqual(mobile_chat.status_step("Аудионы тыңдап, түсінуде…"), "listen")
+        self.assertEqual(mobile_chat.status_step("Слушаю и распознаю аудио…"), "listen")
+
+        # 4) handle_stream: listen -> transcript -> final (transcript ішінде бар)
+        seen_agent = {}
+        st, gen = mobile_chat.handle_stream(
+            self._db(),
+            {"audio_b64": raw_b64, "audio_mime": "audio/mp4", "lang": "kz"},
+            "i-voice", "1.1.1.1",
+            run_agent=lambda **kw: seen_agent.update(kw) or self._result(rich_html="<p>Bahandi халал.</p>"),
+            transcribe_fn=lambda data, mime: "Баханди халал ма?",
+        )
+        self.assertEqual(st, 200)
+        events = [json.loads(line) for line in gen]
+        types = [e["type"] for e in events]
+        self.assertIn("status", types)
+        self.assertEqual(events[0]["step"], "listen")
+        self.assertIn("transcript", types)
+        tr_ev = next(e for e in events if e["type"] == "transcript")
+        self.assertEqual(tr_ev["text"], "Баханди халал ма?")
+        final_ev = next(e for e in events if e["type"] == "final")
+        self.assertEqual(final_ev["transcript"], "Баханди халал ма?")
+        self.assertEqual(seen_agent["text"], "Баханди халал ма?")
+
+        # 5) Бос транскрипт -> voice-noise сыпайы жауап, run_agent шақырылмайды
+        st_empty, payload_empty = mobile_chat.handle(
+            self._db(),
+            {"audio_b64": raw_b64, "audio_mime": "audio/mp4", "lang": "ru"},
+            "i-voice-2", "1.1.1.2",
+            run_agent=lambda **kw: self.fail("бос аудиода агент шақырылмауы керек"),
+            transcribe_fn=lambda data, mime: "",
+        )
+        self.assertEqual(st_empty, 200)
+        self.assertEqual(payload_empty["model"], "voice-noise")
+        self.assertIn("не удалось разобрать", payload_empty["text"])
+
 
 class TestGeoPoints(unittest.TestCase):
     def test_link_order_depends_on_site(self):

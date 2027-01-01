@@ -1,6 +1,15 @@
 import React, { ComponentRef, Ref, useEffect } from 'react';
-import { Platform, Pressable, TextInput, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, SharedValue, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import { Platform, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import Animated, {
+  Easing,
+  SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../theme/useTheme';
 import { warmUp } from '../api/client';
@@ -11,6 +20,7 @@ import { Icon } from './Icon';
 import { VoiceBars } from './VoiceBars';
 import { advance } from '../thinking/metrics';
 import { type } from '../theme/type';
+import { formatDuration } from '../voice/useVoice';
 
 type Props = {
   value: string;
@@ -22,8 +32,12 @@ type Props = {
   onPlus?: () => void;
   plusOpen?: boolean;      // «+» қисайып «×» болады
   onMic?: () => void;
+  onCancelRecord?: () => void;
+  onFinishRecord?: () => void;
   hasAttachment?: boolean;
   listening?: boolean;
+  elapsedMs?: number;
+  samples?: number[];
   level?: SharedValue<number>; // дауыстың қаттылығы, 0…1
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
   shed?: { key: number; h: number }; // жіберілгенде жолақ осынша биіктіктен жұмсақ түседі
@@ -77,12 +91,24 @@ function Frame({ from, radius }: { from: number; radius: number }) {
   );
 }
 
+function RecDot({ color }: { color: string }) {
+  const op = useSharedValue(1);
+  useEffect(() => {
+    op.set(withRepeat(withSequence(withTiming(0.28, { duration: 550 }), withTiming(1, { duration: 550 })), -1, false));
+  }, [op]);
+  const st = useAnimatedStyle(() => ({ opacity: op.get() }));
+  return <Animated.View style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }, st]} />;
+}
+
 // Жазу жолағы мәтінмен бірге өседі (6 жолға дейін); Enter — жаңа жол, жіберу тек батырмамен.
-export function InputBar({ value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen, onMic, hasAttachment, listening, level, inputRef, shed }: Props) {
+export function InputBar({
+  value, onChangeText, placeholder, busy, onSend, onStop, onPlus, plusOpen,
+  onMic, onCancelRecord, onFinishRecord, hasAttachment, listening, elapsedMs = 0, samples, level, inputRef, shed,
+}: Props) {
   const { c } = useTheme();
   const hasText = value.trim().length > 0 || !!hasAttachment;
   const showSend = !!busy || hasText;
-  const showMic = !busy && (!hasText || !!listening);
+  const showMic = !busy && !hasText;
 
   // «+» пен «×»: 45° жеңіл бұрылыс, серіппесіз.
   const turn = useSharedValue(0);
@@ -92,9 +118,61 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
   // Мәтін бір қатарға сыйып тұрғанда «таблетка», толғанда мәтін үстіде, түймелер астында.
   // TextInput екі күйде де сол орнында қалады (пернетақта жабылмасын) — тек шегіністері ауысады.
   const { width: screen, fontScale } = useWindowDimensions();
-  const stacked = overflows(value, screen, fontScale);
-  const rightInset = showMic && showSend ? 98 : SIDE.right;
+  const stacked = !listening && overflows(value, screen, fontScale);
   const circle = { width: 36, height: 36, borderRadius: 18, alignItems: 'center' as const, justifyContent: 'center' as const };
+
+  if (listening) {
+    const wave = samples && samples.length ? samples : Array(24).fill(0.18);
+    return (
+      <View>
+        <Frame key="rec" from={0} radius={28} />
+        <View style={{ margin: 1, height: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 9, gap: 10 }}>
+          <Pressable
+            onPress={onCancelRecord}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="cancel-record"
+            style={({ pressed }) => ({ ...circle, backgroundColor: pressed ? c.borderDefault : c.bgSurface2 })}
+          >
+            <Icon name="trash" color={c.haramIcon} size={18} />
+          </Pressable>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 48 }}>
+            <RecDot color={c.haramIcon} />
+            <Text style={{ ...type.labelStrong, fontSize: 13.5, color: c.textPrimary, fontVariant: ['tabular-nums'] }}>
+              {formatDuration(elapsedMs)}
+            </Text>
+          </View>
+
+          <View style={{ flex: 1, height: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 2, paddingHorizontal: 2 }}>
+            {wave.map((lv, idx) => (
+              <View
+                key={idx}
+                style={{
+                  width: 3,
+                  height: Math.max(4, Math.round(4 + lv * 22)),
+                  borderRadius: 1.5,
+                  backgroundColor: c.brandPrimary,
+                  opacity: 0.45 + 0.55 * lv,
+                }}
+              />
+            ))}
+          </View>
+
+          <Pressable
+            onPress={onFinishRecord ?? onMic}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="send-voice"
+            style={({ pressed }) => ({ ...circle, backgroundColor: c.brandPrimary, opacity: dimmed(pressed) })}
+          >
+            <Icon name="arrowup" color={c.textOnBrand} size={18} />
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View>
       <Frame key={shed?.key ?? 0} from={shed?.h ?? 0} radius={stacked ? 24 : 28} />
@@ -111,7 +189,7 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         submitBehavior="newline"
         selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg}
         style={{ ...type.chat, lineHeight: LINE, color: c.textPrimary, paddingVertical: 7, paddingHorizontal: 0, minHeight: 36, maxHeight: LINE * MAX_LINES + 14, textAlignVertical: 'center', outlineStyle: 'none' as never,
-          ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: rightInset, marginVertical: 9 }) }}
+          ...(stacked ? { marginLeft: 17, marginRight: 17, marginTop: 8, marginBottom: 50 } : { marginLeft: SIDE.left, marginRight: SIDE.right, marginVertical: 9 }) }}
       />
       <Pressable onPress={onPlus} accessibilityRole="button" accessibilityLabel="plus" style={({ pressed }) => ({ ...circle, position: 'absolute', left: 9, bottom: 9, backgroundColor: pressed ? c.borderDefault : c.bgSurface2 })}>
         <Animated.View style={plusStyle}><Icon name="plus" color={c.iconPlus} size={21} /></Animated.View>
@@ -120,8 +198,8 @@ export function InputBar({ value, onChangeText, placeholder, busy, onSend, onSto
         {showMic ? (
           <Appear key="mic">
             <Pressable onPress={onMic} hitSlop={6} accessibilityRole="button" accessibilityLabel="mic"
-              style={({ pressed }) => ({ ...circle, backgroundColor: listening ? c.brandPrimary : c.bgSurface2, opacity: dimmed(pressed) })}>
-              <VoiceBars on={!!listening} level={level} color={listening ? c.textOnBrand : c.iconPlus} />
+              style={({ pressed }) => ({ ...circle, backgroundColor: c.bgSurface2, opacity: dimmed(pressed) })}>
+              <VoiceBars on={false} level={level} color={c.iconPlus} />
             </Pressable>
           </Appear>
         ) : null}

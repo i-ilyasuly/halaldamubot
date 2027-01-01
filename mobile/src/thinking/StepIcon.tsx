@@ -10,8 +10,9 @@ import { COLOR } from './model';
 // Әр қадамның өз иконкасы мен қимылы. Үш түс кезектеседі, сондықтан бірінен кейін бірі келетін
 // екі қадам көбіне әртүрлі түсте болады: ойлану сары, база жасыл, тауар сары, қара тізім сары, пәтуа көк, қоспа көк, сайттар көк, орындар жасыл, сурет көк, штрихкод сары, байланыс жасыл, сертификат жасыл, жазу көк.
 const BLUE = 0, GREEN = 1, YELLOW = 2;
-const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' }> = {
+const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' | 'listen' }> = {
   think: { hue: YELLOW, move: 'glow' },
+  listen: { hue: GREEN, move: 'listen' },
   base: { hue: GREEN, move: 'wave' },
   products: { hue: YELLOW, move: 'wave' },
   blacklist: { hue: YELLOW, move: 'wave' },
@@ -41,6 +42,40 @@ function Art({ layers, size, color }: { layers: readonly Layer[]; size: number; 
 function Wave({ layer, i, size, color, clock, still }: Part & { layer: Layer; i: number; color: string }) {
   const style = useAnimatedStyle(() => ({ opacity: still ? 1 : 0.65 + 0.35 * Math.cos((clock.get() / 1500 - i * 0.12) * 2 * Math.PI) }));
   return <Animated.View style={[fill, style]}><Art layers={[layer]} size={size} color={color} /></Animated.View>;
+}
+
+// Құлақ дыбысқа сәл еңкейіп тыңдайды, ал екі дыбыс толқыны сырттан ішке қарай кезекпен соғады.
+function Listen({ layers, size, color, clock, still }: Part & { layers: readonly Layer[]; color: string }) {
+  const earLayers = layers.slice(0, 2);
+  const innerWave = layers[2];
+  const outerWave = layers[3];
+  const earStyle = useAnimatedStyle(() => {
+    if (still) return { transform: [{ rotate: '0deg' }, { scale: 1 }] };
+    const phase = (clock.get() / 1900) * 2 * Math.PI;
+    return {
+      transform: [
+        { rotate: `${-2 + Math.sin(phase) * 6}deg` },
+        { scale: 0.98 + 0.03 * Math.cos(phase) },
+      ],
+    };
+  });
+  const outerStyle = useAnimatedStyle(() => {
+    if (still) return { opacity: 0.9, transform: [{ translateX: 0 }] };
+    const k = 0.5 + 0.5 * Math.sin((clock.get() / 1150) * 2 * Math.PI);
+    return { opacity: 0.2 + 0.8 * k, transform: [{ translateX: (1 - k) * 1.1 }] };
+  });
+  const innerStyle = useAnimatedStyle(() => {
+    if (still) return { opacity: 1, transform: [{ translateX: 0 }] };
+    const k = 0.5 + 0.5 * Math.sin((clock.get() / 1150) * 2 * Math.PI - 0.9);
+    return { opacity: 0.28 + 0.72 * k, transform: [{ translateX: (1 - k) * 0.7 }] };
+  });
+  return (
+    <>
+      <Animated.View style={[fill, earStyle]}><Art layers={earLayers} size={size} color={color} /></Animated.View>
+      {innerWave ? <Animated.View style={[fill, innerStyle]}><Art layers={[innerWave]} size={size} color={color} /></Animated.View> : null}
+      {outerWave ? <Animated.View style={[fill, outerStyle]}><Art layers={[outerWave]} size={size} color={color} /></Animated.View> : null}
+    </>
+  );
 }
 
 // Шамның артындағы жылы жарық.
@@ -86,6 +121,7 @@ export const StepIcon = React.memo(function StepIcon({ kind, scheme, size, clock
   return (
     <Animated.View key={kind} entering={show} style={{ width: size, height: size }}>
       {move === 'glow' ? <><Glow {...part} /><View style={fill}><Art layers={layers} size={size} color={color} /></View></> : null}
+      {move === 'listen' ? <Listen layers={layers} color={color} {...part} /> : null}
       {move === 'wave' ? layers.map((l, i) => <Wave key={i} layer={l} i={i} color={color} {...part} />) : null}
       {move === 'blink' ? <Moving kind={move} {...part}><Art layers={layers} size={size} color={color} /></Moving> : null}
       {move === 'scan' ? (

@@ -25,6 +25,7 @@ import { extractInlineCardIds, RichChatContext, RichText, StreamingText } from '
 import { DoubleTapLike, useSelectable } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
+import { VoiceBubble } from './VoiceBubble';
 
 /** Жауап мәтіні экран шетінен 24 dp, карточкалар мен кесте 16 dp (Gemini скриншотындағыдай). */
 const INSET = 8;
@@ -50,6 +51,31 @@ export function BubbleText({ text }: { text: string }) {
   return <Text style={{ ...S.BUBBLE, color: c.textPrimary, paddingVertical: BUBBLE.padY, paddingHorizontal: BUBBLE.padX }}>{text}</Text>;
 }
 
+/** ЖИ аудиодан түсінген сөзді жауаптың басында көрсететін ықшам дәйексөз. */
+function TranscriptHeader({ text }: { text: string }) {
+  const { c } = useTheme();
+  return (
+    <View
+      style={{
+        marginHorizontal: INSET,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor: c.bgSurface,
+        borderLeftWidth: 3,
+        borderLeftColor: c.brandPrimary,
+        gap: 3,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        <Icon name="ear" color={c.brandPrimary} size={14} />
+        <Text style={{ ...type.micro, fontWeight: '600', color: c.textSecondary }}>{t('chat.heard')}</Text>
+      </View>
+      <Text style={{ ...type.body, color: c.textPrimary }}>«{text}»</Text>
+    </View>
+  );
+}
+
 /** Басып тұрған көпіршіктің экрандағы орны. */
 export type Spot = { top: number; bottom: number };
 
@@ -66,6 +92,11 @@ export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; f
               <Image source={{ uri: u }} style={{ width: BUBBLE.photo, height: BUBBLE.photo, borderRadius: 14 }} />
             </Pressable>
           ))}
+        </View>
+      ) : null}
+      {m.audio ? (
+        <View ref={m.text ? undefined : ref} style={{ opacity: flying ? 0 : 1 }}>
+          <VoiceBubble audio={m.audio} held={held} onLongPress={hold} />
         </View>
       ) : null}
       {m.text ? (
@@ -203,6 +234,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id)) : undefined;
     return (
       <View style={{ gap: 14 }}>
+        {m.transcript ? <TranscriptHeader text={m.transcript} /> : null}
         {topProducts?.length ? <ProductList items={topProducts} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {m.html || m.text ? (
           <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: m.entities ?? m.choices, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onSelectProduct: a.onSelectProduct }}>

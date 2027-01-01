@@ -953,29 +953,59 @@ def format_comparison_rich(entities, lang="kz"):
 
 def transcribe_voice_query(audio_bytes, mime_type="audio/ogg"):
     """
-    Telegram дауыстық хабарламасынан (1 секундтық болса да) пайдаланушы сұрауын мәтінге айналдырады.
+    Дауыстық хабарламадан (1 секундтық болса да) пайдаланушы сұрауын мәтінге айналдырады.
     Қазақша/орысша Халал Даму контекстімен дәл таниды.
+    AI Studio (GEMINI_API_KEY) болса бірінші тегін API арқылы өңдейді; AGENT_AI_STUDIO_ONLY=1 кезінде Vertex шақырылмайды.
     """
     if not audio_bytes:
         return None
-    audio_part = Part.from_data(data=audio_bytes, mime_type=mime_type)
+    norm_mime = (mime_type or "audio/ogg").strip().lower()
+    if norm_mime in ("audio/m4a", "audio/x-m4a", "audio/mp4a-latm"):
+        norm_mime = "audio/mp4"
     prompt = (
-        "Бұл Қазақстандағы ҚМДБ «Халал Даму» Telegram-ботына жіберілген дауыстық хабарлама. "
-        "Пайдаланушы әдетте өнім/бренд атауын, дәмхананы, E-қоспаны немесе халал санатты сұрайды "
+        "Бұл Қазақстандағы ҚМДБ «Халал Даму» көмекшісіне жіберілген дауыстық хабарлама. "
+        "Пайдаланушы әдетте өнім/бренд атауын (мысалы: Bahandi, Zigi-Zagi, Беккер, Магнум), дәмхананы, E-қоспаны немесе халал санатты сұрайды "
         "(жиі кездесетін сөздер: халал, харам, тәттілер, шұжық, тауық, сүт, балмұздақ, дәмхана, "
         "кафе, мейрамхана, жақын орындар, өнім, сертификат, ҚМДБ, E471, E120). "
         "Аудионы дәл сөзбе-сөз қазақша немесе орысша мәтінге айналдыр. "
-        "Тек айтылған мәтінді ғана қайтар, түсіндірме қоспа. Егер мүлдем дыбыс жоқ болса бос жол қайтар."
+        "Тек айтылған мәтінді ғана қайтар, түсіндірме қоспа. Егер мүлдем дыбыс немесе түсінікті сөз жоқ болса бос жол қайтар."
     )
+
+    # 1) Тегін AI Studio (google-genai) — мобильді қосымша мен жалпы қолданысқа бірінші кезекте
+    client = _get_genai_chat_client()
+    if client is not None:
+        try:
+            from google.genai import types as gtypes
+            audio_part_genai = gtypes.Part.from_bytes(data=audio_bytes, mime_type=norm_mime)
+            for model_name in ("gemini-2.5-flash", PRIMARY_CHAT_MODEL):
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=[audio_part_genai, prompt],
+                    )
+                    text = (getattr(resp, "text", None) or "").strip().strip('"\'«»')
+                    if len(text) >= 1:
+                        return text
+                except Exception as e:
+                    print(f"[transcribe_voice_query] AI Studio {model_name} қате: {e}")
+        except Exception as e:
+            print(f"[transcribe_voice_query] AI Studio init қате: {e}")
+
+    # AGENT_AI_STUDIO_ONLY=1 кезінде ақылы Vertex AI мүлде шақырылмайды
+    if (os.environ.get("AGENT_AI_STUDIO_ONLY") or "").strip().lower() in ("1", "true", "yes", "on"):
+        return None
+
+    # 2) Резервтік қабат: Vertex AI
+    audio_part = Part.from_data(data=audio_bytes, mime_type=norm_mime)
     for model_name in ("gemini-3.6-flash", "gemini-2.5-flash"):
         try:
             model = GenerativeModel(model_name)
             resp = model.generate_content([audio_part, prompt])
-            text = (resp.text or "").strip().strip('"\'')
+            text = (resp.text or "").strip().strip('"\'«»')
             if len(text) >= 1:
                 return text
         except Exception as e:
-            print(f"[transcribe_voice_query] {model_name} қате: {e}")
+            print(f"[transcribe_voice_query] Vertex {model_name} қате: {e}")
     return None
 
 

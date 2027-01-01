@@ -3,6 +3,8 @@ import type { PlacesData } from '../places/PlacesParts';
 import type { PlaceDetail } from '../places/store';
 import type { AgentItem, ApiComparison, ApiProduct, ApiXrayItem } from '../api/client';
 
+import type { VoiceAttachment } from '../components/VoiceBubble';
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
@@ -11,6 +13,8 @@ export type Message = {
   streaming?: boolean;                 // жауап әлі жазылып жатыр
   photos?: string[];
   photoMime?: string;                  // retry/edit кезіндегі дұрыс MIME түрі
+  audio?: VoiceAttachment;             // пайдаланушы жіберген дауыстық хабарлама
+  transcript?: string;                 // ЖИ аудиодан түсінген мәтін
   card?: CardModel;
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
   entities?: AgentItem[];              // мәтін ішіндегі басылатын бренд сілтемелері үшін

@@ -241,6 +241,7 @@ export type AgentReply = {
   available_cities?: string[];
   tools: string[];
   memory: string;
+  transcript?: string;
 };
 export type AgentRequest = {
   want_title?: boolean;
@@ -249,6 +250,7 @@ export type AgentRequest = {
   history: { role: 'user' | 'model'; text: string }[];
   lat?: number; lon?: number; city?: string;
   image_b64?: string; image_mime?: string;
+  audio_b64?: string; audio_mime?: string;
   source?: 'voice';
 };
 export class AgentUnavailable extends Error {}
@@ -257,6 +259,7 @@ export class DailyLimit extends Error {}
 export type StreamHandlers = {
   onDelta: (html: string) => void;
   onStatus?: (step: string, label?: string) => void;
+  onTranscript?: (text: string) => void;
   onItems?: (items: AgentItem[]) => void;
   onProducts?: (products: ApiProduct[]) => void;
   onTitle?: (title: string, icon?: string) => void; // want_title берілсе, жауаптан кейін келеді
@@ -394,6 +397,7 @@ export async function askAgent(
             }
             if (ev.type === 'delta' && ev.html) on?.onDelta(ev.html);
             else if (ev.type === 'status' && ev.step) on?.onStatus?.(ev.step, ev.label);
+            else if (ev.type === 'transcript' && ev.text) on?.onTranscript?.(ev.text);
             else if (ev.type === 'items') on?.onItems?.(ev.items);
             else if (ev.type === 'products') on?.onProducts?.(ev.products ?? []);
             else if (ev.type === 'final') { final = ev; resolve(ev); if (!ev.more) return; }

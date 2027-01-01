@@ -26,8 +26,13 @@ MAX_TEXT = 4000
 MAX_HISTORY = 12
 MAX_HISTORY_TEXT = 1500
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 30
 IMAGE_MIMES = ("image/jpeg", "image/png", "image/webp")
+AUDIO_MIMES = (
+    "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac",
+    "audio/mpeg", "audio/ogg", "audio/webm", "audio/wav", "audio/3gpp",
+)
 _KZ_TZ = datetime.timezone(datetime.timedelta(hours=5))
 
 # Күндік шектер (орта айнымалысымен өзгертіледі).
@@ -82,7 +87,21 @@ def parse_request(data):
             image = base64.b64decode(raw, validate=True)
         except (binascii.Error, ValueError):
             return None, "bad_image"
-    if not text and not image:
+
+    audio = None
+    audio_mime = str(data.get("audio_mime") or "audio/mp4").strip().lower()
+    raw_audio = data.get("audio_b64")
+    if raw_audio:
+        if audio_mime not in AUDIO_MIMES or not isinstance(raw_audio, str) or len(raw_audio) > MAX_AUDIO_BYTES * 4 // 3 + 16:
+            return None, "bad_audio"
+        try:
+            audio = base64.b64decode(raw_audio, validate=True)
+        except (binascii.Error, ValueError):
+            return None, "bad_audio"
+        if not audio:
+            return None, "bad_audio"
+
+    if not text and not image and not audio:
         return None, "empty"
 
     history = []
@@ -110,7 +129,9 @@ def parse_request(data):
         "city": (location and geo_points.city_at(location)) or str(data.get("city") or "").strip()[:60],
         "image": image,
         "mime": mime,
-        "source": "voice" if data.get("source") == "voice" else "",
+        "audio": audio,
+        "audio_mime": audio_mime,
+        "source": "voice" if (audio or data.get("source") == "voice") else "",
     }, None
 
 
@@ -245,6 +266,8 @@ def _clean_status_label(label):
 def status_step(label):
     """Боттың күй жазуынан қосымшаға қысқа кезең аты мен иконка түрі."""
     low = str(label or "").lower()
+    if any(k in low for k in ("аудио", "дауыс", "тыңда", "слуша", "распозна")):
+        return "listen"
     if "штрих" in low or "barcode" in low:
         return "barcode"
     if "сурет" in low or "фото" in low:
@@ -625,7 +648,7 @@ def _admit(db, data, install_id, ip, today, trace=None, auth_user_id="", preload
         return None, (400, {"error": err})
     today = today or _today_kz()
     gate_box = None
-    if preload_gate:
+    if preload_gate and not params.get("audio"):
         try:
             import decision_engine
             if decision_engine.is_mobile_gate_enabled():
@@ -954,7 +977,42 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
     return None
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None):
+def _transcribe_audio(params, transcribe_fn=None):
+    """Келген дауыстық хабарламаны мәтінге айналдырады."""
+    audio = params.get("audio")
+    if not audio:
+        return None
+    mime = params.get("audio_mime") or "audio/mp4"
+    try:
+        if transcribe_fn is not None:
+            text = transcribe_fn(audio, mime)
+        else:
+            import ai_core
+            text = ai_core.transcribe_voice_query(audio, mime_type=mime)
+        clean = str(text or "").strip()[:MAX_TEXT]
+        return clean or None
+    except Exception as e:
+        print(f"[mobile_chat] transcribe error: {type(e).__name__}: {e}")
+        return None
+
+
+def _voice_noise_payload(lang):
+    msg = (
+        "В аудио не удалось разобрать речь. Пожалуйста, запишите сообщение чуть чётче или напишите вопрос текстом."
+        if lang == "ru"
+        else "Аудиода сөз анық естілмеді. Қайтадан анығырақ айтып жіберіңізші немесе сұрақты мәтінмен жаза салыңыз."
+    )
+    return {
+        "text": msg,
+        "html": f"<p>{html.escape(msg)}</p>",
+        "items": [],
+        "links": [],
+        "model": "voice-noise",
+        "transcript": "",
+    }
+
+
+def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None):
     """-> (status, payload)."""
     params, refused = _admit(
         db, data, install_id, ip, today, auth_user_id=auth_user_id,
@@ -962,18 +1020,27 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user
     )
     if refused:
         return refused
+    if params.get("audio"):
+        transcript = _transcribe_audio(params, transcribe_fn=transcribe_fn)
+        if not transcript:
+            return 200, _voice_noise_payload(params["lang"])
+        params["transcript"] = transcript
+        params["text"] = f"{params['text']}\n{transcript}".strip() if params["text"] else transcript
     res = _run(params, run_agent, gate_fn=gate_fn)
     if res is None:
         return 503, {"error": "agent_unavailable"}
     audit = _maybe_audit(res, params, run_agent, audit_fn=audit_fn)
-    return 200, build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
+    payload = build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
+    if params.get("transcript"):
+        payload["transcript"] = params["transcript"]
+    return 200, payload
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None, audit_fn=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
-    {"type":"status","step":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
+    {"type":"status","step":...} / {"type":"transcript","text":...} / {"type":"items",...} / {"type":"delta","html":...} … {"type":"final",...} немесе {"type":"error",...}.
     """
     want_title = bool(isinstance(data, dict) and data.get("want_title"))
     params, refused = _admit(
@@ -1028,9 +1095,33 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         events.put(ev)
 
     def work():
-        # Өндірісте WSGI/Cloud Run HTTP заголовкаларын бірден жіберу үшін алғашқы күйді дереу шығарамыз
-        # (жалпы сұрақтарда 2.6с бойы бос экран күтуді жояды).
-        if run_agent is None and gate_fn is None and not stop_event.is_set():
+        if params.get("audio"):
+            if not stop_event.is_set():
+                events.put({
+                    "type": "status",
+                    "step": "listen",
+                    "label": "Слушаю и распознаю аудио…" if params["lang"] == "ru" else "Аудионы тыңдап, түсінуде…",
+                })
+            transcript = _transcribe_audio(params, transcribe_fn=transcribe_fn)
+            if stop_event.is_set():
+                return
+            if not transcript:
+                events.put({"type": "final", "more": False, **_voice_noise_payload(params["lang"])})
+                return
+            params["transcript"] = transcript
+            params["text"] = f"{params['text']}\n{transcript}".strip() if params["text"] else transcript
+            if trace:
+                trace("transcript", chars=len(transcript))
+            events.put({"type": "transcript", "text": transcript})
+            if run_agent is None and gate_fn is None and not stop_event.is_set():
+                events.put({
+                    "type": "status",
+                    "step": "think",
+                    "label": "Анализирую запрос…" if params["lang"] == "ru" else "Сұрақ талдануда…",
+                })
+        elif run_agent is None and gate_fn is None and not stop_event.is_set():
+            # Өндірісте WSGI/Cloud Run HTTP заголовкаларын бірден жіберу үшін алғашқы күйді дереу шығарамыз
+            # (жалпы сұрақтарда 2.6с бойы бос экран күтуді жояды).
             events.put({
                 "type": "status",
                 "step": "photo" if params.get("image") else "think",
@@ -1054,6 +1145,8 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
             return
         audit = _maybe_audit(res, params, run_agent, audit_fn=audit_fn, trace=trace)
         payload = build_response(res, params["text"], params["location"], lang=params["lang"], audit=audit)
+        if params.get("transcript"):
+            payload["transcript"] = params["transcript"]
         # Атау жауаптан КЕЙІН жасалады (пайдаланушыны күттірмейді), тек жаңа чатта.
         want = want_title and getattr(res, "model_used", "") not in ("base", "decision-gate")  # модельдер үндемей тұр не бөтен сұрақ: атау жасалмайды
         if trace:
