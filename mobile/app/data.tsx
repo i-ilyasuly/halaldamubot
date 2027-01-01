@@ -18,6 +18,9 @@ const stamp = (iso: string | number) => {
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
+const fmtNum = (n?: number | null) =>
+  typeof n === 'number' && Number.isFinite(n) ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0') : '—';
+
 export default function DataScreen() {
   const { c } = useTheme();
   const hue = useHue();
@@ -45,6 +48,7 @@ export default function DataScreen() {
   };
   const stale = !!(off && server && server.version > off.version);
   const size = off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : '~2 MB';
+  const counts = server?.counts;
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <ProfileTopBar title={t('data.title')} />
@@ -55,12 +59,19 @@ export default function DataScreen() {
             <Text style={{ flex: 1, ...type.heading, color: c.textPrimary }}>{t(failed ? 'data.noNet' : stale ? 'data.stale' : 'data.fresh')}</Text>
           </View>
           {server?.updated_at ? <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.last', { d: stamp(server.updated_at) })}</Text> : null}
+          {typeof counts?.active === 'number' ? <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.activeLine', { n: fmtNum(counts.active) })}</Text> : null}
           <Text style={{ ...type.label, color: c.textSecondary }}>{t('data.source')}</Text>
           <Text style={{ ...type.label, color: c.textTertiary }}>{t('data.maps')}</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <StatCard flex icon="store" tint="green" value={String(server?.counts?.companies ?? off?.companies ?? '—')} label={t('data.companies')} />
-          <StatCard flex icon="additive" tint="blue" value={String(server?.counts?.ingredients ?? off?.ingredients ?? '—')} label={t('data.additives')} />
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <StatCard flex icon="pin" tint="green" value={fmtNum(counts?.outlets)} label={t('data.outlets')} />
+            <StatCard flex icon="store" tint="teal" value={fmtNum(counts?.companies ?? off?.companies)} label={t('data.companies')} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <StatCard flex icon="list" tint="amber" value={fmtNum(counts?.products)} label={t('data.products')} />
+            <StatCard flex icon="additive" tint="blue" value={fmtNum(counts?.ingredients ?? off?.ingredients)} label={t('data.additives')} />
+          </View>
         </View>
         <Group title={t('data.gOffline')}>
           <Row icon="cloud-download" tint="teal" label={t('data.download')} value={off ? t('data.saved', { d: stamp(off.savedAt).split(',')[0] }) : size} chevron onPress={download} />

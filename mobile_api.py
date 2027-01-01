@@ -67,6 +67,42 @@ def _warm_once():
         threading.Thread(target=_warm, daemon=True).start()
 
 
+def _live_manifest_counts(db):
+    """Жадтағы тірі кэштен (0 қосымша Firestore оқуымен) нақты сандарды жинайды."""
+    import sys
+    out = {}
+    in_cloud = bool(os.environ.get("K_SERVICE"))
+    try:
+        db_core = sys.modules.get("db_core")
+        if db_core is None and in_cloud:
+            import db_core  # type: ignore
+        if db_core is not None:
+            if in_cloud and not db_core.CACHE.get("loaded"):
+                db_core.load_cache()
+            if db_core.CACHE.get("loaded"):
+                comps = db_core.CACHE.get("companies") or []
+                ings = db_core.CACHE.get("ingredients") or []
+                if comps:
+                    out.update(sync_core.company_stats(comps))
+                if ings:
+                    out["ingredients"] = len(ings)
+    except Exception:
+        pass
+    try:
+        org_catalog = sys.modules.get("org_catalog")
+        if org_catalog is None and in_cloud:
+            import org_catalog  # type: ignore
+        if org_catalog is not None:
+            if in_cloud and db is not None:
+                org_catalog.ready(db)
+            vis = org_catalog.visible_product_count()
+            if vis > 0:
+                out["products"] = vis
+    except Exception:
+        pass
+    return out
+
+
 def route(db, method, path, args, app_schema=None):
     """Таза маршрутизатор: (status, payload, cache_seconds)."""
     if method != "GET":
@@ -171,7 +207,7 @@ def route(db, method, path, args, app_schema=None):
         return 426, {"error": "update_required", "min_app_schema": sync_core.MIN_APP_SCHEMA}, 0
 
     if path == "/v1/sync/manifest":
-        return 200, sync_core.build_manifest(sync_core.fetch_meta(db)), 60
+        return 200, sync_core.build_manifest(sync_core.fetch_meta(db), _live_manifest_counts(db)), 60
 
     if path == "/v1/sync/delta":
         try:

@@ -210,6 +210,32 @@ def read_companies(db):
     return [], "companies"
 
 
+def company_stats(companies, today_iso=""):
+    """Тірі кәсіпорындардан негізгі көрсеткіштерді санайды: кәсіпорын, бүгін белсенді, филиал мен нүкте."""
+    today = (today_iso or datetime.date.today().isoformat())[:10]
+    total = 0
+    active = 0
+    outlets = 0
+    for d in companies or ():
+        if not isinstance(d, dict) or d.get("is_archived"):
+            continue
+        total += 1
+        end = str(d.get("certificate_expires_iso") or "")[:10]
+        if not d.get("is_stopped"):
+            if end:
+                if end >= today:
+                    active += 1
+            elif d.get("is_active_live"):
+                active += 1
+        branches = d.get("branches")
+        if isinstance(branches, list):
+            b_cnt = sum(1 for b in branches if isinstance(b, dict))
+            outlets += b_cnt if b_cnt > 0 else 1
+        else:
+            outlets += 1
+    return {"companies": total, "active": active, "outlets": outlets}
+
+
 def refresh_sync_state(db, now_iso=""):
     """companies/ingredients -> sync_records. Түнгі cron-нан кейін шақырылады."""
     meta_ref = db.collection(META_DOC[0]).document(META_DOC[1])
@@ -236,13 +262,18 @@ def refresh_sync_state(db, now_iso=""):
 
     incoming = build_incoming(companies, ingredients)
     writes, new_version, stats = plan_changes(existing, incoming, current_version)
-    live_c = sum(1 for (kd, _i, d) in incoming.values() if kd == "c" and d is not None)
+    live_companies = [d for (kd, _i, d) in incoming.values() if kd == "c" and d is not None]
     live_i = sum(1 for (kd, _i, d) in incoming.values() if kd == "i" and d is not None)
+    counts = {**company_stats(live_companies, now_iso), "ingredients": live_i}
     if not writes:
-        if current_version != meta_version and not stats["skipped_guard"]:
-            meta_ref.set({"version": current_version, "schema_version": SCHEMA_VERSION,
-                          "updated_at": now_iso, "counts": {"companies": live_c, "ingredients": live_i},
-                          "source": source})
+        if not stats["skipped_guard"] and (current_version != meta_version or meta.get("counts") != counts):
+            meta_ref.set({
+                "version": current_version,
+                "schema_version": SCHEMA_VERSION,
+                "updated_at": now_iso if current_version != meta_version else (meta.get("updated_at") or now_iso),
+                "counts": counts,
+                "source": source,
+            })
         return {"version": current_version, "source": source, **stats}
 
     for i in range(0, len(writes), BATCH_LIMIT):
@@ -256,7 +287,7 @@ def refresh_sync_state(db, now_iso=""):
         "version": new_version,
         "schema_version": SCHEMA_VERSION,
         "updated_at": now_iso,
-        "counts": {"companies": live_c, "ingredients": live_i},
+        "counts": counts,
         "source": source,
     })
     return {"version": new_version, "source": source, **stats}
@@ -264,14 +295,19 @@ def refresh_sync_state(db, now_iso=""):
 
 # ── Оқу жағы (API үшін) ────────────────────────────────────────────
 
-def build_manifest(meta):
+def build_manifest(meta, live_counts=None):
     meta = meta or {}
+    counts = dict(meta.get("counts") or {})
+    if live_counts:
+        for k, v in live_counts.items():
+            if isinstance(v, int) and v >= 0:
+                counts[k] = v
     return {
         "version": int(meta.get("version", 0)),
         "schema_version": SCHEMA_VERSION,
         "min_app_schema": MIN_APP_SCHEMA,
         "updated_at": meta.get("updated_at", ""),
-        "counts": meta.get("counts", {}),
+        "counts": counts,
         "delta_max_gap": DELTA_MAX_GAP,
     }
 
@@ -305,8 +341,9 @@ def fetch_delta(db, since):
     # Жылдам жол: нөл нұсқасынан бастағанға бүкіл база DELTA_MAX_GAP-тан көп —
     # Firestore-дан 2000 құжат санамай-ақ, бірден снапшот сұраймыз.
     counts = meta.get("counts") or {}
+    rec_total = int(counts.get("companies") or 0) + int(counts.get("ingredients") or 0)
     if (since == 0 and int(meta.get("version", 0)) > 0
-            and sum(int(v or 0) for v in counts.values()) > DELTA_MAX_GAP):
+            and rec_total > DELTA_MAX_GAP):
         return {"version": int(meta.get("version", 0)),
                 "snapshot_required": True, "reason": "gap_too_large"}
     if since < int(meta.get("version", 0)):

@@ -483,6 +483,20 @@ def _is_hidden_product(p, is_place=None):
     return is_third_party_resale(p, is_place=is_place)
 
 
+def visible_product_count():
+    """Қосымша беттерінде көрінетін (жасырылмаған) зерттелген тауарлар саны (жадта кэштеледі)."""
+    prods = _S.get("products") or {}
+    if not prods:
+        return 0
+    key = (_S.get("stamp", ""), len(prods))
+    cached = _S.get("vis_count")
+    if cached and cached[0] == key:
+        return cached[1]
+    cnt = sum(1 for p in prods.values() if not _is_hidden_product(p))
+    _S["vis_count"] = (key, cnt)
+    return cnt
+
+
 def hidden_audit_products(org_key=None, statuses=("pork",), include_resale=False):
     """Қосымша беттерінен жасырылған, бірақ базада/жадта бастапқы статусы сақталған тауарларды ішкі аудит үшін қайтарады."""
     wanted = set(statuses or ())

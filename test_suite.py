@@ -6182,6 +6182,94 @@ class TestScannerUpgrades(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_comp
 
 
+class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
+    """halalinfo.kz қосу (updater.py) және /v1/sync/manifest тірі статистикасы."""
+
+    def test_fetch_companies_from_source_pagination_and_prefix(self):
+        import updater
+        calls = []
+
+        class _Resp:
+            def __init__(self, data):
+                self.status_code = 200
+                self.content = b"{}"
+                self._data = data
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return self._data
+
+        def fake_get(url, timeout=150):
+            calls.append(url)
+            if "page=2" in url:
+                return _Resp({"total_pages": 2, "items": [{"id": 673, "title": "Кэмми Group"}]})
+            return _Resp({"total_pages": 2, "items": [{"id": 672, "title": "Первомайские деликатесы"}]})
+
+        with mock.patch("updater.requests.get", side_effect=fake_get):
+            items = updater.fetch_companies_from_source(
+                "halalinfo.kz", "https://halalinfo.kz/wp-json/halal-bot/v1/companies", id_prefix="hi_"
+            )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([x["id"] for x in items], ["hi_672", "hi_673"])
+        self.assertEqual([x["source_raw_id"] for x in items], ["672", "673"])
+        self.assertTrue(all(x["source_site"] == "halalinfo.kz" for x in items))
+
+    def test_company_stats_and_manifest_live_counts(self):
+        import sync_core, mobile_api, db_core, org_catalog
+
+        comps = [
+            {"id": "1", "title": "Active Multi", "certificate_expires_iso": "2027-12-01",
+             "branches": [{"address": "A"}, {"address": "B"}, {"address": "C"}]},
+            {"id": "2", "title": "Expired Single", "certificate_expires_iso": "2025-01-01"},
+            {"id": "3", "title": "Stopped", "certificate_expires_iso": "2027-12-01", "is_stopped": True},
+            {"id": "4", "title": "Archived", "is_archived": True, "certificate_expires_iso": "2027-12-01"},
+        ]
+        st = sync_core.company_stats(comps, "2027-01-01")
+        self.assertEqual(st, {"companies": 3, "active": 1, "outlets": 5})
+
+        m = sync_core.build_manifest({"version": 7, "updated_at": "2027-01-01", "counts": {"companies": 2, "ingredients": 10}},
+                                     live_counts={"companies": 2321, "active": 1260, "outlets": 3374, "products": 25000})
+        self.assertEqual(m["counts"], {"companies": 2321, "ingredients": 10, "active": 1260, "outlets": 3374, "products": 25000})
+
+        # fetch_delta тек companies + ingredients санын салыстыруы тиіс (outlets/products-ты қоспай)
+        fake_db = MagicMock()
+        meta_doc = MagicMock(exists=True)
+        meta_doc.to_dict.return_value = {"version": 7, "counts": {"companies": 500, "ingredients": 200, "outlets": 1800, "products": 25000}}
+        fake_db.collection.side_effect = lambda n: (
+            MagicMock(document=MagicMock(return_value=MagicMock(get=MagicMock(return_value=meta_doc))))
+            if n == "sync_meta" else
+            MagicMock(where=MagicMock(return_value=MagicMock(limit=MagicMock(return_value=MagicMock(stream=MagicMock(return_value=[]))))))
+        )
+        delta = sync_core.fetch_delta(fake_db, 0)
+        self.assertNotIn("snapshot_required", delta)
+
+        # /v1/sync/manifest жадтағы db_core.CACHE + org_catalog-тан тірі сандарды алады
+        saved_cache = dict(db_core.CACHE)
+        saved_s = dict(org_catalog._S)
+        try:
+            db_core.CACHE.update(companies=comps, ingredients=[{"id": "e100"}, {"id": "e120"}], loaded=True)
+            org_catalog._install(
+                {"bahandi": {"k": "bahandi", "t": "Bahandi", "ids": ["1"], "at": "2027-01-01", "kz": "Бургерхана", "ru": "Бургерная", "f": []}},
+                {
+                    "p1": {"i": "p1", "o": "bahandi", "q": "1", "n": "Чизбургер", "c": "Бургер", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                    "p2": {"i": "p2", "o": "bahandi", "q": "1", "n": "Coca-Cola 0.5", "c": "Wolt мәзірі", "w": "0.5 л", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                    "p3": {"i": "p3", "o": "bahandi", "q": "1", "n": "Шошқа етті", "c": "Бургер", "w": "", "p": "", "b": "", "h": "pork", "t": "", "f": []},
+                },
+            )
+            org_catalog._S.pop("vis_count", None)
+            code, payload, _ = mobile_api.route(fake_db, "GET", "/v1/sync/manifest", {})
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["counts"]["companies"], 3)
+            self.assertEqual(payload["counts"]["outlets"], 5)
+            self.assertEqual(payload["counts"]["ingredients"], 2)
+            self.assertEqual(payload["counts"]["products"], 1)  # тек Чизбургер (Coca-Cola мен pork жасырылған)
+        finally:
+            db_core.CACHE.clear()
+            db_core.CACHE.update(saved_cache)
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+
+
 if __name__ == '__main__':
     unittest.main()
 

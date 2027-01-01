@@ -45,37 +45,78 @@ def _batch_write_docs(collection_name: str, items: list, batch_size: int = 350):
     return written, errors
 
 
+QMDB_COMPANY_SOURCES = (
+    ("halaldamu.kz", "https://halaldamu.kz/wp-json/halal-bot/v1/companies", ""),
+    ("halalinfo.kz", "https://halalinfo.kz/wp-json/halal-bot/v1/companies", "hi_"),
+)
+
+
+def fetch_companies_from_source(source_site: str, comp_url: str, id_prefix: str = "", timeout: int = 150, max_pages: int = 50):
+    """Бір ҚМДБ API көзінен (halaldamu.kz немесе halalinfo.kz) барлық беттерді оқып, ID қақтығысынсыз қайтарады."""
+    out = []
+    page = 1
+    while page <= max_pages:
+        url = comp_url if page == 1 else f"{comp_url}{'&' if '?' in comp_url else '?'}page={page}"
+        resp = requests.get(url, timeout=timeout)
+        print(f"[updater] {source_site} (p={page}) HTTP {resp.status_code}, {len(resp.content)} байт")
+        resp.raise_for_status()
+        raw = resp.json()
+        chunk = extract_list(raw)
+        if not chunk:
+            break
+        for idx, item in enumerate(chunk):
+            if not isinstance(item, dict):
+                continue
+            doc = dict(item)
+            raw_id = str(doc.get("id", f"{page}_{idx}")).strip()
+            if id_prefix and not raw_id.startswith(id_prefix):
+                doc["id"] = f"{id_prefix}{raw_id}"
+                doc["source_raw_id"] = raw_id
+            doc["source_site"] = source_site
+            out.append(doc)
+        total_pages = 1
+        if isinstance(raw, dict):
+            try:
+                total_pages = int(raw.get("total_pages") or 1)
+            except (TypeError, ValueError):
+                total_pages = 1
+        if page >= total_pages:
+            break
+        page += 1
+    return out
+
+
 def update_database():
-    """ҚМДБ базасынан мекемелер мен қоспаларды көшіру + Silver/Gold тазалау және дедупликация."""
+    """ҚМДБ базасынан (halaldamu.kz + halalinfo.kz) мекемелер мен қоспаларды көшіру + Silver/Gold тазалау және дедупликация."""
     result_text = "Жаңарту басталды...\n"
     companies = []
     ingredients = []
 
-    # 1. МЕКЕМЕЛЕРДІ ЖАҢАРТУ (Bronze)
-    try:
-        comp_url = "https://halaldamu.kz/wp-json/halal-bot/v1/companies"
-        print(f"[updater] Мекемелер API сұрауы: {comp_url}")
-        comp_resp = requests.get(comp_url, timeout=150)
-        print(f"[updater] HTTP статус: {comp_resp.status_code}, ұзындық: {len(comp_resp.content)} байт")
-        raw_companies = comp_resp.json()
+    # 1. МЕКЕМЕЛЕРДІ ЖАҢАРТУ (Bronze: halaldamu.kz + halalinfo.kz)
+    source_counts = []
+    for source_site, comp_url, id_prefix in QMDB_COMPANY_SOURCES:
+        try:
+            print(f"[updater] Мекемелер API сұрауы ({source_site}): {comp_url}")
+            batch_items = fetch_companies_from_source(source_site, comp_url, id_prefix=id_prefix, timeout=150)
+            print(f"[updater] {source_site} API-дан алынды: {len(batch_items)} дана")
+            companies.extend(batch_items)
+            source_counts.append(f"{source_site}: {len(batch_items)}")
+        except Exception as e:
+            print(f"[updater] ҚАТЕ ({source_site}): {e}")
+            result_text += f"ҚАТЕ ({source_site}): {e}\n"
 
-        if isinstance(raw_companies, dict):
-            print(f"[updater] API dict қайтарды, кілттер: {list(raw_companies.keys())[:10]}")
-        elif isinstance(raw_companies, list):
-            print(f"[updater] API тікелей тізім қайтарды")
-
-        companies = extract_list(raw_companies)
-        print(f"[updater] Мекемелер API-дан алынды: {len(companies)} дана")
-
-        count_c, errors_c = _batch_write_docs("companies", companies)
-        print(f"[updater] Мекемелер жазылды: {count_c}, қате: {errors_c}")
-        result_text += f"- Мекемелер ({count_c}/{len(companies)} дана) сақталды."
-        if errors_c:
-            result_text += f" ({errors_c} қате болды)"
-        result_text += "\n"
-    except Exception as e:
-        print(f"[updater] ҚАТЕ (Мекемелер): {e}")
-        result_text += f"ҚАТЕ (Мекемелер): {e}\n"
+    if companies:
+        try:
+            count_c, errors_c = _batch_write_docs("companies", companies)
+            print(f"[updater] Мекемелер жазылды: {count_c}, қате: {errors_c}")
+            src_note = f" ({', '.join(source_counts)})" if source_counts else ""
+            result_text += f"- Мекемелер ({count_c}/{len(companies)} дана{src_note}) сақталды."
+            if errors_c:
+                result_text += f" ({errors_c} қате болды)"
+            result_text += "\n"
+        except Exception as e:
+            print(f"[updater] ҚАТЕ (Мекемелерді жазу): {e}")
+            result_text += f"ҚАТЕ (Мекемелерді жазу): {e}\n"
 
     # 2. ҚОСПАЛАРДЫ ЖАҢАРТУ (Bronze)
     try:

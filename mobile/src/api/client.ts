@@ -157,7 +157,7 @@ export const api = {
   brands: () => get<{ careful: Record<string, Verdict>; aliases?: Record<string, string[]> }>('/v1/brands'),
   /** Сервердегі телефон көшірмесі ескірсе (20 сағ), жаңартқызады. Жауабын күтудің қажеті жоқ. */
   refresh: () => fetch(`${BASE}/v1/sync/refresh`, { method: 'POST' }),
-  manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number } }>('/v1/sync/manifest'),
+  manifest: () => get<{ version: number; schema_version: number; updated_at?: string; counts?: { companies: number; ingredients: number; active?: number; outlets?: number; products?: number } }>('/v1/sync/manifest'),
   snapshot: (kind: 'companies' | 'ingredients') => get<{ version: number; items: { k: string; data: Record<string, unknown> }[] }>('/v1/sync/snapshot', { kind }),
   delta: (since: number) => get<Record<string, unknown>>('/v1/sync/delta', { since }),
 };
