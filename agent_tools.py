@@ -950,7 +950,13 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         else:
             ctx.notify("Санат бойынша ізделуде…", "Ищу по категории…")
 
-        from search_logic import NATIONWIDE_PRODUCT_CATEGORIES, detect_category_key_for_item, extract_city_from_text, search_by_category as _search_by_category
+        from search_logic import (
+            DINING_SUBCATEGORIES,
+            NATIONWIDE_PRODUCT_CATEGORIES,
+            detect_category_key_for_item,
+            extract_city_from_text,
+            search_by_category as _search_by_category,
+        )
         cat_key = detect_category_key_for_item(clean_cat) or clean_cat.lower()
         city_stems = None
         if clean_city:
@@ -970,6 +976,21 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": len(items) >= 2,
             "items": [_compact_item(i) for i in items[:min(safe_lim, 5)]],
         }
+        if cat_key in DINING_SUBCATEGORIES and not items and city_stems:
+            fallback_cafes = [
+                _only_in_city(i, city_stems)
+                for i in _search_by_category("catering", city_stems=city_stems, active_only=True, limit=5)
+                if "Белсенді" in str(i.get("status") or "")
+            ]
+            if fallback_cafes:
+                res["other_catering_in_city"] = [_compact_item(i) for i in fallback_cafes[:5]]
+                res["note"] = (
+                    f"Узкоспециализированных заведений по «{clean_cat}» в {clean_city} в базе отдельно не отмечено, "
+                    "но в этом городе есть активные халяль-заведения (в other_catering_in_city) — честно скажи об этом и предложи их."
+                    if ctx.lang == "ru"
+                    else f"{clean_city} қаласында дәл «{clean_cat}» бағыты бөлек белгіленген орын табылмады, "
+                    "бірақ осы қалада белсенді халал дәмханалар бар (other_catering_in_city ішінде) — соны ашық айтып, оларды ұсынып өт."
+                )
         if include_nw and city_stems and items and any(not _match_company_city(i, city_stems) for i in items[:min(safe_lim, 5)]):
             res["includes_nationwide_manufacturers"] = True
             res["note"] = (

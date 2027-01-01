@@ -168,29 +168,60 @@ def _install(orgs, products):
                     if k not in short_orgs[ws[0]]:
                         short_orgs[ws[0]].append(k)
     prod_cats = {}
+    prod_words = {}
     for p in products.values():
+        if _is_hidden_product(p):
+            continue
+        org_k = p["o"]
         cat = (p.get("c") or "").strip()
         if cat:
-            prod_cats.setdefault(p["o"], set()).add(cat)
+            prod_cats.setdefault(org_k, set()).add(cat)
+        name = (p.get("n") or "").strip()
+        if name:
+            bag = prod_words.setdefault(org_k, set())
+            if len(bag) < 120:
+                for w in re.findall(r"[a-zа-яёәғқңөұүһі]{3,}", name.lower()):
+                    bag.add(w)
+                    if len(bag) >= 120:
+                        break
     tags = {}
+    search_blobs = {}
     for k, o in orgs.items():
         parts = []
         for fn, fv, _, _ in o.get("f") or []:
-            if fn in ("Не сатады", "Түрі", "Басқа атаулары") and fv and not _PHONE.search(fv):
+            if fn in ("Не сатады", "Түрі", "Қызмет түрі", "Басқа атаулары") and fv and not _PHONE.search(fv):
                 parts.append(fv)
         for cat in sorted(prod_cats.get(k) or ())[:8]:
             parts.append(cat)
         tag_str = ", ".join(dict.fromkeys(s.strip() for s in parts if s.strip()))[:220]
-        if tag_str:
-            for qid in o.get("ids") or []:
-                tags[str(qid)] = tag_str
+        blob_parts = [clean_brand_title(o["t"]), o["t"], k.replace("-", " "), tag_str]
+        blob_parts.extend(sorted(prod_cats.get(k) or ()))
+        blob_parts.extend(sorted(prod_words.get(k) or ()))
+        blob_str = " ".join(s for s in blob_parts if s).lower()[:1600]
+        for qid in o.get("ids") or []:
+            sqid = str(qid)
+            if tag_str:
+                tags[sqid] = tag_str
+            if blob_str:
+                search_blobs[sqid] = blob_str
     _S.update(orgs=orgs, products=products, stamp=max([o["at"] for o in orgs.values()] or [""]), index=(index, idf, keys), brands=(titles, brands),
-              short_orgs=short_orgs, codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]}, tags=tags)
+              short_orgs=short_orgs, codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]},
+              tags=tags, search_blobs=search_blobs)
 
 
 def place_tags(qmdb_id):
     """Карта іздеуі үшін зерттелген паспорттың «Не сатады / Түрі / Санат» кілт сөздері (телефонсыз)."""
     return (_S.get("tags") or {}).get(str(qmdb_id).split("#")[0], "")
+
+
+def org_search_blob(qmdb_id):
+    """Санат/тағам іздеуі үшін зерттелген паспорт өрістері + мәзір/тауар сөздері (RAM-нан <0.01 мс)."""
+    return (_S.get("search_blobs") or {}).get(str(qmdb_id or "").split("#")[0], "")
+
+
+def has_passport(qmdb_id):
+    """Бұл ҚМДБ мекемесінің зерттелген паспорты бар ма -> bool."""
+    return bool(org_of(str(qmdb_id or "").split("#")[0]))
 
 
 def _read_packs(db):

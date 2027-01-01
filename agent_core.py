@@ -1314,7 +1314,7 @@ def _brand_index():
     return _BRANDS["index"]
 
 
-def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False, is_followup: bool = False) -> list:
+def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False, is_followup: bool = False, history_pairs=None) -> list:
     """Сұрақта не ізделетіні анық болса, базадан модельсіз-ақ бірден табады -> [{tool, args, result}]; анық болмаса [].
 
     Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
@@ -1330,6 +1330,17 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
     studied = _look_studied(ctx, text)
     if studied and not studied["more"]:
         return [studied["found"]]
+    # Қала чипін басқан жалғас хабарлама («Қандай халал бургер бар?» -> «Қарағанды»):
+    # алдыңғы сұрақтағы санатты алып, бірден search_by_category орындаймыз.
+    if history_pairs and not studied and not ctx.user_location and len(text.split()) <= 3:
+        city_only = extract_city_from_text(text)[0]
+        if city_only and not _brand_index().names(text) and not detect_category_key_for_item(text):
+            prev_users = [msg for r, msg in history_pairs if r == "user" and (msg or "").strip()]
+            if prev_users:
+                prev_kind = detect_category_key_for_item(prev_users[-1])
+                if prev_kind and "search_by_category" in tools_map:
+                    args = {"category": prev_kind, "city": city_only}
+                    return [{"tool": "search_by_category", "args": args, "result": _execute_tool_call(tools_map, "search_by_category", args)}]
     # Алдыңғы хабарламаның жалғасы («екіншісі ше?», «мерзімі қашан?») болып, жаңа тауар/бренд/E-код/штрихкод аталмаса —
     # контексттен модель өзі дәл шешеді.
     if is_followup and not studied and not re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", text):
@@ -1342,9 +1353,14 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
     ) + ([studied["found"]] if studied else [])
 
 
+_PURE_FILLER_RE = re.compile(
+    r"^\s*(?:а+е+|а{2,}|ә+|е+|м{2,}|хм+|ага+|угу+|ого+|уау|түсінікті|түсіндім|понятно|ясно)[!.,?\s]*$",
+    re.I,
+)
 _PURE_SMALLTALK_RE = re.compile(
     r"^\s*(?:сәлем|салем|сәлеметсіз\s+бе|ассалаумағалейкүм|ассалаумағалейкум|уағалейкүмассалам|қайырлы\s+\w+|"
-    r"(?:үлкен\s+|көп\s+)?ра[хқ]мет|алғыс|жарайсың|керемет|жақсы|түсінікті|сау\s+бол\w*|"
+    r"(?:үлкен\s+|көп\s+)?ра[хқ]мет|алғыс|жарайсың|керемет|жақсы|түсінікті|түсіндім|жарайды|мақұл|сау\s+бол\w*|"
+    r"а+е+|а{2,}|ә+|е+|иә+|иа+|о+к(?:ей)?|м{2,}|хм+|ага+|угу+|ого+|уау|ясно|ладно|понял\w*|"
     r"привет|здравствуй\w*|добрый\s+\w+|(?:большое\s+)?спасибо|благодарю|отлично|понятно|пока|до\s+свидания)"
     r"(?:\s+(?:сізге|саған|бауырым|большое|вам|тебе))?[!.,?\s]*$",
     re.I,
@@ -1365,6 +1381,43 @@ _ING_LIST_TRIGGER_RE = re.compile(
 
 
 _COMPARE_BRANDS_RE = re.compile(r"салыстыр\w*|айырмашыл\w*|сравн\w*|отлич\w*|\bvs\b", re.I)
+
+
+def _is_safe_dialog_only(clean_text: str, route: str = "") -> bool:
+    """Қысқа сәлемдесу, алғыс немесе ауызекі реакция («Аае», «ок», «ммм») болса True — базадан мекеме іздемеу үшін."""
+    txt = (clean_text or "").strip()
+    if not txt:
+        return False
+    if _PURE_FILLER_RE.match(txt):
+        return True
+    if route != "dialog_only":
+        return False
+    if _PURE_SMALLTALK_RE.match(txt):
+        return True
+    if len(txt) > 36 or len(txt.split()) > 4:
+        return False
+    if _CONCEPT_EXAMPLE_RE.search(txt) or _ING_LIST_TRIGGER_RE.search(txt):
+        return False
+    if re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", txt):
+        return False
+    try:
+        from search_logic import detect_category_key_for_item, extract_city_from_text
+        if extract_city_from_text(txt)[0] or detect_category_key_for_item(txt):
+            return False
+    except Exception:
+        pass
+    try:
+        if _brand_index().names(txt):
+            return False
+    except Exception:
+        pass
+    try:
+        import org_catalog
+        if org_catalog.orgs_in(txt):
+            return False
+    except Exception:
+        pass
+    return True
 
 
 def _look_studied(ctx, text):
@@ -1443,7 +1496,9 @@ def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, ex
     if not calls and allow_fatwa and (route == "fatwa_ruling" or _RULING_ASKED.search(text)) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
         calls = [("search_qmdb_official_sites", {"query": text})]  # «Желатин халал ма?»: дәл осы сұрақтың ресми пәтуасы бар
     if not calls and not ctx.user_location and (route == "category_list" or (_LIST_ASKED.search(text) and not _NOT_LIST.search(text))):
-        kind = (food_category if food_category and food_category != "none" else None) or detect_category_key_for_item(text)
+        text_kind = detect_category_key_for_item(text)
+        gate_kind = food_category if food_category and food_category != "none" else None
+        kind = text_kind if (text_kind and (not gate_kind or gate_kind == "catering")) else (gate_kind or text_kind)
         city = extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
@@ -1608,12 +1663,12 @@ def run_halal_agent(
         )
 
     found = []
-    if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
+    if look_first and clean_text and not image_bytes and not _PURE_FILLER_RE.match(clean_text):  # тек мобильді қосымша
         try:
             found = _look_first(
                 ctx, tools_map, clean_text, allow_fatwa=allow_fatwa,
                 route=route, food_category=food_category, is_broad_category=is_broad_category,
-                is_followup=is_followup,
+                is_followup=is_followup, history_pairs=history_pairs,
             )
             # Ереже талқылауы немесе «Неге қара суға сертификат бермейді?» сияқты ұзын/концептуалды хабарламада
             # нақты сөредегі контраст тауар карточкаларын (<1 мс) алдын ала тіркейміз!
@@ -1658,8 +1713,9 @@ def run_halal_agent(
     fail_reasons = []
 
     # gemini-decision-2 бағасы бойынша көпқабатты маршруттау және адаптивті ойлану деңгейі:
-    # тек қысқа сәлемдесу/алғыста ғана құралдарды өшіреміз — ал ереже талқылауы мен пікірде модель мысал карточкаларын шақыра алуы тиіс!
-    is_dialog_only = bool(look_first and route == "dialog_only" and not image_bytes and not found and _PURE_SMALLTALK_RE.match(clean_text))
+    # қысқа сәлемдесу, алғыс және ауызекі реакцияларда («Аае», «ок», «ммм») құралдарды өшіреміз —
+    # ал ереже талқылауы мен пікірде модель мысал карточкаларын шақыра алуы тиіс!
+    is_dialog_only = bool(look_first and not image_bytes and not found and _is_safe_dialog_only(clean_text, route=route))
     tier, tier_level = _select_model_tier(
         complexity=complexity,
         route=route,

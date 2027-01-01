@@ -6,7 +6,7 @@ import { useTopInset } from '../theme/useTopInset';
 import { Icon, IconName } from '../components/Icon';
 import { RowTile } from '../components/Tile';
 import type { RowIcon } from '../theme/glyphs';
-import { Tint, TINTS } from '../theme/tiles';
+import { TileTint, Tint, TINTS } from '../theme/tiles';
 import { t } from '../i18n';
 import { type } from '../theme/type';
 
@@ -77,7 +77,7 @@ export function Toggle({ on }: { on: boolean }) {
 }
 
 export function Row({ icon, tint, label, subtitle, badge, value, chevron, danger, toggle, onPress }: {
-  icon: RowIcon; tint: Tint; label: string; subtitle?: string; badge?: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
+  icon: RowIcon; tint: TileTint; label: string; subtitle?: string; badge?: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
 }) {
   const { c } = useTheme();
   const hasToggle = toggle !== undefined;

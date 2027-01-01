@@ -89,7 +89,8 @@
   "clock": "time/clock:bulk",
   "flag": "essential/flag:bulk",
   "shop-add": "shop/shop-add:bulk",
-  "haptics": "essential/sound:bulk"
+  "haptics": "essential/sound:bulk",
+  "logout": "arrow/logout-01:bulk"
  },
  "topic": {
   "milk": "essential/milk:bulk",

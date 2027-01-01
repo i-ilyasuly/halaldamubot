@@ -16,6 +16,7 @@ export function HistoryView({ top }: { top: number }) {
   const field = { backgroundColor: scheme === 'dark' ? c.bgSurface2 : c.bgSurface, borderWidth: 1, borderColor: c.borderDefault };
   const { chats, currentId } = useChats();
   const [q, setQ] = useState('');
+  const [focused, setFocused] = useState(false);
   const needle = q.trim().toLowerCase();
   const list = sortChats(chats).filter((ch) => !needle || ch.title.toLowerCase().includes(needle) || chatText(ch).toLowerCase().includes(needle));
   return (
@@ -26,8 +27,8 @@ export function HistoryView({ top }: { top: number }) {
           <Icon name="chevL20" color={c.textPrimary} size={18} />
         </Pressable>
         <View style={{ flex: 1, height: 44, borderRadius: 22, ...field, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 }}>
-          <Icon name="search18" color={c.brandSoftFg} size={18} />
-          <TextInput selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg} value={q} onChangeText={setQ} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
+          <Icon name="search18" color={focused || q.length > 0 ? c.brandSoftFg : c.textSecondary} size={18} />
+          <TextInput selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg} value={q} onChangeText={setQ} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} placeholder={t('hist.search')} placeholderTextColor={c.textTertiary}
             accessibilityLabel={t('hist.search')} style={{ flex: 1, minWidth: 0, padding: 0, ...type.chat, lineHeight: undefined, color: c.textPrimary, outlineStyle: 'none' as never }} />
         </View>
       </View>

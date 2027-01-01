@@ -125,8 +125,8 @@ export default function Profile() {
         <Group title={t('prof.gApp')}>
           <Row icon="languages" tint="blue" label={t('prof.lang')} value={langs.find((x) => x.value === prefs.lang)?.label} chevron onPress={() => setSheet('lang')} />
           <Row icon="sun" tint="amber" label={t('prof.theme')} value={themes.find((x) => x.value === prefs.theme)?.label} chevron onPress={() => router.navigate('/look')} />
-          <Row icon="palette" tint="pink" label={t('prof.accent')} value={t(`accent.${prefs.accent}` as const)} chevron onPress={() => router.navigate('/accent')} />
-          <Row icon="map-pin" tint="red" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
+          <Row icon="palette" tint="accent" label={t('prof.accent')} value={t(`accent.${prefs.accent}` as const)} chevron onPress={() => router.navigate('/accent')} />
+          <Row icon="map-pin" tint="teal" label={t('prof.city')} value={cityLabel(prefs.area)} chevron onPress={() => setSheet('city')} />
           <Row
             icon="haptics"
             tint="violet"
@@ -146,7 +146,7 @@ export default function Profile() {
         <Group title={t('prof.gAccount')}>
           <Row icon="user" tint="blue" label={t('prof.edit')} chevron onPress={() => setSheet('name')} />
           <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={providerLabel} />
-          <Row icon="key-round" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
+          <Row icon="logout" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
         </Group>
         <Group title={t('prof.gPartner')}>
           <Row
@@ -164,7 +164,7 @@ export default function Profile() {
           <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.navigate('/info?page=faq')} />
           <Row icon="flag" tint="orange" label={t('prof.reportBug')} chevron onPress={() => setSheet('bug')} />
           <Row icon="send" tint="blue" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
-          <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.navigate('/info?page=privacy')} />
+          <Row icon="shield-check" tint="teal" label={t('prof.privacy')} chevron onPress={() => router.navigate('/info?page=privacy')} />
         </Group>
         <View style={{ gap: 6 }}>
           <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('prof.gDanger')}</Text>

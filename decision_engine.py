@@ -612,8 +612,10 @@ _MOBILE_GATE_QUESTIONS = {
                 "QMDB Halal Damu certification standards or services."
             ),
             "dialog_meta": (
-                "Greeting, thanks, farewell, providing a city name, asking what the assistant can do, "
-                "short follow-up clarification to the previous halal conversation, or feedback/bug report about the mobile app."
+                "Greeting, thanks, farewell, short casual reaction/acknowledgment or filler (e.g. 'аа', 'аае', 'иә', 'ок', "
+                "'жарайды', 'мақұл', 'түсіндім', 'ммм', 'ага', 'угу', 'ладно', 'ясно', 'ого'), accidental short typo/gibberish, "
+                "providing a city name, asking what the assistant can do, short follow-up clarification to the previous halal conversation, "
+                "or feedback/bug report about the mobile app."
             ),
             "non_food_fiqh": (
                 "General Islamic or religious questions UNRELATED to food, drinks, medicine, or cosmetics — "
@@ -638,7 +640,7 @@ _MOBILE_GATE_QUESTIONS = {
             "true_description": (
                 "Relevant to halal food, drinks, medicine, cosmetics, restaurants/brands, E-codes, barcodes, "
                 "food/medicine/cosmetic Islamic rulings, translating/explaining a product ingredient, QMDB Halal Damu, "
-                "or normal dialog/city/app feedback."
+                "or normal dialog/casual reaction/city/app feedback."
             ),
             "false_description": (
                 "Off-topic general request (ordinary word/sentence translation, coding, math, poems, homework, weather, recipes, trivia), "
@@ -679,7 +681,7 @@ _MOBILE_GATE_QUESTIONS = {
             "nearby_places": "Asking for nearby halal cafes, restaurants, or shops around the user's location.",
             "compare_items": "Comparing 2 or more specific brands, products, or E-additives.",
             "fatwa_ruling": "Asking for an Islamic religious ruling (fatwa) about food, meat, slaughter, drinks, medicine, or cosmetics.",
-            "dialog_only": "Greeting, thanks, farewell, app feedback/bug report, asking what the assistant can do, or off-topic message requiring no database lookup.",
+            "dialog_only": "Greeting, thanks, farewell, short casual reaction/acknowledgment ('аа', 'аае', 'иә', 'ок', 'жарайды', 'ммм', 'ага', 'ладно'), unclear short filler, app feedback/bug report, asking what the assistant can do, or off-topic message requiring no database lookup.",
         },
     },
     "food_category": _TEXT_INTENT_QUESTIONS["food_category"],

@@ -51,7 +51,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
           style={({ pressed }) => ({ minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: pressed || active === ch.id ? c.bgSurface2 : 'transparent' })}>
           <TopicIcon name={topicOf(ch)} />
           <Text numberOfLines={1} style={{ flex: 1, ...type.menu, color: c.textPrimary }}>{ch.title}</Text>
-          {ch.pinned ? <Icon name="pinned" color={c.textTertiary} size={13} /> : null}
+          {ch.pinned ? <Icon name="pinned" color={hue('pinned', c.textTertiary)} size={13} /> : null}
           {showDate ? <Text style={{ ...type.micro, color: c.textTertiary }}>{dayLabel(ch.updatedAt)}</Text> : null}
         </Pressable>
       ))}

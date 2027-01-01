@@ -2,6 +2,7 @@ import { colors } from './tokens';
 
 // Боялған белгілердің түстері — Halal Sage & Emerald жүйесімен біріздендірілген.
 export type Tint = 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'blue' | 'violet' | 'pink' | 'slate';
+export type TileTint = Tint | 'accent';
 
 /** Түнде өңі ашығырақ: қою sage фонда да анық көрінуі керек. */
 export const TINTS: Record<'light' | 'dark', Record<Tint, string>> = {

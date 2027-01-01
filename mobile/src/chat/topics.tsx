@@ -6,15 +6,15 @@ import { TOPIC_GLYPH, TopicIconName } from '../theme/glyphs';
 const has = (n: string | undefined): n is TopicIconName => !!n && Object.prototype.hasOwnProperty.call(TOPIC_GLYPH, n);
 
 const OF: [Tint, string][] = [
-  ['red', 'beef drumstick ham map-pin circle-x'],
-  ['orange', 'hamburger sandwich pizza croissant cookie carrot cooking-pot barcode package'],
-  ['amber', 'cheese egg wheat nut popcorn coffee triangle-alert banknote sparkles'],
-  ['green', 'leaf salad store shopping-cart badge-check apple soup utensils shield-check phone'],
-  ['teal', 'fish droplet glass-water microscope camera globe syringe plane'],
-  ['blue', 'pill milk calendar-clock baby users truck scroll-text shirt'],
+  ['red', 'beef drumstick ham circle-x wine-off'],
+  ['orange', 'hamburger sandwich pizza croissant cookie carrot cooking-pot package'],
+  ['amber', 'cheese egg wheat nut popcorn coffee triangle-alert banknote sparkles paw-print'],
+  ['green', 'leaf salad store shopping-cart badge-check apple soup utensils shield-check'],
+  ['teal', 'fish droplet glass-water microscope camera globe syringe plane map-pin barcode'],
+  ['blue', 'pill milk calendar-clock baby users truck scroll-text shirt factory cup-soda phone'],
   ['violet', 'flask-conical test-tube moon-star book-open hand-heart building-2 hotel scale'],
-  ['pink', 'candy cake-slice ice-cream-cone cup-soda paw-print wine-off'],
-  ['slate', 'factory message-circle bone search'],
+  ['pink', 'candy cake-slice ice-cream-cone'],
+  ['slate', 'message-circle bone search'],
 ];
 const TINT_OF = Object.fromEntries(OF.flatMap(([tint, list]) => list.split(' ').map((n) => [n, tint]))) as Record<string, Tint>;
 

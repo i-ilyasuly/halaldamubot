@@ -1,4 +1,5 @@
 import functools
+import os
 import re
 import math
 import html
@@ -530,6 +531,13 @@ _CATEGORY_KEYWORDS = {
     "poultry": ["птицефабр", "птицевод", "құс", "тауық", "куриц", "цыплен", "бройлер", "яйц", "жұмыртқа"],
     "meat": ["мясоперераб", "мясн", "ет өңдеу", "ет өнім", "қасап", "убой", "мясо", "говядин", "баранин"],
     "dairy": ["молочн", "сүт", "морожен", "балмұздақ", "сыр", "ірімшік", "йогурт", "айран", "кефир", "творог", "масло слив"],
+    # Нақты тағам бағыттары (catering-тен БҰРЫН тексеріледі — «бургер/суши/пицца/донер» жалпы кафелердің ішінде жоғалып кетпеуі үшін!)
+    "burger": ["бургер", "burger", "чизбургер", "гамбургер", "фастфуд", "фаст-фуд", "fast food", "fastfood", "стрит-фуд", "стритфуд"],
+    "doner": ["донер", "дөнер", "doner", "шаурм", "шаверм", "shaurma", "тантуни", "кебаб", "kebab"],
+    "sushi": ["суши", "sushi", "ролл", "roll", "филадельф", "жапон", "японск"],
+    "pizza": ["пицц", "pizza", "пепперони", "маргарит"],
+    "coffee": ["кофейн", "кофе", "coffee", "латте", "капучино", "эспрессо", "матча", "бабл", "bubble"],
+    "traditional": ["палау", "плов", "plov", "лагман", "лағман", "манты", "самс", "бесбармақ", "бешбармак", "шашлык", "кәуап", "сорпа", "асхана", "столов"],
     "catering": ["общественное питание", "тамақтану", "кафе", "ресторан", "дәмхана", "мейрамхана", "фастфуд", "фаст-фуд", "донер", "суши", "пицц", "бургер", "асхана"],
     "confectionery": ["кондитер", "торт", "шоколад", "конфет", "кәмпит", "тәтті", "печенье", "выпечк", "десерт"],
     "bakery": ["хлебобулоч", "нан", "тоқаш", "пекарн", "наубайхана", "хлеб", "батон", "лаваш"],
@@ -537,6 +545,8 @@ _CATEGORY_KEYWORDS = {
     "drinks": ["напитк", "сусын", "сок", "шырын", "чай", "шай", "вода", "лимонад", "компот"],
     "store": ["дүкен", "дукен", "маркет", "магазин", "сауда", "лавк", "супермаркет", "минимаркет", "базар", "shop", "store", "market"],
 }
+
+DINING_SUBCATEGORIES = frozenset({"burger", "doner", "sushi", "pizza", "coffee", "traditional"})
 
 _CATEGORY_TYPE_MAP = {
     "store": "store",
@@ -548,6 +558,12 @@ _CATEGORY_LABELS = {
     "poultry": ("Халал құс еті және фабрикалар", "Халяль птицефабрики и мясо птицы"),
     "meat": ("Халал ет өнімдері", "Халяль мясная продукция"),
     "dairy": ("Халал сүт өнімдері", "Халяль молочная продукция"),
+    "burger": ("Халал бургерлер мен фастфуд", "Халяль бургеры и фастфуд"),
+    "doner": ("Халал донер мен шаурма", "Халяль донеры и шаурма"),
+    "sushi": ("Халал суши мен роллдар", "Халяль суши и роллы"),
+    "pizza": ("Халал пицца орындары", "Халяль пиццерии"),
+    "coffee": ("Халал кофейнялар мен сусындар", "Халяль кофейни"),
+    "traditional": ("Халал ұлттық асхана мен дәмханалар", "Халяль национальная кухня и столовые"),
     "catering": ("Халал тамақтану орындары", "Халяль заведения и кафе"),
     "confectionery": ("Халал кондитерлік өнімдер", "Халяль кондитерские изделия"),
     "bakery": ("Халал нан-тоқаш өнімдері", "Халяль хлебобулочные изделия"),
@@ -682,12 +698,34 @@ def is_nationwide_manufacturer(company):
     return False
 
 
+def _passport_info_for_company(company):
+    """Зерттелген org_catalog паспортынан мекеменің іздеу мәтіні мен бар-жоғын (<0.01 мс RAM) алады."""
+    try:
+        import org_catalog
+        if os.environ.get("K_SERVICE") and not org_catalog._S.get("search_blobs"):
+            org_catalog.ready()
+        if not org_catalog._S.get("search_blobs") and not org_catalog._S.get("ids"):
+            return "", False
+        cids = [str(company.get("id") or "")] + [str(x) for x in (company.get("source_ids") or [])]
+        blobs = []
+        studied = False
+        for cid in cids:
+            if not cid:
+                continue
+            if org_catalog.has_passport(cid):
+                studied = True
+            b = org_catalog.org_search_blob(cid)
+            if b and b not in blobs:
+                blobs.append(b)
+        return " ".join(blobs), studied
+    except Exception:
+        return "", False
+
+
 def search_by_category(category_key, city_stems=None, active_only=True, limit=30, include_nationwide=False):
     """
-    ҚМДБ базасынан берілген санат бойынша (және қала бойынша, егер көрсетілсе)
+    ҚМДБ базасынан және зерттелген паспорттардан (`org_catalog`) берілген санат бойынша
     белсенді халал мекемелер мен өндірушілер тізімін қайтарады.
-    `category_type` ('store', 'restaurant'), `categories`, `region` және `branches` өрістерін ескереді.
-    include_nationwide=True болса, қапталған тауар санаттарында басқа қаладағы өндірушілер де қосылады (өз қаласы алда).
     """
     load_cache()
     raw_key = str(category_key or "").strip().lower()
@@ -696,6 +734,7 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
     if raw_key not in _CATEGORY_KEYWORDS and raw_key != "all_places":
         raw_key = detect_category_key_for_item(raw_key) or raw_key
     is_all_places = raw_key == "all_places"
+    is_dining_sub = raw_key in DINING_SUBCATEGORIES
     keywords = _CATEGORY_KEYWORDS.get(raw_key)
     if not is_all_places and not keywords:
         if len(raw_key) < 2:
@@ -721,20 +760,22 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
                 continue
 
         cat_type = str(c.get("category_type") or "").strip().lower()
+        passport_blob, has_pass = _passport_info_for_company(c)
         if is_all_places:
             in_cat = cat_type in ("store", "restaurant", "other", "")
             in_desc = not in_cat
         else:
-            # category_type + санат + атау + сипаттама бойынша тексеру
+            if is_dining_sub and cat_type == "manufacturer":
+                continue
             type_match = bool(want_type and cat_type == want_type)
             cat_names = []
             for cat in (c.get("categories") or []):
                 cat_names.append((cat.get("name", "") if isinstance(cat, dict) else str(cat)).lower())
             cat_blob = " ".join(cat_names)
             title_raw = (c.get("title") or "").lower()
-            desc_blob = f"{title_raw} {(c.get('legal_name') or '').lower()} {(c.get('products') or '').lower()}"
+            desc_blob = f"{title_raw} {(c.get('legal_name') or '').lower()} {(c.get('products') or '').lower()} {passport_blob}"
 
-            in_cat = type_match or any(kw in cat_blob for kw in keywords)
+            in_cat = type_match or any(kw in cat_blob for kw in keywords) or (bool(passport_blob) and any(kw in passport_blob for kw in keywords))
             in_desc = any(kw in desc_blob for kw in keywords)
             if not (in_cat or in_desc):
                 continue
@@ -742,17 +783,30 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
         item = format_item_dict(c, "Мекеме")
         item["confidence"] = "exact" if in_cat else "fuzzy"
         item["_in_city"] = in_city
+        item["_studied"] = has_pass
+        branches = c.get("branches")
+        item["_branches"] = len(branches) if isinstance(branches, list) else 0
         dedup_key = clean_text(clean_display_title(item["title"]))
         if not dedup_key:
             continue
         prev = seen.get(dedup_key)
-        if not prev or (in_city and not prev.get("_in_city")) or (in_city == prev.get("_in_city") and in_cat and prev.get("confidence") != "exact"):
+        cur_rank = (0 if in_city else 1, 0 if in_cat else 1, 0 if has_pass else 1, -item["_branches"])
+        prev_rank = (0 if prev.get("_in_city") else 1, 0 if prev.get("confidence") == "exact" else 1, 0 if prev.get("_studied") else 1, -prev.get("_branches", 0)) if prev else None
+        if not prev or cur_rank < prev_rank:
             seen[dedup_key] = item
 
     items = list(seen.values())
-    items.sort(key=lambda x: (0 if x.get("_in_city", True) else 1, 0 if x.get("confidence") == "exact" else 1, x.get("title", "")))
+    items.sort(key=lambda x: (
+        0 if x.get("_in_city", True) else 1,
+        0 if x.get("confidence") == "exact" else 1,
+        0 if x.get("_studied") else 1,
+        -int(x.get("_branches") or 0),
+        x.get("title", ""),
+    ))
     for it in items:
         it.pop("_in_city", None)
+        it.pop("_studied", None)
+        it.pop("_branches", None)
     return items[:limit]
 
 

@@ -6902,6 +6902,122 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
         self.assertIn('"ok": true', body_h)
         self.assertEqual(hdrs_h["Access-Control-Allow-Origin"], "https://halal-mobile-web-test.run.app")
 
+    def test_passport_backed_dining_subcategory_search(self):
+        """org_catalog паспорт/мәзір сөздері арқылы Қарағандыдағы бургер орнын (Bahandi) табады және қала чипін түсінеді."""
+        from types import SimpleNamespace
+        import agent_core, db_core, org_catalog, search_logic
+
+        saved_s = dict(org_catalog._S)
+        saved_comps = db_core.CACHE.get("companies")
+        saved_by_id = db_core.CACHE.get("companies_by_id")
+        saved_loaded = db_core.CACHE.get("loaded_at")
+        try:
+            comps = [
+                {
+                    "id": "9901",
+                    "type": "Мекеме",
+                    "title": "«Bahandi»",
+                    "category": "Қоғамдық тамақтану",
+                    "category_type": "restaurant",
+                    "address": "Алматы, Абай 10",
+                    "status": "Белсенді",
+                    "certificate_expires_iso": "2027-12-01",
+                    "branches": [
+                        {"city": "Алматы", "address": "Абай 10"},
+                        {"city": "Қарағанды", "address": "Бұқар жырау 55"},
+                    ],
+                },
+                {
+                    "id": "9902",
+                    "type": "Мекеме",
+                    "title": "«Асхана-1»",
+                    "category": "Қоғамдық тамақтану",
+                    "category_type": "restaurant",
+                    "address": "Қарағанды, Нүркен 1",
+                    "status": "Белсенді",
+                    "certificate_expires_iso": "2027-12-01",
+                },
+            ]
+            db_core.CACHE["companies"] = comps
+            db_core.CACHE["companies_by_id"] = {c["id"]: c for c in comps}
+            db_core.CACHE["loaded_at"] = 9999999999.0
+            raw_org = {
+                "title": "Bahandi",
+                "qmdb_ids": ["9901"],
+                "desc_kz": ["Қазақстандық халал бургер желісі."],
+                "desc_ru": ["Казахстанская сеть халяль-бургеров."],
+                "fields": [{"group": "Қызмет", "name": "Не сатады", "value": "Бургерлер, фри, сусындар"}],
+            }
+            orgs = {"bahandi": org_catalog.slim_org("bahandi", raw_org)}
+            prods = {
+                "p1": org_catalog.slim_product(
+                    "p1",
+                    {
+                        "org": "bahandi",
+                        "name": "Говяжий бургер",
+                        "weight": "250 г",
+                        "category": "Бургерлер",
+                        "barcode": "",
+                        "halal": org_catalog.LABELS[0],
+                        "qmdb_id": "9901",
+                    },
+                )
+            }
+            org_catalog._install(orgs, prods)
+
+            self.assertIn("бургер", org_catalog.org_search_blob("9901"))
+            self.assertTrue(org_catalog.has_passport("9901"))
+            self.assertEqual(search_logic.detect_category_key_for_item("Қарағандыда қандай халал бургер бар?"), "burger")
+            self.assertEqual(search_logic.detect_category_key_for_item("Астанада қандай халал кафелер бар?"), "catering")
+
+            with mock.patch.object(search_logic, "load_cache", return_value=None):
+                hits = search_logic.search_by_category("burger", city_stems=["қарағанд", "караганд"], active_only=True, limit=5)
+            self.assertEqual([h["id"] for h in hits], ["9901"])
+
+            # _look_in_base: food_category='catering' нақты 'burger' кілтін өшіріп тастамауы керек
+            called = []
+            tools_map = {"search_by_category": lambda category="", city="": called.append((category, city)) or {"items": hits}}
+            ctx = SimpleNamespace(lang="kz", user_city="Қарағанды", user_location=None, extra_tools={}, tools_called=[], notify=lambda *a, **k: None)
+            with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
+                agent_core._look_in_base(
+                    ctx, tools_map, "Қарағандыда қандай халал бургер бар?", [],
+                    search_logic.detect_category_key_for_item, search_logic.extract_city_from_text, lambda q: [],
+                    route="category_list", food_category="catering",
+                )
+            self.assertEqual(called, [("burger", "Қарағанды")])
+
+            # _look_first: қала чипін басқанда («Қандай халал бургер бар?» -> «Қарағанды») бірден burger ізделеді
+            called.clear()
+            with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
+                lf = agent_core._look_first(
+                    ctx, tools_map, "Қарағанды", is_followup=True,
+                    history_pairs=[("user", "Қандай халал бургер бар?"), ("model", "Қай қалада іздейін?")],
+                )
+            self.assertEqual(len(lf), 1)
+            self.assertEqual(called, [("burger", "Қарағанды")])
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            db_core.CACHE["companies"] = saved_comps
+            db_core.CACHE["companies_by_id"] = saved_by_id
+            db_core.CACHE["loaded_at"] = saved_loaded
+
+    def test_casual_fillers_skip_db_tools(self):
+        """«Аае», «аа», «ммм», «ок» сияқты қысқа реакциялар базадан мекеме іздеуді қоспайды."""
+        from types import SimpleNamespace
+        import agent_core, org_catalog
+
+        with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})), \
+             mock.patch.object(org_catalog, "orgs_in", return_value=[]):
+            self.assertTrue(agent_core._is_safe_dialog_only("Аае", route=""))
+            self.assertTrue(agent_core._is_safe_dialog_only("аа", route=""))
+            self.assertTrue(agent_core._is_safe_dialog_only("ммм", route=""))
+            self.assertTrue(agent_core._is_safe_dialog_only("жарайды", route="dialog_only"))
+            self.assertTrue(agent_core._is_safe_dialog_only("қойшы", route="dialog_only"))
+            self.assertFalse(agent_core._is_safe_dialog_only("Қарағанды", route="dialog_only"))
+            self.assertFalse(agent_core._is_safe_dialog_only("бургер", route="dialog_only"))
+            self.assertFalse(agent_core._is_safe_dialog_only("Неге қара суға сертификат бермейді?", route="dialog_only"))
+
 
 if __name__ == '__main__':
     unittest.main()
