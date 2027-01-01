@@ -3,25 +3,26 @@ import { advance } from '../thinking/metrics';
 import { font } from '../theme/fonts';
 import { type } from '../theme/type';
 
-// Жауаптың көрінісі. Барлық сан Патша 2026-12-26 жіберген Gemini скриншоттарынан өлшенген (1080 px = 360 dp).
-export const LINE: TextStyle = { fontFamily: font.regular, fontSize: 16, lineHeight: 26 };
-export const SOURCE: TextStyle = { fontSize: 12, lineHeight: 17 }; // «Дереккөз: …»
-export const TABLE_LINE: TextStyle = { fontSize: 16, lineHeight: 22 };
-export const TABLE_TIGHT: TextStyle = { fontSize: 14, lineHeight: 20 };
+// Жауаптың көрінісі — Google M3 × Gemini 8 сатылы бүтін шкаласына байланған (11, 12, 13, 14, 15, 16, 18, 22 px).
+export const LINE: TextStyle = { ...type.chat };
+export const SOURCE: TextStyle = { ...type.label }; // «Дереккөз: …» (12 / 16)
+export const TABLE_LINE: TextStyle = { fontFamily: font.regular, fontSize: 16, lineHeight: 22 };
+export const TABLE_TIGHT: TextStyle = { ...type.body };
 export const HEAD: Record<string, TextStyle> = {
-  h1: { fontFamily: font.semibold, fontSize: 24, lineHeight: 32, letterSpacing: -0.5 },
-  h2: { fontFamily: font.semibold, fontSize: 21, lineHeight: 29, letterSpacing: -0.4 },
-  h3: { fontFamily: font.semibold, fontSize: 19.5, lineHeight: 27, letterSpacing: -0.3 },
-  h4: { fontFamily: font.semibold, fontSize: 17, lineHeight: 25, letterSpacing: -0.2 },
-  h5: { fontFamily: font.semibold, fontSize: 16, lineHeight: 24 },
-  h6: { fontFamily: font.medium, fontSize: 15, lineHeight: 22 },
+  h1: { ...type.display },
+  h2: { ...type.title },
+  h3: { ...type.chatStrong },
+  h4: { ...type.heading },
+  h5: { ...type.bodyStrong },
+  h6: { ...type.footnoteMedium },
 };
 
-export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 14, lineHeight: 21 };
+export const CODE: TextStyle = { fontFamily: 'monospace', fontSize: 14, lineHeight: 20 };
 
 /** Чаттағы мәтіннің баптаудан таңдалатын өлшемі, пайызбен. */
 export const SIZES = { min: 85, max: 135, step: 5 } as const;
-const grow = (s: TextStyle, z: number): TextStyle => (z === 1 ? s : { ...s, fontSize: Math.round((s.fontSize ?? 16) * z * 2) / 2, lineHeight: Math.round((s.lineHeight ?? 24) * z) });
+const grow = (s: TextStyle, z: number): TextStyle =>
+  z === 1 ? s : { ...s, fontSize: Math.round((s.fontSize ?? 16) * z), lineHeight: Math.round((s.lineHeight ?? 24) * z) };
 const make = (z: number) => ({
   z, LINE: grow(LINE, z), SOURCE: grow(SOURCE, z), TABLE_LINE: grow(TABLE_LINE, z), TABLE_TIGHT: grow(TABLE_TIGHT, z), CODE: grow(CODE, z), BUBBLE: grow(type.chat, z),
   HEAD: Object.fromEntries(Object.entries(HEAD).map(([k, s]) => [k, grow(s, z)])) as Record<string, TextStyle>,
@@ -41,7 +42,7 @@ export const LIST = {
   number: 8,
   dot: 5.5,
   dotX: 9,
-  dotY: 13.2,
+  dotY: 12,
   nested: 10,
   deeper: 26,
   itemGap: 10,

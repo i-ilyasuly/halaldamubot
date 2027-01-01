@@ -68,7 +68,7 @@ function LikeBurst({ x, y, onDone }: { x: number; y: number; onDone: () => void 
           borderRadius: BADGE / 2,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: scheme === 'dark' ? 'rgba(26, 31, 28, 0.92)' : 'rgba(247, 252, 249, 0.94)',
+          backgroundColor: scheme === 'dark' ? 'rgba(21, 27, 24, 0.94)' : 'rgba(243, 246, 244, 0.95)',
           borderWidth: 1,
           borderColor: `${color}${scheme === 'dark' ? '40' : '2E'}`,
           boxShadow: SHADOW.lift,

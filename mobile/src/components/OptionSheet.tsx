@@ -3,7 +3,6 @@ import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
-import { font } from '../theme/fonts';
 import { useHue } from '../theme/hue';
 import { Icon } from './Icon';
 import { t } from '../i18n';
@@ -13,9 +12,9 @@ function Sheet({ visible, title, onClose, children }: { visible: boolean; title:
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <Pressable onPress={onClose} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }}>
+      <Pressable onPress={onClose} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: c.scrim }}>
         <Pressable onPress={() => {}} style={{ maxHeight: '75%', backgroundColor: c.bgSurface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 12, paddingTop: 16, paddingBottom: insets.bottom + 16, gap: 8 }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 18, color: c.textPrimary, paddingHorizontal: 10 }}>{title}</Text>
+          <Text style={{ ...type.title, color: c.textPrimary, paddingHorizontal: 10 }}>{title}</Text>
           {children}
         </Pressable>
       </Pressable>
@@ -54,10 +53,10 @@ export function InputSheet({ visible, title, initial, onSave, onClose }: { visib
     <Sheet visible={visible} title={title} onClose={onClose}>
       <View style={{ paddingHorizontal: 10, gap: 12 }}>
         <TextInput autoFocus selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={v} onChangeText={setV} maxLength={40}
-          style={{ ...type.menu, color: c.textPrimary, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 }} />
+          style={{ ...type.callout, color: c.textPrimary, borderWidth: 1, borderColor: c.borderDefault, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 }} />
         <Pressable onPress={() => { onClose(); onSave(v.trim()); }} accessibilityRole="button"
           style={{ height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tonalBg }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.tonalFg }}>{t('hist.ok')}</Text>
+          <Text style={{ ...type.heading, color: c.tonalFg }}>{t('hist.ok')}</Text>
         </Pressable>
       </View>
     </Sheet>

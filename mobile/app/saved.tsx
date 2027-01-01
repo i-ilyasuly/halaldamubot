@@ -38,7 +38,7 @@ export default function Saved() {
       <View style={{ position: 'absolute', left: 20, right: 20, top: 126 + dy, height: 44, borderRadius: 18, padding: 4, gap: 4, flexDirection: 'row', backgroundColor: c.bgSurface }}>
         {(['product', 'place'] as const).map((k) => (
           <Pressable key={k} onPress={() => setTab(k)} accessibilityRole="tab"
-            style={[{ flex: 1, height: 36, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }, tab === k ? { backgroundColor: scheme === 'dark' ? c.bgSurface2 : '#ffffff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : null]}>
+            style={[{ flex: 1, height: 36, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }, tab === k ? { backgroundColor: scheme === 'dark' ? c.bgSurface2 : c.cardSurface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : null]}>
             <Text style={{ ...type.bodyStrong, color: tab === k ? c.textPrimary : c.textSecondary }}>{t(k === 'product' ? 'saved.products' : 'saved.places')}</Text>
           </Pressable>
         ))}
@@ -61,8 +61,8 @@ export default function Saved() {
             }}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: c.bgSurface }}
           >
-            <View style={{ width: 56, height: 56, borderRadius: 14, backgroundColor: scheme === 'dark' ? c.bgSurface2 : '#e6eae6', alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="savedImg" color="#a5a5ad" />
+            <View style={{ width: 56, height: 56, borderRadius: 14, backgroundColor: c.photoEmpty, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="savedImg" color={c.textTertiary} />
             </View>
             <View style={{ flex: 1, gap: 3, alignItems: 'flex-start' }}>
               <Text style={{ ...type.heading, color: c.textPrimary }}>{i.title}</Text>

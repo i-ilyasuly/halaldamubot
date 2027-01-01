@@ -8,7 +8,6 @@ import { Icon } from '../../components/Icon';
 import { BarFade } from '../../components/InputBar';
 import { statusText } from '../../components/Status';
 import { t } from '../../i18n';
-import { font } from '../../theme/fonts';
 import { STATUS_GLYPH } from '../../theme/glyphs';
 import { dimmed } from '../../theme/motion';
 import { SHADOW } from '../../theme/shadow';
@@ -85,8 +84,8 @@ export function OrgHero({
   const statusKind = orgStatusKind(detail.status);
   const statusLook = STATUS[scheme][statusKind];
   const hasLogo = !!logoUri && !imgErr;
-  const circleBg = scheme === 'dark' ? 'rgba(24,28,26,0.92)' : '#ffffff';
-  const circleBorder = scheme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)';
+  const circleBg = scheme === 'dark' ? 'rgba(21, 27, 24, 0.92)' : c.cardSurface;
+  const circleBorder = c.borderDefault;
   const heroH = Math.round(HERO_H + topInset * 0.45);
   const padTop = topInset + 22;
   const padBottom = 38;
@@ -94,7 +93,7 @@ export function OrgHero({
   const logoH = Math.max(100, heroH - padTop - padBottom);
 
   return (
-    <View style={{ width: '100%', height: heroH, backgroundColor: hasLogo ? '#ffffff' : scheme === 'dark' ? '#171c19' : '#e9ecea', overflow: 'hidden' }}>
+    <View style={{ width: '100%', height: heroH, backgroundColor: hasLogo ? '#ffffff' : c.heroEmpty, overflow: 'hidden' }}>
       {hasLogo ? (
         <Pressable
           style={{
@@ -122,7 +121,7 @@ export function OrgHero({
           />
         </Pressable>
       ) : (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: scheme === 'dark' ? '#1b221e' : '#e9ecea' }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: c.heroEmpty }}>
           <View style={{ width: 76, height: 76, borderRadius: 24, backgroundColor: statusLook.bg, alignItems: 'center', justifyContent: 'center' }}>
             <Glyph name={orgCategoryGlyph(detail)} color={statusLook.icon} size={38} />
           </View>
@@ -265,12 +264,12 @@ export function OrgStickyHeader({
         </Pressable>
 
         <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-          <Text numberOfLines={1} style={{ fontFamily: font.bold, fontSize: 16, lineHeight: 20, color: c.textPrimary }}>
+          <Text numberOfLines={1} style={{ ...type.chatStrong, color: c.textPrimary }}>
             {detail.title}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusLook.icon }} />
-            <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>
+            <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>
               {subMeta}
             </Text>
           </View>
@@ -298,15 +297,15 @@ export function OrgStickyHeader({
   );
 }
 
-/** Толық ескерту карточкасы (Скриншот 1 — сары, Скриншот 3 — қою қызыл). */
+/** Толық ескерту карточкасы (сары / қызыл — tokens.ts бірыңғай мәртебе палитрасынан). */
 export function OrgAlertCard({ alert, onAction }: { alert: ApiOrgAlert; onAction?: () => void }) {
   const { c, scheme } = useTheme();
   const isCrimson = alert.level === 'pork' || alert.level === 'revoked';
-  const bg = isCrimson ? c.haramBg : scheme === 'dark' ? '#3b2f0b' : '#fdf0c2';
-  const titleColor = isCrimson ? '#ffffff' : scheme === 'dark' ? '#f6d365' : '#5c3d00';
-  const bodyColor = isCrimson ? 'rgba(255,255,255,0.92)' : scheme === 'dark' ? '#e5d28e' : '#6e5013';
-  const iconBoxBg = isCrimson ? '#ffffff' : scheme === 'dark' ? 'rgba(255,255,255,0.14)' : '#ffffff';
-  const iconColor = isCrimson ? '#99201a' : '#e5b63c';
+  const bg = isCrimson ? c.haramBg : c.warnBg;
+  const titleColor = isCrimson ? c.haramFg : c.warnFg;
+  const bodyColor = isCrimson ? c.haramFg : c.warnFg;
+  const iconBoxBg = scheme === 'dark' ? 'rgba(255, 255, 255, 0.10)' : c.cardSurface;
+  const iconColor = isCrimson ? c.haramIcon : c.warnIcon;
 
   return (
     <View style={{ borderRadius: 18, backgroundColor: bg, padding: 14, flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
@@ -314,10 +313,10 @@ export function OrgAlertCard({ alert, onAction }: { alert: ApiOrgAlert; onAction
         <AlertHexIcon color={iconColor} size={21} />
       </View>
       <View style={{ flex: 1, gap: 4 }}>
-        <Text style={{ fontFamily: font.bold, fontSize: 14.5, lineHeight: 20, color: titleColor }}>
+        <Text style={{ ...type.bodyStrong, color: titleColor }}>
           {alert.title}
         </Text>
-        <Text style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 18.5, color: bodyColor }}>
+        <Text style={{ ...type.footnote, color: bodyColor }}>
           {alert.body}
         </Text>
         {alert.cta && onAction ? (
@@ -325,9 +324,7 @@ export function OrgAlertCard({ alert, onAction }: { alert: ApiOrgAlert; onAction
             {({ pressed }) => (
               <Text
                 style={{
-                  fontFamily: font.semibold,
-                  fontSize: 13.5,
-                  lineHeight: 18,
+                  ...type.footnoteStrong,
                   color: titleColor,
                   textDecorationLine: 'underline',
                   opacity: dimmed(pressed),
@@ -367,14 +364,14 @@ export function OrgCertStrip({ detail, onPress }: { detail: ApiOrgDetail; onPres
       })}
     >
       <Glyph name="verify-bold" color={look.icon} size={18} />
-      <Text numberOfLines={2} style={{ flex: 1, fontFamily: font.semibold, fontSize: 13.5, lineHeight: 18, color: look.fg }}>
+      <Text numberOfLines={2} style={{ flex: 1, ...type.footnoteStrong, color: look.fg }}>
         {line}
       </Text>
     </Pressable>
   );
 }
 
-/** 3 бағанды KPI статистика карточкалары (Скриншот 1 және 3). Басқанда өнімдерді сол топқа сүзеді. */
+/** 3 бағанды KPI статистика карточкалары. Басқанда өнімдерді сол топқа сүзеді. */
 export function OrgKpiRow({
   detail,
   activeBucket,
@@ -461,14 +458,14 @@ export function OrgKpiRow({
               <Glyph name={item.glyph} color={item.iconColor} size={18} />
             </View>
             <View style={{ gap: 2 }}>
-              <Text style={{ fontFamily: font.bold, fontSize: 21, lineHeight: 25, color: c.textPrimary }}>
+              <Text style={{ ...type.display, color: c.textPrimary }}>
                 {item.count}
               </Text>
               <Text
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.82}
-                style={{ fontFamily: font.regular, fontSize: 11.5, lineHeight: 15, color: c.textSecondary }}
+                style={{ ...type.micro, color: c.textSecondary }}
               >
                 {item.label}
               </Text>
@@ -512,16 +509,14 @@ export function OrgTabs({
               borderRadius: 999,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: active ? (scheme === 'dark' ? c.bgSurface2 : '#ffffff') : 'transparent',
+              backgroundColor: active ? (scheme === 'dark' ? c.bgSurface2 : c.cardSurface) : 'transparent',
               ...(active ? { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 } : {}),
             }}
           >
             <Text
               numberOfLines={1}
               style={{
-                fontFamily: active ? font.semibold : font.medium,
-                fontSize: 13.5,
-                lineHeight: 18,
+                ...(active ? type.footnoteStrong : type.footnoteMedium),
                 color: active ? c.textPrimary : c.textSecondary,
               }}
             >
@@ -560,7 +555,6 @@ export function OrgBottomDock({
 }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
-  const routeBg = scheme === 'dark' ? '#258043' : '#1f7a3e';
   const hasText = askValue.trim().length > 0;
   const dockH = scrolled ? (suggestions.length ? 108 : 66) : 66;
 
@@ -595,7 +589,7 @@ export function OrgBottomDock({
                     height: 36,
                     paddingHorizontal: 12,
                     borderRadius: 999,
-                    backgroundColor: scheme === 'dark' ? c.bgSurface : '#ffffff',
+                    backgroundColor: c.cardSurface,
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: 6,
@@ -604,7 +598,7 @@ export function OrgBottomDock({
                   })}
                 >
                   <Glyph name="magic-star" color={green.icon} size={15} />
-                  <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 13, lineHeight: 17, color: c.textPrimary }}>
+                  <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: c.textPrimary }}>
                     {q}
                   </Text>
                 </Pressable>
@@ -617,7 +611,7 @@ export function OrgBottomDock({
               marginHorizontal: 16,
               height: 52,
               borderRadius: 26,
-              backgroundColor: scheme === 'dark' ? c.bgSurface : '#ffffff',
+              backgroundColor: c.cardSurface,
               flexDirection: 'row',
               alignItems: 'center',
               paddingLeft: 16,
@@ -642,8 +636,7 @@ export function OrgBottomDock({
               style={{
                 flex: 1,
                 minWidth: 0,
-                ...type.body,
-                fontSize: 15,
+                ...type.callout,
                 color: c.textPrimary,
                 paddingVertical: 0,
                 outlineStyle: 'none' as never,
@@ -680,7 +673,7 @@ export function OrgBottomDock({
               flex: 1,
               height: 50,
               borderRadius: 999,
-              backgroundColor: routeBg,
+              backgroundColor: c.routeSolid,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
@@ -688,8 +681,8 @@ export function OrgBottomDock({
               opacity: dimmed(pressed),
             })}
           >
-            <Glyph name="routing-2" color="#ffffff" size={20} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 15.5, lineHeight: 20, color: '#ffffff' }}>
+            <Glyph name="routing-2" color={c.routeSolidFg} size={20} />
+            <Text style={{ ...type.heading, color: c.routeSolidFg }}>
               {t('org.route')}
             </Text>
           </Pressable>
@@ -757,11 +750,11 @@ export function OrgHeaderRow({ detail, subtitle }: { detail: ApiOrgDetail; subti
       </View>
 
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text numberOfLines={2} style={{ fontFamily: font.bold, fontSize: 22, lineHeight: 26, color: c.textPrimary }}>
+        <Text numberOfLines={2} style={{ ...type.display, color: c.textPrimary }}>
           {detail.title}
         </Text>
         {subtitle ? (
-          <Text numberOfLines={2} style={{ fontFamily: font.regular, fontSize: 13, lineHeight: 17.5, color: c.textSecondary }}>
+          <Text numberOfLines={2} style={{ ...type.footnote, color: c.textSecondary }}>
             {subtitle}
           </Text>
         ) : null}
@@ -781,7 +774,7 @@ export function OrgHeaderRow({ detail, subtitle }: { detail: ApiOrgDetail; subti
         }}
       >
         <Glyph name={STATUS_GLYPH[kind]} color={look.icon} size={18} />
-        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 13.5, lineHeight: 17, color: look.fg }}>
+        <Text numberOfLines={1} style={{ ...type.footnoteStrong, color: look.fg }}>
           {statusText(kind)}
         </Text>
       </View>

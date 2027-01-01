@@ -41,11 +41,9 @@ export default function ShareScreen() {
   const apps: { icon: IconName; label: string; color?: string }[] = [
     { icon: 'tgsend', label: t('share.telegram'), color: '#229ed9' }, { icon: 'wabubble', label: t('share.whatsapp'), color: '#25d366' }, { icon: 'dots', label: t('share.other') },
   ];
-  const chipBg = c.bgSurface === '#f5f5f7' ? '#f3f3f5' : '#1c1c1e';
-  const dark = c.bgBase !== '#ffffff';
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
-      <Pressable onPress={goBack} accessibilityRole="button" style={{ position: 'absolute', left: 20, top: top + 10, width: 40, height: 40, borderRadius: 20, backgroundColor: chipBg, alignItems: 'center', justifyContent: 'center' }}>
+      <Pressable onPress={goBack} accessibilityRole="button" style={{ position: 'absolute', left: 20, top: top + 10, width: 40, height: 40, borderRadius: 20, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="close" color={c.textPrimary} />
       </Pressable>
       <Text style={{ position: 'absolute', left: 0, right: 0, top: top + 20, textAlign: 'center', ...type.title, color: c.textPrimary }}>{t('share.title')}</Text>
@@ -56,16 +54,16 @@ export default function ShareScreen() {
       <View style={{ position: 'absolute', left: 0, right: 0, top: top + 599.2, flexDirection: 'row', justifyContent: 'center', gap: 22 }}>
         {apps.map((a) => (
           <Pressable key={a.label} onPress={send} style={{ alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: chipBg, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: c.bgSurface, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={a.icon} color={a.color ?? c.textPrimary} />
             </View>
             <Text style={{ ...type.label, color: c.textSecondary }}>{a.label}</Text>
           </Pressable>
         ))}
       </View>
-      <Pressable onPress={save} accessibilityRole="button" style={{ position: 'absolute', left: 20, right: 20, top: top + 680, height: 54, borderRadius: 18, backgroundColor: dark ? '#f5f5f7' : '#111111', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-        <Icon name="save" color={dark ? '#111111' : '#ffffff'} />
-        <Text style={{ ...type.heading, color: dark ? '#111111' : '#ffffff' }}>{t('share.save')}</Text>
+      <Pressable onPress={save} accessibilityRole="button" style={{ position: 'absolute', left: 20, right: 20, top: top + 680, height: 54, borderRadius: 18, backgroundColor: c.tonalBg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <Icon name="save" color={c.tonalFg} />
+        <Text style={{ ...type.heading, color: c.tonalFg }}>{t('share.save')}</Text>
       </Pressable>
       {/* Жасырын толық өлшемді карточка — суретке түсіру үшін (540×760) */}
       {Platform.OS !== 'web' ? (

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 import { dimmed } from '../theme/motion';
 import { STATUS } from '../theme/status';
 import { t } from '../i18n';
@@ -27,7 +27,7 @@ export function ProductPhoto({ url, size, onPress }: { url?: string; size: numbe
   const uri = has ? photo(url, step === 0 ? 320 : 1080) : '';
   return (
     <Pressable disabled={!has || !onPress} onPress={onPress} accessibilityRole="imagebutton" accessibilityLabel={t('photo.open')}
-      style={{ width: size, height: size, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: has ? '#ffffff' : c.bgSurface2 }}>
+      style={{ width: size, height: size, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: has ? '#ffffff' : c.photoEmpty }}>
       {has ? (
         <Image
           key={`${uri}-${step}`}
@@ -55,7 +55,7 @@ function MiniProductCard({
   showBrand?: boolean;
   onPress: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const url = p.photos?.[0];
   const [step, setStep] = useState(0);
   useEffect(() => { setStep(0); }, [url]);
@@ -88,7 +88,7 @@ function MiniProductCard({
             overflow: 'hidden',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: hasPhoto ? '#ffffff' : scheme === 'dark' ? c.bgSurface2 : '#e5e9e6',
+            backgroundColor: hasPhoto ? '#ffffff' : c.photoEmpty,
           }}
         >
           {hasPhoto ? (
@@ -110,17 +110,15 @@ function MiniProductCard({
         <Text
           numberOfLines={2}
           style={{
-            fontFamily: font.medium,
-            fontSize: 12,
-            lineHeight: 15.5,
+            ...type.labelMedium,
             color: c.textPrimary,
-            minHeight: showPhoto ? 31 : undefined,
+            minHeight: showPhoto ? 32 : undefined,
           }}
         >
           {p.name}
         </Text>
         {meta ? (
-          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 11, lineHeight: 14, color: c.textTertiary }}>
+          <Text numberOfLines={1} style={{ ...type.micro, color: c.textTertiary }}>
             {meta}
           </Text>
         ) : null}
@@ -158,7 +156,7 @@ export function ProductList({
     <View style={{ gap: 6 }}>
       {!hideHeader && singleOrg && firstOrg && onOpenOrg ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
+          <Text numberOfLines={1} style={{ flex: 1, ...type.footnoteMedium, color: c.textSecondary }}>
             {firstOrgTitle}
           </Text>
           <Pressable
@@ -168,7 +166,7 @@ export function ProductList({
             accessibilityLabel={t('prod.viewAll')}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 2, opacity: dimmed(pressed) })}
           >
-            <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 17, color: green.fg }}>
+            <Text style={{ ...type.footnoteStrong, color: green.fg }}>
               {t('prod.viewAll')}
             </Text>
             <Icon name="chevR" color={green.fg} size={14} />

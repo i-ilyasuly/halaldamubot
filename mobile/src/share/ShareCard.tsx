@@ -2,14 +2,26 @@ import React, { useId } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { font } from '../theme/fonts';
+import { colors } from '../theme/tokens';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import type { ShareData, ShareTone } from './shareStore';
 
-// Figma «Бөлісу карточкасы» 540×760 (3:4). s — масштаб (алдын ала көрініс 0.62, сурет үшін 1).
+// Бөлісу карточкасы 540×760 (3:4). s — масштаб (алдын ала көрініс 0.62, сурет үшін 1).
+const L = colors.light;
 export const CARD_W = 540, CARD_H = 760;
-const GRAD: Record<ShareTone, [string, string]> = { halal: ['#0b6b3a', '#2fbf71'], warn: ['#7a5400', '#f2b705'], expired: ['#8e211b', '#e5584d'], revoked: ['#8e211b', '#e5584d'] };
-const ICON_COLOR: Record<ShareTone, string> = { halal: '#1F9D55', warn: '#b07a00', expired: '#c8372d', revoked: '#c8372d' };
+const GRAD: Record<ShareTone, [string, string]> = {
+  halal: [L.brandPrimaryDark, '#2ea862'],
+  warn: [L.warnFg, L.warnIcon],
+  expired: [L.expiredFg, L.expiredIcon],
+  revoked: [L.haramFg, L.haramSolid],
+};
+const ICON_COLOR: Record<ShareTone, string> = {
+  halal: L.brandPrimary,
+  warn: L.warnFg,
+  expired: L.expiredFg,
+  revoked: L.haramSolid,
+};
 
 export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; s?: number; bot?: string }) {
   const gradId = `shareg${useId().replace(/\W/g, '')}`;
@@ -35,7 +47,7 @@ export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; 
       {/* Бренд + күні */}
       <View style={{ position: 'absolute', left: 36 * s, top: 34 * s, height: 40 * s, flexDirection: 'row', alignItems: 'center', gap: 10 * s }}>
         <View style={{ width: 40 * s, height: 40 * s, borderRadius: 999, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="shield22" color="#1F9D55" size={22 * s} />
+          <Icon name="shield22" color={L.brandPrimary} size={22 * s} />
         </View>
         <Text style={{ fontFamily: font.semibold, fontSize: 20 * s, color: '#fff' }}>Halal ma?</Text>
       </View>
@@ -52,17 +64,17 @@ export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; 
       </View>
       {/* Өнім картасы */}
       <View style={[{ position: 'absolute', left: 24 * s, top: 240 * s, width: 492 * s, padding: 20 * s, gap: 14 * s, borderRadius: 30 * s, backgroundColor: '#fff' }, sh(30, 12, 0.22)]}>
-        <View style={{ height: 160 * s, borderRadius: 22 * s, backgroundColor: '#e3f3e9', alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="image48" color="#1F9D55" size={48 * s} />
+        <View style={{ height: 160 * s, borderRadius: 22 * s, backgroundColor: L.halalBg, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="image48" color={L.brandPrimary} size={48 * s} />
         </View>
         <View style={{ gap: 2 * s }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 28 * s, lineHeight: 34 * s, color: '#111111' }}>{d.title}</Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 16 * s, lineHeight: 19 * s, color: '#7c7c82' }}>{d.sub}</Text>
+          <Text style={{ fontFamily: font.semibold, fontSize: 28 * s, lineHeight: 34 * s, color: L.textPrimary }}>{d.title}</Text>
+          <Text style={{ fontFamily: font.regular, fontSize: 16 * s, lineHeight: 19 * s, color: L.textSecondary }}>{d.sub}</Text>
         </View>
-        <View style={{ height: 1 * s, backgroundColor: '#e4e4e8' }} />
+        <View style={{ height: 1 * s, backgroundColor: L.borderDefault }} />
         <View style={{ gap: 6 * s }}>
           {d.lines.map((l) => (
-            <Text key={l.label} style={{ fontSize: 16 * s, lineHeight: 19 * s, color: '#111111', fontFamily: font.regular }}>
+            <Text key={l.label} style={{ fontSize: 16 * s, lineHeight: 19 * s, color: L.textPrimary, fontFamily: font.regular }}>
               <Text style={{ fontFamily: font.semibold }}>{l.label} </Text>{l.value}
             </Text>
           ))}
@@ -71,7 +83,7 @@ export function ShareCard({ d, s = 1, bot = '@halaldamu_bot' }: { d: ShareData; 
       {/* Төменгі жол: QR + бот */}
       <View style={{ position: 'absolute', left: 36 * s, top: 656 * s, flexDirection: 'row', alignItems: 'center', gap: 16 * s }}>
         <View style={{ width: 84 * s, height: 84 * s, borderRadius: 16 * s, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="qr" color="#111111" size={56 * s} />
+          <Icon name="qr" color={L.textPrimary} size={56 * s} />
         </View>
         <View style={{ gap: 3 * s }}>
           <Text style={{ fontFamily: font.regular, fontSize: 15 * s, lineHeight: 18 * s, color: '#fff', opacity: 0.9 }}>{t('share.again')}</Text>

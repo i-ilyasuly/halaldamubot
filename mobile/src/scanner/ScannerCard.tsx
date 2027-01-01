@@ -2,7 +2,6 @@ import React from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
-import { font } from '../theme/fonts';
 import { Key, t } from '../i18n';
 import type { ApiItem, ApiProduct } from '../api/client';
 import type { StatusKind } from '../theme/glyphs';
@@ -105,7 +104,7 @@ export function ScannerCard({
 
   const badge = num ? (
     <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: scanTone[f.tone], alignItems: 'center', justifyContent: 'center' }}>
-      <Text allowFontScaling={false} style={{ fontFamily: font.bold, fontSize: 11, color: sc.badgeText[f.tone] }}>{num}</Text>
+      <Text allowFontScaling={false} style={{ ...type.microStrong, color: sc.badgeText[f.tone] }}>{num}</Text>
     </View>
   ) : null;
 

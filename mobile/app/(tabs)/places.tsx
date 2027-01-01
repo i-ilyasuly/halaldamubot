@@ -412,7 +412,7 @@ export default function Places() {
           {sameBuilding.length >= 2 ? (
             <View style={{ marginHorizontal: 16, marginBottom: 4, paddingVertical: 6, paddingLeft: 10, paddingRight: 6, borderRadius: 16, backgroundColor: c.bgBase, gap: 6, boxShadow: SHADOW.lift }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 4 }}>
-                <Text style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{t('map.sameBuilding', { n: sameBuilding.length })}</Text>
+                <Text style={{ ...type.labelStrong, color: c.textSecondary }}>{t('map.sameBuilding', { n: sameBuilding.length })}</Text>
                 <Pressable onPress={() => setSameBuilding([])} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('map.clear')}>
                   <Icon name="close" color={c.textTertiary} size={15} />
                 </Pressable>
@@ -425,7 +425,7 @@ export default function Places() {
                     <Pressable key={item.id} onPress={() => { tap(10); target(item); }}
                       style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: on ? green.bg : c.bgSurface, opacity: dimmed(pressed) })}>
                       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dotColor }} />
-                      <Text numberOfLines={1} style={{ maxWidth: 140, fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: on ? green.fg : c.textPrimary }}>{shortName(item.title)}</Text>
+                      <Text numberOfLines={1} style={{ maxWidth: 140, ...type.labelMedium, color: on ? green.fg : c.textPrimary }}>{shortName(item.title)}</Text>
                     </Pressable>
                   );
                 })}

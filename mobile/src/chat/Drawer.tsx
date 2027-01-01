@@ -4,7 +4,6 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
-import { font } from '../theme/fonts';
 import { dimmed } from '../theme/motion';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
@@ -41,13 +40,13 @@ export function Drawer() {
   );
   return (
     <View style={{ flex: 1 }}>
-      <Animated.View style={{ position: 'absolute', inset: 0, backgroundColor: '#000', opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 0.45] }) }}>
+      <Animated.View style={{ position: 'absolute', inset: 0, backgroundColor: c.bgOverlay, opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 0.45] }) }}>
         <Pressable onPress={() => close()} accessibilityLabel="close" style={{ flex: 1 }} />
       </Animated.View>
       <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: w, backgroundColor: c.bgSurface, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14, paddingHorizontal: 12,
         transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [-w, 0] }) }] }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingBottom: 18 }}>
-          <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 24, lineHeight: 30, color: c.textPrimary }}>Halal ma?</Text>
+          <Text style={{ flex: 1, ...type.display, color: c.textPrimary }}>Halal ma?</Text>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.setView('history'); })} accessibilityRole="button" accessibilityLabel={t('hist.search')}
             style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.borderDefault, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.bgSurface2 : c.bgBase })}>
             <Icon name="search18" color={c.halalFg} size={21} />
@@ -55,17 +54,17 @@ export function Drawer() {
         </View>
         {nav('bookmark', 'amber', t('hist.saved'), () => router.navigate('/saved'))}
         {nav('scan-line', 'teal', t('hist.scans'), () => router.navigate('/scans'))}
-        <Text style={{ fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
+        <Text style={{ ...type.heading, color: c.textSecondary, paddingHorizontal: 14, paddingTop: 22, paddingBottom: 8 }}>{t('hist.chats')}</Text>
         <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
           {chats.length
             ? <ChatList chats={sortChats(chats)} active={currentId} onOpen={(id) => close(() => { router.navigate('/chat'); chatStore.open(id); })} />
-            : <Text style={{ ...type.chat, color: c.textTertiary, paddingHorizontal: 14, paddingTop: 8 }}>{t('hist.empty')}</Text>}
+            : <Text style={{ ...type.body, color: c.textTertiary, paddingHorizontal: 14, paddingTop: 8 }}>{t('hist.empty')}</Text>}
         </ScrollView>
         <View style={{ flexDirection: 'row', paddingHorizontal: 8, paddingTop: 12 }}>
           <Pressable onPress={() => close(() => { router.navigate('/chat'); chatStore.newChat(); })} accessibilityRole="button"
             style={({ pressed }) => ({ height: 50, borderRadius: 25, paddingHorizontal: 22, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.halalBg, opacity: dimmed(pressed) })}>
             <Icon name="newchat" color={c.halalFg} size={21} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.halalFg }}>{t('hist.new')}</Text>
+            <Text style={{ ...type.heading, color: c.halalFg }}>{t('hist.new')}</Text>
           </Pressable>
         </View>
       </Animated.View>

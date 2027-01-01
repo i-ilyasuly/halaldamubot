@@ -13,8 +13,8 @@ import { signInWithGoogle } from '../src/auth/google';
 import { getOfficialTelegramConfig, startTelegramOidc } from '../src/auth/telegramLogin';
 import { Key, t } from '../src/i18n';
 import { prefsStore, usePrefs } from '../src/prefs';
-import { font } from '../src/theme/fonts';
 import { SHADOW } from '../src/theme/shadow';
+import { type } from '../src/theme/type';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
 
@@ -119,7 +119,7 @@ export default function LoginScreen() {
         <Rect x="0" y="0" width="100%" height="100%" fill="url(#authBg)" />
       </Svg>
 
-      {/* Жоғарғы жолақ: Medeo өлшемдері (top+8, x:20, h:44) */}
+      {/* Жоғарғы жолақ */}
       <View style={{ paddingTop: top + 8, paddingHorizontal: 20, height: top + 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Image
@@ -127,10 +127,10 @@ export default function LoginScreen() {
             style={{ width: 34, height: 34, borderRadius: 10, boxShadow: SHADOW.bar }}
             resizeMode="cover"
           />
-          <Text style={{ fontFamily: font.semibold, fontSize: 16, color: c.textPrimary }}>Halal ma?</Text>
+          <Text style={{ ...type.chatStrong, color: c.textPrimary }}>Halal ma?</Text>
         </View>
 
-        {/* Тіл ауыстырғышы: h:40 p:4, ішкісі h:32 px:14 */}
+        {/* Тіл ауыстырғышы */}
         <View style={{ height: 40, borderRadius: 999, padding: 4, flexDirection: 'row', alignItems: 'center', backgroundColor: c.bgSurface2 }}>
           {([['kk', 'Қаз'], ['ru', 'Рус']] as const).map(([code, label]) => {
             const active = prefs.lang === code;
@@ -150,7 +150,7 @@ export default function LoginScreen() {
                   ...(active ? { boxShadow: SHADOW.bar } : {}),
                 }}
               >
-                <Text style={{ fontFamily: font.semibold, fontSize: 13, color: active ? c.textPrimary : c.textSecondary }}>{label}</Text>
+                <Text style={{ ...type.footnoteStrong, color: active ? c.textPrimary : c.textSecondary }}>{label}</Text>
               </Pressable>
             );
           })}
@@ -162,10 +162,10 @@ export default function LoginScreen() {
         <AuthHero slide={slide} onSlide={setSlide} />
       </View>
 
-      {/* Төменгі панель: Medeo өлшемдері (x:24, min-h:72, 18, 4×30, 26, h:52) */}
+      {/* Төменгі панель */}
       <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: Math.max(ins.bottom, 16) + 8 }}>
         <View style={{ minHeight: 72, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 22, lineHeight: 28, color: c.textPrimary, textAlign: 'center' }}>
+          <Text style={{ ...type.display, color: c.textPrimary, textAlign: 'center' }}>
             {t(TITLE_KEYS[slide])}
           </Text>
         </View>
@@ -212,7 +212,7 @@ export default function LoginScreen() {
           })}
         >
           {tgBusy ? <ActivityIndicator color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: at.tgFg }}>{t('auth.tg')}</Text>
+          <Text style={{ ...type.bodyStrong, color: at.tgFg }}>{t('auth.tg')}</Text>
         </Pressable>
 
         {/* Android: тек Google (Apple мүлде көрінбейді). iOS: Google + Apple қатар */}
@@ -236,7 +236,7 @@ export default function LoginScreen() {
             })}
           >
             {gBusy ? <ActivityIndicator color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
-            <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textPrimary }}>{t('auth.googleFull')}</Text>
+            <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.googleFull')}</Text>
           </Pressable>
         ) : (
           <View style={{ marginTop: 10, flexDirection: 'row', gap: 10 }}>
@@ -259,7 +259,7 @@ export default function LoginScreen() {
               })}
             >
               {gBusy ? <ActivityIndicator color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
-              <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textPrimary }}>{t('auth.google')}</Text>
+              <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.google')}</Text>
             </Pressable>
             <Pressable
               onPress={onApple}
@@ -279,13 +279,13 @@ export default function LoginScreen() {
               })}
             >
               <AppleBrandIcon size={17} color={c.textPrimary} />
-              <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textPrimary }}>{t('auth.apple')}</Text>
+              <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.apple')}</Text>
             </Pressable>
           </View>
         )}
 
         {/* Келісім мәтіні (құсбелгісіз) */}
-        <Text style={{ marginTop: 10, fontFamily: font.regular, fontSize: 11, lineHeight: 15, color: c.textTertiary, textAlign: 'center' }}>
+        <Text style={{ marginTop: 10, ...type.micro, color: c.textTertiary, textAlign: 'center' }}>
           {t('auth.consentPre')}
           <Text onPress={() => router.push('/info?page=terms')} style={{ textDecorationLine: 'underline', color: c.textSecondary }}>
             {t('auth.consentTerms')}

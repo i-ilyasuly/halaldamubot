@@ -3,7 +3,7 @@ import { Pressable, Text } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { t } from '../i18n';
 import { dimmed } from '../theme/motion';
-import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 
 // 2GIS логотипінің өз түстері (2gis.kz белгішесінен өлшенді, 2026-12-28).
 const GIS = { green: '#19aa1e', yellow: '#ffb919', blue: '#0073fa', lime: '#82d714' } as const;
@@ -24,7 +24,7 @@ export function GisButton({ height, onPress, onLongPress }: { height: number; on
           <Path d={`M${x} ${y + 9.5}C${x} ${y + 6.5} ${x - 5.5} ${y + 5} ${x - 5.5} ${y}A5.5 5.5 0 1 1 ${x + 5.5} ${y}C${x + 5.5} ${y + 5} ${x} ${y + 6.5} ${x} ${y + 9.5}Z`} fill={GIS.blue} stroke="#ffffff" strokeWidth={1.3} strokeLinejoin="round" />
         </Svg>
       ) : null}
-      <Text style={{ fontFamily: font.bold, fontSize: 14, lineHeight: 18, color: '#ffffff' }}>{t('place.route')}</Text>
+      <Text style={{ ...type.bodyStrong, color: '#ffffff' }}>{t('place.route')}</Text>
     </Pressable>
   );
 }

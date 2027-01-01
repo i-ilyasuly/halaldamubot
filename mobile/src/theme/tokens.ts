@@ -1,42 +1,80 @@
-// Figma «HD Tokens» (Light / Dark) — мәндер файлдан сөзбе-сөз көшірілген.
+// Halal Damu Design System v2.0 — «Halal Sage & Emerald» бірыңғай түстер жүйесі (WCAG AA >= 4.5:1).
 export type ColorScheme = 'light' | 'dark';
 
 export const colors = {
   light: {
-    bgBase: '#ffffff', bgSurface: '#f5f5f7', bgSurface2: '#ececef', bgOverlay: '#111111',
-    textPrimary: '#111111', textSecondary: '#5c5c63', textTertiary: '#707078', textOnBrand: '#ffffff',
-    borderDefault: '#e3e3e8', borderStrong: '#c9c9d0',
-    brandPrimary: '#111111', brandPrimaryDark: '#000000', brandSoft: '#ececef', brandAccent: '#e3a800',
-    bubbleUser: '#ddf3e2', bubbleHeld: '#c5e8cd', // «Белсенді» белгісінің жасыл фоны (Патша, 2026-12-29)
-    blue: '#5593cd', textOnBlue: '#ffffff', // «картадан көру» түймесі: сайттағы көк (Патша, 2026-12-28)
-    select: '#bfe9cd', halalBg: '#d9f2e1', halalFg: '#0b6b2e', warnBg: '#ffefb0', warnFg: '#6b4a00',
-    expiredBg: '#fbd9d5', expiredFg: '#9a1f16', haramBg: '#8e1b16', haramFg: '#ffffff',
-    doubtBg: '#ffe2c4', doubtFg: '#8a4300', unknownBg: '#e6e6ea', unknownFg: '#4a4a52',
-    // Жауап мәтіні: кесте, дәйексөз, код, сілтеме.
-    answerLine: '#f0f0f1', answerHead: '#f0f0f1', answerHeadLine: '#e3e3e5', codeText: '#41516b', link: '#1f5583',
-    feedbackNegative: '#d1453b',
-    // Түймелер ақ-қара (Патша 2026-12-22): күндіз қара фон/ақ жазу, түнде керісінше.
-    tonalBg: '#111111', tonalFg: '#ffffff',
-    // Figma-да айнымалыға байланбаған (бірақ күндізгі/түнгі әртүрлі) мәндер:
-    tabActiveBg: '#ededf0', tabIcon: '#9a9aa2', tabIconActive: '#111111',
-    iconMenu: '#111111', iconPlus: '#111111', iconMic: '#5c5c63', iconSend: '#707078',
-    homeIndicator: '#111111',
+    // 1. Беттер мен шекаралар (Sage-бейтарап, біртұтас реңк)
+    bgBase: '#ffffff', bgSurface: '#f3f6f4', bgSurface2: '#e8edea', bgOverlay: '#121815',
+    cardSurface: '#ffffff', photoEmpty: '#e8edea', heroEmpty: '#e8edea',
+    scrim: 'rgba(18, 24, 21, 0.45)', scrimStrong: 'rgba(18, 24, 21, 0.58)',
+    textPrimary: '#121815', textSecondary: '#525e57', textTertiary: '#6b7870', textOnBrand: '#ffffff',
+    borderDefault: '#dfe6e2', borderStrong: '#c5d0ca',
+
+    // 2. Бренд және негізгі батырмалар (Бірыңғай Emerald шкаласы — #111111 алынып тасталды)
+    brandPrimary: '#167943', brandPrimaryDark: '#116336', brandSoft: '#dcf2e4', brandAccent: '#d99000',
+    tonalBg: '#167943', tonalFg: '#ffffff',
+    routeSolid: '#167943', routeSolidFg: '#ffffff',
+
+    // 3. Чат және интерактив
+    bubbleUser: '#dcf2e4', bubbleHeld: '#bfe6ce',
+    blue: '#2577b8', textOnBlue: '#ffffff',
+    select: '#bfe6ce',
+
+    // 4. ҚМДБ бірыңғай мәртебе палитрасы (status.ts-пен 100% бірдей)
+    halalBg: '#dcf2e4', halalFg: '#116336', halalIcon: '#1b9a52',
+    warnBg: '#fef3c7', warnFg: '#784d00', warnIcon: '#d99000',
+    expiredBg: '#ffedd5', expiredFg: '#9a4708', expiredIcon: '#dd7a1d',
+    haramBg: '#fee2e2', haramFg: '#991b1b', haramIcon: '#d64545', haramSolid: '#d64545', haramSolidFg: '#ffffff',
+    doubtBg: '#ffedd5', doubtFg: '#9a4708',
+    unknownBg: '#e8edea', unknownFg: '#525e57',
+    waterBg: '#e0f2fe', waterFg: '#145385', waterIcon: '#2577b8',
+
+    // 5. Жауап мәтіні: кесте, дәйексөз, код, сілтеме
+    answerLine: '#e8edea', answerHead: '#f3f6f4', answerHeadLine: '#dfe6e2', codeText: '#384b41', link: '#145385',
+    feedbackNegative: '#d64545',
+    quoteHalalBar: '#9ce0b6', quoteWarnBar: '#f2cf7e', quoteHaramBar: '#f3b4b4', quoteNeutralBar: '#dfe6e2',
+
+    // 6. Навигация және жолақтар
+    tabActiveBg: '#dcf2e4', tabIcon: '#6b7870', tabIconActive: '#167943',
+    iconMenu: '#121815', iconPlus: '#121815', iconMic: '#525e57', iconSend: '#6b7870',
+    homeIndicator: '#121815',
   },
   dark: {
-    bgBase: '#0e1110', bgSurface: '#181c1a', bgSurface2: '#222826', bgOverlay: '#000000',
-    textPrimary: '#f2f4f3', textSecondary: '#aeb3b0', textTertiary: '#8e9491', textOnBrand: '#111111',
-    borderDefault: '#2c3330', borderStrong: '#3e4642',
-    brandPrimary: '#f2f4f3', brandPrimaryDark: '#d8dbd9', brandSoft: '#222826', brandAccent: '#f2bc1a',
-    bubbleUser: '#16321f', bubbleHeld: '#20472d', blue: '#6fade6', textOnBlue: '#0e1110',
-    select: '#1f5c36', halalBg: '#123a21', halalFg: '#86e6a8', warnBg: '#4a3a08', warnFg: '#f6d365',
-    expiredBg: '#4f1a16', expiredFg: '#ffaaa2', haramBg: '#b3261e', haramFg: '#ffffff',
-    doubtBg: '#4d2d0e', doubtFg: '#ffc58a', unknownBg: '#2a302d', unknownFg: '#c9cecb',
-    answerLine: '#262d2a', answerHead: '#222826', answerHeadLine: '#333b37', codeText: '#b4c3dc', link: '#8fbce6',
-    feedbackNegative: '#ff7a70',
-    tonalBg: '#f2f4f3', tonalFg: '#111111',
-    tabActiveBg: '#2e2e32', tabIcon: '#7a7a82', tabIconActive: '#f5f5f7',
-    iconMenu: '#f2f4f3', iconPlus: '#f2f4f3', iconMic: '#aeb3b0', iconSend: '#8e9491',
-    homeIndicator: '#f5f5f7',
+    // 1. Беттер мен шекаралар (Қою орман-sage, біртұтас реңк)
+    bgBase: '#0d110f', bgSurface: '#151b18', bgSurface2: '#1e2622', bgOverlay: '#000000',
+    cardSurface: '#151b18', photoEmpty: '#1e2622', heroEmpty: '#151b18',
+    scrim: 'rgba(0, 0, 0, 0.50)', scrimStrong: 'rgba(0, 0, 0, 0.65)',
+    textPrimary: '#eff4f1', textSecondary: '#a5b2ab', textTertiary: '#85938b', textOnBrand: '#07130c',
+    borderDefault: '#27312c', borderStrong: '#38453e',
+
+    // 2. Бренд және негізгі батырмалар (Бірыңғай Emerald шкаласы)
+    brandPrimary: '#2ea862', brandPrimaryDark: '#238a4e', brandSoft: '#133321', brandAccent: '#eab308',
+    tonalBg: '#2ea862', tonalFg: '#07130c',
+    routeSolid: '#238a4e', routeSolidFg: '#ffffff',
+
+    // 3. Чат және интерактив
+    bubbleUser: '#133321', bubbleHeld: '#1b472e',
+    blue: '#60a5fa', textOnBlue: '#07130c',
+    select: '#1d5634',
+
+    // 4. ҚМДБ бірыңғай мәртебе палитрасы (status.ts-пен 100% бірдей)
+    halalBg: '#133321', halalFg: '#7ee2a8', halalIcon: '#45c47b',
+    warnBg: '#382e0e', warnFg: '#fde047', warnIcon: '#eab308',
+    expiredBg: '#3b2512', expiredFg: '#fdba74', expiredIcon: '#f59e0b',
+    haramBg: '#3b1a1a', haramFg: '#fca5a5', haramIcon: '#f87171', haramSolid: '#dc4c4c', haramSolidFg: '#ffffff',
+    doubtBg: '#3b2512', doubtFg: '#fdba74',
+    unknownBg: '#1e2622', unknownFg: '#a5b2ab',
+    waterBg: '#122b3d', waterFg: '#93c5fd', waterIcon: '#60a5fa',
+
+    // 5. Жауап мәтіні: кесте, дәйексөз, код, сілтеме
+    answerLine: '#232c27', answerHead: '#1a221e', answerHeadLine: '#2d3933', codeText: '#b4c9be', link: '#93c5fd',
+    feedbackNegative: '#f87171',
+    quoteHalalBar: 'rgba(74, 222, 128, 0.42)', quoteWarnBar: 'rgba(250, 204, 21, 0.45)', quoteHaramBar: 'rgba(248, 113, 113, 0.45)', quoteNeutralBar: 'rgba(255, 255, 255, 0.16)',
+
+    // 6. Навигация және жолақтар
+    tabActiveBg: '#133321', tabIcon: '#85938b', tabIconActive: '#45c47b',
+    iconMenu: '#eff4f1', iconPlus: '#eff4f1', iconMic: '#a5b2ab', iconSend: '#85938b',
+    homeIndicator: '#eff4f1',
   },
 } as const;
 

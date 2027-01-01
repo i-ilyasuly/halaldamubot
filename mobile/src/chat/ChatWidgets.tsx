@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 import { dimmed } from '../theme/motion';
 import { STATUS } from '../theme/status';
 import { t } from '../i18n';
@@ -78,7 +78,7 @@ function VsBrandColumn({
             overflow: 'hidden',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: hasLogo ? '#ffffff' : c.bgSurface2,
+            backgroundColor: hasLogo ? '#ffffff' : c.photoEmpty,
             borderWidth: 1,
             borderColor: c.borderDefault,
           }}
@@ -92,17 +92,17 @@ function VsBrandColumn({
               accessibilityIgnoresInvertColors
             />
           ) : (
-            <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.textSecondary }}>
+            <Text style={{ ...type.heading, color: c.textSecondary }}>
               {(title[0] || '?').toUpperCase()}
             </Text>
           )}
         </View>
         <View style={{ flex: 1, gap: 1 }}>
-          <Text numberOfLines={2} style={{ fontFamily: font.semibold, fontSize: 13.5, lineHeight: 17.5, color: c.textPrimary }}>
+          <Text numberOfLines={2} style={{ ...type.footnoteStrong, color: c.textPrimary }}>
             {title}
           </Text>
           {side.kind_label ? (
-            <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 11, lineHeight: 14, color: c.textTertiary }}>
+            <Text numberOfLines={1} style={{ ...type.micro, color: c.textTertiary }}>
               {side.kind_label}
             </Text>
           ) : null}
@@ -112,7 +112,7 @@ function VsBrandColumn({
       <View style={{ alignSelf: 'flex-start', gap: 3 }}>
         <Status kind={kind} text={sideStatusText(side.status)} />
         {side.cert_until && side.status !== 'revoked' ? (
-          <Text style={{ fontFamily: font.regular, fontSize: 11, lineHeight: 14, color: c.textSecondary }}>
+          <Text style={{ ...type.micro, color: c.textSecondary }}>
             {t('place.until', { d: side.cert_until })}
           </Text>
         ) : null}
@@ -120,7 +120,7 @@ function VsBrandColumn({
 
       {counts && counts.total > 0 ? (
         <View style={{ gap: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: c.borderDefault }}>
-          <Text style={{ fontFamily: font.medium, fontSize: 11.5, lineHeight: 15, color: c.textSecondary }}>
+          <Text style={{ ...type.micro, color: c.textSecondary }}>
             {t('chat.vsCertCount', { n: `${counts.certified}/${counts.total}` })}
           </Text>
         </View>
@@ -128,7 +128,7 @@ function VsBrandColumn({
 
       {canOpen ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, marginTop: 'auto' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 11.5, lineHeight: 15, color: green.fg }}>
+          <Text style={{ ...type.labelStrong, color: green.fg }}>
             {t('chat.vsOpen')}
           </Text>
           <Icon name="chevR" color={green.fg} size={13} />
@@ -159,7 +159,7 @@ export function VsComparisonCard({
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 2 }}>
         <Glyph name="judge" color={c.textSecondary} size={15} />
-        <Text style={{ fontFamily: font.semibold, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
+        <Text style={{ ...type.labelStrong, color: c.textSecondary }}>
           {t('chat.vsTitle')}
         </Text>
       </View>
@@ -171,11 +171,6 @@ export function VsComparisonCard({
   );
 }
 
-const XRAY_QUOTE_BAR = {
-  light: { haram: '#f2b8b5', doubtful: '#f2d394', halal: '#a7dfb9' },
-  dark: { haram: 'rgba(244, 140, 134, 0.45)', doubtful: 'rgba(245, 200, 114, 0.45)', halal: 'rgba(122, 218, 156, 0.42)' },
-} as const;
-
 export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
   const { c, scheme } = useTheme();
   const firstRiskIdx = items.findIndex((x) => x.status === 'haram' || x.status === 'doubtful');
@@ -183,9 +178,9 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
   if (!items.length) return null;
 
   const paletteOf = (st: ApiXrayItem['status']) => {
-    if (st === 'haram') return { pal: STATUS[scheme].haram, glyph: 'close-circle-bold' as const };
-    if (st === 'doubtful') return { pal: STATUS[scheme].doubt, glyph: 'danger-bold' as const };
-    return { pal: STATUS[scheme].allowed, glyph: 'tick-circle-bold' as const };
+    if (st === 'haram') return { pal: STATUS[scheme].haram, glyph: 'close-circle-bold' as const, bar: c.quoteHaramBar };
+    if (st === 'doubtful') return { pal: STATUS[scheme].doubt, glyph: 'danger-bold' as const, bar: c.quoteWarnBar };
+    return { pal: STATUS[scheme].allowed, glyph: 'tick-circle-bold' as const, bar: c.quoteHalalBar };
   };
 
   const selected = activeIdx !== null && items[activeIdx] ? items[activeIdx] : null;
@@ -204,7 +199,7 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Glyph name="microscope" color={c.textSecondary} size={15} />
-        <Text style={{ fontFamily: font.semibold, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
+        <Text style={{ ...type.labelStrong, color: c.textSecondary }}>
           {t('chat.xrayTitle')}
         </Text>
       </View>
@@ -237,7 +232,7 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
               })}
             >
               <Glyph name={glyph} color={pal.icon} size={13} />
-              <Text style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: pal.fg }}>
+              <Text style={{ ...type.labelMedium, color: pal.fg }}>
                 {it.title}
               </Text>
             </Pressable>
@@ -255,13 +250,13 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
               bottom: 3,
               width: 3,
               borderRadius: 2,
-              backgroundColor: XRAY_QUOTE_BAR[scheme][selected.status],
+              backgroundColor: selectedTheme.bar,
             }}
           />
-          <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: selectedTheme.pal.fg }}>
+          <Text style={{ ...type.footnoteStrong, color: selectedTheme.pal.fg }}>
             {selected.title}
           </Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 13.5, lineHeight: 20, color: c.textPrimary }}>
+          <Text style={{ ...type.footnote, color: c.textPrimary }}>
             {selected.summary}
           </Text>
         </View>
@@ -289,7 +284,7 @@ export function AlternativesStrip({
     <View style={{ gap: 7 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 }}>
         <Glyph name="shield-tick" color={green.icon} size={15} />
-        <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 17, color: green.fg }}>
+        <Text style={{ ...type.footnoteStrong, color: green.fg }}>
           {t('chat.altTitle')}
         </Text>
       </View>
@@ -337,10 +332,10 @@ export function FollowUpChips({
             opacity: dimmed(pressed),
           })}
         >
-          <Text style={{ fontFamily: font.medium, fontSize: 14, lineHeight: 19, color: green.fg, marginTop: 0.5 }}>
+          <Text style={{ ...type.footnoteMedium, color: green.fg }}>
             ↳
           </Text>
-          <Text style={{ flex: 1, fontFamily: font.regular, fontSize: 13.5, lineHeight: 19, color: c.textPrimary }}>
+          <Text style={{ flex: 1, ...type.footnote, color: c.textPrimary }}>
             {q}
           </Text>
         </Pressable>

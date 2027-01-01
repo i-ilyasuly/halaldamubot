@@ -9,7 +9,7 @@ import { useTheme } from '../theme/useTheme';
 import { MapCanvas } from './PlacesParts';
 import type { MapPoint, PlaceMapProps } from './PlaceMap';
 import type { StatusKind } from '../theme/glyphs';
-import { ColorScheme } from '../theme/tokens';
+import { colors, ColorScheme } from '../theme/tokens';
 import { metres } from './address';
 import { Aim, aimAt, strayed, zoomFor } from './camera';
 import { CLUSTER_ZOOM, clusterFocus, clusterPoints, MapCluster } from './clusters';
@@ -26,11 +26,11 @@ const ready = Platform.OS !== 'android' || !!Constants.expoConfig?.extra?.hasMap
 
 // Түнгі тақырып. mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
 const DARK = [
-  { elementType: 'geometry', stylers: [{ color: '#222826' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#aeb3b0' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0e1110' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#0e1110' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10201a' }] },
+  { elementType: 'geometry', stylers: [{ color: '#1a221e' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#a5b2ab' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0d110f' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#0d110f' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10232b' }] },
 ];
 
 // Google-дың өз дүкендері, кафелері мен аялдамалары көрсетілмейді: картада тек халал мекемелер тұрады (Патша 2026-12-26).
@@ -112,7 +112,7 @@ const ClusterPin = React.memo(function ClusterPin({ cl, scheme, onPress }: { cl:
   const sz = cl.count >= 100 ? 44 : cl.count >= 10 ? 38 : 34;
   const box = sz + 8;
   const bg = cl.activeCount > 0 ? STATUS[scheme].active.icon : STATUS[scheme].none.icon;
-  const ring = scheme === 'dark' ? '#0e1110' : '#ffffff';
+  const ring = colors[scheme].bgBase;
   return (
     <Marker coordinate={{ latitude: cl.lat, longitude: cl.lon }} anchor={MID} zIndex={8} tracksViewChanges={tracking} onPress={() => { tap(12); onPress(cl); }}>
       <View collapsable={false} style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center' }}>

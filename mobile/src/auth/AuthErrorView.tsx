@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Glyph } from '../components/Glyph';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
-import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { useTopInset } from '../theme/useTopInset';
 import { AUTH_THEME } from './authTheme';
@@ -49,10 +49,10 @@ export function AuthErrorView({
           <Glyph name="info-circle" color={at.errFg} size={36} />
         </View>
         <View style={{ gap: 6, alignItems: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 22, lineHeight: 28, color: c.textPrimary, textAlign: 'center' }}>
+          <Text style={{ ...type.display, color: c.textPrimary, textAlign: 'center' }}>
             {t('auth.errTitle')}
           </Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: c.textSecondary, textAlign: 'center', maxWidth: 300 }}>
+          <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', maxWidth: 300 }}>
             {message || t('auth.errSub')}
           </Text>
         </View>
@@ -71,7 +71,7 @@ export function AuthErrorView({
             opacity: busy ? 0.65 : pressed ? 0.9 : 1,
           })}
         >
-          <Text style={{ fontFamily: font.semibold, fontSize: 15, color: at.greenBtnFg }}>{t('auth.retry')}</Text>
+          <Text style={{ ...type.heading, color: at.greenBtnFg }}>{t('auth.retry')}</Text>
         </Pressable>
         <Pressable
           onPress={onBack}
@@ -84,7 +84,7 @@ export function AuthErrorView({
             backgroundColor: pressed ? c.bgSurface : 'transparent',
           })}
         >
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textSecondary }}>{t('auth.backToLogin')}</Text>
+          <Text style={{ ...type.bodyStrong, color: c.textSecondary }}>{t('auth.backToLogin')}</Text>
         </Pressable>
       </View>
     </View>

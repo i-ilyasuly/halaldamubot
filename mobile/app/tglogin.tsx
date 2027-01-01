@@ -9,7 +9,7 @@ import { AUTH_THEME } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { finishTelegramOidc, getOfficialTelegramConfig, startTelegramOidc, TgOidcError } from '../src/auth/telegramLogin';
 import { t } from '../src/i18n';
-import { font } from '../src/theme/fonts';
+import { type } from '../src/theme/type';
 import { useTheme } from '../src/theme/useTheme';
 
 const first = (v?: string | string[]) => (Array.isArray(v) ? v[0] : v);
@@ -81,7 +81,7 @@ export default function TelegramOidcReturn() {
         <TelegramBrandIcon size={46} color={at.tgFg} />
       </View>
       <ActivityIndicator color={at.tgFg} />
-      <Text style={{ fontFamily: font.semibold, fontSize: 18, color: c.textPrimary, textAlign: 'center' }}>
+      <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>
         {t('auth.signingIn')}
       </Text>
     </View>

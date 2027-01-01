@@ -74,13 +74,13 @@ function ImageIcon({ color }: { color: string }) {
 }
 
 export function WideCard({ d }: { d: ScanCardData }) {
-  const { scheme } = useTheme();
+  const { c, scheme } = useTheme();
   const sc = scanColors[scheme];
   const place = d.kind === 'place';
   return (
     <View style={{ width: 353, height: 96, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 20, backgroundColor: sc.cardBg, boxShadow: `0px 4px 14px ${sc.cardShadow}` }}>
       <View style={{ width: 72, height: 72, borderRadius: place ? 36 : 14, backgroundColor: place ? sc.logoBg : sc.cardImg, alignItems: 'center', justifyContent: 'center' }}>
-        {place ? <Icon name="store" color="#1f9d55" size={32} /> : <ImageIcon color={sc.cardImgIcon} />}
+        {place ? <Icon name="store" color={c.brandPrimary} size={32} /> : <ImageIcon color={sc.cardImgIcon} />}
       </View>
       <View style={{ flex: 1, height: 64, gap: 3 }}>
         <Text numberOfLines={1} style={{ ...type.heading, color: sc.title }}>{d.title}</Text>

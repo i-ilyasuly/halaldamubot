@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { Pressable, Text, Vibration, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
+import { type } from '../theme/type';
 import { Icon, IconName } from './Icon';
 
 const HOLD_MS = 1600;
@@ -30,7 +30,7 @@ export function HoldButton({ label, hint, icon, onDone }: { label: string; hint:
   const content = (color: string) => (
     <View style={{ position: 'absolute', inset: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
       <Icon name={icon} color={color} size={18} />
-      <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 15, color }}>{holding ? hint : label}</Text>
+      <Text numberOfLines={1} style={{ ...type.heading, color }}>{holding ? hint : label}</Text>
     </View>
   );
   const [w, setW] = React.useState(0);
@@ -40,8 +40,8 @@ export function HoldButton({ label, hint, icon, onDone }: { label: string; hint:
       style={{ height: 52, borderRadius: 14, overflow: 'hidden', backgroundColor: c.bgSurface }}>
       {content(c.feedbackNegative)}
       {/* Қызыл толтыру: үстіндегі жазу сонымен бірге аққа ауысады. */}
-      <Animated.View style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden', backgroundColor: '#c62f26' }, bar]}>
-        <View style={{ width: w, height: 52 }}>{content('#ffffff')}</View>
+      <Animated.View style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden', backgroundColor: c.haramSolid }, bar]}>
+        <View style={{ width: w, height: 52 }}>{content(c.haramSolidFg)}</View>
       </Animated.View>
     </Pressable>
   );

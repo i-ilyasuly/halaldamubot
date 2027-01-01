@@ -250,8 +250,8 @@ function SourceChips({ n }: { n: Node }) {
             })}
           >
             <Glyph name="telescope" color={c.blue} size={14} />
-            <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 13 * S.z, lineHeight: 18 * S.z, color: c.link, flexShrink: 1 }}>{text}</Text>
-            {external ? <Text style={{ fontFamily: font.medium, fontSize: 12 * S.z, color: c.textTertiary }}>↗</Text> : null}
+            <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: Math.round(13 * S.z), lineHeight: Math.round(18 * S.z), color: c.link, flexShrink: 1 }}>{text}</Text>
+            {external ? <Text style={{ fontFamily: font.medium, fontSize: Math.round(12 * S.z), color: c.textTertiary }}>↗</Text> : null}
           </Pressable>
         );
       })}
@@ -380,21 +380,6 @@ const DANGER_BQ = /харам|тыйым|запрещ/i;
 const WARN_BQ = /⚠|күмәнді|күдікті|ескерту|назар аудар|сомнительн|внимание|осторожн|мерзімі өткен|просрочен/i;
 const HALAL_BQ = /✅|рұқсат етіл|белсенді|халал|разрешен|халяль|пәтуа|фетв|fatua/i;
 
-const QUOTE_BAR = {
-  light: {
-    danger: '#f2b8b5',
-    warn: '#f2d394',
-    halal: '#a7dfb9',
-    neutral: '#e2e4e8',
-  },
-  dark: {
-    danger: 'rgba(244, 140, 134, 0.45)',
-    warn: 'rgba(245, 200, 114, 0.45)',
-    halal: 'rgba(122, 218, 156, 0.42)',
-    neutral: 'rgba(255, 255, 255, 0.16)',
-  },
-} as const;
-
 function quoteTone(txt: string): 'danger' | 'warn' | 'halal' | 'neutral' {
   if (HARD_DANGER_BQ.test(txt)) return 'danger';
   if (CONDITIONAL_BQ.test(txt) || WARN_BQ.test(txt)) return 'warn';
@@ -404,11 +389,12 @@ function quoteTone(txt: string): 'danger' | 'warn' | 'halal' | 'neutral' {
 }
 
 function Callout({ n, style }: { n: Node; style?: TextStyle }) {
-  const { scheme } = useTheme();
+  const { c } = useTheme();
   const tone = quoteTone(plainOf(n));
+  const barColor = tone === 'danger' ? c.quoteHaramBar : tone === 'warn' ? c.quoteWarnBar : tone === 'halal' ? c.quoteHalalBar : c.quoteNeutralBar;
   return (
     <View style={{ paddingLeft: 14, paddingVertical: 2, marginLeft: 2 }}>
-      <View style={{ position: 'absolute', left: 0, top: 3, bottom: 3, width: 3, borderRadius: 2, backgroundColor: QUOTE_BAR[scheme][tone] }} />
+      <View style={{ position: 'absolute', left: 0, top: 3, bottom: 3, width: 3, borderRadius: 2, backgroundColor: barColor }} />
       <Blocks nodes={n.children} style={style} />
     </View>
   );
@@ -521,7 +507,7 @@ function Cell({ n, style }: { n: Node; style: TextStyle }) {
   return (
     <View style={{ gap: 2 }}>
       <Status kind={status.kind} text={status.text} />
-      {status.sub ? <Text style={{ fontFamily: font.regular, fontSize: 12 * S.z, lineHeight: 16 * S.z, color: c.textSecondary }}>{status.sub}</Text> : null}
+      {status.sub ? <Text style={{ fontFamily: font.regular, fontSize: Math.round(12 * S.z), lineHeight: Math.round(16 * S.z), color: c.textSecondary }}>{status.sub}</Text> : null}
     </View>
   );
 }
@@ -584,7 +570,7 @@ function Table({ n }: { n: Node }) {
         {wide && at.left ? <Fade side="left" color={c.bgBase} /> : null}
         {wide && at.right ? <Fade side="right" color={c.bgBase} /> : null}
       </View>
-      {wide && at.right ? <Text style={{ fontFamily: font.medium, fontSize: 11.5 * S.z, lineHeight: 16 * S.z, color: c.textTertiary, textAlign: 'right', marginTop: 4, paddingRight: 4 }}>{t('table.swipe')}</Text> : null}
+      {wide && at.right ? <Text style={{ fontFamily: font.medium, fontSize: Math.round(11 * S.z), lineHeight: Math.round(14 * S.z), color: c.textTertiary, textAlign: 'right', marginTop: 4, paddingRight: 4 }}>{t('table.swipe')}</Text> : null}
     </View>
   );
 }

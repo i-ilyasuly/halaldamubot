@@ -24,7 +24,7 @@ export function ManualBarcodeModal({ open, onClose, onSubmit }: { open: boolean;
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 20 }}>
+        <Pressable onPress={close} style={{ flex: 1, backgroundColor: c.scrimStrong, justifyContent: 'center', padding: 20 }}>
           <Pressable onPress={() => {}} style={{ borderRadius: 20, padding: 18, gap: 12, backgroundColor: c.bgBase }}>
             <Text style={{ ...type.title, color: c.textPrimary }}>{t('scan.manualTitle')}</Text>
             <TextInput
@@ -36,9 +36,9 @@ export function ManualBarcodeModal({ open, onClose, onSubmit }: { open: boolean;
               returnKeyType="search"
               autoFocus
               onSubmitEditing={submit}
-              style={{ height: 46, borderRadius: 12, paddingHorizontal: 14, backgroundColor: c.bgSurface, color: c.textPrimary, ...type.bodyStrong, borderWidth: 1, borderColor: err ? '#cd3636' : c.borderDefault }}
+              style={{ height: 46, borderRadius: 12, paddingHorizontal: 14, backgroundColor: c.bgSurface, color: c.textPrimary, ...type.bodyStrong, borderWidth: 1, borderColor: err ? c.haramSolid : c.borderDefault }}
             />
-            {err ? <Text style={{ ...type.micro, color: '#cd3636' }}>{t('scan.manualBad')}</Text> : null}
+            {err ? <Text style={{ ...type.micro, color: c.haramSolid }}>{t('scan.manualBad')}</Text> : null}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}><OutlineButton label={t('hist.cancel')} onPress={close} /></View>
               <View style={{ flex: 1 }}><PrimaryButton label={t('scan.manualGo')} onPress={submit} /></View>

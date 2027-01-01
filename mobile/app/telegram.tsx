@@ -9,8 +9,8 @@ import { AUTH_THEME } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { Icon } from '../src/components/Icon';
 import { t } from '../src/i18n';
-import { font } from '../src/theme/fonts';
 import { SHADOW } from '../src/theme/shadow';
+import { type } from '../src/theme/type';
 import { useTheme } from '../src/theme/useTheme';
 import { useTopInset } from '../src/theme/useTopInset';
 
@@ -196,17 +196,17 @@ export default function TelegramWaitScreen() {
         </View>
 
         <View style={{ gap: 6, alignItems: 'center' }}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 22, lineHeight: 28, color: c.textPrimary, textAlign: 'center' }}>
+          <Text style={{ ...type.display, color: c.textPrimary, textAlign: 'center' }}>
             {t('auth.s1Title')}
           </Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: c.textSecondary, textAlign: 'center', maxWidth: 300 }}>
+          <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', maxWidth: 300 }}>
             {t('auth.s1Sub')}
           </Text>
         </View>
 
         <View style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Animated.View style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: at.blueAccent, opacity: pulse }} />
-          <Text style={{ fontFamily: font.medium, fontSize: 12, color: c.textSecondary }}>
+          <Text style={{ ...type.labelMedium, color: c.textSecondary }}>
             @{link?.bot ?? 'halaldamu_bot'}{left > 0 ? ` · ${mmss(left)}` : ''}
           </Text>
         </View>
@@ -232,7 +232,7 @@ export default function TelegramWaitScreen() {
           })}
         >
           {opening ? <ActivityIndicator color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
-          <Text style={{ fontFamily: font.semibold, fontSize: 15, color: at.tgFg }}>{t('auth.openTg')}</Text>
+          <Text style={{ ...type.heading, color: at.tgFg }}>{t('auth.openTg')}</Text>
         </Pressable>
 
         <Pressable
@@ -246,7 +246,7 @@ export default function TelegramWaitScreen() {
             backgroundColor: pressed ? c.bgSurface : 'transparent',
           })}
         >
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: c.textSecondary }}>{t('auth.otherWay')}</Text>
+          <Text style={{ ...type.bodyStrong, color: c.textSecondary }}>{t('auth.otherWay')}</Text>
         </Pressable>
       </View>
     </View>

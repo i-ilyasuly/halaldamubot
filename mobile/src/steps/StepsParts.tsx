@@ -2,7 +2,7 @@ import React from 'react';
 import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../theme/useTheme';
-import { font } from '../theme/fonts';
+import { colors } from '../theme/tokens';
 import { STEP_ICONS } from './icons';
 import { type } from '../theme/type';
 
@@ -11,15 +11,23 @@ export type StepKind = 'think' | 'store' | 'barcode' | 'pin';
 export type Step = { kind: StepKind; label: string; head?: string; ms?: number; state: 'done' | 'active' | 'pending' };
 
 const TONE = {
-  light: { think: ['#efeff0', '#2b2b2e'], store: ['#e3f3e8', '#1f9d55'], barcode: ['#faf0cc', '#b58900'], pin: ['#efeff0', '#a9adb5'] },
-  // Түнгі түстер Figma-ның түнгі тақтасына қарап шамамен алынды (пиксель тексерілмеген).
-  dark: { think: ['#2a2d2b', '#d5d9d6'], store: ['#173a26', '#3fc77a'], barcode: ['#3a3010', '#e3b01a'], pin: ['#2a2d2b', '#8e9491'] },
+  light: {
+    think: [colors.light.bgSurface2, colors.light.textPrimary],
+    store: [colors.light.halalBg, colors.light.brandPrimary],
+    barcode: [colors.light.warnBg, colors.light.warnFg],
+    pin: [colors.light.bgSurface2, colors.light.textTertiary],
+  },
+  dark: {
+    think: [colors.dark.bgSurface2, colors.dark.textPrimary],
+    store: [colors.dark.halalBg, colors.dark.halalIcon],
+    barcode: [colors.dark.warnBg, colors.dark.warnIcon],
+    pin: [colors.dark.bgSurface2, colors.dark.textTertiary],
+  },
 } as const;
 
 export function Badge({ kind, size = 24, spin }: { kind: StepKind; size?: number; spin?: boolean }) {
   const { scheme } = useTheme();
-  const dark = scheme === 'dark';
-  const [fill, stroke] = TONE[dark ? 'dark' : 'light'][kind];
+  const [fill, stroke] = TONE[scheme][kind];
   const ic = STEP_ICONS[kind];
   const vb = ic.size === 24 ? '0 0 24 24' : '-5 -5 24 24';
   const rot = React.useRef(new Animated.Value(0)).current;
@@ -75,12 +83,12 @@ export function StepsBlock({ steps, open: openInit = false, width }: { steps: St
         <View key={i}>
           <View style={{ height: 24, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             {s.state === 'pending' ? <View style={{ opacity: 0.6 }}><Badge kind={s.kind} /></View> : <Badge kind={s.kind} spin={s.state === 'active'} />}
-            <Text style={{ flex: 1, fontFamily: s.state === 'active' ? font.semibold : font.regular, fontSize: 14, color: s.state === 'pending' ? c.textTertiary : c.textPrimary }}>{s.label}</Text>
+            <Text style={{ flex: 1, ...(s.state === 'active' ? type.bodyStrong : type.body), color: s.state === 'pending' ? c.textTertiary : c.textPrimary }}>{s.label}</Text>
             {s.state === 'done' && s.ms !== undefined ? <Text style={{ ...type.label, color: c.textTertiary }}>{fmt(s.ms)}</Text> : null}
           </View>
           {i < steps.length - 1 ? (
             <Svg width={2} height={14} style={{ marginLeft: 11 }}>
-              <Defs><LinearGradient id={`g${i}`} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#2b2b2e" /><Stop offset="1" stopColor="#1f9d55" /></LinearGradient></Defs>
+              <Defs><LinearGradient id={`g${i}`} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={c.borderStrong} /><Stop offset="1" stopColor={c.brandPrimary} /></LinearGradient></Defs>
               <Rect width={2} height={14} rx={1} fill={`url(#g${i})`} />
             </Svg>
           ) : null}

@@ -2,9 +2,7 @@ import React, { ComponentRef, useRef, useState } from 'react';
 import { GestureResponderEvent, Text, View } from 'react-native';
 import { SIZES } from '../chat/answerStyle';
 import { t } from '../i18n';
-import { font } from '../theme/fonts';
 import { SHADOW } from '../theme/shadow';
-import { TINTS } from '../theme/tiles';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 
@@ -13,7 +11,7 @@ const snap = (v: number) => Math.min(SIZES.max, Math.max(SIZES.min, Math.round(v
 
 /** Мәтін өлшемінің жүгірткісі. onTry — сүйреп жатқанда (үлгі бірден өзгереді), onDone — саусақ көтерілгенде (сақталады). */
 export function SizeSlider({ value, onTry, onDone }: { value: number; onTry: (v: number) => void; onDone: (v: number) => void }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [w, setW] = useState(0);
   const now = useRef(value);
   now.current = value;
@@ -31,7 +29,7 @@ export function SizeSlider({ value, onTry, onDone }: { value: number; onTry: (v:
         <Text style={{ ...type.label, color: c.textSecondary }}>{value} %</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Text allowFontScaling={false} style={{ fontFamily: font.medium, fontSize: 13, color: c.textSecondary }}>А</Text>
+        <Text allowFontScaling={false} style={{ ...type.footnoteMedium, color: c.textSecondary }}>А</Text>
         <View ref={track} accessible accessibilityRole="adjustable" accessibilityLabel={t('look.size')} accessibilityValue={{ min: SIZES.min, max: SIZES.max, now: value }}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={(e) => by(e.nativeEvent.actionName === 'increment' ? SIZES.step : -SIZES.step)}
           onLayout={(e) => { setW(e.nativeEvent.layout.width); track.current?.measureInWindow((x) => { left.current = x; }); }}
@@ -39,11 +37,11 @@ export function SizeSlider({ value, onTry, onDone }: { value: number; onTry: (v:
           onResponderGrant={put} onResponderMove={put} onResponderRelease={() => onDone(now.current)} onResponderTerminate={() => onDone(now.current)}
           style={{ flex: 1, height: 44, justifyContent: 'center' }}>
           <View style={{ height: 6, borderRadius: 3, backgroundColor: c.bgSurface2, overflow: 'hidden' }}>
-            <View style={{ width: share * run + KNOB / 2, height: 6, backgroundColor: TINTS[scheme].green }} />
+            <View style={{ width: share * run + KNOB / 2, height: 6, backgroundColor: c.brandPrimary }} />
           </View>
           <View style={{ position: 'absolute', left: share * run, width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: '#ffffff', boxShadow: SHADOW.lift, borderWidth: 1, borderColor: c.borderDefault }} />
         </View>
-        <Text allowFontScaling={false} style={{ fontFamily: font.medium, fontSize: 21, color: c.textSecondary }}>А</Text>
+        <Text allowFontScaling={false} style={{ ...type.display, color: c.textSecondary }}>А</Text>
       </View>
     </View>
   );

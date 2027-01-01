@@ -1,7 +1,6 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Status, StatusKind } from '../components/Status';
-import { font } from '../theme/fonts';
 import { type } from '../theme/type';
 import { useTheme } from '../theme/useTheme';
 import { kindOf } from '../components/AnswerCard';
@@ -24,12 +23,12 @@ export function ListCard({ n, item, onPress }: { n: number; item: ListItem; onPr
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${n}. ${item.title}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {({ pressed }) => (
         <>
-          <Text allowFontScaling={false} style={{ minWidth: 16, textAlign: 'center', fontFamily: font.semibold, fontSize: 15, lineHeight: 20, color: c.textSecondary }}>{n}</Text>
+          <Text allowFontScaling={false} style={{ minWidth: 16, textAlign: 'center', ...type.heading, color: c.textSecondary }}>{n}</Text>
           <View style={{ flex: 1, padding: 10, borderRadius: 18, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface }}>
             {item.place ? <PlaceHead title={item.title} sub={item.sub} kind={item.kind} {...item.place} /> : (
               <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 4 }}>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text numberOfLines={1} style={{ ...type.heading, lineHeight: 19, color: c.textPrimary }}>{item.title}</Text>
+                  <Text numberOfLines={1} style={{ ...type.heading, color: c.textPrimary }}>{item.title}</Text>
                   {item.sub ? <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>{item.sub}</Text> : null}
                 </View>
                 <View><Status kind={item.kind} /></View>

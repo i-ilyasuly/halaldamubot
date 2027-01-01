@@ -17,7 +17,6 @@ import { useKeyboardVisible } from '../theme/useKeyboard';
 import { type } from '../theme/type';
 import { t, Key } from '../i18n';
 import { TAB_GLYPH } from '../theme/glyphs';
-import { TILE_ALPHA, TINTS } from '../theme/tiles';
 import { Glyph } from './Glyph';
 import { BetaTag } from './BetaTag';
 import { dimStore } from '../menu/dimStore';
@@ -41,31 +40,24 @@ const OVER_MAX = 6, OVER_K = 20, OVER_SQUEEZE = 2, EDGE_MIN = 2.5, TAB_H = 48;
 const PREVIEW = 0.3, HOVER_GROW = 0.15;
 const SEL_EASE = Easing.bezier(0.2, 0, 0, 1);
 
-// Medeo палитрасының рөлдері: elevated / line / dSurface / ink / ink3.
-const PALETTE = {
-  light: { elevated: '#ffffff', pill: '#f2f2f3', ink: '#111111', ink3: '#6e6e73' },
-  dark: { elevated: '#0e1110', pill: '#222826', ink: '#f5f5f7', ink3: '#8e9491' },
-};
-
 /**
- * Табтардың көрінісі (Патша, 2026-12-28: «қазірше жасыл болсын, кейін ақ-қараға ауыстыруымыз ықтимал»).
- * 'green' — ашылғаны жасыл Bulk, 'ink' — ашылғаны толық қара (түнде ақ). Басылмағаны екеуінде де жіңішке сұр сызық.
+ * Табтардың көрінісі: белсенді таб — бірыңғай Emerald Bulk (`c.tabIconActive` + `c.tabActiveBg`),
+ * белсенді емесі — `c.tabIcon`.
  */
 const TAB_STYLE: 'green' | 'ink' = 'green';
 
 type Props = { names: TabName[]; active: number; onTab: (i: number) => void };
 
 export function TabBar({ names, active, onTab }: Props) {
-  const { scheme } = useTheme();
-  const c = PALETTE[scheme];
+  const { scheme, c } = useTheme();
   const { width } = useWindowDimensions();
   const ins = useSafeAreaInsets();
   const reduce = useReducedMotion();
   const kb = useKeyboardVisible();
   const dim = useSyncExternalStore(dimStore.subscribe, dimStore.get);
   const green = (TAB_STYLE as string) === 'green';
-  const ink = green ? TINTS[scheme].green : c.ink;
-  const pill = green ? TINTS[scheme].green + TILE_ALPHA[scheme] : c.pill;
+  const ink = green ? c.tabIconActive : c.textPrimary;
+  const pill = green ? c.tabActiveBg : c.bgSurface2;
   const n = names.length;
   // Белгішелер экранды тең бөледі (Claude-тағыдай): орталары width/(n+1) қадаммен.
   const slot = Math.min(width, MAX_W + 2 * EDGE) / (n + 1);
@@ -234,12 +226,12 @@ export function TabBar({ names, active, onTab }: Props) {
         <Svg width={width} height={mistH} viewBox={`0 0 ${width} ${mistH}`}>
           <Defs>
             <LinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={c.elevated} stopOpacity={0} />
-              <Stop offset="16%" stopColor={c.elevated} stopOpacity={0.28} />
-              <Stop offset="34%" stopColor={c.elevated} stopOpacity={0.78} />
-              <Stop offset="52%" stopColor={c.elevated} stopOpacity={0.98} />
-              <Stop offset="65%" stopColor={c.elevated} stopOpacity={1} />
-              <Stop offset="100%" stopColor={c.elevated} stopOpacity={1} />
+              <Stop offset="0%" stopColor={c.bgBase} stopOpacity={0} />
+              <Stop offset="16%" stopColor={c.bgBase} stopOpacity={0.28} />
+              <Stop offset="34%" stopColor={c.bgBase} stopOpacity={0.78} />
+              <Stop offset="52%" stopColor={c.bgBase} stopOpacity={0.98} />
+              <Stop offset="65%" stopColor={c.bgBase} stopOpacity={1} />
+              <Stop offset="100%" stopColor={c.bgBase} stopOpacity={1} />
             </LinearGradient>
           </Defs>
           <Rect x={0} y={0} width={width} height={mistH} fill={`url(#${gradId})`} />
@@ -264,17 +256,17 @@ export function TabBar({ names, active, onTab }: Props) {
                 style={({ pressed }) => [s.tab, { width: slot, opacity: pressed ? 0.7 : 1 }]}
               >
                 <TabIcon idx={i} cx={slots[i]} slot={slot} px={px} drag={drag} sel={sel} prevSel={prevSel} selT={selT}
-                  name={name} ink={ink} ink3={c.ink3} on={green ? 'bulk' : 'bold'} />
-                {name === 'scanner' ? <View pointerEvents="none" style={s.beta}><BetaTag ring={c.elevated} /></View> : null}
+                  name={name} ink={ink} ink3={c.tabIcon} on={green ? 'bulk' : 'bold'} />
+                {name === 'scanner' ? <View pointerEvents="none" style={s.beta}><BetaTag ring={c.bgBase} /></View> : null}
               </Pressable>
             ))}
             {tip >= 0 && names[tip] ? (
-              <Bubble label={t(TABS[names[tip]].label)} x={bx} fixedX={slots[tip]} lo={EDGE - capLeft} hi={width - EDGE - capLeft} bg={c.ink} fg={c.elevated} />
+              <Bubble label={t(TABS[names[tip]].label)} x={bx} fixedX={slots[tip]} lo={EDGE - capLeft} hi={width - EDGE - capLeft} bg={c.textPrimary} fg={c.bgBase} />
             ) : null}
           </View>
         </GestureDetector>
       </View>
-      {dim ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: 0.45 }]} /> : null}
+      {dim ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim }]} /> : null}
     </View>
   );
 }
@@ -302,10 +294,10 @@ function Bubble({ label, x, fixedX, lo, hi, bg, fg }: { label: string; x?: Share
   });
   return (
     <View pointerEvents="none" style={s.tipAnchor}>
-      <View style={s.measure}><Text numberOfLines={1} style={{ ...type.labelStrong, fontSize: 13 }} onLayout={onMeasure}>{label}</Text></View>
+      <View style={s.measure}><Text numberOfLines={1} style={type.footnoteStrong} onLayout={onMeasure}>{label}</Text></View>
       <Animated.View exiting={FadeOut.duration(150)} style={[s.bubble, { backgroundColor: bg, transformOrigin: 'center bottom' }, st]}>
         <Animated.View key={label} entering={reduce ? undefined : FadeIn.duration(160)} style={{ width: textW + 4 }}>
-          <Text numberOfLines={1} style={{ ...type.labelStrong, fontSize: 13, color: fg, textAlign: 'center' }}>{label}</Text>
+          <Text numberOfLines={1} style={{ ...type.footnoteStrong, color: fg, textAlign: 'center' }}>{label}</Text>
         </Animated.View>
       </Animated.View>
     </View>

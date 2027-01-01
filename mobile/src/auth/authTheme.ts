@@ -1,6 +1,9 @@
-import type { ColorScheme } from '../theme/tokens';
+import { colors, type ColorScheme } from '../theme/tokens';
 
-// Кіру экрандарының түстері: Halal ma? ашық жалбыз фоны + көк Telegram батырмасы (Патша, 2026-12-29).
+// Кіру экрандарының түстері: Halal Sage & Emerald бірыңғай жүйесі + Telegram бренд көгі.
+const L = colors.light;
+const D = colors.dark;
+
 export const AUTH_THEME: Record<ColorScheme, {
   stageTop: string;
   stageMid: string;
@@ -20,39 +23,39 @@ export const AUTH_THEME: Record<ColorScheme, {
   blueAccent: string;
 }> = {
   light: {
-    stageTop: '#edf8f0',
-    stageMid: '#f7fbf8',
-    halo: 'rgba(68,172,54,0.10)',
-    tgBg: '#e3f4fe',
-    tgFg: '#126ea3',
-    tgBorder: 'rgba(42,171,238,0.30)',
-    segOn: '#1f7a3e',
-    segOff: '#d9dde0',
-    greenBtn: '#1f7a3e',
-    greenBtnFg: '#ffffff',
-    greenSoft: '#ddf3e2',
-    greenFg: '#1f7a3e',
-    greenIcon: '#44ac36',
-    errSoft: '#ffe3df',
-    errFg: '#b53a3a',
-    blueAccent: '#2aabee',
+    stageTop: '#ebf7ef',
+    stageMid: L.bgSurface,
+    halo: 'rgba(22, 121, 67, 0.10)',
+    tgBg: L.waterBg,
+    tgFg: L.waterFg,
+    tgBorder: 'rgba(37, 119, 184, 0.28)',
+    segOn: L.brandPrimary,
+    segOff: L.borderDefault,
+    greenBtn: L.brandPrimary,
+    greenBtnFg: L.textOnBrand,
+    greenSoft: L.halalBg,
+    greenFg: L.halalFg,
+    greenIcon: L.halalIcon,
+    errSoft: L.haramBg,
+    errFg: L.haramFg,
+    blueAccent: '#2aabee', // Telegram ресми бренд түсі
   },
   dark: {
-    stageTop: '#122018',
-    stageMid: '#0f1612',
-    halo: 'rgba(92,196,111,0.14)',
-    tgBg: '#132b3d',
-    tgFg: '#7fcaff',
-    tgBorder: 'rgba(91,197,248,0.28)',
-    segOn: '#5cc46f',
-    segOff: '#2e3532',
-    greenBtn: '#5cc46f',
-    greenBtnFg: '#0e1110',
-    greenSoft: '#16321f',
-    greenFg: '#8fe0a6',
-    greenIcon: '#5cc46f',
-    errSoft: '#3d1e1c',
-    errFg: '#f5a7a1',
-    blueAccent: '#5bc5f8',
+    stageTop: '#102117',
+    stageMid: D.bgSurface,
+    halo: 'rgba(46, 168, 98, 0.14)',
+    tgBg: D.waterBg,
+    tgFg: D.waterFg,
+    tgBorder: 'rgba(96, 165, 250, 0.28)',
+    segOn: D.brandPrimary,
+    segOff: D.borderDefault,
+    greenBtn: D.brandPrimary,
+    greenBtnFg: D.textOnBrand,
+    greenSoft: D.halalBg,
+    greenFg: D.halalFg,
+    greenIcon: D.halalIcon,
+    errSoft: D.haramBg,
+    errFg: D.haramFg,
+    blueAccent: '#5bc5f8', // Telegram бренд түсі (түнгі)
   },
 };

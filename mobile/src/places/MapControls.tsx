@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { font } from '../theme/fonts';
 import { STATUS_GLYPH } from '../theme/glyphs';
 import { useHue } from '../theme/hue';
 import { Glyph } from '../components/Glyph';
@@ -117,7 +116,7 @@ export function MapPill({ label, active, icon, onPress }: { label: string; activ
         backgroundColor: active ? green.bg : c.bgBase, opacity: dimmed(pressed), ...lift,
       })}>
       {icon ? <Icon name={icon} color={active ? green.fg : c.textSecondary} size={14} /> : null}
-      <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: active ? green.fg : c.textPrimary }}>{label}</Text>
+      <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: active ? green.fg : c.textPrimary }}>{label}</Text>
     </Pressable>
   );
 }
@@ -132,7 +131,7 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBac
       </Pressable>
       <TextInput selectionColor={c.select} cursorColor={green.fg} selectionHandleColor={green.fg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
-        style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, fontFamily: type.chat.fontFamily, fontSize: 15, color: c.textPrimary, outlineStyle: 'none' } as object} />
+        style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, ...type.callout, color: c.textPrimary, outlineStyle: 'none' } as object} />
       {value ? (
         <Pressable onPress={() => onChange('')} accessibilityRole="button" accessibilityLabel={t('map.clear')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="close" color={c.textSecondary} size={20} />
@@ -142,7 +141,7 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBac
           {badge ? (
             <Pressable onPress={onBadgePress} disabled={!onBadgePress} accessibilityRole="button" accessibilityLabel={t('prof.city')} hitSlop={6}
               style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', maxWidth: 148, opacity: dimmed(pressed) })}>
-              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{badge}</Text>
+              <Text numberOfLines={1} style={{ ...type.labelMedium, color: c.textSecondary }}>{badge}</Text>
             </Pressable>
           ) : null}
           <Icon name="search18" color={green.fg} size={19} />
@@ -209,7 +208,7 @@ export function CategoryBar({
               })}
             >
               <Glyph name={STATUS_GLYPH.active} color={activeOnly ? green.icon : c.textSecondary} size={15} />
-              <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
+              <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
             </Pressable>
             <View style={{ width: 1, height: 16, backgroundColor: c.borderDefault, marginHorizontal: 3 }} />
           </>
@@ -231,7 +230,7 @@ export function CategoryBar({
                 hitSlop={{ top: 6, bottom: 6 }}
                 style={({ pressed }) => ({ height: TAB.h, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed) })}
               >
-                <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, letterSpacing: 0.1, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
+                <Text numberOfLines={1} style={{ ...type.footnoteMedium, color: on ? green.fg : c.textSecondary }}>{t(`cat.${k}` as const)}</Text>
               </Pressable>
             );
           })}

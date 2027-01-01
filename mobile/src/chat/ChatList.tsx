@@ -57,7 +57,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
       ))}
 
       <Modal visible={!!menu} transparent animationType="fade" onRequestClose={() => setMenu(null)}>
-        <Pressable onPress={() => setMenu(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={() => setMenu(null)} style={{ flex: 1, backgroundColor: c.scrim, alignItems: 'center', justifyContent: 'center' }}>
           <FadeIn style={{ width: 270, borderRadius: 18, padding: 6, backgroundColor: c.bgSurface, borderWidth: 1, borderColor: c.borderDefault }}>
             <Text numberOfLines={1} style={{ ...type.labelStrong, color: c.textTertiary, paddingHorizontal: 10, paddingVertical: 8 }}>{menu?.title}</Text>
             {items.map((i) => (
@@ -72,7 +72,7 @@ export function ChatList({ chats, onOpen, showDate, active }: { chats: Chat[]; o
       </Modal>
 
       <Modal visible={!!rename} transparent animationType="fade" onRequestClose={() => setRename(null)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 }}>
+        <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'center', padding: 24 }}>
           <View style={{ borderRadius: 16, padding: 16, gap: 12, backgroundColor: c.bgSurface }}>
             <Text style={{ ...type.heading, color: c.textPrimary }}>{t('hist.rename')}</Text>
             <TextInput autoFocus selectionColor={c.select} cursorColor={c.halalFg} selectionHandleColor={c.halalFg} value={rename?.title ?? ''} onChangeText={(v) => setRename((r) => r && { ...r, title: v })} maxLength={60}

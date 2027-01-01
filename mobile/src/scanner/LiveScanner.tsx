@@ -7,7 +7,6 @@ import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-ca
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { type } from '../theme/type';
-import { font } from '../theme/fonts';
 import { Key, t } from '../i18n';
 import { api, ApiItem, ApiProduct, identifyProduct, Verdict } from '../api/client';
 import { careful } from './careful';
@@ -668,7 +667,7 @@ export function LiveScanner() {
   if (!perm) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   if (!perm.granted) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#111111', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <View style={{ flex: 1, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center', padding: 16 }}>
         <CameraDenied onSettings={() => (perm.canAskAgain ? request() : Linking.openSettings())} />
       </View>
     );
@@ -736,7 +735,7 @@ export function LiveScanner() {
       <View style={{ position: 'absolute', right: 14, top: insets.top + 66, gap: 8, alignItems: 'center' }}>
         <Pressable onPress={() => setZoomed((v) => !v)} accessibilityRole="button" accessibilityLabel={t('scan.zoom')}
           style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, backgroundColor: zoomed ? '#ffffff' : 'rgba(0,0,0,0.48)', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
-          <Text allowFontScaling={false} style={{ fontFamily: font.bold, fontSize: 12, color: zoomed ? '#111111' : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
+          <Text allowFontScaling={false} style={{ ...type.labelStrong, color: zoomed ? '#121815' : '#ffffff' }}>{zoomed ? '2×' : '1×'}</Text>
         </Pressable>
         {roundBtn('cam24', t('scan.snapAi'), () => snapToAi())}
       </View>

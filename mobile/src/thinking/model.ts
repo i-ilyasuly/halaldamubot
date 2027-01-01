@@ -1,4 +1,5 @@
 import { advance } from './metrics';
+import { colors } from '../theme/tokens';
 
 // Ойлану белгісінің өлшемі мен қозғалысы. Барлық сан Патша 2026-12-24 жіберген видеодан кадр-кадрымен өлшенген.
 // Ұзындықтар қаріп өлшемінің үлесімен (em) берілген: видеода қаріп 128 px, қосымшада FONT.
@@ -15,11 +16,11 @@ export const EM = {
   glowSigma: 20 / 128,          // жарықтың бұлдырлығы
 } as const;
 
-// Сұр жазу сәуле астында көк, жасыл, сары болып жанады (Патша, 2026-12-28): чаттағы көк, «Белсенді» мен «Мерзімі таяу» түстері.
+// Сұр жазу сәуле астында көк, жасыл, сары болып жанады — tokens.ts («Halal Sage & Emerald») бірыңғай түстері.
 // Қадам иконкаларының түстері де осы: StepIcon.tsx.
 export const COLOR = {
-  dark: { text: '#666a68', light: ['#6fade6', '#5cc46f', '#e5bc3a'], glow: 0.8 },
-  light: { text: '#8b8b92', light: ['#3f86cc', '#2f9e2a', '#c98f00'], glow: 0.6 },
+  dark: { text: colors.dark.textTertiary, light: [colors.dark.blue, colors.dark.halalIcon, colors.dark.warnIcon], glow: 0.8 },
+  light: { text: colors.light.textTertiary, light: [colors.light.blue, colors.light.halalIcon, colors.light.warnIcon], glow: 0.6 },
 } as const;
 
 const TURN = 2.3; // бір түстен келесісіне дейін, em: сәуленің ішінде қашан да екі-үш түс көрінеді

@@ -12,10 +12,14 @@ import { useTheme } from '../theme/useTheme';
 import { t } from '../i18n';
 import { bandCenter, layoutText, shineLine } from '../thinking/model';
 import { ShineText, Tone, useShineClock } from '../thinking/Thinking';
+import { colors } from '../theme/tokens';
 import { WavingHand } from './WavingHand';
 
-// Сұрғылт жазу, ішімен жасыл түс жүреді; әріптен тыс жарық жоқ (Патша, 2026-12-26).
-const TONE: Record<'light' | 'dark', Tone> = { light: { text: '#85858c', light: '#12a150' }, dark: { text: '#7d8380', light: '#5fe39a' } };
+// Сұрғылт жазу, ішімен бірыңғай Emerald түс жүреді.
+const TONE: Record<'light' | 'dark', Tone> = {
+  light: { text: colors.light.textTertiary, light: colors.light.halalIcon },
+  dark: { text: colors.dark.textTertiary, light: colors.dark.halalIcon },
+};
 const HAND = 1.35, GAP = 0.32; // қол белгісі мен арасы, em
 const ROW = 44, STEM_X = 19, TURN = 6, NODE_X = 27;
 

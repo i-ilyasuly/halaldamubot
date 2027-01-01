@@ -7,7 +7,6 @@ import { Icon } from '../../components/Icon';
 import { Status, statusText } from '../../components/Status';
 import { t } from '../../i18n';
 import { photo, productAsk, productNote, productView } from '../../products/model';
-import { font } from '../../theme/fonts';
 import { dimmed } from '../../theme/motion';
 import { SHADOW } from '../../theme/shadow';
 import { STATUS } from '../../theme/status';
@@ -78,7 +77,7 @@ function ProductTile({
           overflow: 'hidden',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: hasPhoto ? '#ffffff' : scheme === 'dark' ? c.bgSurface2 : '#e5e9e6',
+          backgroundColor: hasPhoto ? '#ffffff' : c.photoEmpty,
         }}
       >
         {hasPhoto ? (
@@ -96,11 +95,11 @@ function ProductTile({
       </View>
 
       <View style={{ paddingHorizontal: 5, paddingTop: 10, gap: 4 }}>
-        <Text numberOfLines={2} style={{ fontFamily: font.semibold, fontSize: 14, lineHeight: 18.5, color: c.textPrimary, minHeight: 37 }}>
+        <Text numberOfLines={2} style={{ ...type.bodyStrong, color: c.textPrimary, minHeight: 40 }}>
           {p.name}
         </Text>
         {meta ? (
-          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>
+          <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>
             {meta}
           </Text>
         ) : (
@@ -121,7 +120,7 @@ function ProductTile({
           }}
         >
           <Glyph name={badgeGlyph} color={look.icon} size={14} />
-          <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: look.fg, flexShrink: 1 }}>
+          <Text numberOfLines={1} style={{ ...type.labelStrong, color: look.fg, flexShrink: 1 }}>
             {badge.label}
           </Text>
         </View>
@@ -173,11 +172,11 @@ function CompactProductRow({
         <Glyph name={badgeGlyph} color={look.icon} size={18} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={2} style={{ fontFamily: font.semibold, fontSize: 14.5, lineHeight: 19, color: c.textPrimary }}>
+        <Text numberOfLines={2} style={{ ...type.bodyStrong, color: c.textPrimary }}>
           {p.name}
         </Text>
         {meta ? (
-          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12.5, lineHeight: 16.5, color: c.textSecondary }}>
+          <Text numberOfLines={1} style={{ ...type.label, color: c.textSecondary }}>
             {meta}
           </Text>
         ) : null}
@@ -191,7 +190,7 @@ function CompactProductRow({
           backgroundColor: look.bg,
         }}
       >
-        <Text numberOfLines={1} style={{ fontFamily: font.semibold, fontSize: 12, lineHeight: 15, color: look.fg }}>
+        <Text numberOfLines={1} style={{ ...type.labelStrong, color: look.fg }}>
           {badge.label}
         </Text>
       </View>
@@ -199,7 +198,7 @@ function CompactProductRow({
   );
 }
 
-/** Өнімдер қойындысы: іздеу жолағы, санат чиптері, 2 бағанды өнім карточкалары (Скриншот 2 және 4). */
+/** Өнімдер қойындысы: іздеу жолағы, санат чиптері, 2 бағанды өнім карточкалары. */
 export function ProductsTab({
   detail,
   loading,
@@ -261,7 +260,7 @@ export function ProductsTab({
 
   return (
     <View style={{ gap: 12 }}>
-      {/* Іздеу жолағы: «36 өнімнен іздеу» / «18 өнімнен іздеу» */}
+      {/* Іздеу жолағы: «36 өнімнен іздеу» */}
       <View
         style={{
           height: 44,
@@ -285,8 +284,7 @@ export function ProductsTab({
           style={{
             flex: 1,
             minWidth: 0,
-            fontFamily: font.regular,
-            fontSize: 14.5,
+            ...type.callout,
             color: c.textPrimary,
             paddingVertical: 0,
             outlineStyle: 'none' as never,
@@ -327,11 +325,10 @@ export function ProductsTab({
           >
             <Text
               style={{
-                fontFamily: font.semibold,
-                fontSize: 13.5,
+                ...type.footnoteStrong,
                 color:
                   bucket === 'pork'
-                    ? '#ffffff'
+                    ? c.haramFg
                     : bucket === 'certified'
                       ? STATUS[scheme].active.fg
                       : STATUS[scheme].expired.fg,
@@ -343,7 +340,7 @@ export function ProductsTab({
               name="close"
               color={
                 bucket === 'pork'
-                  ? '#ffffff'
+                  ? c.haramFg
                   : bucket === 'certified'
                     ? STATUS[scheme].active.fg
                     : STATUS[scheme].expired.fg
@@ -375,8 +372,7 @@ export function ProductsTab({
             >
               <Text
                 style={{
-                  fontFamily: active ? font.semibold : font.medium,
-                  fontSize: 13.5,
+                  ...(active ? type.footnoteStrong : type.footnoteMedium),
                   color: active ? green.fg : c.textPrimary,
                 }}
               >
@@ -419,7 +415,7 @@ export function ProductsTab({
 
 /** Паспорт қойындысы: сипаттама, ҚМДБ сертификаттары, маңызды ескертулер, негізгі деректер, ЖҚС. */
 export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   const groupedFields = useMemo(() => {
@@ -440,7 +436,7 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
         <View style={{ padding: 14, borderRadius: 18, backgroundColor: c.bgSurface, gap: 8 }}>
           <Text style={{ ...type.heading, color: c.textPrimary }}>{t('org.about')}</Text>
           {detail.desc.map((p, i) => (
-            <Text key={i} selectable style={{ ...type.body, color: c.textSecondary, lineHeight: 21 }}>
+            <Text key={i} selectable style={{ ...type.body, color: c.textSecondary }}>
               {p}
             </Text>
           ))}
@@ -491,10 +487,10 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
       ) : null}
 
       {detail.conflicts.length > 0 ? (
-        <View style={{ padding: 14, borderRadius: 18, backgroundColor: scheme === 'dark' ? '#3b2f0b' : '#fdf0c2', gap: 8 }}>
-          <Text style={{ ...type.heading, color: scheme === 'dark' ? '#f6d365' : '#5c3d00' }}>{t('org.conflictsTitle')}</Text>
+        <View style={{ padding: 14, borderRadius: 18, backgroundColor: c.warnBg, gap: 8 }}>
+          <Text style={{ ...type.heading, color: c.warnFg }}>{t('org.conflictsTitle')}</Text>
           {detail.conflicts.map((item, i) => (
-            <Text key={i} style={{ ...type.body, color: scheme === 'dark' ? '#e5d28e' : '#6e5013', lineHeight: 20 }}>
+            <Text key={i} style={{ ...type.body, color: c.warnFg }}>
               • {item}
             </Text>
           ))}
@@ -541,7 +537,7 @@ export function PassportTab({ detail }: { detail: ApiOrgDetail }) {
                   <Text style={{ flex: 1, ...type.bodyStrong, color: c.textPrimary }}>{item.q}</Text>
                   <Icon name={open ? 'arrowup' : 'arrowdown'} color={c.textTertiary} size={16} />
                 </View>
-                {open ? <Text style={{ ...type.body, color: c.textSecondary, lineHeight: 20 }}>{item.a}</Text> : null}
+                {open ? <Text style={{ ...type.body, color: c.textSecondary }}>{item.a}</Text> : null}
               </Pressable>
             );
           })}
@@ -615,7 +611,7 @@ export function BranchesTab({
                 {b.name}
               </Text>
             ) : null}
-            <Text style={{ ...type.body, color: b.name ? c.textSecondary : c.textPrimary, lineHeight: 19 }}>
+            <Text style={{ ...type.body, color: b.name ? c.textSecondary : c.textPrimary }}>
               {b.address}
             </Text>
             {b.m !== null ? (
@@ -640,7 +636,7 @@ export function BranchesTab({
             })}
           >
             <Glyph name="routing-2" color={c.halalFg} size={15} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 12.5, color: c.halalFg }}>{t('org.branchRoute')}</Text>
+            <Text style={{ ...type.footnoteStrong, color: c.halalFg }}>{t('org.branchRoute')}</Text>
           </Pressable>
         </View>
       ))}
@@ -684,7 +680,7 @@ export function ProductDetailModal({
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+      <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: 'flex-end' }}>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
         <View
           style={{
@@ -741,11 +737,11 @@ export function ProductDetailModal({
 
             <View style={{ padding: 12, borderRadius: 14, backgroundColor: STATUS[scheme][cardBadge.kind].bg, gap: 4 }}>
               <Text style={{ ...type.bodyStrong, color: STATUS[scheme][cardBadge.kind].fg }}>{v.badge}</Text>
-              <Text style={{ ...type.label, color: STATUS[scheme][cardBadge.kind].fg, lineHeight: 18 }}>{v.why}</Text>
+              <Text style={{ ...type.footnote, color: STATUS[scheme][cardBadge.kind].fg }}>{v.why}</Text>
             </View>
 
             {note ? (
-              <Text style={{ ...type.body, color: c.textSecondary, lineHeight: 20 }}>{note}</Text>
+              <Text style={{ ...type.body, color: c.textSecondary }}>{note}</Text>
             ) : null}
 
             {product.barcode ? (
@@ -782,7 +778,7 @@ export function ProductDetailModal({
                 })}
               >
                 <Glyph name="shop" color={c.halalFg} size={18} />
-                <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: font.semibold, fontSize: 14.5, color: c.textPrimary }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, ...type.bodyStrong, color: c.textPrimary }}>
                   {brandTitle ? `${brandTitle} · ${t('prod.viewAll')}` : t('prod.viewAll')}
                 </Text>
                 <Icon name="chevR" color={c.textSecondary} size={16} />
@@ -809,7 +805,7 @@ export function ProductDetailModal({
               })}
             >
               <Glyph name="magic-star" color={c.halalFg} size={18} />
-              <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
+              <Text style={{ ...type.heading, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
             </Pressable>
           </View>
         </View>
