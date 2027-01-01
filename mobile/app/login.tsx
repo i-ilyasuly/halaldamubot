@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -11,6 +11,7 @@ import { useAuth } from '../src/auth/authStore';
 import { AppleBrandIcon, GoogleBrandIcon, TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { signInWithGoogle } from '../src/auth/google';
 import { getOfficialTelegramConfig, startTelegramOidc } from '../src/auth/telegramLogin';
+import { AppLoader } from '../src/components/AppLoader';
 import { Key, t } from '../src/i18n';
 import { prefsStore, usePrefs } from '../src/prefs';
 import { SHADOW } from '../src/theme/shadow';
@@ -211,7 +212,7 @@ export default function LoginScreen() {
             boxShadow: SHADOW.bar,
           })}
         >
-          {tgBusy ? <ActivityIndicator color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
+          {tgBusy ? <AppLoader size="sm" color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
           <Text style={{ ...type.bodyStrong, color: at.tgFg }}>{t('auth.tg')}</Text>
         </Pressable>
 
@@ -235,7 +236,7 @@ export default function LoginScreen() {
               opacity: tgBusy || gBusy ? 0.72 : 1,
             })}
           >
-            {gBusy ? <ActivityIndicator color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
+            {gBusy ? <AppLoader size="sm" color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
             <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.googleFull')}</Text>
           </Pressable>
         ) : (
@@ -258,7 +259,7 @@ export default function LoginScreen() {
                 opacity: tgBusy || gBusy ? 0.72 : 1,
               })}
             >
-              {gBusy ? <ActivityIndicator color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
+              {gBusy ? <AppLoader size="sm" color={c.textPrimary} /> : <GoogleBrandIcon size={18} />}
               <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('auth.google')}</Text>
             </Pressable>
             <Pressable

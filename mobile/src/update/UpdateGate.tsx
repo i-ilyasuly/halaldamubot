@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import {
-  ActivityIndicator,
   BackHandler,
   Linking,
   Pressable,
@@ -12,6 +11,7 @@ import {
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
+import { AppLoader } from '../components/AppLoader';
 import { Glyph } from '../components/Glyph';
 import { t } from '../i18n';
 import { usePrefs } from '../prefs';
@@ -253,7 +253,7 @@ export function UpdateGate() {
           ]}
         >
           {checking ? (
-            <ActivityIndicator color={c.tonalFg} size="small" />
+            <AppLoader size="sm" color={c.tonalFg} />
           ) : (
             <Glyph name={offlineError ? 'refresh-circle' : 'import-arrow-01'} color={c.tonalFg} size={20} />
           )}

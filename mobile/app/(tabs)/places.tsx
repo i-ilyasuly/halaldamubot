@@ -1,10 +1,11 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, BackHandler, FlatList, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import { useTabSpace } from '../../src/components/TabBar';
 import { api, ApiItem, ApiPlace } from '../../src/api/client';
 import { kindOf } from '../../src/components/AnswerCard';
+import { AppLoader } from '../../src/components/AppLoader';
 import { Icon } from '../../src/components/Icon';
 import { OptionSheet } from '../../src/components/OptionSheet';
 import { fmtDist, toPlaceDetail } from '../../src/places/mapPlaces';
@@ -368,7 +369,11 @@ export default function Places() {
             contentContainerStyle={{ paddingTop: head + headH + 6, paddingHorizontal: 16, paddingBottom: Math.max(kb, space) + 72, gap: 8 }}
             onScrollBeginDrag={() => Keyboard.dismiss()}
             ListHeaderComponent={!near.length && far.length ? <Text style={{ ...type.labelStrong, color: c.textSecondary, paddingVertical: 4 }}>{t('map.far')}</Text> : undefined}
-            ListEmptyComponent={<Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(status === 'loading' ? 'map.loading' : all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>}
+            ListEmptyComponent={
+              status === 'loading'
+                ? <View style={{ paddingTop: 48, alignItems: 'center' }}><AppLoader size="lg" color={c.brandPrimary} label={t('map.loading')} /></View>
+                : <Text style={{ ...type.body, color: c.textSecondary, textAlign: 'center', paddingTop: 40 }}>{t(all.length || query ? 'map.nothing' : status === 'denied' ? 'map.need' : status === 'nofix' ? 'map.nofix' : 'map.nothing')}</Text>
+            }
             renderItem={({ item, index }) => <ListCard n={index + 1} item={placeItem(item)} onPress={() => { tap(10); choose(item); }} />} />
         </View>
       ) : null}
@@ -448,7 +453,7 @@ export default function Places() {
         </View>
       ) : (
         <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space - 4)} style={{ position: 'absolute', left: 16, right: 16, bottom: space - 4, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
-          {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
+          {status === 'loading' ? <AppLoader size="md" color={c.brandPrimary} /> : null}
           <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
             {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : all.length ? 'map.nothing' : 'place.emptyMap')}
           </Text>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, AppState, Easing, Linking, Pressable, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Linking, Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pollTelegramLink, startTelegramLink, TgLinkStart } from '../src/auth/api';
@@ -7,6 +7,7 @@ import { AuthErrorView } from '../src/auth/AuthErrorView';
 import { authStore } from '../src/auth/authStore';
 import { useAuthTheme } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
+import { AppLoader } from '../src/components/AppLoader';
 import { Icon } from '../src/components/Icon';
 import { t } from '../src/i18n';
 import { SHADOW } from '../src/theme/shadow';
@@ -231,7 +232,7 @@ export default function TelegramWaitScreen() {
             boxShadow: SHADOW.bar,
           })}
         >
-          {opening ? <ActivityIndicator color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
+          {opening ? <AppLoader size="sm" color={at.tgFg} /> : <TelegramBrandIcon size={20} color={at.tgFg} />}
           <Text style={{ ...type.heading, color: at.tgFg }}>{t('auth.openTg')}</Text>
         </Pressable>
 

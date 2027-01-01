@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { authTelegramOidc, fetchAuthConfig } from '../src/auth/api';
@@ -8,6 +8,7 @@ import { authStore } from '../src/auth/authStore';
 import { useAuthTheme } from '../src/auth/authTheme';
 import { TelegramBrandIcon } from '../src/auth/BrandLogos';
 import { finishTelegramOidc, getOfficialTelegramConfig, startTelegramOidc, TgOidcError } from '../src/auth/telegramLogin';
+import { AppLoader } from '../src/components/AppLoader';
 import { t } from '../src/i18n';
 import { type } from '../src/theme/type';
 import { useTheme } from '../src/theme/useTheme';
@@ -80,7 +81,7 @@ export default function TelegramOidcReturn() {
       <View style={{ width: 96, height: 96, borderRadius: 28, backgroundColor: at.tgBg, borderWidth: 1, borderColor: at.tgBorder, alignItems: 'center', justifyContent: 'center' }}>
         <TelegramBrandIcon size={46} color={at.tgFg} />
       </View>
-      <ActivityIndicator color={at.tgFg} />
+      <AppLoader size="md" color={at.tgFg} />
       <Text style={{ ...type.title, color: c.textPrimary, textAlign: 'center' }}>
         {t('auth.signingIn')}
       </Text>

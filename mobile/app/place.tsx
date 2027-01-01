@@ -6,6 +6,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct } from '../src/api/client';
 import { kindOf } from '../src/components/AnswerCard';
+import { AppLoader } from '../src/components/AppLoader';
 import { OptionSheet } from '../src/components/OptionSheet';
 import { PhotoViewer } from '../src/components/PhotoViewer';
 import { ask, knownLocation } from '../src/chat/send';
@@ -226,7 +227,11 @@ export default function PlacePage() {
   );
 
   if (!detail) {
-    return <View style={{ flex: 1, backgroundColor: c.bgBase }} />;
+    return (
+      <View style={{ flex: 1, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
+        <AppLoader size="lg" color={c.brandPrimary} label={t('org.loading')} />
+      </View>
+    );
   }
 
   const subtitle = orgSubtitle(detail);

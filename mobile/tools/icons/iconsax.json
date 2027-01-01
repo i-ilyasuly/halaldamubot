@@ -50,7 +50,8 @@
   "update": "computers-devices-electronics/cloud-change:linear",
   "zoomin": "essential/add:bulk",
   "zoomout": "essential/minus:bulk",
-  "search18": "search/search:bulk"
+  "search18": "search/search:bulk",
+  "loader": "essential/story:bulk"
  },
  "think": {
   "think": "notifications/lamp-charge:bulk",

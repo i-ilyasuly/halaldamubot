@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct, ApiProduct, OrgVariant } from '../../api/client';
+import { AppLoader } from '../../components/AppLoader';
 import { Glyph } from '../../components/Glyph';
 import { Icon } from '../../components/Icon';
 import { Status, statusText } from '../../components/Status';
@@ -242,9 +243,8 @@ export function ProductsTab({
 
   if (loading && detail.products.length === 0) {
     return (
-      <View style={{ paddingVertical: 40, alignItems: 'center', gap: 10 }}>
-        <ActivityIndicator color={c.brandPrimary} />
-        <Text style={{ ...type.label, color: c.textSecondary }}>{t('org.loading')}</Text>
+      <View style={{ paddingVertical: 44, alignItems: 'center' }}>
+        <AppLoader size="lg" color={c.brandPrimary} label={t('org.loading')} />
       </View>
     );
   }

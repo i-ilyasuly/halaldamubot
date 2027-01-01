@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { STATUS_GLYPH } from '../theme/glyphs';
 import { useHue } from '../theme/hue';
+import { AppLoader } from '../components/AppLoader';
 import { Glyph } from '../components/Glyph';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
@@ -22,7 +23,7 @@ export function RoundButton({ icon, label, onPress, busy }: { icon: IconName; la
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
       style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center', opacity: dimmed(pressed), ...lift })}>
-      <Icon name={icon} color={busy ? c.textTertiary : hue(icon, c.textPrimary)} size={24} />
+      {busy ? <AppLoader size="sm" color={c.brandPrimary} /> : <Icon name={icon} color={hue(icon, c.textPrimary)} size={24} />}
     </Pressable>
   );
 }
