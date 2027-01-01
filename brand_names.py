@@ -106,8 +106,15 @@ def brand_place(card, text):
     # Тырнақшадағысы ғана бренд: «Maki Maki» Almaty.
     for brand in re.findall(r"«([^»]+)»", title) or re.split(r"[,;]", title):
         words = [w for w in re.findall(r"[a-z0-9]+", _key(brand)) if len(w) > 1]
+        if not words:
+            continue
         own = [w for w in words if w not in _COMMON and len(w) >= 3]
         if not own:
+            # «Ал-Халал» / «Al Halal» сияқты екі сөзді брендті біртұтас тіркес ретінде танимыз (жалғыз «halal» саналмайды)
+            if len(words) >= 2:
+                m = re.search(r"\b" + r"\W+".join(map(re.escape, words)) + _ENDING, key)
+                if m:
+                    found.append(m.start())
             continue
         m = re.search(r"\b" + r"\W+".join(map(re.escape, words)), key) or next(
             (m for w in own if len(w) >= 4 for m in [re.search(r"\b" + re.escape(w), key)] if m), None)

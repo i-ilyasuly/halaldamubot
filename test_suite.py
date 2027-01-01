@@ -3365,14 +3365,14 @@ class TestMobileChat(unittest.TestCase):
 
     def test_select_model_tier_routes_fast_and_smart_layers(self):
         import agent_core
-        # 1A: қысқа сәлемдесу немесе дайын нәтижелі simple сұрау -> fast / minimal
+        # 1A: тек таза диалог/сәлемдесу -> fast / minimal; өнім/бренд тексеруі -> fast / low (толық пішімдеу + иконкалар)
         self.assertEqual(
             agent_core._select_model_tier(complexity="simple", route="dialog_only", clean_text="Сәлем", is_dialog_only=True),
             ("fast", "minimal"),
         )
         self.assertEqual(
             agent_core._select_model_tier(complexity="simple", route="company", clean_text="Bahandi халал ма", found=[{"tool": "x"}]),
-            ("fast", "minimal"),
+            ("fast", "low"),
         )
         # 1B: қалыпты сұрау -> fast / low
         self.assertEqual(
@@ -3827,7 +3827,7 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(mobile_chat.clean_rich("<p>Пайдаланушы тауық етін сұрады.</p>\n<p>Тауық жеңіл.</p>"), "<p>Тауық жеңіл.</p>")
         self.assertEqual(mobile_chat.clean_rich("<p>Пользователь спрашивает о"), "")
         self.assertEqual(mobile_chat.clean_rich("<h3>E120</h3>\n<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p><hr/><p>a</p>"),
-                         "<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p>\n<hr/>\n<p>a</p>")
+                         "<h3>E120</h3>\n<p>Харам.</p><h3>Баламасы</h3><p>Қызылша.</p>\n<hr/>\n<p>a</p>")
         self.assertEqual(mobile_chat.clean_rich("<hr/><p>Басы</p><hr/>"), "<p>Басы</p>")
         self.assertEqual(mobile_chat.clean_rich("<h3>E12"), "")
         self.assertEqual(mobile_chat.clean_rich("<p>Иә, пайдаланушы таңдайды.</p>"), "<p>Иә, пайдаланушы таңдайды.</p>")
@@ -3862,6 +3862,83 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual(m.fitting_items([ad("E322")], "E322 рұқсат па?", "<p>x</p>")[0], [ad("E322")])
         self.assertEqual(m.align_status("<p>✅ рұқсат</p>", [ad("E322")]), "<p>⚠️ рұқсат</p>")
         self.assertEqual(m.align_status("<p>✅ рұқсат</p>", [ad("E300", "halal")]), "<p>✅ рұқсат</p>")
+
+    def test_single_matched_company_narrows_and_cleans_title_with_top_product(self):
+        import mobile_chat as m, brand_names
+        # «Ал-Халал» 2-сөзді бренд ретінде нақты танылады, бірақ жай «халал» сөзіне сәйкес келмейді
+        al_item = {
+            "kind": "company", "id": "373#0", "title": "«Ал-Халал», «Рахат», «Тума», «Умка»",
+            "status": "active", "date_end": "02.07.2027", "region": "Алматы", "address": "Алматы",
+        }
+        stopped_1 = {
+            "kind": "company", "id": "901#0", "title": "«Muslima Halal food»",
+            "status": "revoked", "date_end": "01.01.2025", "region": "Алматы", "address": "Алматы",
+        }
+        stopped_2 = {
+            "kind": "company", "id": "902#0", "title": "«Al Halal» ЖК",
+            "status": "revoked", "date_end": "01.01.2024", "region": "Шымкент", "address": "Шымкент",
+        }
+        self.assertGreaterEqual(brand_names.brand_place(al_item, "«Ал-Халал» Докторская шұжығы халал"), 0)
+        self.assertEqual(brand_names.brand_place(al_item, "Бұл өнім халал ма?"), -1)
+
+        reply_html = (
+            "<p>✅ <b>Ал-Халал</b> өндірушісінің <b>Докторская</b> шұжығы ҚМДБ сертификатымен расталған.</p>"
+            "<ul><li>📅 <b>Мерзімі</b> — 02.07.2027 дейін.</li></ul>"
+        )
+        narrowed, asks_city = m.fitting_items([al_item, stopped_1, stopped_2], "", reply_html)
+        self.assertFalse(asks_city)
+        self.assertEqual([c["id"] for c in narrowed], ["373#0"])
+
+        # build_response: тауар карточкасы басында + 1 тазартылған мекеме карточкасы соңында бірге сақталады
+        prod = {
+            "id": "p1", "name": "Шұжық «Докторская» Ал-Халал", "org": "373",
+            "org_title": "Ал-Халал", "status": "listed", "until": "02.07.2027",
+            "weight": "400 г", "price": "", "barcode": "", "note": "", "photos": [],
+        }
+        res = self._result(
+            rich_html=reply_html,
+            items=[
+                {"id": "373#0", "type": "Мекеме", "title": "«Ал-Халал», «Рахат», «Тума», «Умка»", "status": "Белсенді", "date_end": "02.07.2027"},
+                {"id": "901#0", "type": "Мекеме", "title": "«Muslima Halal food»", "status": "Тоқтатылған", "date_end": "01.01.2025"},
+                {"id": "902#0", "type": "Мекеме", "title": "«Al Halal» ЖК", "status": "Тоқтатылған", "date_end": "01.01.2024"},
+            ],
+            products=[prod],
+        )
+        got = m.build_response(res, question="")
+        self.assertEqual(len(got["products"]), 1)
+        self.assertEqual(len(got["items"]), 1)
+        self.assertEqual(got["items"][0]["id"], "373#0")
+        self.assertEqual(got["items"][0]["title"], "«Ал-Халал»")
+        self.assertFalse(got["needs_city"])
+
+    def test_maybe_attach_photo_product_picks_single_exact_product(self):
+        import agent_core, agent_tools, org_catalog
+        p_dok = {"id": "p_dok", "name": "Вареная колбаса Докторская", "org": "373", "org_title": "Ал-Халал", "status": "listed", "until": "02.07.2027", "weight": "400 г", "price": "", "barcode": "", "note": "", "photos": []}
+        p_ser = {"id": "p_ser", "name": "Сервелат Мусульманский", "org": "373", "org_title": "Ал-Халал", "status": "listed", "until": "02.07.2027", "weight": "400 г", "price": "", "barcode": "", "note": "", "photos": []}
+
+        # 1) ctx.products ішінде бір мекеменің бірнеше тауары болса -> дәл суреттегі 1 тауарға ықшамдайды
+        ctx1 = agent_tools.AgentToolContext(chat_id=0, lang="kz", is_mobile=True)
+        ctx1.products = [p_ser, p_dok]
+        agent_core._maybe_attach_photo_product(ctx1, "Ал-Халал «Докторская» шұжығы ҚМДБ сертификатымен расталған.", "")
+        self.assertEqual([p["id"] for p in ctx1.products], ["p_dok"])
+
+        # 2) ctx.products бос, бірақ мекеме табылған -> org_catalog ішінен дәл 1 тауарды тіркейді
+        ctx2 = agent_tools.AgentToolContext(chat_id=0, lang="kz", is_mobile=True)
+        ctx2.last_items = [{"id": "373#0", "type": "Мекеме", "title": "«Ал-Халал»", "status": "Белсенді"}]
+        with mock.patch.dict(org_catalog._S, {"checked": None, "orgs": {"373": {"t": "Ал-Халал"}}, "products": [p_dok]}), \
+                mock.patch.object(org_catalog, "org_of", return_value="373"), \
+                mock.patch.object(org_catalog, "find", return_value=[p_dok]), \
+                mock.patch.object(org_catalog, "card", side_effect=lambda p: p):
+            agent_core._maybe_attach_photo_product(ctx2, "Ал-Халал «Докторская» шұжығы халал.", "")
+        self.assertEqual([p["id"] for p in ctx2.products], ["p_dok"])
+
+    def test_format_notes_require_icons_and_unverified_qmdb_seal_warning(self):
+        import mobile_chat
+        for note in (mobile_chat.FORMAT_NOTE, mobile_chat.FORMAT_NOTE_RU):
+            self.assertIn("2–4", note)
+            self.assertIn("4–7", note)
+            self.assertIn("<blockquote>⚠️", note)
+            self.assertIn("1511", note)
 
     def test_comparison_table_of_additives_is_kept(self):
         import mobile_chat
@@ -5301,7 +5378,7 @@ class TestOrgCatalog(unittest.TestCase):
         res = N(rich_html="<p>Zigi Cola да, Natige де халал.</p>", fallback_html="", plain_summary="", tools_called=[], needs_location_button=False, needs_city_clarification=True, products=ctx.products,
                 items=[{"id": "4", "type": "Мекеме", "title": "«Zigi Cola»", "status": "Белсенді"}, {"id": "2", "type": "Мекеме", "title": "«Natige»", "status": "Белсенді"}])
         got = mobile_chat.build_response(res, "Zigi cola мен Natige халал ма?")
-        self.assertEqual(([i["title"] for i in got["items"]], len(got["products"]), got["needs_city"]), (["«Natige»"], 1, False))
+        self.assertEqual(([i["title"] for i in got["items"]], len(got["products"]), got["needs_city"]), (["«Zigi Cola»", "«Natige»"], 1, False))
 
     def test_place_tags_enrich_map_search_without_phones(self):
         """Карта іздеуіне ҚМДБ санаты мен зерттелген паспорттың тауар кілт сөздері қосылады, бірақ телефон ешқашан шықпайды."""

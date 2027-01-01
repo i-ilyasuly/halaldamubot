@@ -17,13 +17,13 @@ export const placeItem = (p: PlaceDetail): ListItem => ({ title: p.title, sub: p
 
 /** Мекемелер тізімінің карточкасы: чатта да, карта бетінің тізімінде де осы, сондықтан дизайны қашан да бірдей (Патша, 2026-12-29).
  *  Нөмірі карточканың сыртында, сол жағында, ортасында, фонсыз (Патша, 2026-12-28). */
-export function ListCard({ n, item, onPress }: { n: number; item: ListItem; onPress?: () => void }) {
+export function ListCard({ n, item, onPress }: { n?: number; item: ListItem; onPress?: () => void }) {
   const { c } = useTheme();
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${n}. ${item.title}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={n !== undefined ? `${n}. ${item.title}` : item.title} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       {({ pressed }) => (
         <>
-          <Text allowFontScaling={false} style={{ minWidth: 16, textAlign: 'center', ...type.heading, color: c.textSecondary }}>{n}</Text>
+          {n !== undefined ? <Text allowFontScaling={false} style={{ minWidth: 16, textAlign: 'center', ...type.heading, color: c.textSecondary }}>{n}</Text> : null}
           <View style={{ flex: 1, padding: 10, borderRadius: 18, backgroundColor: pressed ? c.bgSurface2 : c.bgSurface }}>
             {item.place ? <PlaceHead title={item.title} sub={item.sub} kind={item.kind} {...item.place} /> : (
               <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 4 }}>

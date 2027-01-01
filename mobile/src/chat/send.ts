@@ -30,9 +30,9 @@ const START_KM = 2; // екі тізімде де бар
 const running = new Map<string, AbortController>();
 const bot = (m: Partial<Message>): Message => ({ id: uid(), role: 'assistant', text: '', ...m });
 
-// Нәтижелер: біреу болса — толық карточка, көп болса — таңдау тізімі.
+// Нәтижелер: бір қоспа болса — толық карточка, ал мекеме(лер) — нөмірсіз не тізімді ListCard (басқанда мекеме беті ашылады).
 function results(items: AgentItem[]): Partial<Message> {
-  if (items.length === 1) return { card: toCardModel(items[0]) };
+  if (items.length === 1 && items[0].kind !== 'company') return { card: toCardModel(items[0]) };
   return items.length ? { choices: items } : {};
 }
 

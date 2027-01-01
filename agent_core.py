@@ -1233,7 +1233,7 @@ def _select_model_tier(
         return "smart", "medium"
     if is_complex or is_fatwa or suppress_promo or is_concept:
         return "smart", "low"
-    if is_dialog_only or (comp == "simple" and (bool(found) or len(txt) <= 80)):
+    if is_dialog_only:
         return "fast", "minimal"
     return "fast", "low"
 
@@ -1517,13 +1517,17 @@ def run_halal_agent(
     if image_bytes and not clean_text:
         if look_first:
             clean_text = (
-                "Пользователь отправил фото. Если на фото витрина/полка с несколькими товарами или меню — проверь все различимые бренды и подскажи лучшие сертифицированные варианты. "
-                "Если на фото состав продукта — вызови analyze_ingredient_list с распознанным составом и объясни сложные термины простыми словами. "
-                "Если один товар, заведение или штрих-код — проверь по базе ДУМК «Халал Даму»."
+                "Пользователь отправил фото. "
+                "1) Если на фото конкретный упакованный товар или блюдо с названием бренда/продукта — ОБЯЗАТЕЛЬНО сначала вызови `search_studied_products` с названием бренда и товара (например, 'Ал-Халал Докторская'), а при необходимости и `search_qmdb_companies`. "
+                "2) Если на фото витрина/полка с несколькими товарами или меню — проверь различимые бренды и выдели сертифицированные варианты. "
+                "3) Если на фото состав продукта — вызови `analyze_ingredient_list` с распознанным составом и объясни сложные термины простыми словами. "
+                "4) Внимательно проверь знак ДУМК «Халал Даму» (QMDB HALAL) на упаковке: если знак виден и сертификат подтверждён в базе как активный — отметь это в совете; если знак ДУМК напечатан на упаковке, но бренд/товар НЕ найден в официальной базе или сертификат истёк/приостановлен — ОБЯЗАТЕЛЬНО предупреди пользователя в блоке `<blockquote>⚠️ ...</blockquote>`!"
                 if lang == "ru"
-                else "Пайдаланушы сурет жіберді. Егер суретте дүкен сөресі (бірнеше бренд) немесе кафе мәзірі болса — көрініп тұрған брендтерді қатар тексеріп, ең сенімді сертификатты таңдауды көрсет. "
-                     "Егер қаптаманың құрамы болса — оқылған құрамға analyze_ingredient_list шақырып, қиын химиялық сөздерді қарапайым тілмен түсіндір. "
-                     "Бір тауар, мекеме не штрих-код болса — ҚМДБ «Халал Даму» базасынан тексеріп бер."
+                else "Пайдаланушы сурет жіберді. "
+                     "1) Егер суретте нақты қапталған тауар немесе бренд пен өнім атауы көрінсе — МІНДЕТТІ түрде алдымен `search_studied_products` құралына бренд пен тауар атауын бірге беріп тексер (мысалы, 'Ал-Халал Докторская'), қажет болса `search_qmdb_companies` те шақыр. "
+                     "2) Егер суретте дүкен сөресі (бірнеше бренд) немесе кафе мәзірі болса — көрініп тұрған брендтерді қатар тексеріп, ең сенімді сертификатты таңдауды көрсет. "
+                     "3) Егер қаптаманың құрамы болса — оқылған құрамға `analyze_ingredient_list` шақырып, қиын химиялық сөздерді қарапайым тілмен түсіндір. "
+                     "4) Қаптамада ҚМДБ «Халал Даму» (QMDB HALAL) дөңгелек белгісі бар-жоғын мұқият қара: егер белгі көрініп тұрып базада белсенді болып расталса — кеңес блогында соны атап өт; ал ҚМДБ белгісі қаптамада тұрып, бірақ бренд/өнім ресми базадан табылмаса не мерзімі өткен/тоқтатылған болса — МІНДЕТТІ түрде `<blockquote>⚠️ ...</blockquote>` блогымен ашық ескерту жаса!"
             )
         else:
             clean_text = (
@@ -1821,7 +1825,9 @@ def run_halal_agent(
                     rich_html = f"{rich_html}\n<hr/>\n{hybrid_card}"
                     fallback_html = _html_to_compact_telegram_html(rich_html)
 
-            if look_first and not image_bytes and clean_text:
+            if look_first and image_bytes:
+                _maybe_attach_photo_product(ctx, plain_summary, clean_text)
+            elif look_first and not image_bytes and clean_text:
                 _maybe_attach_post_alternatives(ctx, clean_text)
 
             plain_summary = _append_structured_ids_to_summary(plain_summary, ctx.last_items, ctx.products)
@@ -1870,6 +1876,60 @@ def run_halal_agent(
         except Exception:
             pass
     return _answer_from_base(ctx, found, auto_blacklist_warning, lang) if look_first and clean_text and not image_bytes else None
+
+
+def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
+    """Суреттегі нақты өнім зерттелген базада бар болса, жауап басына ДӘЛ СОЛ 1 өнім карточкасын тіркейді (<1 мс)."""
+    try:
+        import org_catalog
+
+        blob = f"{plain_summary or ''} {clean_text or ''}".strip()
+        blob_toks = set(org_catalog._tokens(blob))
+        quoted_toks = set(org_catalog._tokens(" ".join(re.findall(r"[«\"']([^»\"']{2,60})[»\"']", plain_summary or ""))))
+
+        def _score_card(c):
+            ntoks = set(org_catalog._tokens(c.get("name") or ""))
+            q_hit = len(ntoks & quoted_toks)
+            b_hit = len(ntoks & blob_toks)
+            has_photo = 1 if c.get("photos") else 0
+            return (q_hit, b_hit, has_photo, -len(c.get("name") or ""))
+
+        # 1) Егер модель search_studied_products шақырып, бір мекемеден бірнеше өнім қайтарса — суреттегі дәл 1 өнімді қалдырамыз
+        if ctx.products:
+            orgs_present = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
+            if len(orgs_present) == 1 and len(ctx.products) > 1:
+                best = max(ctx.products, key=_score_card)
+                ctx.products = [best]
+            return
+
+        # 2) Егер модель тек search_qmdb_companies шақырып, тауар базасын қарамай қалса — RAM-нан дәл өнімді табамыз
+        if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+            org_catalog.ready()
+        if not org_catalog._S.get("products"):
+            return
+        org_keys = []
+        active_items = [it for it in (ctx.last_items or []) if "Белсенді" in str(it.get("status") or "") or str(it.get("status") or "") == "active"]
+        ordered_items = active_items + [it for it in (ctx.last_items or []) if it not in active_items]
+        for it in ordered_items:
+            ok = org_catalog.org_of(it.get("id"))
+            if ok and ok not in org_keys:
+                org_keys.append(ok)
+        for ok in org_catalog.orgs_in(blob):
+            if ok not in org_keys:
+                org_keys.append(ok)
+        if not org_keys:
+            return
+
+        # Жауаптағы нақты атаулар (тырнақшадағылар бірінші) арқылы дәл өнімді іздейміз
+        quoted_str = " ".join(re.findall(r"[«\"']([^»\"']{2,60})[»\"']", plain_summary or ""))
+        search_q = f"{quoted_str} {(plain_summary or '')[:220]}".strip()
+        hits = org_catalog.find(search_q, org_keys[:2], limit=4)
+        if hits:
+            cards = [org_catalog.card(p) for p in hits]
+            best = max(cards, key=_score_card)
+            ctx.products = [best]
+    except Exception as e:
+        print(f"[agent_core] _maybe_attach_photo_product error: {e}")
 
 
 def _maybe_attach_post_alternatives(ctx, clean_text: str):

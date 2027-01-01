@@ -413,7 +413,29 @@ export default function ChatScreen() {
       router.navigate('/places');
     },
     onRetry: () => { void retry(id); },
-    onPick: (i) => choose(id, i),
+    onPick: (i) => {
+      if (i.kind === 'company') {
+        Keyboard.dismiss();
+        const tone = i.status === 'revoked' ? 'haram' : i.status === 'expired' ? 'expired' : i.status === 'active' ? 'halal' : 'warn';
+        const end = i.status === 'revoked' ? '' : i.date_end;
+        placePageStore.open({
+          id: i.id,
+          title: i.title,
+          subtitle: i.address || i.region || '',
+          cert: end || '',
+          tone,
+          badge: '',
+          address: i.address || i.region || undefined,
+          image: i.image_url || undefined,
+          until: end ? t('place.until', { d: end }) : undefined,
+          lat: i.lat ?? undefined,
+          lon: i.lon ?? undefined,
+        });
+        router.push({ pathname: '/place', params: { id: i.id } });
+        return;
+      }
+      choose(id, i);
+    },
     onScan: () => router.navigate('/scanner'),
     onReport: (m) => setReportTarget(m ?? null),
     onFeedback: handleFeedback,

@@ -131,10 +131,11 @@ function Choices({ items, onPick, onNearest }: { items: AgentItem[]; onPick: (i:
     <View style={{ gap: 8 }}>
       {shown.map((it, i) => {
         const kind = toCardModel(it).kind ?? 'none';
-        if (it.kind !== 'company') return <ListCard key={`${it.id}-${i}`} n={i + 1} item={{ title: it.title, sub: it.name, kind }} onPress={() => onPick(it)} />;
+        const num = items.length > 1 ? i + 1 : undefined;
+        if (it.kind !== 'company') return <ListCard key={`${it.id}-${i}`} n={num} item={{ title: it.title, sub: it.name, kind }} onPress={() => onPick(it)} />;
         const at = branches ? branchParts(it.address || it.region).name : '';
         const sub = [it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx), rowAddress(it.address || it.region), at].filter(Boolean).join(' · ');
-        return <ListCard key={`${it.id}-${i}`} n={i + 1} onPress={() => onPick(it)}
+        return <ListCard key={`${it.id}-${i}`} n={num} onPress={() => onPick(it)}
           item={{ title: it.title, sub, kind, place: { image: it.image_url || undefined, until: it.date_end && kind !== 'stopped' ? t('place.until', { d: it.date_end }) : undefined } }} />;
       })}
       {shown.length < items.length ? <OutlineButton small label={t('place.more', { n: items.length - shown.length })} onPress={() => setAll(true)} /> : null}
@@ -249,7 +250,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         {m.comparison && doneTyping ? <VsComparisonCard comparison={m.comparison} onOpenOrg={a.onOpenOrg} /> : null}
         {m.xray?.length && doneTyping ? <IngredientXrayBar items={m.xray} /> : null}
         {m.card && (!m.html || doneTyping) ? <AnswerCard m={m.card} a={acts} /> : null}
-        {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
+        {m.choices && (!m.html || doneTyping) ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
