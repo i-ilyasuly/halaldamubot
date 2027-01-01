@@ -4922,13 +4922,14 @@ class TestOrgCatalog(unittest.TestCase):
         self.assertEqual(self.c.live_status(cookie, self.TODAY), ("listed", "03.11.2027"))
         self.assertEqual(self.c.live_status(cookie, "2027-11-04")[0], "expired")
         self.assertEqual(self.c.live_status(cookie, self.TODAY, {"certificate_expires_iso": "2027-11-03", "is_stopped": True})[0], "expired")
-        self.assertEqual(self.c.live_status(dict(cookie, h="expired"), self.TODAY)[0], "unlisted")  # ұзарған, бірақ тізімі қайта қаралмаған
+        self.assertEqual(self.c.live_status(dict(cookie, h="expired"), self.TODAY)[0], "listed")    # ҚМДБ бүтін мекемеге береді: сертификат белсенді -> жарамды
         self.assertEqual(self.c.live_status(dict(cookie, q="99"), self.TODAY), ("unclear", ""))     # жазбасы жоқ: растай алмаймыз
-        self.assertEqual(self.c.live_status(self.c._S["products"]["p3"], self.TODAY), ("pork", ""))
+        self.assertEqual(self.c.live_status(self.c._S["products"]["p3"], self.TODAY), ("pork", "")) # ішкі аудитте бастапқы мәртебесі сақталады
 
     def test_products_are_found_in_both_languages(self):
         for q, want in {"Natige сүті халал ма?": ["Молоко 3,2% натиже"], "Нәтиже печеньесі": ["Печенье Natige Pro творожное"], "молоко натиже халяль?": ["Молоко 3,2% натиже"],
-                        "зиги кола халал ма": ["Zigi Cola"], "Zigi анар": ["Zigi-Zagi гранат"], "алтын дала пельмен халал ма?": ["Пельмени «Алтын дала» говядина/свинина"],
+                        "зиги кола халал ма": ["Zigi Cola"], "Zigi анар": ["Zigi-Zagi гранат"],
+                        "алтын дала пельмен халал ма?": [], "акнар арман пельмен халал ма?": ["Пельмени «Арман»"],
                         "Natige халал ма?": [], "сүт халал ма?": [], "пельмен": [], "Рахат шоколады": [], "Желатин халал ма?": [], "Natige айфон": []}.items():
             self.assertEqual(self.names(q), want, q)
         self.assertEqual({p["o"] for p in self.c.find("пельмен мен сүт", ["natige", "aknar-kulinar"], 2)}, {"natige", "aknar-kulinar"})
@@ -4941,9 +4942,9 @@ class TestOrgCatalog(unittest.TestCase):
 
     def test_look_gives_the_model_only_what_is_known(self):
         res, cards = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)
-        self.assertEqual([c["status"] for c in cards], ["pork", "unlisted"])  # шошқа еті көрсетілгені бірінші
+        self.assertEqual([c["status"] for c in cards], ["listed"])  # шошқа еті жасырылады, бүтін мекеме сертификаты бар тауар халал
         self.assertNotIn("companies", res)  # тек сұралған тауарлар: мекеменің жалпы санағы шатастырады
-        self.assertEqual(sum(res["products_by_status"].values()), 2)
+        self.assertEqual(sum(res["products_by_status"].values()), 1)
         self.assertTrue(cards[0]["photos"][0].endswith("/aknar-kulinar/ab12"))
         res, cards = self.c.look("Natige қай жылы құрылған?", today=self.TODAY)
         self.assertEqual((cards, res["companies"][0]["facts"][1:]), ([], ["Құрылған жылы: 2009", "Instagram: @natige"]))  # «Табылмады» мен телефон берілмейді
@@ -4955,34 +4956,34 @@ class TestOrgCatalog(unittest.TestCase):
         check = lambda i, product="": self.c.brand_check(i, "", product, self.TODAY)
         self.assertEqual((check("c_1")["verdict"], check("c_1")["total"]), ("mixed", 3))
         seen = lambda names, product="", i="": self.c.brand_check(i, names, product, self.TODAY)
-        got = seen("Алтын Дала", "Тұшпара", "900")  # 900 — базадағы аттас басқа мекеме
-        self.assertEqual((got["org"], got["verdict"], got["named"]), ("aknar-kulinar", "pork", False))
         got = seen("АРМАН , Акнар", "тұлпара пельмені", "901")
-        self.assertEqual((got["verdict"], got["named"], got["qmdb_id"], [p["name"] for p in got["products"]]), ("unlisted", True, "3", ["Пельмени «Арман»"]))
+        self.assertEqual((got["verdict"], got["named"], got["qmdb_id"], [p["name"] for p in got["products"]]), ("ok", True, "3", ["Пельмени «Арман»"]))
         self.assertEqual(seen("Natige , SÜT", "milk")["verdict"], "expired")
         self.assertIsNone(seen("Рахат", "шоколад"))
         self.assertEqual((check("2", "печенье")["verdict"], len(check("2", "печенье")["products"])), ("ok", 1))
-        self.assertEqual(check("3")["verdict"], "pork")
+        self.assertEqual(check("3")["verdict"], "ok")
         self.assertIsNone(check("77"))
         import agent_core
         from brand_names import BrandIndex
         base = [{"id": "3", "title": "«Акнар»"}, {"id": "900", "title": "«Алтын Дала»"}, {"id": "901", "title": "«Арман»"}]
         with mock.patch.dict("db_core.CACHE", {"companies": base}), mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex(base)):
-            self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed", "3": "pork", "900": "pork"})  # «4» (Zigi-Zagi) тек қара суы («Zigi Su вода») үшін ескертуге түспейді; аттас мекемеге де «халал» делінбейді
+            self.assertEqual(self.c.careful_brands(self.TODAY), {"1": "mixed", "2": "mixed"})  # тек мерзімі өткен өнімі бар Natige ғана ескертіледі
         with mock.patch.dict("db_core.CACHE", {"companies_by_id": {"50": {"id": "50", "source_ids": ["3", "50"]}, "3": {"id": "50"}}}):
             self.assertEqual((self.c.org_of("c_50#b2"), self.c.org_of("51"), self.c.org_of("")), ("aknar-kulinar", "", ""))  # бірнеше жазбасы біріктірілген мекеме
-            with mock.patch.object(agent_core, "_brand_index", return_value=BrandIndex([])):
-                self.assertEqual(self.c.careful_brands(self.TODAY)["50"], "pork")
         self.assertEqual(self.c.verdict([{"h": "restaurant", "q": "4"}, {"h": "none", "q": ""}], self.TODAY), "ok")  # мейрамханадағы бөтен сусын
         self.assertEqual(self.c.verdict([], self.TODAY), "")
 
     def test_company_with_pork_goods_is_never_answered_without_a_warning(self):
-        """«Бижан халал ма?»: сертификаты бар, ал кей тауарында шошқа еті жазылған. Сұраққа қандай тауар түссе де, ескерту бірге беріледі."""
+        """ҚМДБ бүтін мекемеге сертификат береді: шошқа еті деп белгіленгендер қоғамдық беттерден жасырылады, бірақ ішкі аудитте сақталады."""
         for q in ("Акнар Кулинар халал ма?", "Акнар Кулинар Арман пельмені"):
             res = self.c.look(q, today=self.TODAY)[0]
-            self.assertIn("шошқа еті", " ".join(res["warning"]), q)
-        self.assertIn("свинина", " ".join(self.c.look("Акнар Кулинар халяль?", lang="ru", today=self.TODAY)[0]["warning"]))
+            self.assertNotIn("warning", res, q)
+        self.assertNotIn("warning", self.c.look("Акнар Кулинар халяль?", lang="ru", today=self.TODAY)[0])
         self.assertNotIn("warning", self.c.look("Natige халал ма?", today=self.TODAY)[0])
+        hidden = self.c.hidden_audit_products("aknar-kulinar")
+        self.assertEqual(len(hidden), 1)
+        self.assertEqual(hidden[0]["original_status"], "pork")
+        self.assertIn("Алтын дала", hidden[0]["name"])
 
     def test_only_a_newly_published_org_is_read_again(self):
         import types
@@ -5042,7 +5043,7 @@ class TestOrgCatalog(unittest.TestCase):
             st, p = mobile_search.barcode("4870000000012")
         self.assertEqual((st, p["match"], p["products"][0]["name"], p["candidates"][0]["status"]), (200, "product", "Молоко 3,2% натиже", "expired"))
         with mock.patch.object(self.c, "ready", return_value=True), mock.patch("db_core.load_cache"), mock.patch.object(self.c, "by_barcode", return_value=self.c._S["products"]["p4"]):
-            self.assertEqual(mobile_search.barcode("4870000000012")[1]["candidates"][0]["status"], "unknown")  # расталмағаны ескі нұсқада да «халал» болмайды
+            self.assertEqual(mobile_search.barcode("4870000000012")[1]["candidates"][0]["status"], "active")  # бүтін мекеме сертификаты белсенді -> халал
 
     def test_company_search_knows_the_studied_spelling(self):
         """База «Natige» деп сақтаған, модель «Нәтиже» деп іздеді: «сертификаты жоқ» деген жауап шықпайды."""
@@ -5171,8 +5172,8 @@ class TestOrgCatalog(unittest.TestCase):
         import base_answer
         res, _ = self.c.look("Акнар пельмені халал ма?", today=self.TODAY)
         html_text = base_answer.compose([{"tool": "search_studied_products", "args": {}, "result": res}])
-        self.assertIn("дүкенде атауында не құрамында шошқа еті бар деп жазылған", html_text)
-        self.assertNotIn("халал:", html_text)
+        self.assertIn("халал:", html_text)
+        self.assertNotIn("шошқа еті", html_text)
 
 
 class TestSwappedCoordinates(unittest.TestCase):
@@ -5737,10 +5738,9 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(p1["cert_number"], "000255")
             self.assertEqual(p1["cover_photo"], "https://halaldamu.kz/logo-bahandi.png")
             self.assertEqual(p1["logo_url"], "https://halaldamu.kz/logo-bahandi.png")
-            self.assertEqual(p1["counts"]["certified"], 1)
-            self.assertEqual(p1["counts"]["uncertified"], 1)
-            self.assertEqual(p1["alert"]["level"], "warn")
-            self.assertEqual(p1["alert"]["filter"], "uncertified")
+            self.assertEqual(p1["counts"]["certified"], 2)
+            self.assertEqual(p1["counts"]["uncertified"], 0)
+            self.assertIsNone(p1["alert"])
             self.assertEqual(len(p1["branches"]), 1)
             self.assertEqual(p1["address"], "Алматы, Абай даңғ., 44")
             self.assertFalse(any("701" in f["value"] or f["name"] in ("БСН", "Бағасы") for f in p1["fields"]))
@@ -5750,11 +5750,14 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertEqual(st2, 200)
             self.assertEqual(p2["variant"], "manufacturer")
             self.assertEqual(p2["cert_number"], "000128")
-            self.assertEqual(p2["counts"]["pork"], 1)
-            self.assertEqual(p2["alert"]["level"], "pork")
-            self.assertEqual(p2["alert"]["filter"], "pork")
-            self.assertIn("Шошқа еті", p2["alert"]["title"])
-            self.assertIn("Шошқа еті қайсысында?", p2["suggestions"])
+            self.assertEqual(p2["counts"]["pork"], 0)
+            self.assertEqual(len(p2["products"]), 1)
+            self.assertIsNone(p2["alert"])
+            self.assertNotIn("Шошқа еті қайсысында?", p2["suggestions"])
+            # Жасырын аудитте бастапқы pork жазбасы сақталып тұрады
+            hidden_rokos = org_catalog.hidden_audit_products("rokos")
+            self.assertEqual(len(hidden_rokos), 1)
+            self.assertEqual(hidden_rokos[0]["id"], "r2")
 
             with mock.patch("db_core.load_cache"), \
                  mock.patch("org_catalog.ready", return_value=True), \
@@ -5765,14 +5768,16 @@ class TestScannerUpgrades(unittest.TestCase):
                 self.assertEqual(ttl, 120)
 
             # Атау айырмашылығынан org_products-ке байланбай қалған orgs/{key}.photos суреті қалпына келеді
+            products["r1"]["f"] = []
+            org_catalog._install(orgs, products)
             org_catalog._DETAIL_CACHE["rokos"] = (time.monotonic(), {
                 "title": "Рокос", "qmdb_ids": ["470"],
-                "photos": [{"id": "abcd1234", "product": "РОКОС ГУРМАН СВИНИНА 400ГР П/П", "barcode": ""}],
+                "photos": [{"id": "abcd1234", "product": "РОКОС КОЛБАСА ВАРЕНАЯ ГОВЯЖЬЯ 1 КГ", "barcode": ""}],
             })
             st3, p3 = org_catalog.org_detail(None, "470", lang="kz", today="2026-12-31", snapshot_items=snap)
             self.assertEqual(st3, 200)
-            pork_item = next(x for x in p3["products"] if x["id"] == "r2")
-            self.assertTrue(any("abcd1234" in u for u in pork_item["photos"]))
+            beef_item = next(x for x in p3["products"] if x["id"] == "r1")
+            self.assertTrue(any("abcd1234" in u for u in beef_item["photos"]))
 
             # Брендтің ресми атауын тазарту ережелері
             cases = [
@@ -5798,7 +5803,7 @@ class TestScannerUpgrades(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_comp
 
     def test_plain_drinking_water_policy_not_marked_uncertified(self):
-        """ҚМДБ қоспасыз қарапайым ауыз суға сертификат бермейді: ол «сертификатсыз» емес «water» болады; дәмді сусындар сақталады."""
+        """ҚМДБ қоспасыз қарапайым ауыз суға сертификат бермейді: ол «сертификатсыз» емес «water» болады; дәмді сусындар белсенді мекемеде халал болады."""
         import agent_tools, base_answer, db_core, org_catalog
         saved_s = dict(org_catalog._S)
         saved_cache = dict(org_catalog._DETAIL_CACHE)
@@ -5810,6 +5815,7 @@ class TestScannerUpgrades(unittest.TestCase):
             }
             orgs = {
                 "zigi-zagi": {"k": "zigi-zagi", "t": "Zigi-Zagi, Zigi-Чай, Zigi Cola", "ids": ["19901"], "at": "2026-12-30", "kz": "Сусын өндіруші.", "ru": "Производитель напитков.", "f": []},
+                "uncert-drinks": {"k": "uncert-drinks", "t": "Uncert Drinks", "ids": [], "at": "2026-12-30", "kz": "", "ru": "", "f": []},
             }
             products = {
                 "z1": {"i": "z1", "o": "zigi-zagi", "q": "19901", "n": "Zigi-Чай персик 1,25 л", "c": "Салқын шай", "w": "1,25 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
@@ -5817,15 +5823,15 @@ class TestScannerUpgrades(unittest.TestCase):
                 "z3": {"i": "z3", "o": "zigi-zagi", "q": "", "n": "Вода Sevens без газа", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
                 "z4": {"i": "z4", "o": "zigi-zagi", "q": "", "n": "Bonaqua без газа", "c": "Сусын", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
                 "z5": {"i": "z5", "o": "zigi-zagi", "q": "", "n": "Вода Sevens клубника", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
-                "z6": {"i": "z6", "o": "zigi-zagi", "q": "", "n": "Вода Sevens лайм-мята", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "z6": {"i": "z6", "o": "uncert-drinks", "q": "", "n": "Вода Sevens лайм-мята", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
             }
             org_catalog._install(orgs, products)
 
-            # Қара сулар -> 'water', ал дәмдеуішті сулар -> 'none'
+            # Қара сулар -> 'water', белсенді мекеменің дәмді сусыны -> 'listed', сертификатсыз мекеменікі -> 'none'
             self.assertEqual(org_catalog.live_status(products["z2"], "2026-12-31")[0], "water")
             self.assertEqual(org_catalog.live_status(products["z3"], "2026-12-31")[0], "water")
             self.assertEqual(org_catalog.live_status(products["z4"], "2026-12-31")[0], "water")
-            self.assertEqual(org_catalog.live_status(products["z5"], "2026-12-31")[0], "none")
+            self.assertEqual(org_catalog.live_status(products["z5"], "2026-12-31")[0], "listed")
             self.assertEqual(org_catalog.live_status(products["z6"], "2026-12-31")[0], "none")
             self.assertFalse(org_catalog.is_plain_water({"n": "Суп куриный", "c": "Тағам", "t": ""}))
             self.assertFalse(org_catalog.is_plain_water({"n": "Суши Филадельфия", "c": "Суши", "t": ""}))
@@ -5860,7 +5866,7 @@ class TestScannerUpgrades(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_comp
 
     def test_example_cards_and_inline_rich_html_sanitization(self):
-        """Контраст мысал карточкалары (қара су vs сертификатты сусын, аралас шошқа цехы) және <cards>/<org> санитайзері."""
+        """Контраст мысал карточкалары (қара су vs сертификатты сусын) және <cards>/<org>/<next> санитайзері."""
         import agent_core, mobile_chat, org_catalog, db_core
         saved_s = dict(org_catalog._S)
         saved_cache = dict(org_catalog._DETAIL_CACHE)
@@ -5889,22 +5895,29 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertIn("water", w_statuses)
             self.assertIn("listed", w_statuses)
 
+            # ҚМДБ саясаты бойынша шошқа еті карточкалары қоғамдық бетке шықпайды
             p_cards = org_catalog.example_cards(topic="mixed_pork", query="Бір брендтің барлық тауары халал ма?", limit=4, today="2026-12-31")
-            p_statuses = {c["status"] for c in p_cards}
-            self.assertIn("listed", p_statuses)
-            self.assertIn("pork", p_statuses)
+            self.assertEqual(p_cards, [])
 
             raw_html = (
                 '<p><org id="zigi-zagi">Zigi-Zagi</org> қарапайым суына сертификат қажет емес:</p>\n'
                 '<cards ids="z2, z1"/>\n'
                 '<cards ids="bad<script>"/>\n'
-                '<p>Ал <org id="bad/id">бөтен</org> тег тазаланады.</p>'
+                '<p>Ал <org id="bad/id">бөтен</org> тег тазаланады.</p>\n'
+                '<next>Zigi-Zagi құрамы қандай? | Басқа халал сусындар | Tassay-мен салыстыр</next>'
             )
+            cleaned_next, extracted_next = agent_core._extract_next_suggestions(raw_html)
+            self.assertNotIn("<next", cleaned_next)
+            self.assertEqual(extracted_next, ["Zigi-Zagi құрамы қандай?", "Басқа халал сусындар", "Tassay-мен салыстыр"])
             rich, compact, plain = agent_core.sanitize_agent_html(raw_html)
             self.assertIn('<org id="zigi-zagi">Zigi-Zagi</org>', rich)
             self.assertIn('<cards ids="z2,z1"/>', rich)
             self.assertNotIn("bad<script>", rich)
             self.assertNotIn('id="bad/id"', rich)
+            self.assertNotIn("<next", rich)
+            self.assertNotIn("Tassay-мен салыстыр", rich)
+            self.assertNotIn("Tassay-мен салыстыр", compact)
+            self.assertNotIn("Tassay-мен салыстыр", plain)
             # Telegram fallback HTML-де <cards> пен <org> тегтері қалмайды (100% кері үйлесімділік)
             self.assertNotIn("<cards", compact)
             self.assertNotIn("<org", compact)
@@ -5972,7 +5985,7 @@ class TestScannerUpgrades(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_comp
 
     def test_ingredient_xray_vs_comparison_and_mobile_suggestions(self):
-        """Құрам рентгені (X-Ray), екі брендті VS салыстыру, smalltalk vs талқылау маршруты және жалғастырушы сұрақ чиптері."""
+        """Құрам рентгені (X-Ray), екі брендті VS салыстыру, smalltalk vs талқылау маршруты және контекстік ЖИ ұсыныстары."""
         import agent_core, agent_tools, mobile_chat, org_catalog, db_core
         saved_s = dict(org_catalog._S)
         saved_cache = dict(org_catalog._DETAIL_CACHE)
@@ -6013,9 +6026,9 @@ class TestScannerUpgrades(unittest.TestCase):
                 tools["compare_halal_items"]("Бренд А", "Бренд Б")
             self.assertIsNotNone(ctx.comparison)
             self.assertEqual(ctx.comparison["left"]["title"], "Бренд А")
-            self.assertTrue(ctx.comparison["left"]["pure_facility"])
+            self.assertIsNone(ctx.comparison["left"]["pure_facility"])
             self.assertEqual(ctx.comparison["right"]["title"], "Бренд Б")
-            self.assertFalse(ctx.comparison["right"]["pure_facility"])
+            self.assertIsNone(ctx.comparison["right"]["pure_facility"])
 
             tools["analyze_ingredient_list"]("су, кармин E120, E471")
             self.assertTrue(len(ctx.xray_items) >= 2)
@@ -6026,7 +6039,7 @@ class TestScannerUpgrades(unittest.TestCase):
             self.assertFalse(bool(agent_core._PURE_SMALLTALK_RE.match("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
             self.assertTrue(bool(agent_core._CONCEPT_EXAMPLE_RE.search("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
 
-            # 4) build_response: VS кестесі жойылмайды, suggestions + xray + comparison + alternatives қайтарылады
+            # 4) build_response: ЖИ генерациялаған контекстік suggestions басымдық алады, VS кестесі мен виджеттер сақталады
             res = agent_core.AgentResult(
                 rich_html="<p>Екі өндірушіні салыстырайық:</p><table><tr><th>Көрсеткіш</th><th>Бренд А</th><th>Бренд Б</th></tr><tr><td>Мәртебе</td><td>Белсенді</td><td>Аяқталған</td></tr></table>",
                 fallback_html="Екі өндірушіні салыстырайық",
@@ -6037,13 +6050,14 @@ class TestScannerUpgrades(unittest.TestCase):
                 alternatives=[org_catalog.card(products["a1"], "2026-12-31")],
                 comparison=ctx.comparison,
                 xray_items=ctx.xray_items,
+                suggestions=["Бренд А-ның сүт өнімдері қандай?", "Бренд Б сертификатын жаңартты ма?"],
             )
             payload = mobile_chat.build_response(res, question="Бренд А мен Бренд Б салыстыр", lang="kz")
             self.assertIn("<table", payload["html"])
             self.assertEqual(payload["comparison"]["left"]["title"], "Бренд А")
             self.assertEqual(len(payload["alternatives"]), 1)
             self.assertTrue(len(payload["xray"]) >= 2)
-            self.assertTrue(1 <= len(payload["suggestions"]) <= 3)
+            self.assertEqual(payload["suggestions"], ["Бренд А-ның сүт өнімдері қандай?", "Бренд Б сертификатын жаңартты ма?"])
         finally:
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)

@@ -7,7 +7,7 @@ import { api, ApiItem, ApiPlace } from '../../src/api/client';
 import { kindOf } from '../../src/components/AnswerCard';
 import { Icon } from '../../src/components/Icon';
 import { OptionSheet } from '../../src/components/OptionSheet';
-import { toPlaceDetail } from '../../src/places/mapPlaces';
+import { fmtDist, toPlaceDetail } from '../../src/places/mapPlaces';
 import { currentLocation, knownLocation } from '../../src/chat/send';
 import { useTheme } from '../../src/theme/useTheme';
 import { useTopInset } from '../../src/theme/useTopInset';
@@ -51,6 +51,13 @@ function farPlace(it: ApiItem): PlaceDetail | null {
   return { ...toPlaceDetail(p), dist: undefined, subtitle: [it.region, it.address].filter(Boolean).join(' · ') };
 }
 
+// Нақты GPS орнынан қашықтықты қайта есептеу («Жақыннан» сүзгісі қай қаланы қарап тұрса да пайдаланушының өз орнына жақынын бірінші қояды).
+function withRealDist(p: PlaceDetail, loc: { lat: number; lon: number } | null): PlaceDetail {
+  if (!loc || typeof p.lat !== 'number' || typeof p.lon !== 'number') return p;
+  const m = metres(loc, { lat: p.lat, lon: p.lon });
+  return { ...p, m, dist: fmtDist(m) };
+}
+
 // Толық экран карта: жоғарыда іздеу, санаттар мен сүзгілер, төменде таңдалған орын, екі шетінде тізім, компас, zoom және «менің орным».
 export default function Places() {
   const { c, scheme } = useTheme();
@@ -58,6 +65,8 @@ export default function Places() {
   const space = useTabSpace();
   const demo = useMemo(isDemo, []);
   const [list, setList] = useState<PlaceDetail[]>([]); // қала бойынша барлық мекеме, жақыннан алысқа
+  const [homeList, setHomeList] = useState<PlaceDetail[]>([]); // пайдаланушының өз нақты GPS орны маңындағы мекемелер
+  const homeLoading = React.useRef(false);
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'denied' | 'nofix' | 'empty' | 'error'>('idle');
   const [pick, setPick] = useState<PlaceDetail | null>(() => placesStore.get()[placesStore.selected()] ?? null);
@@ -110,7 +119,9 @@ export default function Places() {
         base.current = loc ?? null;
         loaded.current = want;
         setFetchedAt(want === ALL_KZ ? null : { lat: from.lat, lon: from.lon });
-        setList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(own(p))));
+        const mapped = [...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(own(p)));
+        setList(mapped);
+        if (loc && !want) setHomeList(mapped);
         setStatus(r.items.length ? 'idle' : 'empty');
       }
     } catch { setStatus('error'); }
@@ -137,6 +148,27 @@ export default function Places() {
     } catch { setStatus('error'); }
     loading.current = false;
   }, [mapView, me]);
+
+  // «Жақыннан» басылғанда пайдаланушының өз GPS орны маңындағы тізім әлі жүктелмесе (мыс. басқа қала таңдалғанда) — бірден жүктейді.
+  useEffect(() => {
+    if (!listByNear || demo || homeList.length || homeLoading.current) return;
+    let gone = false;
+    homeLoading.current = true;
+    (async () => {
+      const loc = me ?? base.current ?? (await knownLocation().catch(() => null)) ?? (await currentLocation(false).catch(() => null));
+      if (!loc || gone) { homeLoading.current = false; return; }
+      if (!me) setMe(loc);
+      try {
+        const r = await api.places(loc.lat, loc.lon, 30, 5000, undefined, undefined, true);
+        if (!gone) {
+          base.current = loc;
+          setHomeList([...r.items, ...(r.unplaced ?? [])].map((p) => toPlaceDetail(p)));
+        }
+      } catch {}
+      homeLoading.current = false;
+    })();
+    return () => { gone = true; };
+  }, [listByNear, demo, homeList.length, me]);
 
   useEffect(() => {
     if (loaded.current !== null && loaded.current !== area) {
@@ -210,7 +242,17 @@ export default function Places() {
     return () => { gone = true; clearTimeout(timer); };
   }, [query, category, activeOnly, near.length]);
   const shown = near.length ? near : far;
-  const choose = React.useCallback((p: PlaceDetail) => { Keyboard.dismiss(); setCam(null); target(p); setAsList(false); }, [target]);
+  const choose = React.useCallback((p: PlaceDetail) => {
+    Keyboard.dismiss();
+    if (!list.some((x) => x.id === p.id) && homeList.some((x) => x.id === p.id)) {
+      setList(homeList);
+      const loc = me ?? base.current;
+      if (loc) setFetchedAt(loc);
+    }
+    setCam(null);
+    target(p);
+    setAsList(false);
+  }, [homeList, list, me, target]);
   const back = React.useCallback(() => {
     Keyboard.dismiss();
     if (citySheet) { setCitySheet(false); return true; }
@@ -225,9 +267,23 @@ export default function Places() {
     return () => sub.remove();
   }, [back]));
 
-  // Карточкалар нағыз қашықтықпен: ең жақыны бірінші (Патша, 2026-12-28). Тізімде әдепкіде жарамдылары алда, не «Жақыннан».
+  // Карточкалар нағыз қашықтықпен: ең жақыны бірінші (Патша, 2026-12-28).
+  // Тізімде «Жақыннан» басылса, басқа қаланы қарап тұрса да пайдаланушының өз нақты орнына (homeList) ең жақыны бірінші тұрады.
   const cards = useMemo(() => (demo ? [DEMO] : [...shown].sort((a, b) => (a.m ?? Infinity) - (b.m ?? Infinity) || 0)), [demo, shown]);
-  const listData = useMemo(() => (listByNear ? cards : shown), [listByNear, cards, shown]);
+  const listData = useMemo(() => {
+    if (!listByNear) return shown;
+    const realLoc = me ?? base.current;
+    const seen = new Set<string>();
+    const pool: PlaceDetail[] = [];
+    for (const p of [...homeList, ...all]) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      pool.push(withRealDist(p, realLoc));
+    }
+    const filtered = filterPlaces(pool, category, query, activeOnly);
+    const source = filtered.length ? filtered : far.map((p) => withRealDist(p, realLoc));
+    return [...source].sort((a, b) => (a.m ?? Infinity) - (b.m ?? Infinity) || 0);
+  }, [listByNear, shown, me, homeList, all, category, query, activeOnly, far]);
   const idx = Math.max(0, pick ? cards.findIndex((p) => p.id === pick.id) : 0);
   const sel = cards[idx];
   const swiped = (i: number) => {
@@ -336,7 +392,7 @@ export default function Places() {
         ) : null}
       </View>
       {!asList || !kb ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 14, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: (asList ? space : Math.max(sheetH, space)) + 10, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
           <RoundButton icon={asList ? 'map' : 'list'} label={t(asList ? 'map.map' : 'map.list')} onPress={() => { tap(10); Keyboard.dismiss(); setAsList((v) => !v); }} />
           {asList ? null : (
             <View pointerEvents="box-none" style={{ gap: 10 }}>
@@ -352,7 +408,7 @@ export default function Places() {
         </View>
       ) : null}
       {asList ? null : sel ? (
-        <View pointerEvents="box-none" onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space - 4)} style={{ position: 'absolute', left: 0, right: 0, bottom: space + 4 }}>
+        <View pointerEvents="box-none" onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space - 10)} style={{ position: 'absolute', left: 0, right: 0, bottom: space - 8 }}>
           {sameBuilding.length >= 2 ? (
             <View style={{ marginHorizontal: 16, marginBottom: 4, paddingVertical: 6, paddingLeft: 10, paddingRight: 6, borderRadius: 16, backgroundColor: c.bgBase, gap: 6, boxShadow: SHADOW.lift }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 4 }}>
@@ -392,7 +448,7 @@ export default function Places() {
           />
         </View>
       ) : (
-        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space + 8)} style={{ position: 'absolute', left: 16, right: 16, bottom: space + 8, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
+        <View onLayout={(e) => setSheetH(e.nativeEvent.layout.height + space - 4)} style={{ position: 'absolute', left: 16, right: 16, bottom: space - 4, padding: 14, gap: 10, borderRadius: 18, backgroundColor: c.bgBase, alignItems: 'center' }}>
           {status === 'loading' ? <ActivityIndicator color={c.brandPrimary} /> : null}
           <Text style={{ ...type.body, color: c.textPrimary, textAlign: 'center' }}>
             {t(status === 'loading' ? 'map.loading' : status === 'denied' ? 'map.need' : status === 'empty' ? 'place.none' : status === 'error' ? 'scan.error' : status === 'nofix' ? 'map.nofix' : all.length ? 'map.nothing' : 'place.emptyMap')}

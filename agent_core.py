@@ -58,6 +58,31 @@ _VOID_TAGS = {"br", "hr", "img", "cards"}
 _DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed"}
 _SAFE_CARD_IDS_RE = re.compile(r"^[A-Za-z0-9_,#:-]{1,240}$")
 _SAFE_ORG_ID_RE = re.compile(r"^[A-Za-z0-9_#:-]{1,80}$")
+_NEXT_TAG_RE = re.compile(r"<next>([\s\S]*?)</next>", re.IGNORECASE)
+_PARTIAL_NEXT_RE = re.compile(r"<next\b[\s\S]*$|<n(?:e(?:x(?:t)?)?)?$", re.IGNORECASE)
+
+
+def _extract_next_suggestions(raw_text: str):
+    """Модельдің соңында берген <next>сұрақ 1 | сұрақ 2 | сұрақ 3</next> тегін ажыратып, мәтіннен тазалайды."""
+    s = str(raw_text or "")
+    out = []
+    for m in _NEXT_TAG_RE.finditer(s):
+        body = re.sub(r"<[^>]+>", "", m.group(1) or "")
+        body = _html.unescape(body)
+        for part in re.split(r"\s*\|\s*|\n+", body):
+            q = re.sub(r"^[\s•\-–—\d.)]+", "", part).strip(" \"'«»")
+            q = re.sub(r"\s+", " ", q).strip()
+            if 6 <= len(q) <= 68 and q.lower() not in {x.lower() for x in out}:
+                out.append(q)
+    cleaned = _NEXT_TAG_RE.sub("", s)
+    cleaned = _PARTIAL_NEXT_RE.sub("", cleaned).strip()
+    return cleaned, out[:3]
+
+
+def _strip_next_tag(raw_text: str) -> str:
+    """Тірі стрим кезінде <next>...</next> (не жартылай <nex) тегін экранға шығармай жасырады."""
+    s = _NEXT_TAG_RE.sub("", str(raw_text or ""))
+    return _PARTIAL_NEXT_RE.sub("", s)
 
 
 @dataclass
@@ -83,6 +108,7 @@ class AgentResult:
     alternatives: list = field(default_factory=list)
     comparison: dict = None
     xray_items: list = field(default_factory=list)
+    suggestions: list = field(default_factory=list)
 
 
 # Негізгі main бұтағымен толық үйлесімділік (merge кезінде өндірісте агент өздігінен қосылып кетпейді!):
@@ -613,7 +639,7 @@ def sanitize_agent_html(raw_text: str, primary_image_url: str = "", is_group: bo
     """
     Агенттің жауабын Telegram Rich HTML және ықшам fallback HTML форматына қауіпсіз түрлендіреді.
     """
-    cleaned_raw = _strip_internal_ids(raw_text)
+    cleaned_raw = _strip_internal_ids(_strip_next_tag(raw_text))
     converted = _convert_markdown_to_html(cleaned_raw)
     if not converted:
         return "", "", ""
@@ -1717,6 +1743,7 @@ def run_halal_agent(
 
             if not final_text:
                 raise RuntimeError(f"Empty final response from {model_key}")
+            final_text, next_suggestions = _extract_next_suggestions(final_text)
             final_text = fatwas.cite(final_text, ctx.sources, lang)
 
             with _COOLDOWN_LOCK:
@@ -1764,6 +1791,7 @@ def run_halal_agent(
                 alternatives=list(ctx.alternatives),
                 comparison=ctx.comparison,
                 xray_items=list(ctx.xray_items),
+                suggestions=next_suggestions if look_first else [],
             )
 
         except Exception as err:

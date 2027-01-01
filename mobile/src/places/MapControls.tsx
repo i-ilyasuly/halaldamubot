@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { font } from '../theme/fonts';
+import { STATUS_GLYPH } from '../theme/glyphs';
 import { useHue } from '../theme/hue';
+import { Glyph } from '../components/Glyph';
 import { Icon, IconName } from '../components/Icon';
 import { t } from '../i18n';
 import { dimmed, EASE } from '../theme/motion';
@@ -139,9 +141,8 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBac
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {badge ? (
             <Pressable onPress={onBadgePress} disabled={!onBadgePress} accessibilityRole="button" accessibilityLabel={t('prof.city')} hitSlop={6}
-              style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: 148, opacity: dimmed(pressed) })}>
+              style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', maxWidth: 148, opacity: dimmed(pressed) })}>
               <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>{badge}</Text>
-              {onBadgePress ? <Text style={{ fontFamily: font.medium, fontSize: 10, lineHeight: 14, color: c.textTertiary }}>▾</Text> : null}
             </Pressable>
           ) : null}
           <Icon name="search18" color={green.fg} size={19} />
@@ -151,7 +152,7 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBac
   );
 }
 
-// Санаттар + «Тек белсенді» бір көлденең қатарда: картаның бос кеңістігін жаппайды (Патша, 2026-12-30).
+// Санаттар + «Белсенді» бір көлденең қатарда: картаның бос кеңістігін жаппайды (Патша, 2026-12-30).
 const TAB = { h: 32, inset: 4 } as const;
 const BAR_H = TAB.h + 2 * TAB.inset;
 
@@ -203,11 +204,11 @@ export function CategoryBar({
               accessibilityState={{ selected: !!activeOnly }}
               hitSlop={{ top: 6, bottom: 6 }}
               style={({ pressed }) => ({
-                height: TAB.h, paddingHorizontal: 10, borderRadius: TAB.h / 2, flexDirection: 'row', alignItems: 'center', gap: 4,
+                height: TAB.h, paddingHorizontal: 10, borderRadius: TAB.h / 2, flexDirection: 'row', alignItems: 'center', gap: 5,
                 backgroundColor: activeOnly ? green.bg : 'transparent', opacity: dimmed(pressed),
               })}
             >
-              <Icon name="ok" color={activeOnly ? green.fg : c.textSecondary} size={14} />
+              <Glyph name={STATUS_GLYPH.active} color={activeOnly ? green.icon : c.textSecondary} size={15} />
               <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: activeOnly ? green.fg : c.textSecondary }}>{t('map.activeOnly')}</Text>
             </Pressable>
             <View style={{ width: 1, height: 16, backgroundColor: c.borderDefault, marginHorizontal: 3 }} />

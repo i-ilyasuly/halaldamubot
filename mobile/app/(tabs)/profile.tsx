@@ -127,7 +127,6 @@ export default function Profile() {
           <Row icon="bell" tint="orange" label={t('prof.notif')} value={t('prof.notifVal')} chevron onPress={() => { Linking.openSettings().catch(() => {}); }} />
         </Group>
         <Group title={t('prof.gData')}>
-          <Row icon="database" tint="violet" label={t('prof.data')} chevron onPress={() => router.navigate('/data')} />
           <Row icon="cloud-download" tint="teal" label={t('prof.offline')} value={off ? `${(off.bytes / 1024 / 1024).toFixed(1)} MB` : t('prof.noBase')} chevron onPress={() => router.navigate('/data')} />
         </Group>
         <Group title={t('prof.gAccount')}>

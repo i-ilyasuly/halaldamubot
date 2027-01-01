@@ -332,16 +332,24 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, 
   const placed = useChunks(clustered ? [] : points);
   const dots = useMemo(() => placed.map((p) => <Dot key={p.id} id={p.id} lat={p.lat} lon={p.lon} kind={p.kind} scheme={scheme} show={!only || only.has(p.id)} onPress={press} />), [placed, only, scheme, press]);
   if (!ready) return <MapCanvas spec={spec} width={width} height={height} radius={radius} />;
+  const initMapProp = still
+    ? { initialRegion: { latitude: still.lat, longitude: still.lon, latitudeDelta: still.dLat, longitudeDelta: still.dLon } }
+    : now.current
+      ? { initialCamera: { center: { latitude: now.current.lat, longitude: now.current.lon }, zoom: now.current.zoom, heading: now.current.heading, pitch: now.current.pitch, altitude: 0 } }
+      : !known
+        ? { initialRegion: KAZAKHSTAN }
+        : { initialCamera: cameraOf(aimOf()) };
   return (
     <View onTouchStart={lite ? undefined : () => { held.current = true; release(); }} onTouchEnd={lite ? undefined : (e) => { held.current = e.nativeEvent.touches.length > 0; }} onTouchCancel={() => { held.current = false; }} style={{ width: width as any, height, borderRadius: radius, overflow: 'hidden' }}>
       <MapView
         ref={ref}
-        // lite режимі аймақ өзгерісін елемейді, сондықтан жаңа нәтижеде қайта құрылады.
-        key={lite ? key : 'full'}
+        // lite режимі аймақ өзгерісін елемейді, ал Android Google Maps түнгіден күндізге ауысқанда стильді жаңарту үшін scheme өзгергенде қайта салынады.
+        key={lite ? `${key}-${scheme}` : `full-${scheme}`}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         style={{ flex: 1 }}
-        {...(still ? { initialRegion: { latitude: still.lat, longitude: still.lon, latitudeDelta: still.dLat, longitudeDelta: still.dLon } } : !known ? { initialRegion: KAZAKHSTAN } : { initialCamera: cameraOf(aimOf()) })}
+        {...initMapProp}
         liteMode={lite}
+        userInterfaceStyle={scheme}
         customMapStyle={scheme === 'dark' ? [...DARK, ...CLEAN] : CLEAN}
         showsPointsOfInterests={false}
         showsIndoors={false}

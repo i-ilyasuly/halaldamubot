@@ -14,7 +14,6 @@ import { getLang, t } from '../src/i18n';
 import { openRoute, RouteApp, sharePlace } from '../src/places/actions';
 import { tap } from '../src/places/haptics';
 import {
-  alertFilterToBucket,
   cleanBrandTitle,
   demoOrgDetail,
   mergeSeedAndDetail,
@@ -25,12 +24,10 @@ import {
 } from '../src/places/detail/model';
 import {
   COLLAPSE_AT,
-  OrgAlertCard,
   OrgBottomDock,
   OrgCertStrip,
   OrgHeaderRow,
   OrgHero,
-  OrgKpiRow,
   OrgStickyHeader,
   OrgTabs,
 } from '../src/places/detail/OrgParts';
@@ -187,32 +184,6 @@ export default function PlacePage() {
     }
   }, [detail, saveKey]);
 
-  const scrollToProducts = useCallback(() => {
-    setTab('products');
-    setTimeout(() => {
-      const y = Math.max(COLLAPSE_AT + 40, tabsY.current - (top + 118));
-      scrollRef.current?.scrollTo({ y, animated: true });
-    }, 40);
-  }, [top]);
-
-  const handleAlertAction = useCallback(() => {
-    if (!detail?.alert) return;
-    const b = alertFilterToBucket(detail.alert.filter);
-    setBucket(b);
-    setCategory('all');
-    setQuery('');
-    scrollToProducts();
-  }, [detail, scrollToProducts]);
-
-  const handleKpiPick = useCallback(
-    (b: ProductBucket) => {
-      setBucket(b);
-      setCategory('all');
-      if (b !== 'all') scrollToProducts();
-    },
-    [scrollToProducts],
-  );
-
   const handleShare = useCallback(async () => {
     if (!detail) return;
     const r = await sharePlace(toRouteTarget(detail));
@@ -271,7 +242,6 @@ export default function PlacePage() {
         scrolled={scrolled}
         onBack={goBack}
         onShare={handleShare}
-        onAlertPress={detail.alert?.filter ? handleAlertAction : undefined}
       />
 
       <Animated.ScrollView
@@ -304,22 +274,9 @@ export default function PlacePage() {
         >
           <OrgHeaderRow detail={detail} subtitle={subtitle} />
 
-          {detail.alert ? (
-            <OrgAlertCard
-              alert={detail.alert}
-              onAction={detail.alert.filter ? handleAlertAction : undefined}
-            />
-          ) : null}
-
           <OrgCertStrip
             detail={detail}
             onPress={() => setTab('passport')}
-          />
-
-          <OrgKpiRow
-            detail={detail}
-            activeBucket={bucket}
-            onPickBucket={handleKpiPick}
           />
 
           <View

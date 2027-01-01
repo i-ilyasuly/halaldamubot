@@ -45,7 +45,6 @@ function VsBrandColumn({
   const hasLogo = !!side.logo_url && !imgErr;
   const kind = sideStatusKind(side.status);
   const green = STATUS[scheme].active;
-  const danger = STATUS[scheme].haram;
   const counts = side.counts;
 
   return (
@@ -124,21 +123,6 @@ function VsBrandColumn({
           <Text style={{ fontFamily: font.medium, fontSize: 11.5, lineHeight: 15, color: c.textSecondary }}>
             {t('chat.vsCertCount', { n: `${counts.certified}/${counts.total}` })}
           </Text>
-          {side.pure_facility ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Glyph name="shield-tick" color={green.icon} size={13} />
-              <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 11, lineHeight: 14, color: green.fg }}>
-                {t('chat.vsPure')}
-              </Text>
-            </View>
-          ) : counts.pork > 0 ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Glyph name="close-circle-bold" color={danger.icon} size={13} />
-              <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 11, lineHeight: 14, color: danger.fg }}>
-                {t('chat.vsMixed', { n: counts.pork })}
-              </Text>
-            </View>
-          ) : null}
         </View>
       ) : null}
 
@@ -187,6 +171,11 @@ export function VsComparisonCard({
   );
 }
 
+const XRAY_QUOTE_BAR = {
+  light: { haram: '#f2b8b5', doubtful: '#f2d394', halal: '#a7dfb9' },
+  dark: { haram: 'rgba(244, 140, 134, 0.45)', doubtful: 'rgba(245, 200, 114, 0.45)', halal: 'rgba(122, 218, 156, 0.42)' },
+} as const;
+
 export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
   const { c, scheme } = useTheme();
   const firstRiskIdx = items.findIndex((x) => x.status === 'haram' || x.status === 'doubtful');
@@ -213,15 +202,10 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
         gap: 10,
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Glyph name="microscope" color={c.textSecondary} size={15} />
-          <Text style={{ fontFamily: font.semibold, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
-            {t('chat.xrayTitle')}
-          </Text>
-        </View>
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: font.regular, fontSize: 11, lineHeight: 14, color: c.textTertiary }}>
-          {t('chat.xrayHint')}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Glyph name="microscope" color={c.textSecondary} size={15} />
+        <Text style={{ fontFamily: font.semibold, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
+          {t('chat.xrayTitle')}
         </Text>
       </View>
 
@@ -262,21 +246,22 @@ export function IngredientXrayBar({ items }: { items: ApiXrayItem[] }) {
       </View>
 
       {selected && selectedTheme && selected.summary ? (
-        <View
-          style={{
-            borderRadius: 12,
-            backgroundColor: c.bgBase,
-            paddingHorizontal: 11,
-            paddingVertical: 9,
-            borderLeftWidth: 3,
-            borderLeftColor: selectedTheme.pal.icon,
-            gap: 2,
-          }}
-        >
-          <Text style={{ fontFamily: font.semibold, fontSize: 12.5, lineHeight: 17, color: selectedTheme.pal.fg }}>
+        <View style={{ paddingLeft: 14, paddingVertical: 2, marginLeft: 2, gap: 3 }}>
+          <View
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 3,
+              bottom: 3,
+              width: 3,
+              borderRadius: 2,
+              backgroundColor: XRAY_QUOTE_BAR[scheme][selected.status],
+            }}
+          />
+          <Text style={{ fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: selectedTheme.pal.fg }}>
             {selected.title}
           </Text>
-          <Text style={{ fontFamily: font.regular, fontSize: 12.5, lineHeight: 18, color: c.textPrimary }}>
+          <Text style={{ fontFamily: font.regular, fontSize: 13.5, lineHeight: 20, color: c.textPrimary }}>
             {selected.summary}
           </Text>
         </View>

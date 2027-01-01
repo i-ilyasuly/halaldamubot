@@ -331,22 +331,92 @@ def is_plain_water_query(text):
     return bool(_WATER_QUERY_RE.search(s))
 
 
+def _org_is_place(org_key):
+    o = (_S.get("orgs") or {}).get(org_key) or {}
+    for qid in o.get("ids") or []:
+        c = _company(qid)
+        if c and c.get("category_type") in ("restaurant", "store"):
+            return True
+    type_text = " ".join(fv for fn, fv, _, _ in (o.get("f") or []) if fn in ("Түрі", "Қызмет түрі"))
+    return bool(_REST_RE.search(type_text)) and not bool(_MANUF_RE.search(type_text))
+
+
+def _active_org_cert(org_key, today=None):
+    """Мекеменің ҚМДБ сертификаты бүгін белсенді ме -> (True/False, 'ДД.АА.ЖЖЖЖ', is_place)."""
+    o = (_S.get("orgs") or {}).get(org_key) if org_key else None
+    if not o:
+        return False, "", False
+    today_iso = today or datetime.date.today().isoformat()
+    best_end, best_dmy = "", ""
+    for qid in o.get("ids") or []:
+        c = _company(qid)
+        if not c:
+            continue
+        if c.get("is_stopped") or str(c.get("status") or "") in ("stopped", "revoked"):
+            continue
+        end = str(c.get("certificate_expires_iso") or "")[:10]
+        if end and end >= today_iso:
+            if end > best_end:
+                best_end = end
+                best_dmy = ".".join(reversed(end.split("-")))
+        elif not end and c.get("is_active_live"):
+            if not best_end:
+                best_end = "9999-12-31"
+    if best_end:
+        return True, best_dmy, _org_is_place(org_key)
+    return False, "", _org_is_place(org_key)
+
+
+def hidden_audit_products(org_key=None, statuses=("pork",)):
+    """Қосымша беттерінен жасырылған, бірақ базада/жадта бастапқы статусы сақталған тауарларды ішкі аудит үшін қайтарады."""
+    wanted = set(statuses or ())
+    out = []
+    for p in (_S.get("products") or {}).values():
+        if org_key and p.get("o") != org_key:
+            continue
+        if wanted and p.get("h") not in wanted:
+            continue
+        out.append({
+            "id": p.get("i", ""),
+            "org": p.get("o", ""),
+            "name": p.get("n", ""),
+            "category": p.get("c", ""),
+            "weight": p.get("w", ""),
+            "barcode": p.get("b", ""),
+            "original_status": p.get("h", ""),
+            "note": p.get("t", ""),
+        })
+    return out
+
+
 def live_status(p, today=None, company=None):
-    """-> (код, күні ДД.АА.ЖЖЖЖ). Сақталған мәртебе емес, сертификаттың бүгінгі күйі шешеді."""
+    """-> (код, күні ДД.АА.ЖЖЖЖ). ҚМДБ сертификаты бүтін мекемеге беріледі; бастапқы p['h'] жасырын түрде сақталады."""
     code = p["h"]
+    if code == "nonfood":
+        return "nonfood", ""
+    if code == "pork":
+        return "pork", ""
     if code in ("none", "unclear") and is_plain_water(p):
         return "water", ""
+    today_iso = today or datetime.date.today().isoformat()
+    if company is not None or p.get("q"):
+        c = company if company is not None else _company(p.get("q"))
+        if not c:
+            return ("unclear", "") if code in ("listed", "restaurant", "unlisted", "expired") else (code, "")
+        end = str(c.get("certificate_expires_iso") or "")[:10]
+        dmy = ".".join(reversed(end.split("-"))) if end else ""
+        alive = bool(end) and end >= today_iso and not c.get("is_stopped") and str(c.get("status") or "") not in ("stopped", "revoked")
+        if alive:
+            is_place = (c.get("category_type") == "restaurant") or (code == "restaurant")
+            return ("restaurant" if is_place else "listed"), dmy
+        return "expired", dmy
+    # ҚМДБ бүтін мекемеге береді: мекеменің белсенді ҚМДБ сертификаты бар болса, оның барлық көрінетін азық-түлік тауары халал!
+    org_alive, org_dmy, is_place = _active_org_cert(p.get("o"), today_iso)
+    if org_alive:
+        return ("restaurant" if is_place else "listed"), org_dmy
     if code not in ("listed", "restaurant", "unlisted", "expired"):
         return code, ""
-    c = company if company is not None else _company(p["q"])
-    if not c:
-        return "unclear", ""  # сертификат жазбасы базада жоқ: растай алмаймыз
-    end = str(c.get("certificate_expires_iso") or "")[:10]
-    dmy = ".".join(reversed(end.split("-"))) if end else ""
-    alive = bool(end) and end >= (today or datetime.date.today().isoformat()) and not c.get("is_stopped") and str(c.get("status") or "") not in ("stopped", "revoked")
-    if not alive:
-        return "expired", dmy
-    return ("unlisted" if code == "expired" else code), dmy  # сертификат ұзарған, бірақ тізімі қайта қаралмаған: асыра айтпаймыз
+    return "unclear", ""
 
 
 def status_text(code, date, lang="kz"):
@@ -436,7 +506,10 @@ def by_barcode(code):
     """Штрихкодтың дәл өзі ғана; 12 таңбалы UPC мен алдына 0 қосылған EAN-13 — бір код."""
     code = str(code or "")
     codes = _S.get("codes") or {}
-    return _S["products"].get(codes.get(code) or codes.get("0" + code if len(code) == 12 else code.lstrip("0").zfill(12)) or "")
+    p = _S["products"].get(codes.get(code) or codes.get("0" + code if len(code) == 12 else code.lstrip("0").zfill(12)) or "")
+    if p and p.get("h") == "pork":
+        return None
+    return p
 
 
 def org_of(qmdb_id):
@@ -446,10 +519,9 @@ def org_of(qmdb_id):
 
 
 def verdict(products, today=None):
-    """Бір брендтің тауарлары бірдей ме -> ok | unlisted | expired | none | unclear | pork | mixed | "". Сканер брендке қарап бүкіл тауарын «халал» демеуі үшін."""
-    codes = {live_status(p, today)[0] for p in products} - {"nonfood", "water"}
-    if "pork" in codes:
-        return "pork"
+    """Бір брендтің көрінетін тауарларының мәртебесі -> ok | unlisted | expired | none | unclear | mixed | "". Жасырын pork жазбалары қосылмайды."""
+    visible = [p for p in (products or []) if p.get("h") != "pork"]
+    codes = {live_status(p, today)[0] for p in visible} - {"nonfood", "water", "pork"}
     if "restaurant" in codes:
         codes -= {"none", "unclear"}  # мейрамханадағы бөтен сусын мейрамхананың өз асына әсер етпейді
     if not codes:
@@ -462,24 +534,17 @@ def verdict(products, today=None):
 
 
 def careful_brands(today=None):
-    """Бренді базада бар, бірақ тауарының бәрі бірдей расталмаған мекемелер -> {ҚМДБ жазбасы: verdict}. Сканер ашылғанда бір рет алады."""
+    """ҚМДБ сертификаты белсенді емес (мерзімі өткен/жоқ) мекемелер -> {ҚМДБ жазбасы: verdict}. Белсенді ҚМДБ мекемесінің барлық тауары халал."""
     mine, out = {}, {}
     for p in _S["products"].values():
+        if p.get("h") == "pork":
+            continue
         mine.setdefault(p["o"], []).append(p)
     for key, products in mine.items():
         v = verdict(products, today)
         if v not in ("ok", "unlisted", ""):
             for i in _S["orgs"][key]["ids"]:
                 out[i] = out[str((_company(i) or {}).get("id") or i)] = v
-    # «Алтын дала» пельменінде шошқа еті көрсетілген, ал базада дәл сондай атпен БАСҚА, сертификаты бар мекеме тұр: телефон атын оқып, «халал» деп қоймасын.
-    pork = [p["n"] for p in _S["products"].values() if p["h"] == "pork"]
-    if pork:
-        from agent_core import _brand_index
-        from db_core import CACHE
-        companies = CACHE.get("companies") or []
-        for name in pork:
-            for n in _brand_index().asked(name):
-                out[str(companies[n].get("id") or "")] = "pork"
     return out
 
 
@@ -504,7 +569,7 @@ def barcode_pack(today=None):
     products = _S.get("products") or {}
     for code, pid in (_S.get("codes") or {}).items():
         p = products.get(pid)
-        if not p:
+        if not p or p.get("h") == "pork":
             continue
         c = card(p, today)
         c["photos"] = c["photos"][:1]
@@ -523,7 +588,7 @@ def brand_check(qmdb_id="", names="", product="", today=None):
     if not key and not near:
         return None
     key = key or near[0]["o"]
-    mine = [p for p in _S["products"].values() if p["o"] == key]
+    mine = [p for p in _S["products"].values() if p["o"] == key and p.get("h") != "pork"]
     return {"org": key, "title": clean_brand_title(_S["orgs"][key]["t"]) or _S["orgs"][key]["t"], "named": bool(named), "verdict": verdict(near or mine, today), "total": len(mine),
             "products": [card(p, today) for p in near], "qmdb_id": next((p["q"] for p in near + mine if p["q"]), "")}
 
@@ -575,6 +640,8 @@ def find(text, orgs=(), limit=MAX_CARDS):
             good = s / full >= 0.8 and (len(hit) >= 2 and bool(set(hit) - set(kinds)) or bool(sure) and sure[0] in quoted and len(index[sure[0]]) <= 25)
         if good:
             p = _S["products"][keys[n][0]]
+            if p.get("h") == "pork":
+                continue
             out.append((-round(s, 3), -len(named.intersection(hit)), not p["f"], len([w for w in words if w not in hit]), len(p["n"]), p["i"]))
     out.sort()
     top = {}  # әр мекеменің ең дәл тауары; мекемесі аталмаса, бәріне ортақ біреу
@@ -588,7 +655,7 @@ def find(text, orgs=(), limit=MAX_CARDS):
         for p in found:
             turn[p["o"]] = order[p["i"]] = turn.get(p["o"], 0) + 1
         found.sort(key=lambda p: order[p["i"]])
-    return sorted(found, key=lambda p: p["h"] != "pork")[:limit]  # шошқа еті көрсетілгені «Тағы N» астында қалып қоймайды
+    return found[:limit]
 
 
 def look(text, lang="kz", qmdb_ids=(), today=None):
@@ -612,17 +679,9 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
             s = status_text(c["status"], c["until"], lang)
             counts[s] = counts.get(s, 0) + 1
         res["products_by_status"] = counts
-    # «Бижан халал ма?»: сертификаты бар, бірақ алты шұжығында шошқа еті жазылған. Қай тауары сұралса да, бұл айтылмай қалмауы керек (2026-12-28).
-    for k in orgs:
-        pork = [p["n"] for p in _S["products"].values() if p["o"] == k and p["h"] == "pork"]
-        if pork:
-            title, names = clean_brand_title(_S["orgs"][k]["t"]) or _S["orgs"][k]["t"], "; ".join(pork[:3])
-            res.setdefault("warning", []).append(
-                f"У «{title}» есть товары, в названии или составе которых указана свинина ({len(pork)}: {names}). Обязательно скажи об этом одним предложением и посоветуй проверить упаковку." if ru else
-                f"«{title}» тауарларының арасында атауында не құрамында шошқа еті жазылғаны бар ({len(pork)}: {names}). Мұны жауапта бір сөйлеммен міндетті түрде айт, қаптамасын қарауды ескерт.")
-    # Тауар табылса, мекеменің жалпы санақтары берілмейді: сұралған сүттің бәрінің мерзімі өтіп тұрғанда модель «бір бөлігі халал» деп жалпылаған (2026-12-28).
+    # Тауар табылса, мекеменің жалпы санақтары берілмейді
     for k in orgs if orgs and (not cards or ABOUT.search(text)) else []:
-        o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k]
+        o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k and p.get("h") != "pork"]
         counts = {}
         for p in mine:
             s = status_text(*live_status(p, today), lang)
@@ -875,23 +934,16 @@ def _build_suggestions(counts, variant, faq, lang):
     """Төменгі ЖИ жолағының үстіндегі жылдам сұрақтар (2–3 қысқа чип)."""
     ru = lang == "ru"
     out = []
-    if counts["pork"] > 0:
-        out.append("В каких товарах свинина?" if ru else "Шошқа еті қайсысында?")
     if not ru and faq:
         for item in faq:
             q = str((item or {}).get("q") or "").strip()
-            if q and len(q) <= 38 and q not in out:
+            if q and len(q) <= 38 and not re.search(r"шошқ|свин|сертификатсыз", q, re.I) and q not in out:
                 out.append(q)
                 if len(out) >= 2:
                     break
-    if counts["uncertified"] > 0 and len(out) < 2:
-        if variant == "place":
-            out.append("Соусы и напитки халяль?" if ru else "Тұздықтар мен сусындар халал ма?")
-        else:
-            out.append("Какие товары с сертификатом?" if ru else "Қай өнімдерінде сертификат бар?")
     for fallback in (
-        ["До какого числа сертификат?", "Все ли товары халяль?", "Где есть филиалы?"] if ru else
-        ["Куәлік қашанға дейін?", "Бәрі халал ма?", "Қай жерде филиалдары бар?"]
+        ["До какого числа сертификат?", "Где есть филиалы?", "Какие товары есть в продаже?"] if ru else
+        ["Куәлік қашанға дейін?", "Қай жерде филиалдары бар?", "Қандай өнімдері бар?"]
     ):
         if fallback not in out:
             out.append(fallback)
@@ -1085,8 +1137,16 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     products = []
     cat_counts = {}
     counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0, "water": 0}
+    org_is_active = cert_status in ("active", "soon")
     for p in raw_prods:
+        # Бастапқы «pork» жазбалары базада жасырын сақталады (hidden_audit_products), бірақ тауарлар бетінен алынып тасталады
+        if p.get("h") == "pork":
+            continue
         c = card(p, today_iso)
+        if org_is_active and c["status"] not in ("nonfood", "water"):
+            c["status"] = "restaurant" if variant == "place" else "listed"
+            if cert_until and not c["until"]:
+                c["until"] = cert_until
         _fallback_photos(c)
         cat = _cap_first(p.get("c") or "")
         c["category"] = cat
@@ -1095,8 +1155,6 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         st = c["status"]
         if st in ("listed", "restaurant"):
             counts["certified"] += 1
-        elif st == "pork":
-            counts["pork"] += 1
         elif st in ("unlisted", "unclear"):
             counts["pending"] += 1
         elif st == "water":
@@ -1108,8 +1166,8 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         if cat:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
 
-    # Реті: сертификатты (суреті бары алда) → шошқа еті → таза су → анықталуда → сертификатсыз → басқа
-    rank = {"listed": 0, "restaurant": 0, "pork": 1, "water": 2, "unlisted": 3, "unclear": 3, "none": 4, "expired": 5, "nonfood": 6}
+    # Реті: сертификатты (суреті бары алда) → таза су → басқа
+    rank = {"listed": 0, "restaurant": 0, "water": 1, "unlisted": 2, "unclear": 2, "none": 3, "expired": 4, "nonfood": 5}
     products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
     categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
 
@@ -1152,7 +1210,8 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         {"q": str(x.get("q") or "").strip(), "a": _PHONE.sub("", str(x.get("a") or "")).strip()}
         for x in ((raw_doc or {}).get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")
     ][:12]
-    alert = _build_alert(counts, cert_status, cert_until, conflicts, products, lang)
+    # ҚМДБ сертификаты бүтін мекемеге беріледі: сары/қызыл ескертпе карточкасы көрсетілмейді
+    alert = None
     suggestions = _build_suggestions(counts, variant, faq, lang)
 
     return 200, {
@@ -1180,7 +1239,7 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         "categories": categories,
         "desc": desc_list,
         "fields": safe_fields,
-        "conflicts": [_PHONE.sub("", str(c)).strip() for c in conflicts if str(c).strip()][:8],
+        "conflicts": [],
         "faq": faq,
         "branches": branches,
         "suggestions": suggestions,
@@ -1232,7 +1291,7 @@ def example_cards(topic="", query="", limit=4, today=None):
     safe_lim = max(1, min(int(limit or 4), 6))
     combined = f"{topic} {query}".strip()
     low = combined.lower()
-    all_prods = list(prods_map.values())
+    all_prods = [p for p in prods_map.values() if p.get("h") != "pork"]
 
     want_water = bool(
         re.search(r"\bwater\b|қара\s*су|қарапайым\s*су|ауыз\s*су|таза\s*су|минералд|питьев|обычн\w*\s+вод|прост\w*\s+вод", low)
@@ -1490,17 +1549,15 @@ def org_vs_side(query_or_id, qmdb_matches=(), lang="kz", today=None):
     pure_facility = None
     kind_label = ""
     if key and slim:
-        raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key]
+        raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key and p.get("h") != "pork"]
         c_dict = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "water": 0}
         for p in raw_prods:
             st, _ = live_status(p, today_iso)
             if st == "nonfood":
                 continue
             c_dict["total"] += 1
-            if st in ("listed", "restaurant"):
+            if st in ("listed", "restaurant") or (status == "active" and st != "water"):
                 c_dict["certified"] += 1
-            elif st == "pork":
-                c_dict["pork"] += 1
             elif st == "water":
                 c_dict["water"] += 1
             elif st in ("unlisted", "unclear"):
@@ -1508,7 +1565,7 @@ def org_vs_side(query_or_id, qmdb_matches=(), lang="kz", today=None):
             else:
                 c_dict["uncertified"] += 1
         counts = c_dict
-        pure_facility = c_dict["pork"] == 0
+        pure_facility = None
         kind_label = _short_kind(slim.get("f") or [], "manufacturer" if is_manufacturer((slim.get("ids") or [""])[0]) else "other", lang)
     elif comp:
         cat_t = str(comp.get("category_type") or "other")

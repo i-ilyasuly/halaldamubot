@@ -67,8 +67,6 @@ function ProductTile({
         backgroundColor: c.bgSurface,
         padding: 6,
         paddingBottom: 11,
-        borderWidth: badge.isPork ? 1.5 : 0,
-        borderColor: badge.isPork ? STATUS[scheme].haram.icon : 'transparent',
         opacity: dimmed(pressed),
       })}
     >
@@ -168,8 +166,6 @@ function CompactProductRow({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 11,
-        borderWidth: badge.isPork ? 1.5 : 0,
-        borderColor: badge.isPork ? STATUS[scheme].haram.icon : 'transparent',
         opacity: dimmed(pressed),
       })}
     >
@@ -652,18 +648,20 @@ export function BranchesTab({
   );
 }
 
-/** Өнім карточкасын басқанда ашылатын толық терезе (үлкен сурет, мәртебе түсіндірмесі, штрих-код, ЖИ-ден сұрау). */
+/** Өнім карточкасын басқанда ашылатын толық терезе (үлкен сурет, мәртебе түсіндірмесі, бренд беті, штрих-код, ЖИ-ден сұрау). */
 export function ProductDetailModal({
   product,
   variant,
   onClose,
   onZoomPhoto,
+  onOpenOrg,
   onAskAi,
 }: {
   product: (ApiProduct & { category?: string }) | null;
   variant: OrgVariant;
   onClose: () => void;
   onZoomPhoto: (uri: string) => void;
+  onOpenOrg?: (orgKey: string, orgTitle: string) => void;
   onAskAi: (question: string) => void;
 }) {
   const { c, scheme } = useTheme();
@@ -681,7 +679,8 @@ export function ProductDetailModal({
   const hasPhoto = !!mainPhoto && step < 2;
   const imgUri = hasPhoto ? photo(mainPhoto, step === 0 ? 1080 : 320) : '';
   const imgW = Math.max(160, Math.round(winW - 38));
-  const subParts = [product.category || cleanBrandTitle(product.org_title), product.weight].filter(Boolean);
+  const brandTitle = cleanBrandTitle(product.org_title) || product.org_title || '';
+  const subParts = [product.category || brandTitle, product.weight].filter(Boolean);
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -756,28 +755,63 @@ export function ProductDetailModal({
             ) : null}
           </ScrollView>
 
-          <Pressable
-            onPress={() => {
-              tap(10);
-              const q = productAsk(product);
-              onClose();
-              onAskAi(q);
-            }}
-            accessibilityRole="button"
-            style={({ pressed }) => ({
-              height: 48,
-              borderRadius: 999,
-              backgroundColor: c.halalBg,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              opacity: dimmed(pressed),
-            })}
-          >
-            <Glyph name="magic-star" color={c.halalFg} size={18} />
-            <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
-          </Pressable>
+          <View style={{ gap: 8 }}>
+            {onOpenOrg && product.org ? (
+              <Pressable
+                onPress={() => {
+                  tap(10);
+                  const orgKey = product.org;
+                  const orgTitle = brandTitle || orgKey;
+                  onClose();
+                  onOpenOrg(orgKey, orgTitle);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={t('prod.viewAll')}
+                style={({ pressed }) => ({
+                  height: 46,
+                  paddingHorizontal: 16,
+                  borderRadius: 999,
+                  backgroundColor: c.bgSurface,
+                  borderWidth: 1,
+                  borderColor: c.borderDefault,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  opacity: dimmed(pressed),
+                })}
+              >
+                <Glyph name="shop" color={c.halalFg} size={18} />
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: font.semibold, fontSize: 14.5, color: c.textPrimary }}>
+                  {brandTitle ? `${brandTitle} · ${t('prod.viewAll')}` : t('prod.viewAll')}
+                </Text>
+                <Icon name="chevR" color={c.textSecondary} size={16} />
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                tap(10);
+                const q = productAsk(product);
+                onClose();
+                onAskAi(q);
+              }}
+              accessibilityRole="button"
+              style={({ pressed }) => ({
+                height: 48,
+                borderRadius: 999,
+                backgroundColor: c.halalBg,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                opacity: dimmed(pressed),
+              })}
+            >
+              <Glyph name="magic-star" color={c.halalFg} size={18} />
+              <Text style={{ fontFamily: font.semibold, fontSize: 15, color: c.halalFg }}>{t('org.askAboutProduct')}</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </Modal>

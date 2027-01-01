@@ -191,7 +191,7 @@ export function OrgHero({
   );
 }
 
-/** Төмен сырғытқанда үстінен жұмсақ шығатын жинақы тақырып + ықшам ескерту жолағы (Скриншот 2 және 4). */
+/** Төмен сырғытқанда үстінен жұмсақ шығатын жинақы тақырып. */
 export function OrgStickyHeader({
   detail,
   topInset,
@@ -199,7 +199,6 @@ export function OrgStickyHeader({
   scrolled,
   onBack,
   onShare,
-  onAlertPress,
 }: {
   detail: ApiOrgDetail;
   topInset: number;
@@ -207,13 +206,10 @@ export function OrgStickyHeader({
   scrolled: boolean;
   onBack: () => void;
   onShare: () => void;
-  onAlertPress?: () => void;
 }) {
   const { c, scheme } = useTheme();
   const statusKind = orgStatusKind(detail.status);
   const statusLook = STATUS[scheme][statusKind];
-  const alert = detail.alert;
-  const isCrimson = alert?.level === 'pork' || alert?.level === 'revoked';
 
   const wrapStyle = useAnimatedStyle(() => {
     const p = interpolate(scrollY.value, [COLLAPSE_AT - 50, COLLAPSE_AT + 10], [0, 1], Extrapolation.CLAMP);
@@ -298,57 +294,6 @@ export function OrgStickyHeader({
           <Icon name="share" color={c.textPrimary} size={18} />
         </Pressable>
       </View>
-
-      {alert ? (
-        <Pressable
-          disabled={!alert.filter && !onAlertPress}
-          onPress={() => { tap(10); onAlertPress?.(); }}
-          accessibilityRole="button"
-          style={({ pressed }) => ({
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            paddingHorizontal: 10,
-            paddingVertical: 9,
-            borderRadius: 14,
-            backgroundColor: isCrimson
-              ? c.haramBg
-              : scheme === 'dark'
-                ? '#3b2f0b'
-                : '#fdf0c2',
-            opacity: dimmed(pressed),
-          })}
-        >
-          <View
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 9,
-              backgroundColor: isCrimson ? '#ffffff' : scheme === 'dark' ? 'rgba(255,255,255,0.14)' : '#ffffff',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <AlertHexIcon color={isCrimson ? '#99201a' : scheme === 'dark' ? '#e5b63c' : '#e5b63c'} size={18} />
-          </View>
-          <Text
-            numberOfLines={2}
-            style={{
-              flex: 1,
-              fontFamily: font.semibold,
-              fontSize: 13.5,
-              lineHeight: 18,
-              color: isCrimson ? '#ffffff' : scheme === 'dark' ? '#f6d365' : '#5c3d00',
-            }}
-          >
-            {alert.short_title || alert.title}
-          </Text>
-          {alert.filter ? (
-            <Icon name="chevR" color={isCrimson ? '#ffffff' : scheme === 'dark' ? '#f6d365' : '#6e5013'} size={16} />
-          ) : null}
-        </Pressable>
-      ) : null}
     </Animated.View>
   );
 }
