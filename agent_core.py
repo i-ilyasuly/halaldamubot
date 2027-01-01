@@ -1321,18 +1321,11 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
     2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
     """
     from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
-    if route == "dialog_only":
-        return []
     if not _short_question(text):
         return []
-    # Зерттелген нақты тауар не бренд сұралса (соның ішінде өнім карточкасынан «Осы тауар туралы сұрау» басқанда),
-    # is_followup болса да жадтағы каталогтан (<1 мс) бірден тауып, суреті мен дәл мәртебесін тіркейміз.
-    studied = _look_studied(ctx, text)
-    if studied and not studied["more"]:
-        return [studied["found"]]
     # Қала чипін басқан жалғас хабарлама («Қандай халал бургер бар?» -> «Қарағанды»):
-    # алдыңғы сұрақтағы санатты алып, бірден search_by_category орындаймыз.
-    if history_pairs and not studied and not ctx.user_location and len(text.split()) <= 3:
+    # decision gate жалаң қала атауын dialog_only десе де, алдыңғы сұрақтағы санатпен бірден search_by_category орындаймыз.
+    if history_pairs and not ctx.user_location and len(text.split()) <= 3:
         city_only = extract_city_from_text(text)[0]
         if city_only and not _brand_index().names(text) and not detect_category_key_for_item(text):
             prev_users = [msg for r, msg in history_pairs if r == "user" and (msg or "").strip()]
@@ -1341,6 +1334,13 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
                 if prev_kind and "search_by_category" in tools_map:
                     args = {"category": prev_kind, "city": city_only}
                     return [{"tool": "search_by_category", "args": args, "result": _execute_tool_call(tools_map, "search_by_category", args)}]
+    if route == "dialog_only":
+        return []
+    # Зерттелген нақты тауар не бренд сұралса (соның ішінде өнім карточкасынан «Осы тауар туралы сұрау» басқанда),
+    # is_followup болса да жадтағы каталогтан (<1 мс) бірден тауып, суреті мен дәл мәртебесін тіркейміз.
+    studied = _look_studied(ctx, text)
+    if studied and not studied["more"]:
+        return [studied["found"]]
     # Алдыңғы хабарламаның жалғасы («екіншісі ше?», «мерзімі қашан?») болып, жаңа тауар/бренд/E-код/штрихкод аталмаса —
     # контексттен модель өзі дәл шешеді.
     if is_followup and not studied and not re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", text):
@@ -1691,6 +1691,15 @@ def run_halal_agent(
             from formatters import _localize_status  # орысша жауапта «Мерзімі аяқталған» деген қазақша сөз қалмасын
             user_prompt += "\n\n" + _FOUND_NOTE + "\n" + _localize_status(json.dumps(found, ensure_ascii=False, default=str), lang)
             ctx.notify("Жауап дайындалуда…", "Готовлю ответ…")
+
+    if look_first and clean_text and not image_bytes and _PURE_FILLER_RE.match(clean_text):
+        user_prompt += (
+            "\n\n[Это короткая разговорная реакция вроде «аа/аае/ммм/понятно» — НЕ приветствие «Ассалаумағалейкум» и НЕ название компании. "
+            "Не отвечай «Уағалейкум әссәләм»; в 1 тёплом предложении спроси, какой продукт или заведение проверить дальше.]"
+            if lang == "ru"
+            else "\n\n[Бұл «аа/аае/ммм/түсіндім» сияқты қысқа ауызекі реакция — «Ассалаумағалейкум» сәлемдесуі де, мекеме атауы да ЕМЕС. "
+            "«Уағалейкум әссәләм» демей, 1 қысқа жылы сөйлеммен тағы қандай өнім не мекеме тексергісі келетінін сұра.]"
+        )
 
     if look_first and lang == "ru" and not re.search(r"[әғқңөұүһі]", clean_text.lower()):
         user_prompt += "\n\n[Ответ только на русском языке]"

@@ -6986,11 +6986,11 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
                 )
             self.assertEqual(called, [("burger", "Қарағанды")])
 
-            # _look_first: қала чипін басқанда («Қандай халал бургер бар?» -> «Қарағанды») бірден burger ізделеді
+            # _look_first: қала чипін басқанда («Қандай халал бургер бар?» -> «Қарағанды») route='dialog_only' келсе де бірден burger ізделеді
             called.clear()
             with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
                 lf = agent_core._look_first(
-                    ctx, tools_map, "Қарағанды", is_followup=True,
+                    ctx, tools_map, "Қарағанды", route="dialog_only", is_followup=True,
                     history_pairs=[("user", "Қандай халал бургер бар?"), ("model", "Қай қалада іздейін?")],
                 )
             self.assertEqual(len(lf), 1)
