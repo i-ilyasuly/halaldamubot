@@ -1792,17 +1792,22 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
             from search_logic import search_data
             if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
                 org_catalog.ready()
-            pair = list(_brand_index().names(clean_text))
-            if len(pair) < 2 and org_catalog._S.get("orgs"):
-                for ok in org_catalog.orgs_in(clean_text):
-                    sn = org_catalog.short_name(ok)
-                    if sn and sn.lower() not in {x.lower() for x in pair}:
-                        pair.append(sn)
-            if len(pair) >= 2:
-                sa = org_catalog.org_vs_side(pair[0], search_data(pair[0]) or [], ctx.lang)
-                sb = org_catalog.org_vs_side(pair[1], search_data(pair[1]) or [], ctx.lang)
-                if sa and sb and (sa.get("id") != sb.get("id") or sa.get("title") != sb.get("title")):
-                    ctx.comparison = {"left": sa, "right": sb}
+            q_comps = list(getattr(ctx, "queried_companies", None) or [])
+            if len(q_comps) >= 2:
+                (qa, ma), (qb, mb) = q_comps[0], q_comps[1]
+                sa = org_catalog.org_vs_side(qa, ma, ctx.lang)
+                sb = org_catalog.org_vs_side(qb, mb, ctx.lang)
+            else:
+                pair = list(_brand_index().names(clean_text))
+                if len(pair) < 2 and org_catalog._S.get("orgs"):
+                    for ok in org_catalog.orgs_in(clean_text):
+                        sn = org_catalog.short_name(ok)
+                        if sn and sn.lower() not in {x.lower() for x in pair}:
+                            pair.append(sn)
+                sa = org_catalog.org_vs_side(pair[0], search_data(pair[0]) or [], ctx.lang) if len(pair) >= 2 else None
+                sb = org_catalog.org_vs_side(pair[1], search_data(pair[1]) or [], ctx.lang) if len(pair) >= 2 else None
+            if sa and sb and (sa.get("id") != sb.get("id") or sa.get("title") != sb.get("title")):
+                ctx.comparison = {"left": sa, "right": sb}
         except Exception as e:
             print(f"[agent_core] post-turn comparison fallback error: {e}")
 

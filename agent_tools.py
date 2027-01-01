@@ -229,6 +229,7 @@ class AgentToolContext:
         self.xray_items = []         # құрам рентгені чиптері ([{code, title, status, summary}])
         self.strict_facility = False # «шошқа мүлде кірмеген таза цех керек» сессиялық талабы
         self.preferences = {}
+        self.queried_companies = []  # [(clean_q, [matched_companies...]), ...] — 2 рет search_qmdb_companies шақырылғанда дәл VS құру үшін
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -689,6 +690,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
 
         raw_items = search_data(clean_q) or []
         companies = [i for i in raw_items if i.get("type") == "Мекеме"]
+        if clean_q and not any(q.lower() == clean_q.lower() for q, _ in ctx.queried_companies):
+            ctx.queried_companies.append((clean_q, list(companies[:3])))
         if not companies:
             # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
             if "search_studied_products" in ctx.extra_tools:
