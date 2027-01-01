@@ -374,7 +374,7 @@ export default function Places() {
         </View>
       ) : null}
       <View pointerEvents="box-none" onLayout={(e) => setHeadH(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, top: head, gap: 8 }}>
-        <SearchBar value={query} badge={searchBadge} onBadgePress={() => { tap(10); Keyboard.dismiss(); setCitySheet(true); }} onChange={(v) => { setCam(null); setSameBuilding([]); setQuery(v); }} onFocus={() => setAsList(true)} onBack={() => { if (!back()) router.navigate('/chat'); }} />
+        <SearchBar value={query} badge={searchBadge} onBadgePress={() => { tap(10); Keyboard.dismiss(); setCitySheet(true); }} onChange={(v) => { setCam(null); setSameBuilding([]); setQuery(v); }} onFocus={() => setAsList(true)} />
         <CategoryBar
           value={chip}
           onChange={(v) => { tap(10); setCam(null); setSameBuilding([]); setCategory(v); }}

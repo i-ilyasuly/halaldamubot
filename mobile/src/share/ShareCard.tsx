@@ -11,7 +11,7 @@ import type { ShareData, ShareTone } from './shareStore';
 const L = colors.light;
 export const CARD_W = 540, CARD_H = 760;
 const GRAD: Record<ShareTone, [string, string]> = {
-  halal: [L.brandPrimaryDark, '#2ea862'],
+  halal: [L.brandPrimaryDark, L.brandPrimary],
   warn: [L.warnFg, L.warnIcon],
   expired: [L.expiredFg, L.expiredIcon],
   revoked: [L.haramFg, L.haramSolid],

@@ -1,80 +1,86 @@
-// Halal Damu Design System v2.0 — «Halal Sage & Emerald» бірыңғай түстер жүйесі (WCAG AA >= 4.5:1).
-export type ColorScheme = 'light' | 'dark';
+// Halal Damu бірыңғай түстер жүйесі — барлық негізгі түстер palette.ts файлынан алынады.
+import { hexAlpha, PALETTE, type ColorScheme } from './palette';
+
+export type { ColorScheme };
+export { PALETTE, hexAlpha };
+
+const L = PALETTE.light;
+const D = PALETTE.dark;
 
 export const colors = {
   light: {
-    // 1. Беттер мен шекаралар (Sage-бейтарап, біртұтас реңк)
-    bgBase: '#ffffff', bgSurface: '#f3f6f4', bgSurface2: '#e8edea', bgOverlay: '#121815',
-    cardSurface: '#ffffff', photoEmpty: '#e8edea', heroEmpty: '#e8edea',
-    scrim: 'rgba(18, 24, 21, 0.45)', scrimStrong: 'rgba(18, 24, 21, 0.58)',
-    textPrimary: '#121815', textSecondary: '#525e57', textTertiary: '#6b7870', textOnBrand: '#ffffff',
-    borderDefault: '#dfe6e2', borderStrong: '#c5d0ca',
+    // 1. Беттер мен шекаралар
+    bgBase: L.bgBase, bgSurface: L.bgSurface, bgSurface2: L.bgSurface2, bgOverlay: L.bgOverlay,
+    cardSurface: L.bgBase, photoEmpty: L.bgSurface2, heroEmpty: L.bgSurface2,
+    scrim: hexAlpha(L.bgOverlay, 0.45), scrimStrong: hexAlpha(L.bgOverlay, 0.58),
+    textPrimary: L.textPrimary, textSecondary: L.textSecondary, textTertiary: L.textTertiary, textOnBrand: L.textOnBrand,
+    borderDefault: L.borderDefault, borderStrong: L.borderStrong,
 
-    // 2. Бренд және негізгі батырмалар (Бірыңғай Emerald шкаласы — #111111 алынып тасталды)
-    brandPrimary: '#167943', brandPrimaryDark: '#116336', brandSoft: '#dcf2e4', brandAccent: '#d99000',
-    tonalBg: '#167943', tonalFg: '#ffffff',
-    routeSolid: '#167943', routeSolidFg: '#ffffff',
+    // 2. Бренд және негізгі батырмалар (ҚМДБ halaldamu.kz #44AC36)
+    brandPrimary: L.green, brandPrimaryDark: L.greenDark, brandSoft: L.greenBg, brandAccent: L.yellow,
+    tonalBg: L.green, tonalFg: L.textOnBrand,
+    routeSolid: L.green, routeSolidFg: L.textOnBrand,
 
     // 3. Чат және интерактив
-    bubbleUser: '#dcf2e4', bubbleHeld: '#bfe6ce',
-    blue: '#2577b8', textOnBlue: '#ffffff',
-    select: '#bfe6ce',
+    bubbleUser: L.greenBg, bubbleHeld: L.greenHeld,
+    blue: L.blue, textOnBlue: L.textOnBrand,
+    select: L.greenHeld,
 
-    // 4. ҚМДБ бірыңғай мәртебе палитрасы (status.ts-пен 100% бірдей)
-    halalBg: '#dcf2e4', halalFg: '#116336', halalIcon: '#1b9a52',
-    warnBg: '#fef3c7', warnFg: '#784d00', warnIcon: '#d99000',
-    expiredBg: '#ffedd5', expiredFg: '#9a4708', expiredIcon: '#dd7a1d',
-    haramBg: '#fee2e2', haramFg: '#991b1b', haramIcon: '#d64545', haramSolid: '#d64545', haramSolidFg: '#ffffff',
-    doubtBg: '#ffedd5', doubtFg: '#9a4708',
-    unknownBg: '#e8edea', unknownFg: '#525e57',
-    waterBg: '#e0f2fe', waterFg: '#145385', waterIcon: '#2577b8',
+    // 4. ҚМДБ halaldamu.kz ресми мәртебе палитрасы (status.ts-пен 100% бірдей)
+    halalBg: L.greenBg, halalFg: L.greenDark, halalIcon: L.green,
+    warnBg: L.yellowBg, warnFg: L.yellowDark, warnIcon: L.yellow,
+    expiredBg: L.amberBg, expiredFg: L.amberDark, expiredIcon: L.amber,
+    haramBg: L.redBg, haramFg: L.redDark, haramIcon: L.red, haramSolid: L.red, haramSolidFg: L.textOnBrand,
+    doubtBg: L.amberBg, doubtFg: L.amberDark,
+    unknownBg: L.bgSurface2, unknownFg: L.textSecondary,
+    waterBg: L.blueBg, waterFg: L.blueDark, waterIcon: L.blue,
 
     // 5. Жауап мәтіні: кесте, дәйексөз, код, сілтеме
-    answerLine: '#e8edea', answerHead: '#f3f6f4', answerHeadLine: '#dfe6e2', codeText: '#384b41', link: '#145385',
-    feedbackNegative: '#d64545',
-    quoteHalalBar: '#9ce0b6', quoteWarnBar: '#f2cf7e', quoteHaramBar: '#f3b4b4', quoteNeutralBar: '#dfe6e2',
+    answerLine: L.bgSurface2, answerHead: L.bgSurface, answerHeadLine: L.borderDefault, codeText: L.textSecondary, link: L.blueDark,
+    feedbackNegative: L.red,
+    quoteHalalBar: hexAlpha(L.green, 0.45), quoteWarnBar: hexAlpha(L.amber, 0.55), quoteHaramBar: hexAlpha(L.red, 0.5), quoteNeutralBar: L.borderDefault,
 
     // 6. Навигация және жолақтар
-    tabActiveBg: '#dcf2e4', tabIcon: '#6b7870', tabIconActive: '#167943',
-    iconMenu: '#121815', iconPlus: '#121815', iconMic: '#525e57', iconSend: '#6b7870',
-    homeIndicator: '#121815',
+    tabActiveBg: L.greenBg, tabIcon: L.textTertiary, tabIconActive: L.green,
+    iconMenu: L.textPrimary, iconPlus: L.textPrimary, iconMic: L.textSecondary, iconSend: L.textTertiary,
+    homeIndicator: L.textPrimary,
   },
   dark: {
-    // 1. Беттер мен шекаралар (Қою орман-sage, біртұтас реңк)
-    bgBase: '#0d110f', bgSurface: '#151b18', bgSurface2: '#1e2622', bgOverlay: '#000000',
-    cardSurface: '#151b18', photoEmpty: '#1e2622', heroEmpty: '#151b18',
-    scrim: 'rgba(0, 0, 0, 0.50)', scrimStrong: 'rgba(0, 0, 0, 0.65)',
-    textPrimary: '#eff4f1', textSecondary: '#a5b2ab', textTertiary: '#85938b', textOnBrand: '#07130c',
-    borderDefault: '#27312c', borderStrong: '#38453e',
+    // 1. Беттер мен шекаралар
+    bgBase: D.bgBase, bgSurface: D.bgSurface, bgSurface2: D.bgSurface2, bgOverlay: D.bgOverlay,
+    cardSurface: D.bgSurface, photoEmpty: D.bgSurface2, heroEmpty: D.bgSurface,
+    scrim: hexAlpha(D.bgOverlay, 0.50), scrimStrong: hexAlpha(D.bgOverlay, 0.65),
+    textPrimary: D.textPrimary, textSecondary: D.textSecondary, textTertiary: D.textTertiary, textOnBrand: D.textOnBrand,
+    borderDefault: D.borderDefault, borderStrong: D.borderStrong,
 
-    // 2. Бренд және негізгі батырмалар (Бірыңғай Emerald шкаласы)
-    brandPrimary: '#2ea862', brandPrimaryDark: '#238a4e', brandSoft: '#133321', brandAccent: '#eab308',
-    tonalBg: '#2ea862', tonalFg: '#07130c',
-    routeSolid: '#238a4e', routeSolidFg: '#ffffff',
+    // 2. Бренд және негізгі батырмалар
+    brandPrimary: D.green, brandPrimaryDark: D.greenDark, brandSoft: D.greenBg, brandAccent: D.yellow,
+    tonalBg: D.green, tonalFg: D.textOnBrand,
+    routeSolid: D.greenDark, routeSolidFg: '#FFFFFF',
 
     // 3. Чат және интерактив
-    bubbleUser: '#133321', bubbleHeld: '#1b472e',
-    blue: '#60a5fa', textOnBlue: '#07130c',
-    select: '#1d5634',
+    bubbleUser: D.greenBg, bubbleHeld: D.greenHeld,
+    blue: D.blue, textOnBlue: D.textOnBrand,
+    select: D.greenHeld,
 
-    // 4. ҚМДБ бірыңғай мәртебе палитрасы (status.ts-пен 100% бірдей)
-    halalBg: '#133321', halalFg: '#7ee2a8', halalIcon: '#45c47b',
-    warnBg: '#382e0e', warnFg: '#fde047', warnIcon: '#eab308',
-    expiredBg: '#3b2512', expiredFg: '#fdba74', expiredIcon: '#f59e0b',
-    haramBg: '#3b1a1a', haramFg: '#fca5a5', haramIcon: '#f87171', haramSolid: '#dc4c4c', haramSolidFg: '#ffffff',
-    doubtBg: '#3b2512', doubtFg: '#fdba74',
-    unknownBg: '#1e2622', unknownFg: '#a5b2ab',
-    waterBg: '#122b3d', waterFg: '#93c5fd', waterIcon: '#60a5fa',
+    // 4. ҚМДБ halaldamu.kz ресми мәртебе палитрасы
+    halalBg: D.greenBg, halalFg: D.greenText, halalIcon: D.green,
+    warnBg: D.yellowBg, warnFg: D.yellowText, warnIcon: D.yellow,
+    expiredBg: D.amberBg, expiredFg: D.amberText, expiredIcon: D.amber,
+    haramBg: D.redBg, haramFg: D.redText, haramIcon: D.red, haramSolid: D.red, haramSolidFg: '#FFFFFF',
+    doubtBg: D.amberBg, doubtFg: D.amberText,
+    unknownBg: D.bgSurface2, unknownFg: D.textSecondary,
+    waterBg: D.blueBg, waterFg: D.blueText, waterIcon: D.blue,
 
     // 5. Жауап мәтіні: кесте, дәйексөз, код, сілтеме
-    answerLine: '#232c27', answerHead: '#1a221e', answerHeadLine: '#2d3933', codeText: '#b4c9be', link: '#93c5fd',
-    feedbackNegative: '#f87171',
-    quoteHalalBar: 'rgba(74, 222, 128, 0.42)', quoteWarnBar: 'rgba(250, 204, 21, 0.45)', quoteHaramBar: 'rgba(248, 113, 113, 0.45)', quoteNeutralBar: 'rgba(255, 255, 255, 0.16)',
+    answerLine: D.borderDefault, answerHead: D.bgSurface, answerHeadLine: D.borderStrong, codeText: D.textSecondary, link: D.blueText,
+    feedbackNegative: D.red,
+    quoteHalalBar: hexAlpha(D.green, 0.45), quoteWarnBar: hexAlpha(D.amber, 0.5), quoteHaramBar: hexAlpha(D.red, 0.48), quoteNeutralBar: 'rgba(255, 255, 255, 0.16)',
 
     // 6. Навигация және жолақтар
-    tabActiveBg: '#133321', tabIcon: '#85938b', tabIconActive: '#45c47b',
-    iconMenu: '#eff4f1', iconPlus: '#eff4f1', iconMic: '#a5b2ab', iconSend: '#85938b',
-    homeIndicator: '#eff4f1',
+    tabActiveBg: D.greenBg, tabIcon: D.textTertiary, tabIconActive: D.green,
+    iconMenu: D.textPrimary, iconPlus: D.textPrimary, iconMic: D.textSecondary, iconSend: D.textTertiary,
+    homeIndicator: D.textPrimary,
   },
 } as const;
 

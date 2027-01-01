@@ -1,6 +1,6 @@
-import { colors, type ColorScheme } from '../theme/tokens';
+import { colors, hexAlpha, type ColorScheme } from '../theme/tokens';
 
-// Кіру экрандарының түстері: Halal Sage & Emerald бірыңғай жүйесі + Telegram бренд көгі.
+// Кіру экрандарының түстері: барлығы palette.ts → tokens.ts жүйесінен алынады (+ Telegram бренд көгі).
 const L = colors.light;
 const D = colors.dark;
 
@@ -23,12 +23,12 @@ export const AUTH_THEME: Record<ColorScheme, {
   blueAccent: string;
 }> = {
   light: {
-    stageTop: '#ebf7ef',
+    stageTop: L.halalBg,
     stageMid: L.bgSurface,
-    halo: 'rgba(22, 121, 67, 0.10)',
+    halo: hexAlpha(L.brandPrimary, 0.12),
     tgBg: L.waterBg,
     tgFg: L.waterFg,
-    tgBorder: 'rgba(37, 119, 184, 0.28)',
+    tgBorder: hexAlpha(L.blue, 0.30),
     segOn: L.brandPrimary,
     segOff: L.borderDefault,
     greenBtn: L.brandPrimary,
@@ -41,12 +41,12 @@ export const AUTH_THEME: Record<ColorScheme, {
     blueAccent: '#2aabee', // Telegram ресми бренд түсі
   },
   dark: {
-    stageTop: '#102117',
+    stageTop: D.halalBg,
     stageMid: D.bgSurface,
-    halo: 'rgba(46, 168, 98, 0.14)',
+    halo: hexAlpha(D.brandPrimary, 0.14),
     tgBg: D.waterBg,
     tgFg: D.waterFg,
-    tgBorder: 'rgba(96, 165, 250, 0.28)',
+    tgBorder: hexAlpha(D.blue, 0.28),
     segOn: D.brandPrimary,
     segOff: D.borderDefault,
     greenBtn: D.brandPrimary,

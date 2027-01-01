@@ -26,11 +26,11 @@ const ready = Platform.OS !== 'android' || !!Constants.expoConfig?.extra?.hasMap
 
 // Түнгі тақырып. mapId ӘДЕЙІ берілмейді: ол берілсе картаның тегін тарифі ақылыға ауысады.
 const DARK = [
-  { elementType: 'geometry', stylers: [{ color: '#1a221e' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#a5b2ab' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0d110f' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#0d110f' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#10232b' }] },
+  { elementType: 'geometry', stylers: [{ color: colors.dark.bgSurface2 }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: colors.dark.textSecondary }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: colors.dark.bgBase }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: colors.dark.bgBase }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: colors.dark.waterBg }] },
 ];
 
 // Google-дың өз дүкендері, кафелері мен аялдамалары көрсетілмейді: картада тек халал мекемелер тұрады (Патша 2026-12-26).

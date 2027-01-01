@@ -13,9 +13,10 @@ APP = Path(__file__).resolve().parent.parent.parent
 OUT = APP / "assets/map"
 OUT.mkdir(exist_ok=True)
 glyphs = (APP / "src/theme/glyphs.ts").read_text(encoding="utf8")
-status = (APP / "src/theme/status.ts").read_text(encoding="utf8")
+palette = (APP / "src/theme/palette.ts").read_text(encoding="utf8")
 KINDS = ("active", "soon", "expired", "stopped")
-SIGN = {"light": "#ffffff", "dark": "#0e1110"}  # иконканың ішіндегі таңба (✓, !, ×)
+PALETTE_KEY = {"active": "green", "soon": "yellow", "expired": "amber", "stopped": "red"}
+SIGN = {"light": "#ffffff", "dark": "#0d110e"}  # иконканың ішіндегі таңба (✓, !, ×)
 SHADOW = {"light": ".34", "dark": ".48"}
 # Бейнесі мен көлеңкесі (dp): белсенділер ірі, мерзімі өткендер кішірек (картада көзге бірінші белсенділер түседі).
 SIZES = {
@@ -32,8 +33,9 @@ def art(kind):
 
 
 def color(theme, kind):
-    part = status[status.index(f"  {theme}: {{"):]
-    return re.search(rf"{kind}: look\('[^']*', '([^']*)'", part)[1]
+    part = palette[palette.index(f"  {theme}: {{"):]
+    key = PALETTE_KEY[kind]
+    return re.search(rf"\b{key}:\s*'([^']*)'", part)[1]
 
 
 def svg(kind, theme, size, blur):

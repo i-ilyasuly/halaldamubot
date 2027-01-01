@@ -121,19 +121,16 @@ export function MapPill({ label, active, icon, onPress }: { label: string; activ
   );
 }
 
-export function SearchBar({ value, badge, onBadgePress, onChange, onFocus, onBack }: { value: string; badge?: string; onBadgePress?: () => void; onChange: (s: string) => void; onFocus: () => void; onBack: () => void }) {
+export function SearchBar({ value, badge, onBadgePress, onChange, onFocus }: { value: string; badge?: string; onBadgePress?: () => void; onChange: (s: string) => void; onFocus: () => void }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
   return (
-    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingRight: value ? 0 : 12, gap: 4, ...lift }}>
-      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel={t('map.back')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="chevL" color={c.textPrimary} size={22} />
-      </Pressable>
+    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: value ? 4 : 14, gap: 6, ...lift }}>
       <TextInput selectionColor={c.select} cursorColor={green.fg} selectionHandleColor={green.fg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
         style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, ...type.callout, color: c.textPrimary, outlineStyle: 'none' } as object} />
       {value ? (
-        <Pressable onPress={() => onChange('')} accessibilityRole="button" accessibilityLabel={t('map.clear')} style={{ width: 46, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable onPress={() => onChange('')} accessibilityRole="button" accessibilityLabel={t('map.clear')} style={{ width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="close" color={c.textSecondary} size={20} />
         </Pressable>
       ) : (
