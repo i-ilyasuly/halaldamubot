@@ -6873,6 +6873,35 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             org_catalog._S.update(saved_s)
             CACHE["companies_by_id"] = saved_by_id
 
+    def test_mobile_api_cors_preflight_and_headers(self):
+        """Веб-қосымша браузерден сұрау жібергенде mobile_api CORS және OPTIONS preflight қолдайды."""
+        from types import SimpleNamespace
+        import mobile_api
+
+        req_opt = SimpleNamespace(
+            method="OPTIONS",
+            path="/v1/chat",
+            headers={"Origin": "https://halal-mobile-web-test.run.app"},
+            args={},
+        )
+        body, status, hdrs = mobile_api.mobile_api(req_opt)
+        self.assertEqual(status, 204)
+        self.assertEqual(body, "")
+        self.assertEqual(hdrs["Access-Control-Allow-Origin"], "https://halal-mobile-web-test.run.app")
+        self.assertIn("X-App-Schema", hdrs["Access-Control-Allow-Headers"])
+        self.assertIn("Authorization", hdrs["Access-Control-Allow-Headers"])
+
+        req_health = SimpleNamespace(
+            method="GET",
+            path="/v1/health",
+            headers={"Origin": "https://halal-mobile-web-test.run.app"},
+            args={},
+        )
+        body_h, status_h, hdrs_h = mobile_api.mobile_api(req_health)
+        self.assertEqual(status_h, 200)
+        self.assertIn('"ok": true', body_h)
+        self.assertEqual(hdrs_h["Access-Control-Allow-Origin"], "https://halal-mobile-web-test.run.app")
+
 
 if __name__ == '__main__':
     unittest.main()

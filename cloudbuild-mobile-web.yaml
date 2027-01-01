@@ -1,0 +1,54 @@
+# Мобильді қосымшаның веб-алдын ала қарау (Expo Web) автодеплойы.
+# Триггер: claude/gracious-lovelace-bvwbi6 тармағына push, тек mobile/** немесе осы файл өзгергенде.
+# APK жинамай-ақ браузерден барлық UI/чат/карта/мекеме өзгерістерін бірден көруге арналған.
+steps:
+  - id: "build-image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-f"
+      - "mobile/Dockerfile.web"
+      - "-t"
+      - "us-central1-docker.pkg.dev/momyn-t1/cloud-run-source-deploy/halal-mobile-web-test:$BUILD_ID"
+      - "mobile"
+
+  - id: "push-image"
+    name: "gcr.io/cloud-builders/docker"
+    waitFor: ["build-image"]
+    args:
+      - "push"
+      - "us-central1-docker.pkg.dev/momyn-t1/cloud-run-source-deploy/halal-mobile-web-test:$BUILD_ID"
+
+  - id: "deploy"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["push-image"]
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "halal-mobile-web-test"
+      - "--image=us-central1-docker.pkg.dev/momyn-t1/cloud-run-source-deploy/halal-mobile-web-test:$BUILD_ID"
+      - "--project=momyn-t1"
+      - "--region=us-central1"
+      - "--allow-unauthenticated"
+      - "--port=8080"
+      - "--memory=256Mi"
+      - "--cpu=1"
+      - "--min-instances=0"
+      - "--max-instances=2"
+      - "--quiet"
+
+  - id: "verify"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    waitFor: ["deploy"]
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        URL=$(gcloud run services describe halal-mobile-web-test --project=momyn-t1 --region=us-central1 --format="value(status.url)" --quiet)
+        echo "Web preview URL: $$URL"
+        curl -sf "$$URL/" | head -c 500 | grep -qi "<html"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

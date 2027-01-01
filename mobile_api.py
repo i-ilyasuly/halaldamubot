@@ -235,12 +235,28 @@ def _parse_schema(request):
         return None
 
 
+def _cors_headers(request):
+    """Веб-қосымша (Expo web preview) браузерден CORS кедергісіз сұрау жіберуі үшін."""
+    origin = (request.headers.get("Origin") or "").strip()
+    return {
+        "Access-Control-Allow-Origin": origin or "*",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-App-Schema, X-App-Install",
+        "Access-Control-Expose-Headers": "Content-Type",
+        "Access-Control-Max-Age": "86400",
+        "Vary": "Origin",
+    }
+
+
 @functions_framework.http
 def mobile_api(request):
+    cors = _cors_headers(request)
+    if request.method == "OPTIONS":
+        return "", 204, cors
     _warm_once()
     req_path = (request.path or "/").rstrip("/") or "/"
     if request.method == "GET" and req_path == "/v1/health":
-        return json.dumps({"ok": True}), 200, {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
+        return json.dumps({"ok": True}), 200, {**cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"}
     _modules()
     from db_core import db  # кеш жүктелмейді, тек клиент
     perf.SERVED[0] += 1
@@ -274,7 +290,7 @@ def mobile_api(request):
             trace = perf.open_trace(data)
             status, payload = mobile_chat.handle_stream(db, data, install_id, ip, trace=trace, auth_user_id=auth_user_id)
             if status == 200:
-                return payload, 200, {"Content-Type": "application/x-ndjson; charset=utf-8",
+                return payload, 200, {**cors, "Content-Type": "application/x-ndjson; charset=utf-8",
                                       "Cache-Control": "no-store", "X-Accel-Buffering": "no"}
         else:
             status, payload = mobile_chat.handle(db, data, install_id, ip, auth_user_id=auth_user_id)
@@ -334,7 +350,7 @@ def mobile_api(request):
         status, payload, cache_s = route(
             db, request.method, request.path, request.args, _parse_schema(request))
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    headers = {"Content-Type": "application/json; charset=utf-8",
+    headers = {**cors, "Content-Type": "application/json; charset=utf-8",
                "Cache-Control": f"public, max-age={cache_s}" if cache_s else "no-store"}
     if "gzip" in (request.headers.get("Accept-Encoding") or "") and len(body) > 1024:
         body = gzip.compress(body)

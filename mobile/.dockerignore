@@ -1,0 +1,10 @@
+node_modules
+dist
+.expo
+android
+ios
+.git
+*.apk
+*.aab
+*.ipa
+tools/figma-compare/*.png

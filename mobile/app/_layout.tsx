@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform, View, useWindowDimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { prefsStore } from '../src/prefs';
 import { authStore } from '../src/auth/authStore';
@@ -24,6 +24,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 export default function RootLayout() {
   const [fontsLoaded, fontsFailed] = useFonts(fontAssets);
   const [bootReady, setBootReady] = useState(false);
+  const { width: winW } = useWindowDimensions();
   useEffect(() => {
     let alive = true;
     Promise.all([prefsStore.ready(), authStore.ready(), updateStore.ready(), tipsStore.ready()])
@@ -63,22 +64,54 @@ export default function RootLayout() {
     return () => clearTimeout(timer);
   }, []);
   if (!loaded) return null;
-  return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-    <SafeAreaProvider>
-      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      {/* Slot емес, Stack: жаңа бет табтардың үстінен ашылады, артқа қайтқанда бұрынғы таб сол күйінде тұрады (Патша, 2026-12-29). */}
-      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 220, contentStyle: { backgroundColor: c.bgBase } }}>
-        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-        <Stack.Screen name="index" options={{ animation: 'none' }} />
-        <Stack.Screen name="login" options={{ animation: 'fade' }} />
-        <Stack.Screen name="telegram" />
-        <Stack.Screen name="tglogin" options={{ animation: 'fade' }} />
-        <Stack.Screen name="place" />
-      </Stack>
-      <OverlayHost />
-      <UpdateGate />
-    </SafeAreaProvider>
+  const desktopFrame = Platform.OS === 'web' && winW > 520;
+  const appTree = (
+    <GestureHandlerRootView style={{ flex: 1, width: '100%', overflow: 'hidden', backgroundColor: c.bgBase }}>
+      <SafeAreaProvider>
+        <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+        {/* Slot емес, Stack: жаңа бет табтардың үстінен ашылады, артқа қайтқанда бұрынғы таб сол күйінде тұрады (Патша, 2026-12-29). */}
+        <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', animationDuration: 220, contentStyle: { backgroundColor: c.bgBase } }}>
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+          <Stack.Screen name="index" options={{ animation: 'none' }} />
+          <Stack.Screen name="login" options={{ animation: 'fade' }} />
+          <Stack.Screen name="telegram" />
+          <Stack.Screen name="tglogin" options={{ animation: 'fade' }} />
+          <Stack.Screen name="place" />
+        </Stack>
+        <OverlayHost />
+        <UpdateGate />
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
+  if (desktopFrame) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: scheme === 'dark' ? '#070A09' : '#ECEFEA',
+          paddingVertical: 16,
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            width: '100%',
+            maxWidth: 430,
+            maxHeight: 920,
+            borderRadius: 28,
+            overflow: 'hidden',
+            borderWidth: 1,
+            borderColor: c.borderDefault,
+            backgroundColor: c.bgBase,
+            boxShadow: scheme === 'dark' ? '0 24px 64px rgba(0,0,0,0.55)' : '0 20px 60px rgba(15,23,20,0.12)',
+          }}
+        >
+          {appTree}
+        </View>
+      </View>
+    );
+  }
+  return appTree;
 }
