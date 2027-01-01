@@ -10,7 +10,7 @@ import { COLOR } from './model';
 // Әр қадамның өз иконкасы мен қимылы. Үш түс кезектеседі, сондықтан бірінен кейін бірі келетін
 // екі қадам көбіне әртүрлі түсте болады: ойлану сары, база жасыл, тауар сары, қара тізім сары, пәтуа көк, қоспа көк, сайттар көк, орындар жасыл, сурет көк, штрихкод сары, байланыс жасыл, сертификат жасыл, жазу көк.
 const BLUE = 0, GREEN = 1, YELLOW = 2;
-const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' | 'listen' }> = {
+const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'blink' | 'listen' | 'vision' }> = {
   think: { hue: YELLOW, move: 'glow' },
   listen: { hue: GREEN, move: 'listen' },
   base: { hue: GREEN, move: 'wave' },
@@ -20,7 +20,7 @@ const PLAN: Record<ThinkKind, { hue: number; move: 'glow' | 'wave' | 'scan' | 'b
   additive: { hue: BLUE, move: 'wave' },
   web: { hue: BLUE, move: 'scan' },
   places: { hue: GREEN, move: 'wave' },
-  photo: { hue: BLUE, move: 'blink' },
+  photo: { hue: BLUE, move: 'vision' },
   barcode: { hue: YELLOW, move: 'wave' },
   contact: { hue: GREEN, move: 'wave' },
   cert: { hue: GREEN, move: 'wave' },
@@ -78,6 +78,44 @@ function Listen({ layers, size, color, clock, still }: Part & { layers: readonly
   );
 }
 
+// Machine Vision (сурет тану): бұрыш жақтауы фокусталып тыныстайды, көз жұмсақ жыпылықтайды, қарашық оңға-солға шолып оқиды.
+function Vision({ layers, size, color, clock, still }: Part & { layers: readonly Layer[]; color: string }) {
+  const frameLayer = layers[0];
+  const eyeLayer = layers[1];
+  const pupilLayer = layers[2];
+  const frameStyle = useAnimatedStyle(() => {
+    if (still) return { transform: [{ scale: 1 }], opacity: 1 };
+    const pulse = 0.5 + 0.5 * Math.sin((clock.get() / 1700) * 2 * Math.PI);
+    return {
+      transform: [{ scale: 0.93 + 0.08 * pulse }],
+      opacity: 0.82 + 0.18 * pulse,
+    };
+  });
+  const eyeStyle = useAnimatedStyle(() => {
+    if (still) return { transform: [{ scaleY: 1 }] };
+    const cycle = (clock.get() % 2600) / 2600;
+    const blink = Math.max(0, 1 - Math.abs(cycle - 0.82) / 0.065);
+    return { transform: [{ scaleY: 1 - 0.86 * blink }] };
+  });
+  const pupilStyle = useAnimatedStyle(() => {
+    if (still) return { transform: [{ translateX: 0 }, { scale: 1 }], opacity: 1 };
+    const cycle = (clock.get() % 2600) / 2600;
+    const blink = Math.max(0, 1 - Math.abs(cycle - 0.82) / 0.065);
+    const gaze = Math.sin((clock.get() / 1800) * 2 * Math.PI) * (size * 0.055);
+    return {
+      transform: [{ translateX: gaze }, { scale: 1 - 0.35 * blink }],
+      opacity: 1 - 0.85 * blink,
+    };
+  });
+  return (
+    <>
+      {frameLayer ? <Animated.View style={[fill, frameStyle]}><Art layers={[frameLayer]} size={size} color={color} /></Animated.View> : null}
+      {eyeLayer ? <Animated.View style={[fill, eyeStyle]}><Art layers={[eyeLayer]} size={size} color={color} /></Animated.View> : null}
+      {pupilLayer ? <Animated.View style={[fill, pupilStyle]}><Art layers={[pupilLayer]} size={size} color={color} /></Animated.View> : null}
+    </>
+  );
+}
+
 // Шамның артындағы жылы жарық.
 function Glow({ size, clock, still }: Part) {
   const lampId = React.useId();
@@ -122,6 +160,7 @@ export const StepIcon = React.memo(function StepIcon({ kind, scheme, size, clock
     <Animated.View key={kind} entering={show} style={{ width: size, height: size }}>
       {move === 'glow' ? <><Glow {...part} /><View style={fill}><Art layers={layers} size={size} color={color} /></View></> : null}
       {move === 'listen' ? <Listen layers={layers} color={color} {...part} /> : null}
+      {move === 'vision' ? <Vision layers={layers} color={color} {...part} /> : null}
       {move === 'wave' ? layers.map((l, i) => <Wave key={i} layer={l} i={i} color={color} {...part} />) : null}
       {move === 'blink' ? <Moving kind={move} {...part}><Art layers={layers} size={size} color={color} /></Moving> : null}
       {move === 'scan' ? (

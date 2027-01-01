@@ -19,6 +19,7 @@ Gemini Decisions API (`gemini-decision-1`) орталықтандырылған 
 """
 
 import base64
+import datetime
 import json
 import os
 import time
@@ -71,6 +72,7 @@ DECISION_THRESHOLDS = {
 }
 
 _CLIENT = None
+_CLIENT_KEY = None
 _CIRCUIT_OPEN_UNTIL = 0.0
 _CIRCUIT_COOLDOWN_SEC = 600.0  # 10 минут
 
@@ -102,14 +104,15 @@ def is_mobile_gate_enabled():
 
 
 def _get_client():
-    global _CLIENT
-    if _CLIENT is not None:
-        return _CLIENT
+    global _CLIENT, _CLIENT_KEY
     api_key = os.environ.get("GEMINI_API_KEY") or GEMINI_API_KEY
     if not api_key:
         return None
+    if _CLIENT is not None and _CLIENT_KEY == api_key:
+        return _CLIENT
     from google import genai
     _CLIENT = genai.Client(api_key=api_key, http_options={"api_version": "v1beta", "timeout": 5000})
+    _CLIENT_KEY = api_key
     return _CLIENT
 
 
@@ -419,7 +422,7 @@ _PDF_QUESTIONS = {
     },
     "cert_status_hint": {
         "type": "choice",
-        "instructions": "Based on the validity dates on the certificate (assuming current year is 2026), what is its status?",
+        "instructions": "Based on the validity dates on the certificate (today is {today}), what is its status?",
         "criteria": {
             "active": "Expiration date is clearly in the future or still valid.",
             "expired": "Expiration date is clearly in the past.",
@@ -435,7 +438,15 @@ def screen_pdf_document(pdf_bytes):
         return {"ok": False}
     b64 = base64.b64encode(pdf_bytes).decode("ascii")
     block = {"type": "document", "data": b64, "mime_type": "application/pdf"}
-    answers = _run_decisions([block], _PDF_QUESTIONS)
+    today_iso = datetime.date.today().isoformat()
+    pdf_questions = {
+        **{k: v for k, v in _PDF_QUESTIONS.items() if k != "cert_status_hint"},
+        "cert_status_hint": {
+            **_PDF_QUESTIONS["cert_status_hint"],
+            "instructions": _PDF_QUESTIONS["cert_status_hint"]["instructions"].format(today=today_iso),
+        },
+    }
+    answers = _run_decisions([block], pdf_questions)
     if not answers or "is_halal_certificate" not in answers:
         return {"ok": False}
 
@@ -454,6 +465,20 @@ def screen_pdf_document(pdf_bytes):
 # ═════════════════════════════════════════════════════════════════════════════
 # 5b. ДАУЫСТЫҚ ХАБАРЛАМАНЫ СҮЗГІЛЕУ (VOICE SCREENER)
 # ═════════════════════════════════════════════════════════════════════════════
+
+_AUDIO_MIME_ALIASES = {
+    "audio/mp4": "audio/m4a",
+    "audio/x-m4a": "audio/m4a",
+    "audio/mp4a-latm": "audio/m4a",
+    "audio/x-wav": "audio/wav",
+    "audio/x-flac": "audio/flac",
+}
+
+
+def _normalize_audio_mime(mime_type):
+    clean = (mime_type or "audio/ogg").split(";", 1)[0].strip().lower()
+    return _AUDIO_MIME_ALIASES.get(clean, clean or "audio/ogg")
+
 
 _VOICE_QUESTIONS = {
     "is_halal_query": {
@@ -482,11 +507,11 @@ _VOICE_QUESTIONS = {
 
 
 def screen_voice_message(audio_bytes, mime_type="audio/ogg"):
-    """Telegram дауыстық хабарламасын (OGG/Opus) жылдам сүзгілейді."""
+    """Telegram/мобильді дауыстық хабарламаны жылдам сүзгілейді."""
     if not audio_bytes:
         return {"ok": False}
     b64 = base64.b64encode(audio_bytes).decode("ascii")
-    block = {"type": "audio", "data": b64, "mime_type": mime_type}
+    block = {"type": "audio", "data": b64, "mime_type": _normalize_audio_mime(mime_type)}
     answers = _run_decisions([block], _VOICE_QUESTIONS)
     if not answers or "is_halal_query" not in answers:
         return {"ok": False}
@@ -510,13 +535,15 @@ def screen_voice_message(audio_bytes, mime_type="audio/ogg"):
 _FEEDBACK_QUESTIONS = {
     "category": {
         "type": "choice",
-        "instructions": "Categorize this negative user feedback report for the Halal Damu bot admin team.",
+        "instructions": "Categorize this user feedback report for the Halal Damu admin team.",
         "criteria": {
             "missing_in_db": "Product or cafe was not found in the database.",
             "wrong_ocr": "Bot misread a product name from a photo.",
             "expired_cert_report": "User reports outdated or expired certificate status.",
             "fake_halal_logo": "Potential fake/unauthorized halal logo or violation.",
-            "user_mistake": "Unclear query, accidental dislike, or minor UI misunderstanding.",
+            "app_ui_bug": "Mobile app bug, crash, broken UI, map glitch, or scanner malfunction.",
+            "new_org_request": "Business owner requesting to add their certified establishment to the app.",
+            "user_mistake": "Unclear query, accidental dislike, or minor usage misunderstanding.",
         },
     },
     "severity": {
@@ -670,7 +697,7 @@ _MOBILE_GATE_QUESTIONS = {
         "criteria": {
             "simple": "Single straightforward fact, single brand/E-code lookup, single category list, greeting, or app how-to question (e.g. 'E471 халал ма?', 'Bahandi сертификаты бар ма?', 'Халал дүкен іздеп бер', 'Сертификатты қалай тексеремін?').",
             "standard": "Normal multi-part halal question, fatwa explanation, or city/branch clarification.",
-            "complex": "Comparing multiple brands/additives, analyzing a full ingredient list or photo, nuanced fiqh/medicine question, or multi-step reasoning.",
+            "complex": "Comparing multiple brands/additives, analyzing a full ingredient list or photo, explaining 'why' behind QMDB halal rules/standards (e.g., plain water, restaurant drinks), multi-category family shopping baskets, nuanced fiqh/medicine question, or multi-step reasoning.",
         },
     },
 }
@@ -738,7 +765,7 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
                 lines.append(f"{role}: {body[:240]}")
         if lines:
             has_history = True
-            blocks.append({"type": "text", "text": "Recent conversation context:\n" + "\n".join(lines)})
+            blocks.append({"type": "text", "text": "Recent conversation context:\n" + "\n".join(lines) + "\n\n"})
 
     src_prefix = "[Voice dictation transcript] " if source == "voice" else ""
     blocks.append({"type": "text", "text": f"Current user message: {src_prefix}{clean_text or '(no text, image only)'}"})

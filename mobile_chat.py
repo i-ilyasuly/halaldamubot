@@ -35,13 +35,13 @@ AUDIO_MIMES = (
 )
 _KZ_TZ = datetime.timezone(datetime.timedelta(hours=5))
 
-# Күндік шектер (орта айнымалысымен өзгертіледі).
+# Күндік шектер (орта айнымалысымен өзгертіледі; сынақ кезеңінде 500/күн — дүкендерге шығарарда қысқартылады).
 LIMITS = {
-    "d": ("APP_CHAT_PER_DEVICE", 80),
-    "i": ("APP_CHAT_PER_IP", 300),
-    "g": ("APP_CHAT_PER_DAY", 2000),
-    "u": ("APP_CHAT_PER_USER", 120),
-    "f": ("APP_FEEDBACK_PER_DAY", 60),
+    "d": ("APP_CHAT_PER_DEVICE", 500),
+    "i": ("APP_CHAT_PER_IP", 1000),
+    "g": ("APP_CHAT_PER_DAY", 5000),
+    "u": ("APP_CHAT_PER_USER", 500),
+    "f": ("APP_FEEDBACK_PER_DAY", 120),
 }
 
 
@@ -1186,7 +1186,7 @@ def handle_feedback(db, data, install_id="", ip="", auth_user_id="", today=None,
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
     kind = str(data.get("kind") or "").strip().lower()
-    if kind not in ("up", "down", "report"):
+    if kind not in ("up", "down", "report", "org_request"):
         return 400, {"error": "bad_kind"}
     reason = data.get("reason")
     if reason is not None:

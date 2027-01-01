@@ -6414,10 +6414,64 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)
 
+    def test_chat_daily_limit_500_and_org_request_feedback(self):
+        import mobile_chat
+
+        self.assertGreaterEqual(mobile_chat.LIMITS["d"][1], 500)
+        self.assertGreaterEqual(mobile_chat.LIMITS["u"][1], 500)
+        self.assertGreaterEqual(mobile_chat.LIMITS["i"][1], 1000)
+
+        fake_db = MagicMock()
+        code, body = mobile_chat.handle_feedback(
+            fake_db,
+            {"kind": "org_request", "question": "Bahandi", "comment": "Қала: Алматы | Байланыс: +77001112233", "lang": "kz"},
+            "inst_test_1",
+            "127.0.0.1",
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(body.get("ok"))
+        fake_db.collection.assert_called_with("mobile_feedback")
+
+    def test_decision_engine_audit_fixes(self):
+        import datetime
+        import decision_engine as de
+
+        # 1. Adjacent text blocks in gate_mobile_request must end with \n\n
+        captured = {}
+
+        def _fake_run(payload, questions, **_kw):
+            captured["payload"] = payload
+            captured["questions"] = questions
+            return {}
+
+        with mock.patch.object(de, "_run_decisions", side_effect=_fake_run):
+            de.gate_mobile_request(
+                text="Ал Астанада ше?",
+                history=[{"role": "user", "parts": ["Bahandi халал ма?"]}],
+            )
+        self.assertEqual(len(captured["payload"]), 2)
+        self.assertTrue(captured["payload"][0]["text"].endswith("\n\n"))
+
+        # 2. screen_pdf_document injects dynamic current year (not hardcoded 2026)
+        captured.clear()
+        with mock.patch.object(de, "_run_decisions", side_effect=_fake_run):
+            de.screen_pdf_document(b"%PDF-1.4 fake")
+        cert_inst = captured["questions"]["cert_status_hint"]["instructions"]
+        self.assertIn(datetime.date.today().isoformat(), cert_inst)
+        self.assertNotIn("2026", cert_inst)
+
+        # 3. screen_voice_message normalizes audio/mp4 & audio/x-m4a -> audio/m4a
+        for raw_mime in ("audio/mp4", "audio/x-m4a", "audio/mp4; codecs=mp4a.40.2"):
+            captured.clear()
+            with mock.patch.object(de, "_run_decisions", side_effect=_fake_run):
+                de.screen_voice_message(b"FAKEAUDIO", mime_type=raw_mime)
+            self.assertEqual(captured["payload"][0]["mime_type"], "audio/m4a")
+
+        # 4. Feedback triage includes app_ui_bug & new_org_request
+        fb_cats = de._FEEDBACK_QUESTIONS["category"]["criteria"]
+        self.assertIn("app_ui_bug", fb_cats)
+        self.assertIn("new_org_request", fb_cats)
+
 
 if __name__ == '__main__':
     unittest.main()
-
-
-
-

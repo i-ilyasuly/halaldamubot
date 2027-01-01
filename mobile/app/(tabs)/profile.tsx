@@ -6,6 +6,7 @@ import { useTheme } from '../../src/theme/useTheme';
 import { t } from '../../src/i18n';
 import { authStore, useAuth } from '../../src/auth/authStore';
 import { Group, ProfileTopBar, Row, StatCard } from '../../src/profile/ProfileParts';
+import { AddOrgSheet, BugReportSheet } from '../../src/profile/ProfileSheets';
 import { savedStore, useSaved } from '../../src/saved/savedStore';
 import { scanStore, useScans } from '../../src/scanner/scanStore';
 import { chatStore, useChats } from '../../src/chat/store';
@@ -51,7 +52,7 @@ export default function Profile() {
   const scans = useScans();
   const off = useOffline();
   const { chats } = useChats();
-  const [sheet, setSheet] = useState<'lang' | 'city' | 'name' | null>(null);
+  const [sheet, setSheet] = useState<'lang' | 'city' | 'name' | 'bug' | 'addOrg' | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -135,9 +136,21 @@ export default function Profile() {
           <Row icon="key-round" tint="green" label={t('prof.loginMethod')} value={providerLabel} />
           <Row icon="key-round" tint="red" danger label={t('prof.logout')} onPress={onLogout} />
         </Group>
+        <Group title={t('prof.gPartner')}>
+          <Row
+            icon="shop-add"
+            tint="green"
+            label={t('prof.addOrg')}
+            subtitle={t('prof.addOrgSub')}
+            badge={t('prof.addOrgBadge')}
+            chevron
+            onPress={() => setSheet('addOrg')}
+          />
+        </Group>
         <Group title={t('prof.gHelp')}>
           <Row icon="guide" tint="green" label={t('prof.guide')} chevron onPress={() => router.navigate('/guide')} />
           <Row icon="circle-help" tint="violet" label={t('prof.faq')} chevron onPress={() => router.navigate('/info?page=faq')} />
+          <Row icon="flag" tint="orange" label={t('prof.reportBug')} chevron onPress={() => setSheet('bug')} />
           <Row icon="send" tint="blue" label={t('prof.feedback')} value="Telegram" chevron onPress={() => { Linking.openURL(BOT_URL).catch(() => {}); }} />
           <Row icon="shield-check" tint="slate" label={t('prof.privacy')} chevron onPress={() => router.navigate('/info?page=privacy')} />
         </Group>
@@ -151,6 +164,8 @@ export default function Profile() {
       <OptionSheet visible={sheet === 'lang'} title={t('prof.lang')} options={langs} value={prefs.lang} onPick={(v) => prefsStore.set({ lang: v as Prefs['lang'] })} onClose={() => setSheet(null)} />
       <OptionSheet visible={sheet === 'city'} title={t('prof.city')} options={[{ value: '', label: cityLabel('') }, { value: ALL_KZ, label: cityLabel(ALL_KZ), note: t('prof.cityAllNote') }, ...CITIES.map((x) => ({ value: x, label: x }))]} value={prefs.area} onPick={(v) => prefsStore.set({ area: v, city: v === ALL_KZ ? '' : v })} onClose={() => setSheet(null)} />
       <InputSheet visible={sheet === 'name'} title={t('prof.edit')} initial={prefs.name || auth.user?.name || ''} onSave={(v) => { prefsStore.set({ name: v }); void authStore.updateName(v); }} onClose={() => setSheet(null)} />
+      <BugReportSheet visible={sheet === 'bug'} onClose={() => setSheet(null)} />
+      <AddOrgSheet visible={sheet === 'addOrg'} initialCity={prefs.city} onClose={() => setSheet(null)} />
     </View>
   );
 }

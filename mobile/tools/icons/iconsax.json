@@ -61,7 +61,7 @@
   "additive": "microscope",
   "web": "computers-devices-electronics/telescope:bulk",
   "places": "location/routing-2:bulk",
-  "photo": "security/eye:bulk",
+  "photo": "security/machine-vision:bulk",
   "barcode": "security/scan-barcode:bulk",
   "contact": "call/call:bulk",
   "cert": "essential/verify:bulk",
@@ -85,7 +85,9 @@
   "refresh-cw": "arrow/refresh-circle:bulk",
   "guide": "school-learning/book-open:bulk",
   "trash-2": "essential/trash:bulk",
-  "clock": "time/clock:bulk"
+  "clock": "time/clock:bulk",
+  "flag": "essential/flag:bulk",
+  "shop-add": "shop/shop-add:bulk"
  },
  "topic": {
   "milk": "essential/milk:bulk",
@@ -129,7 +131,7 @@
  "tab": {
   "chat": "emails-messages/messages-2",
   "scanner": "security/scan",
-  "places": "location/location",
+  "places": "location/route-square",
   "profile": "users/profile"
  },
  "status": {

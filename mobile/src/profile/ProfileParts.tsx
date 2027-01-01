@@ -76,8 +76,8 @@ export function Toggle({ on }: { on: boolean }) {
   );
 }
 
-export function Row({ icon, tint, label, value, chevron, danger, toggle, onPress }: {
-  icon: RowIcon; tint: Tint; label: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
+export function Row({ icon, tint, label, subtitle, badge, value, chevron, danger, toggle, onPress }: {
+  icon: RowIcon; tint: Tint; label: string; subtitle?: string; badge?: string; value?: string; chevron?: boolean; danger?: boolean; toggle?: boolean; onPress?: () => void;
 }) {
   const { c } = useTheme();
   const hasToggle = toggle !== undefined;
@@ -88,10 +88,18 @@ export function Row({ icon, tint, label, value, chevron, danger, toggle, onPress
       disabled={!onPress}
       // Басқан сәтте қатар қараяды да, саусақтан толқын жайылады: басылғаны сезіледі (Патша, 2026-12-29).
       android_ripple={{ color: c.borderStrong }}
-      style={({ pressed }) => ({ minHeight: 50, paddingVertical: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.borderDefault : 'transparent' })}
+      style={({ pressed }) => ({ minHeight: subtitle ? 60 : 50, paddingVertical: subtitle ? 10 : 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? c.borderDefault : 'transparent' })}
     >
       <RowTile icon={icon} tint={tint} />
-      <Text style={{ flex: 1, ...type.body, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ ...type.body, color: danger ? c.feedbackNegative : c.textPrimary }}>{label}</Text>
+        {subtitle ? <Text numberOfLines={2} style={{ ...type.label, color: c.textSecondary }}>{subtitle}</Text> : null}
+      </View>
+      {badge ? (
+        <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: c.brandSoft }}>
+          <Text style={{ ...type.micro, fontWeight: '600', color: c.brandSoftFg }}>{badge}</Text>
+        </View>
+      ) : null}
       {value ? <Text style={{ ...type.label, color: c.textSecondary }}>{value}</Text> : null}
       {hasToggle ? <Toggle on={toggle!} /> : null}
       {chevron ? <Icon name="chevR" color={c.textTertiary} /> : null}

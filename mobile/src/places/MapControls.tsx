@@ -123,7 +123,8 @@ export function MapPill({ label, active, icon, onPress }: { label: string; activ
 export function SearchBar({ value, badge, onBadgePress, onChange, onFocus }: { value: string; badge?: string; onBadgePress?: () => void; onChange: (s: string) => void; onFocus: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: value ? 4 : 14, gap: 6, ...lift }}>
+    <View style={{ height: 48, marginHorizontal: 16, borderRadius: 24, backgroundColor: c.bgBase, flexDirection: 'row', alignItems: 'center', paddingLeft: 14, paddingRight: value ? 4 : 12, gap: 10, ...lift }}>
+      <Icon name="search18" color={c.brandSoftFg} size={19} />
       <TextInput selectionColor={c.select} cursorColor={c.brandSoftFg} selectionHandleColor={c.brandSoftFg} value={value} onChangeText={onChange} onFocus={onFocus} placeholder={t('map.search')} placeholderTextColor={c.textTertiary}
         returnKeyType="search" autoCorrect={false} accessibilityLabel={t('map.search')}
         style={{ flex: 1, minWidth: 0, height: 48, paddingVertical: 0, ...type.callout, color: c.textPrimary, outlineStyle: 'none' } as object} />
@@ -131,17 +132,12 @@ export function SearchBar({ value, badge, onBadgePress, onChange, onFocus }: { v
         <Pressable onPress={() => onChange('')} accessibilityRole="button" accessibilityLabel={t('map.clear')} style={{ width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="close" color={c.textSecondary} size={20} />
         </Pressable>
-      ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {badge ? (
-            <Pressable onPress={onBadgePress} disabled={!onBadgePress} accessibilityRole="button" accessibilityLabel={t('prof.city')} hitSlop={6}
-              style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', maxWidth: 148, opacity: dimmed(pressed) })}>
-              <Text numberOfLines={1} style={{ ...type.labelMedium, color: c.textSecondary }}>{badge}</Text>
-            </Pressable>
-          ) : null}
-          <Icon name="search18" color={c.brandSoftFg} size={19} />
-        </View>
-      )}
+      ) : badge ? (
+        <Pressable onPress={onBadgePress} disabled={!onBadgePress} accessibilityRole="button" accessibilityLabel={t('prof.city')} hitSlop={6}
+          style={({ pressed }) => ({ height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: c.bgSurface, flexDirection: 'row', alignItems: 'center', maxWidth: 148, opacity: dimmed(pressed) })}>
+          <Text numberOfLines={1} style={{ ...type.labelMedium, color: c.textSecondary }}>{badge}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

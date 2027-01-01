@@ -156,7 +156,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   };
   let begun = false;
   const handlers = {
-    onDelta: (html: string) => { show({ html, ...(heardText ? { transcript: heardText } : {}) }); if (!stopper.signal.aborted) chatStore.setBusy(chatId, t('chat.writing'), 'write'); },
+    onDelta: (html: string) => { show({ html, ...(heardText ? { transcript: heardText } : {}) }); },
     onStatus: (step: string, label?: string) => {
       if ((code || photo) && !begun && step === 'think') return; // сурет не штрихкод жіберілсе, алғашқы қадамы — соны қарау
       begun = true;

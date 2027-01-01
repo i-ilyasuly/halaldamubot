@@ -266,7 +266,7 @@ export type StreamHandlers = {
 };
 
 export type FeedbackPayload = {
-  kind: 'up' | 'down' | 'report';
+  kind: 'up' | 'down' | 'report' | 'org_request';
   reason?: number;
   comment?: string;
   message_id?: string;

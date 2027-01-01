@@ -268,6 +268,12 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     <View style={{ gap: TURN_GAP }}>
       {turns.map((turn, i) => {
         const last = i === turns.length - 1;
+        // Жауап мәтіні не карточкасы экранда көрініп басталған сәтте «Ойлануда…» лентасы бірден жоғалады.
+        const hasVisibleAnswer = last && turn.items.some((m) => {
+          if (m.role !== 'assistant') return false;
+          const htmlText = m.html ? m.html.replace(/<[^>]+>/g, '').trim() : '';
+          return !!(htmlText || m.text?.trim() || m.card || m.places || m.state);
+        });
         // Орны соңғы сұраққа ғана керек. key өзгермейді: жаңа сұрақ келгенде ескілері қайта салынбайды.
         const at = (f: (id: string, v: number) => void, k: 'y' | 'height') => (last ? (e: LayoutChangeEvent) => f(turn.id, e.nativeEvent.layout[k]) : undefined);
         return (
@@ -281,7 +287,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
                 </Appear>
               );
             })}
-            {last && busy ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy status={busy} /></Appear> : null}
+            {last && busy && !hasVisibleAnswer ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy status={busy} /></Appear> : null}
             <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -16 }} />
           </View>
         );

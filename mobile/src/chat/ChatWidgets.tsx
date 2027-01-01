@@ -330,9 +330,9 @@ export function FollowUpChips({
             opacity: dimmed(pressed),
           })}
         >
-          <Text style={{ ...type.footnoteMedium, color: c.brandSoftFg }}>
-            ↳
-          </Text>
+          <View style={{ paddingTop: 1 }}>
+            <Glyph name="guid-right" color={c.brandSoftFg} size={16} />
+          </View>
           <Text style={{ flex: 1, ...type.footnote, color: c.textPrimary }}>
             {q}
           </Text>
