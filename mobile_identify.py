@@ -317,7 +317,9 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
                 "photo_side": screen.get("photo_side", ""),
                 "readability": screen.get("readability", 0.0),
                 "halal_mark": seen_fast["halal_mark"],
-                "has_haram_text": bool(screen.get("has_haram_text")),
+                "has_haram_text": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+                "has_pork_or_alcohol": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+                "has_doubtful_additive": bool(screen.get("has_doubtful_additive")),
                 "is_fake_logo": bool(screen.get("is_fake_logo")),
             },
             "disclaimer": "brand_match_is_not_product_certificate",
@@ -346,7 +348,9 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
             "photo_side": screen.get("photo_side", ""),
             "readability": screen.get("readability", 2.0),
             "halal_mark": screen.get("halal_mark", "none"),
-            "has_haram_text": bool(screen.get("has_haram_text")),
+            "has_haram_text": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+            "has_pork_or_alcohol": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+            "has_doubtful_additive": bool(screen.get("has_doubtful_additive")),
             "is_fake_logo": bool(screen.get("is_fake_logo")),
         }
         if screen.get("photo_side") == "ingredients_back" and match == "none":

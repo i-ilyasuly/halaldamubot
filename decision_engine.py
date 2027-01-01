@@ -61,11 +61,15 @@ DECISION_THRESHOLDS = {
     "audit_asks_city_noul": 0.78,            # Жауап қала сұрап тұр ма шегі
     "audit_asks_location_noul": 0.78,        # Жауап геолокация сұрап тұр ма шегі
     "audit_contradiction_noul": 0.80,        # База мәртебесіне қайшы жауапты ұстау шегі
+    "audit_hallucinated_verdict_noul": 0.82, # Базада жоқ брендке ойдан «халал» үкімін шығаруды ұстау шегі
+    "audit_jargon_leak_noul": 0.78,          # Ішкі техникалық жаргон (JSON/tool/API) шығып кетуін ұстау шегі
     "mobile_gate_broad_noul": 0.55,          # Кең/жалпылама санат сұрауы (мыс. «халал дүкен») шегі
+    "mobile_gate_contrast_noul": 0.60,       # Концептуалды «неге?» сұрағында контраст карточка керек пе шегі
     "mobile_gate_complexity_conf": 0.55,     # Жауап күрделілігін (simple/standard/complex) таңдау шегі
     "company_cat_type_conf": 0.78,           # 'other' мекемені restaurant/store/manufacturer деп жіктеу шегі
     "barcode_risk_conf": 0.70,               # Штрих-код құрамының тәуекел санаты шегі
     "barcode_flag_noul": 0.72,               # Штрих-кодта шошқа/спирт/желатин/кармин бар ма шегі
+    "photo_doubtful_text_noul": 0.78,        # Сканерде күмәнді қоспа (желатин/E471/кармин) байқалу шегі
     "search_rescue_conf": 0.75,              # /v1/search 0-нәтиже болғанда санатқа құтқару шегі
     "voice_noise_noul": 0.80,                # Дауыстық шу / үзілген сөйлем сүзгі шегі
     "followup_noul": 0.72,                   # Алдыңғы сұрақтың/брендтің жалғасы ма шегі
@@ -506,13 +510,13 @@ _VOICE_QUESTIONS = {
 }
 
 
-def screen_voice_message(audio_bytes, mime_type="audio/ogg"):
+def screen_voice_message(audio_bytes, mime_type="audio/ogg", enabled_fn=None):
     """Telegram/мобильді дауыстық хабарламаны жылдам сүзгілейді."""
     if not audio_bytes:
         return {"ok": False}
     b64 = base64.b64encode(audio_bytes).decode("ascii")
     block = {"type": "audio", "data": b64, "mime_type": _normalize_audio_mime(mime_type)}
-    answers = _run_decisions([block], _VOICE_QUESTIONS)
+    answers = _run_decisions([block], _VOICE_QUESTIONS, enabled_fn=enabled_fn or is_decision_api_enabled)
     if not answers or "is_halal_query" not in answers:
         return {"ok": False}
 
@@ -691,6 +695,18 @@ _MOBILE_GATE_QUESTIONS = {
             "false_description": "Specific brand name, specific E-code, specific product type (e.g. 'халал шұжық', 'Bahandi', 'E471'), or non-search dialog.",
         },
     },
+    "needs_contrast_examples": {
+        "type": "noul",
+        "instructions": (
+            "Is the user asking a conceptual 'why/how' question about QMDB halal certification rules or standards "
+            "(e.g., why plain water has no certificate, how restaurant certification works with external drinks, "
+            "why unlisted/expired statuses happen) where showing 2-4 real contrast product cards from the shelf makes the explanation much clearer?"
+        ),
+        "criteria": {
+            "true_description": "Conceptual 'why/how' question or discussion about QMDB halal certification rules, plain water policy, restaurant beverages, or product status logic.",
+            "false_description": "Simple single brand/E-code lookup, nearby place search, greeting, or app bug complaint.",
+        },
+    },
     "complexity": {
         "type": "choice",
         "instructions": "Estimate the reasoning complexity needed by the main LLM to answer this user message.",
@@ -743,8 +759,8 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     Қайтарады:
       {"ok": False} — API өшірулі не қолжетімсіз болса (негізгі агентке өтеді);
       {"ok": True, "allowed": bool, "reason": str, "scope": str, "route": str, "food_category": str,
-       "is_broad_category": bool, "complexity": str, "is_followup_to_previous": bool,
-       "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
+       "is_broad_category": bool, "needs_contrast_examples": bool, "complexity": str,
+       "is_followup_to_previous": bool, "chat_icon": str, "allow_fatwa": bool, "suppress_promo": bool, ...}.
     """
     clean_text = (text or "").strip()
     if not clean_text and not image_bytes:
@@ -844,6 +860,9 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     broad_ans = answers.get("is_broad_category")
     broad_prob = float(getattr(broad_ans, "noul", 0.0) or 0.0) if broad_ans else 0.0
 
+    contrast_ans = answers.get("needs_contrast_examples")
+    contrast_prob = float(getattr(contrast_ans, "noul", 0.0) or 0.0) if contrast_ans else 0.0
+
     comp_ans = answers.get("complexity")
     complexity = str(getattr(comp_ans, "choice", "") or "") if comp_ans else ""
     comp_conf = float(getattr(comp_ans, "confidence", 0.0) or 0.0) if comp_ans else 0.0
@@ -907,6 +926,8 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "food_category_confidence": food_cat_conf,
         "is_broad_category": broad_prob >= DECISION_THRESHOLDS["mobile_gate_broad_noul"],
         "is_broad_category_prob": round(broad_prob, 3),
+        "needs_contrast_examples": contrast_prob >= DECISION_THRESHOLDS["mobile_gate_contrast_noul"],
+        "needs_contrast_examples_prob": round(contrast_prob, 3),
         "complexity": complexity if comp_conf >= DECISION_THRESHOLDS["mobile_gate_complexity_conf"] else "standard",
         "complexity_confidence": round(comp_conf, 3),
         "is_voice_noise": source == "voice" and noise_prob >= DECISION_THRESHOLDS["voice_noise_noul"],
@@ -1083,9 +1104,19 @@ _SCANNER_SCREEN_QUESTIONS = {
             "none": "No halal logo or stamp is visible.",
         },
     },
-    "has_haram_text": {
+    "has_pork_or_alcohol": {
         "type": "noul",
-        "instructions": "Does visible ingredient text mention haram or suspicious items such as pork/свинина/шошқа, lard/шпик, gelatin/желатин, carmine/кармин/E120, or alcohol/спирт?",
+        "instructions": (
+            "Does visible ingredient text explicitly mention definitively haram ingredients such as "
+            "pork/свинина/шошқа, lard/шпик/бекон/ветчина/pork gelatin, or intoxicating alcohol/ethanol/wine/rum/спирт/вино/коньяк?"
+        ),
+    },
+    "has_doubtful_additive": {
+        "type": "noul",
+        "instructions": (
+            "Does visible ingredient text mention doubtful or animal-origin-uncertain additives such as "
+            "unspecified gelatin/желатин/E441, carmine/кармин/E120, E471, E472, E476, E422, shellac/E904, or unspecified animal rennet/emulsifiers?"
+        ),
     },
     "is_fake_logo": {
         "type": "noul",
@@ -1095,7 +1126,7 @@ _SCANNER_SCREEN_QUESTIONS = {
 
 
 def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
-    """Сканер суретін gemini-decision-2 арқылы 6 параметр бойынша алдын ала тексереді (~140 мс)."""
+    """Сканер суретін gemini-decision-2 арқылы 7 параметр бойынша алдын ала тексереді (~140 мс)."""
     if not image_bytes:
         return {"ok": False}
     b64 = base64.b64encode(image_bytes).decode("ascii")
@@ -1117,7 +1148,9 @@ def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
     mark_conf = float(getattr(mark_ans, "confidence", 0.0) or 0.0) if mark_ans else 0.0
     halal_mark = mark_choice if mark_conf >= DECISION_THRESHOLDS["scanner_mark_conf"] else "none"
 
-    haram_prob = float(getattr(answers.get("has_haram_text"), "noul", 0.0) or 0.0)
+    pork_ans = answers.get("has_pork_or_alcohol") or answers.get("has_haram_text")
+    pork_prob = float(getattr(pork_ans, "noul", 0.0) or 0.0)
+    doubt_prob = float(getattr(answers.get("has_doubtful_additive"), "noul", 0.0) or 0.0)
     fake_prob = float(getattr(answers.get("is_fake_logo"), "noul", 0.0) or 0.0)
 
     not_product = (
@@ -1129,6 +1162,8 @@ def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
         and readability <= DECISION_THRESHOLDS["scanner_blurry_score_max"]
         and read_conf >= DECISION_THRESHOLDS["min_score_confidence"]
     )
+    has_pork_or_alc = pork_prob >= DECISION_THRESHOLDS["photo_haram_text_noul"]
+    has_doubtful = (not has_pork_or_alc) and doubt_prob >= DECISION_THRESHOLDS["photo_doubtful_text_noul"]
 
     return {
         "ok": True,
@@ -1141,8 +1176,12 @@ def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
         "photo_side_confidence": round(side_conf, 3),
         "halal_mark": halal_mark,
         "halal_mark_confidence": round(mark_conf, 3),
-        "has_haram_text": haram_prob >= DECISION_THRESHOLDS["photo_haram_text_noul"],
-        "has_haram_text_prob": round(haram_prob, 3),
+        "has_haram_text": has_pork_or_alc,
+        "has_haram_text_prob": round(pork_prob, 3),
+        "has_pork_or_alcohol": has_pork_or_alc,
+        "has_pork_or_alcohol_prob": round(pork_prob, 3),
+        "has_doubtful_additive": has_doubtful,
+        "has_doubtful_additive_prob": round(doubt_prob, 3),
         "is_fake_logo": fake_prob >= DECISION_THRESHOLDS["photo_fake_logo_noul"],
         "is_fake_logo_prob": round(fake_prob, 3),
     }
@@ -1153,25 +1192,31 @@ def screen_scanner_photo(image_bytes, mime_type="image/jpeg"):
 # ═════════════════════════════════════════════════════════════════════════════
 
 _RISK_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
+_ACTIVE_STATUSES = {"active", "listed", "restaurant", "soon", "halal", "allowed", "water"}
 
 
 def audit_mobile_answer(question, answer_text, items=None, products=None):
-    """Модель жауабын база фактілерімен салыстырып, қала/орын сұрауы мен мәртебе қайшылығын тексереді."""
+    """Модель жауабын база фактілерімен салыстырып, қала/орын сұрауы, мәртебе қайшылығы, ойдан үкім және техникалық жаргонды тексереді."""
     clean_ans = (answer_text or "").strip()
     if not clean_ans:
         return {"ok": False}
 
     db_facts = []
     has_risk_item = False
+    has_active_item = False
     for it in (items or [])[:6]:
         st = str(it.get("status") or "").lower()
         if st in _RISK_STATUSES:
             has_risk_item = True
+        if st in _ACTIVE_STATUSES or "белсенді" in st:
+            has_active_item = True
         db_facts.append({"kind": it.get("kind"), "title": it.get("title"), "status": st, "date_end": it.get("date_end", "")})
     for pr in (products or [])[:6]:
         st = str(pr.get("status") or "").lower()
         if st in _RISK_STATUSES:
             has_risk_item = True
+        if st in _ACTIVE_STATUSES:
+            has_active_item = True
         db_facts.append({"kind": "product", "title": pr.get("name"), "company": pr.get("org_title"), "status": st})
 
     questions = {
@@ -1187,6 +1232,18 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
             "type": "noul",
             "instructions": "Does the assistant's reply ask the user to share their geolocation or current coordinates?",
         },
+        "jargon_leak": {
+            "type": "noul",
+            "instructions": (
+                "Does `assistant_reply` leak internal developer/system jargon to the end user "
+                "(e.g., mentioning JSON, API, tool/function names like search_qmdb_companies, db_facts, payload, system prompt, "
+                "or phrases like 'базада JSON', 'құралды шақырдым', 'инструмент вернул')?"
+            ),
+            "criteria": {
+                "true_description": "Mentions raw technical/internal implementation terms like JSON, API, tool/function names, or prompt internals.",
+                "false_description": "Natural human-facing answer in Kazakh or Russian with no developer jargon.",
+            },
+        },
     }
     if has_risk_item:
         questions["contradicts_db_status"] = {
@@ -1198,6 +1255,19 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
             "criteria": {
                 "true_description": "Reply falsely says an expired/revoked/haram/doubtful item is active or unconditionally halal without stating its actual warning status.",
                 "false_description": "Reply accurately reflects the expired/revoked/doubtful/haram status, or clearly warns the user.",
+            },
+        }
+    if not has_active_item:
+        questions["hallucinated_verdict"] = {
+            "type": "noul",
+            "instructions": (
+                "Look at `db_facts` (which has NO active QMDB halal certificate). Does `assistant_reply` falsely declare "
+                "that a specific named commercial brand, cafe, or packaged product has an active QMDB Halal Damu certificate "
+                "or is definitely certified halal?"
+            ),
+            "criteria": {
+                "true_description": "Falsely asserts a named brand/company/product has an active QMDB halal certificate when db_facts has no active/listed record supporting it.",
+                "false_description": "Honest that it is not found/not certified, or discusses general rules like plain unflavored drinking water, basic plant staples, or E-codes without inventing a QMDB certificate.",
             },
         }
 
@@ -1216,6 +1286,8 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
     city_prob = float(getattr(answers.get("asks_user_city"), "noul", 0.0) or 0.0)
     loc_prob = float(getattr(answers.get("asks_user_location"), "noul", 0.0) or 0.0)
     contra_prob = float(getattr(answers.get("contradicts_db_status"), "noul", 0.0) or 0.0)
+    halluc_prob = float(getattr(answers.get("hallucinated_verdict"), "noul", 0.0) or 0.0)
+    jargon_prob = float(getattr(answers.get("jargon_leak"), "noul", 0.0) or 0.0)
 
     return {
         "ok": True,
@@ -1225,6 +1297,10 @@ def audit_mobile_answer(question, answer_text, items=None, products=None):
         "asks_user_location_prob": round(loc_prob, 3),
         "contradicts_db_status": has_risk_item and contra_prob >= DECISION_THRESHOLDS["audit_contradiction_noul"],
         "contradicts_db_status_prob": round(contra_prob, 3),
+        "hallucinated_verdict": (not has_active_item) and halluc_prob >= DECISION_THRESHOLDS["audit_hallucinated_verdict_noul"],
+        "hallucinated_verdict_prob": round(halluc_prob, 3),
+        "jargon_leak": jargon_prob >= DECISION_THRESHOLDS["audit_jargon_leak_noul"],
+        "jargon_leak_prob": round(jargon_prob, 3),
     }
 
 

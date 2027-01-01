@@ -6120,7 +6120,7 @@ class TestScannerUpgrades(unittest.TestCase):
                     ("model", "Түсіндім, тек таза цехтарды ұсынамын."),
                 ],
             )
-            self.assertTrue(prefs.get("strict_facility"))
+            self.assertFalse(prefs.get("strict_facility"))
             self.assertTrue(prefs.get("for_kids"))
         finally:
             org_catalog._S.clear()
@@ -6472,6 +6472,123 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
         self.assertIn("app_ui_bug", fb_cats)
         self.assertIn("new_org_request", fb_cats)
 
+    def test_decision_v2_four_upgrades(self):
+        import base64
+        import time as _t
+        from types import SimpleNamespace
+        import agent_core
+        import decision_engine as de
+        import mobile_chat
+        import mobile_identify
+
+        # 1) needs_contrast_examples in gate_mobile_request (NO wants_strict_facility!)
+        self.assertIn("needs_contrast_examples", de._MOBILE_GATE_QUESTIONS)
+        self.assertNotIn("wants_strict_facility", de._MOBILE_GATE_QUESTIONS)
+        fake_gate_answers = {
+            "scope": SimpleNamespace(choice="halal_domain", confidence=0.98, probabilities={}),
+            "is_on_topic": SimpleNamespace(noul=0.97),
+            "allow_fatwa": SimpleNamespace(noul=0.1),
+            "user_frustration": SimpleNamespace(score=0.1, confidence=0.9),
+            "route": SimpleNamespace(choice="brand_or_product", confidence=0.85),
+            "food_category": SimpleNamespace(choice="drink", confidence=0.82),
+            "is_broad_category": SimpleNamespace(noul=0.1),
+            "needs_contrast_examples": SimpleNamespace(noul=0.88),
+            "complexity": SimpleNamespace(choice="complex", confidence=0.85),
+        }
+        with mock.patch.object(de, "_run_decisions", return_value=fake_gate_answers):
+            g = de.gate_mobile_request("Неге қара суға сертификат бермейді?")
+        self.assertTrue(g["ok"])
+        self.assertTrue(g["needs_contrast_examples"])
+        self.assertEqual(agent_core._select_model_tier(clean_text="Қарапайым сұрақ", needs_contrast_examples=True), ("smart", "low"))
+
+        # 2) hallucinated_verdict & jargon_leak in audit_mobile_answer + build_response
+        fake_audit_answers = {
+            "asks_user_city": SimpleNamespace(noul=0.05),
+            "asks_user_location": SimpleNamespace(noul=0.02),
+            "hallucinated_verdict": SimpleNamespace(noul=0.93),
+            "jargon_leak": SimpleNamespace(noul=0.91),
+        }
+        with mock.patch.object(de, "_run_decisions", return_value=fake_audit_answers):
+            au = de.audit_mobile_answer(
+                "UnknownBrand халал ма?",
+                "✅ UnknownBrand сертификаты бар (search_qmdb_companies JSON).",
+                items=[],
+                products=[],
+            )
+        self.assertTrue(au["hallucinated_verdict"])
+        self.assertTrue(au["jargon_leak"])
+        fake_res = SimpleNamespace(
+            rich_html="<p>✅ UnknownBrand сертификаты бар (search_qmdb_companies JSON).</p>",
+            fallback_html="UnknownBrand",
+            plain_summary="UnknownBrand",
+            items=[],
+            products=[],
+            alternatives=[],
+            comparison=None,
+            xray_items=[],
+            needs_location_button=False,
+            needs_city_clarification=False,
+            saved_city="",
+            available_cities=[],
+            tools_called=["search_qmdb_companies"],
+        )
+        resp = mobile_chat.build_response(fake_res, "UnknownBrand халал ма?", lang="kz", audit=au)
+        self.assertNotIn("✅", resp["html"])
+        self.assertNotIn("search_qmdb_companies", resp["html"])
+        self.assertNotIn("JSON", resp["html"])
+        self.assertIn("расталмады", resp["html"])
+
+        # 3) Parallel voice screening short-circuits noise without waiting for slow transcribe
+        def _slow_transcribe(_audio, _mime):
+            _t.sleep(0.5)
+            return "шум"
+
+        t0 = _t.monotonic()
+        noise_out = mobile_chat._screen_and_transcribe_audio(
+            {"audio": b"FAKEAUDIO", "audio_mime": "audio/mp4"},
+            transcribe_fn=_slow_transcribe,
+            voice_screen_fn=lambda _a, _m: {"ok": True, "is_halal_query": False, "is_halal_prob": 0.05, "intent": "noise_or_other", "language": "kz"},
+        )
+        elapsed = _t.monotonic() - t0
+        self.assertIsNone(noise_out)
+        self.assertLess(elapsed, 0.35)
+
+        good_out = mobile_chat._screen_and_transcribe_audio(
+            {"audio": b"FAKEAUDIO", "audio_mime": "audio/mp4"},
+            transcribe_fn=lambda _a, _m: "Bahandi халал ма?",
+            voice_screen_fn=lambda _a, _m: {"ok": True, "is_halal_query": True, "is_halal_prob": 0.96, "intent": "product_or_ecode", "language": "kz"},
+        )
+        self.assertEqual(good_out, "Bahandi халал ма?")
+
+        # 4) Scanner split: gelatin/E471 -> has_doubtful_additive=True, has_pork_or_alcohol=False, has_haram_text=False
+        fake_scan_answers = {
+            "is_product": SimpleNamespace(noul=0.95),
+            "readability": SimpleNamespace(score=1.9, confidence=0.9),
+            "photo_side": SimpleNamespace(choice="ingredients_back", confidence=0.92),
+            "halal_mark": SimpleNamespace(choice="none", confidence=0.95),
+            "has_pork_or_alcohol": SimpleNamespace(noul=0.04),
+            "has_doubtful_additive": SimpleNamespace(noul=0.91),
+            "is_fake_logo": SimpleNamespace(noul=0.02),
+        }
+        with mock.patch.object(de, "_run_decisions", return_value=fake_scan_answers):
+            sc = de.screen_scanner_photo(b"\xff\xd8\xff\xe0", "image/jpeg")
+        self.assertFalse(sc["has_pork_or_alcohol"])
+        self.assertFalse(sc["has_haram_text"])
+        self.assertTrue(sc["has_doubtful_additive"])
+
+        code, body = mobile_identify.handle(
+            None,
+            {"image_b64": base64.b64encode(b"\xff\xd8\xff\xe0").decode(), "image_mime": "image/jpeg"},
+            admit_fn=lambda *_: True,
+            screen_fn=lambda *_: sc,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(body["hint"], "ingredients_back")
+        self.assertFalse(body["screen"]["has_haram_text"])
+        self.assertFalse(body["screen"]["has_pork_or_alcohol"])
+        self.assertTrue(body["screen"]["has_doubtful_additive"])
+
 
 if __name__ == '__main__':
     unittest.main()
+

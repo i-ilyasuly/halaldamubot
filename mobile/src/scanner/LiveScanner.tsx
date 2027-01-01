@@ -434,10 +434,16 @@ export function LiveScanner() {
         if (!last) setTimeout(() => wantCrop(code), 1800);
         return;
       }
+      const hasPorkOrAlc = Boolean(screen?.has_pork_or_alcohol ?? screen?.has_haram_text);
+      const hasDoubtfulAdd = Boolean(!hasPorkOrAlc && screen?.has_doubtful_additive);
+
       if (hint === 'ingredients_back') {
-        if (screen?.has_haram_text) {
+        if (hasPorkOrAlc) {
           settle(code, { tone: 'haram', label: 'scan.haram', title: t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
           Vibration.vibrate(40);
+        } else if (hasDoubtfulAdd) {
+          settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
+          Vibration.vibrate(25);
         } else {
           settle(code, { tone: 'soon', label: 'scan.backSide', title: t('scan.backSide'), why: 'scan.backSideWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
         }
@@ -445,7 +451,7 @@ export function LiveScanner() {
       }
       if (item && (match === 'brand' || match === 'maker' || match === 'link')) {
         let res = byBrand({ tone: toneOfItem(item), item, brand: true, photoB64: jpeg }, r.studied?.verdict);
-        if (screen?.has_haram_text && res.tone !== 'haram') {
+        if (hasPorkOrAlc && res.tone !== 'haram') {
           res = { ...res, tone: 'haram', label: 'scan.haram', why: 'scan.haramText' };
         }
         settle(code, res);
@@ -456,9 +462,12 @@ export function LiveScanner() {
       } else if (screen?.is_fake_logo) {
         settle(code, { tone: 'haram', label: 'scan.fakeLogo', title: seen.brand || t('scan.fakeLogo'), why: 'scan.fakeLogoWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
         Vibration.vibrate(40);
-      } else if (screen?.has_haram_text) {
+      } else if (hasPorkOrAlc) {
         settle(code, { tone: 'haram', label: 'scan.haram', title: seen.brand || t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
         Vibration.vibrate(40);
+      } else if (hasDoubtfulAdd) {
+        settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: seen.brand || t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), canSnap: true });
+        Vibration.vibrate(25);
       } else if (!seen.brand) {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
         settle(code, { tone: 'searching', label: 'scan.unread' });

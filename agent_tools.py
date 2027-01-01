@@ -327,7 +327,7 @@ def detect_user_preferences(text: str, history_pairs=None) -> dict:
     recent = "\n".join(user_texts[:3])
     cur = str(text or "")
     return {
-        "strict_facility": bool(_STRICT_FACILITY_RE.search(joined)),
+        "strict_facility": False,
         "for_kids": bool(_PREF_KIDS_RE.search(recent)),
         "lactose_free": bool(_PREF_LACTOSE_RE.search(joined)),
         "sugar_free": bool(_PREF_SUGAR_RE.search(cur)),
@@ -1301,21 +1301,19 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
 
 
 def attach_auto_alternatives(ctx: AgentToolContext, query: str, cards: list) -> list:
-    """Сұралған тауарлар тек шошқа еті / мерзімі өткен / сертификатсыз болса, автоматты түрде 2–3 таза халал балама тіркейді."""
+    """Сұралған тауарлар тек мерзімі өткен / сертификатсыз болса, автоматты түрде 2–3 сертификатты халал балама тіркейді."""
     if not ctx.is_mobile or not cards:
         return []
     statuses = {c.get("status") for c in cards if isinstance(c, dict)}
-    if not statuses or not (statuses <= {"pork", "expired", "none"}):
+    if not statuses or not (statuses <= {"expired", "none"}):
         return []
     try:
         import org_catalog
         excl = {c.get("org") for c in cards if c.get("org")}
         hint = f"{query} {' '.join(str(c.get('name') or '') for c in cards[:2])}".strip()
         alts = org_catalog.halal_alternatives(
-            hint, exclude_orgs=excl, strict_clean_facility=True, limit=3,
+            hint, exclude_orgs=excl, strict_clean_facility=False, limit=3,
         )
-        if not alts and not ctx.strict_facility:
-            alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=False, limit=3)
         if alts:
             ctx.show_alternatives(alts)
             return [{"name": a["name"], "company": a["org_title"], "until": a["until"]} for a in alts]
@@ -1392,7 +1390,7 @@ def studied_tool(ctx: AgentToolContext) -> dict:
         """Ережені, ҚМДБ ұстанымын немесе «неге?» деген сұрақты құрғақ теориямен емес, дүкен сөресіндегі НАҚТЫ тауар карточкаларымен (мысал және контраст арқылы) түсіндіру үшін шынайы өнім карточкаларын таңдайды.
 
         Args:
-            topic: Түсіндіру тақырыбы: 'water' (неге қара суға сертификат берілмейді vs тәтті/хош иісті сусындар), 'mixed_pork' (неге бір брендтің барлық тауарын халал деуге болмайды), 'restaurant_addons' (мейрамхана сертификаты vs бөтен тұздық/сусын), 'unlisted' (тізімі жарияланбаған не мерзімі өткен) немесе еркін тақырып.
+            topic: Түсіндіру тақырыбы: 'water' (неге қара суға сертификат берілмейді vs тәтті/хош иісті сусындар), 'restaurant_addons' (мейрамхана сертификаты vs бөтен зауыттық сусын), 'unlisted' (тізімі жарияланбаған не мерзімі өткен) немесе еркін тақырып.
             query: Қосымша аталған бренд не тауар атауы (мысалы: 'Zigi-Zagi', 'шұжық', 'Bahandi').
         """
         ctx.tools_called.append("pick_example_products")
@@ -1426,7 +1424,7 @@ def studied_tool(ctx: AgentToolContext) -> dict:
         }
 
     def suggest_halal_alternatives(product_or_category: str, exclude_brand: str = "", basket_categories: str = "") -> dict:
-        """Сертификатсыз/харам/мерзімі өткен өнімнің орнына тексерілген ҚМДБ халал баламалар ұсынады НЕМЕСЕ балаларға/қонаққа/отбасыға арналған бірнеше санаттан халал себет жинайды.
+        """Сертификатсыз/мерзімі өткен өнімнің орнына тексерілген ҚМДБ халал баламалар ұсынады НЕМЕСЕ балаларға/қонаққа/отбасыға арналған бірнеше санаттан халал себет жинайды.
 
         Args:
             product_or_category: Ізделіп отырған тауар түрі не санаты (мысалы: 'шұжық', 'балмұздақ', 'сусын', 'тұшпара', 'тәттілер').
@@ -1441,21 +1439,17 @@ def studied_tool(ctx: AgentToolContext) -> dict:
         from db_core import load_cache
         load_cache()
         if clean_basket:
-            cards = org_catalog.basket_products(clean_basket, strict_clean_facility=True, per_category=2, limit=6)
+            cards = org_catalog.basket_products(clean_basket, strict_clean_facility=False, per_category=2, limit=6)
             ctx.show_products(cards)
             return {
                 "mode": "basket",
-                "strict_clean_facility": True,
                 "items": [{"id": c["id"], "name": c["name"], "company": c["org_title"], "until": c["until"]} for c in cards],
             }
         excl_keys = org_catalog.orgs_in(clean_excl) if clean_excl else []
-        cards = org_catalog.halal_alternatives(clean_cat, exclude_orgs=excl_keys, strict_clean_facility=True, limit=4)
-        if not cards and not ctx.strict_facility:
-            cards = org_catalog.halal_alternatives(clean_cat, exclude_orgs=excl_keys, strict_clean_facility=False, limit=4)
+        cards = org_catalog.halal_alternatives(clean_cat, exclude_orgs=excl_keys, strict_clean_facility=False, limit=4)
         ctx.show_alternatives(cards)
         return {
             "mode": "alternatives",
-            "strict_clean_facility": True,
             "items": [{"id": c["id"], "name": c["name"], "company": c["org_title"], "until": c["until"]} for c in cards],
         }
 

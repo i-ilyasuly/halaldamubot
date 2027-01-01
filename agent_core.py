@@ -1211,6 +1211,7 @@ def _select_model_tier(
     found=None,
     is_dialog_only: bool = False,
     suppress_promo: bool = False,
+    needs_contrast_examples: bool = False,
 ):
     """Сұрақтың күрделілігіне қарай модель қабаты мен ойлану деңгейін таңдайды.
 
@@ -1226,7 +1227,7 @@ def _select_model_tier(
     has_photo = bool(image_bytes)
     is_complex = comp == "complex"
     is_fatwa = rt == "fatwa_ruling"
-    is_concept = bool(txt and not is_dialog_only and _CONCEPT_EXAMPLE_RE.search(txt))
+    is_concept = bool(txt and not is_dialog_only and (needs_contrast_examples or _CONCEPT_EXAMPLE_RE.search(txt)))
 
     if has_photo or (is_complex and (is_fatwa or len(txt) > 140)):
         return "smart", "medium"
@@ -1487,6 +1488,7 @@ def run_halal_agent(
     is_broad_category: bool = False,
     complexity: str = "",
     is_followup: bool = False,
+    needs_contrast_examples: bool = False,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1564,7 +1566,6 @@ def run_halal_agent(
         from agent_tools import detect_user_preferences
         prefs = detect_user_preferences(clean_text, history_pairs)
         ctx.preferences = prefs
-        ctx.strict_facility = bool(prefs.get("strict_facility"))
 
     tools_map = build_agent_tools(ctx)
     if look_first:  # тек мобильді қосымша: зерттелген мекемелердің тауарлары
@@ -1586,12 +1587,6 @@ def run_halal_agent(
         user_prompt += f"\n\n[Қолданушының қаласы: {user_city}]"
     if look_first and ctx.preferences:
         pref_notes = []
-        if ctx.preferences.get("strict_facility"):
-            pref_notes.append(
-                "Только 100% чистые халяль-цеха без линий со свининой (если у завода есть свиные позиции — обязательно предупреди и предложи чистую альтернативу)"
-                if lang == "ru"
-                else "Тек шошқа еті мүлде кірмеген 100% таза халал цех керек (аралас цех болса бірден ескертіп, таза балама ұсын)"
-            )
         if ctx.preferences.get("lactose_free"):
             pref_notes.append("Без лактозы / без молока" if lang == "ru" else "Лактозасыз / сүтсіз")
         if ctx.preferences.get("for_kids"):
@@ -1619,7 +1614,7 @@ def run_halal_agent(
                 and not is_followup
                 and "pick_example_products" in tools_map
                 and not _APP_UI_BUG_RE.search(clean_text)
-                and _CONCEPT_EXAMPLE_RE.search(clean_text)
+                and (needs_contrast_examples or _CONCEPT_EXAMPLE_RE.search(clean_text))
             ):
                 ex_res = _execute_tool_call(tools_map, "pick_example_products", {"topic": clean_text[:120], "query": clean_text[:120]})
                 if ex_res and ex_res.get("examples"):
@@ -1644,7 +1639,7 @@ def run_halal_agent(
     user_parts = []
     if image_bytes:
         user_parts.append(
-            gtypes.Part.from_bytes(data=bytes(image_bytes), mime_type=(image_mime or "image/jpeg"))
+            gtypes.Part.from_bytes(data=image_bytes, mime_type=image_mime or "image/jpeg")
         )
     user_parts.append(gtypes.Part.from_text(text=user_prompt))
     base_contents.append(gtypes.Content(role="user", parts=user_parts))
@@ -1665,6 +1660,7 @@ def run_halal_agent(
         found=found,
         is_dialog_only=is_dialog_only,
         suppress_promo=suppress_promo,
+        needs_contrast_examples=needs_contrast_examples,
     )
     candidates = _get_model_candidates(
         vertex_client, ai_studio_client, prefer_smart=(tier == "smart")
@@ -1913,18 +1909,17 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
             return
         if ctx.products:
             p_sts = {p.get("status") for p in ctx.products if isinstance(p, dict)}
-            mixed_pork_org = any(org_catalog.has_pork_products(p.get("org")) for p in ctx.products if isinstance(p, dict))
-            need_alt = bool(p_sts & {"pork", "expired", "none"}) or (mixed_pork_org and not (p_sts & {"listed", "restaurant"}))
+            need_alt = bool(p_sts & {"expired", "none"})
             if need_alt:
                 excl = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
                 hint = f"{clean_text} {' '.join(str(p.get('name') or '') for p in ctx.products[:2])}".strip()
-                alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=True, limit=3)
+                alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=False, limit=3)
                 if alts:
                     ctx.show_alternatives(alts)
         elif ("search_qmdb_companies" in ctx.tools_called or "search_studied_products" in ctx.tools_called) and not ctx.needs_city_clarification:
             has_active_comp = any("Белсенді" in str(it.get("status") or "") for it in ctx.last_items)
             if not has_active_comp:
-                alts = org_catalog.halal_alternatives(clean_text, strict_clean_facility=True, limit=3)
+                alts = org_catalog.halal_alternatives(clean_text, strict_clean_facility=False, limit=3)
                 if alts:
                     ctx.show_alternatives(alts)
     except Exception as e:

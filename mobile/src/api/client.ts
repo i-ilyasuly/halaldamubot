@@ -168,6 +168,8 @@ export type IdentifyScreen = {
   readability: number;
   halal_mark: 'none' | 'qmdb' | 'other';
   has_haram_text: boolean;
+  has_pork_or_alcohol?: boolean;
+  has_doubtful_additive?: boolean;
   is_fake_logo: boolean;
 };
 export type Identified = {

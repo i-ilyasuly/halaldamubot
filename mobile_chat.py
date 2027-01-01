@@ -499,6 +499,16 @@ def build_response(res, question="", location=None, lang="kz", audit=None):
                 else "<blockquote>⚠️ Маңызды ескерту: ҚМДБ ресми базасындағы нақты мәртебені төмендегі карточкадан мұқият тексеріңіз.</blockquote>"
             )
             rich = f"{rich}\n{warn_box}".strip() if rich else warn_box
+        elif audit.get("hallucinated_verdict"):
+            rich = rich.replace("✅", "⚠️")
+            warn_box = (
+                "<blockquote>⚠️ Обратите внимание: активный сертификат ДУМК по этому запросу в базе не подтверждён — проверьте знак на упаковке.</blockquote>"
+                if lang == "ru"
+                else "<blockquote>⚠️ Ескерту: бұл сұрау бойынша ҚМДБ базасынан белсенді сертификат расталмады — қаптамадағы ресми белгіні тексеріңіз.</blockquote>"
+            )
+            rich = f"{rich}\n{warn_box}".strip() if rich else warn_box
+        if audit.get("jargon_leak"):
+            rich = _strip_jargon_leak(rich)
     prod_ids = {p.get("id") for p in products if isinstance(p, dict)}
     alternatives = [a for a in (getattr(res, "alternatives", None) or []) if isinstance(a, dict) and a.get("id") not in prod_ids][:6]
     xray = list(getattr(res, "xray_items", None) or [])[:12]
@@ -887,6 +897,8 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["food_category"] = gate["food_category"]
                 if gate.get("is_broad_category"):
                     gate_extra["is_broad_category"] = True
+                if gate.get("needs_contrast_examples"):
+                    gate_extra["needs_contrast_examples"] = True
                 if gate.get("complexity"):
                     gate_extra["complexity"] = gate["complexity"]
                 if gate.get("is_followup_to_previous"):
@@ -926,10 +938,33 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
 
 
 _RISK_AUDIT_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
+_JARGON_HINT_RE = re.compile(
+    r"\b(?:json|db_facts|payload|function_call|tool_call|system_prompt|"
+    r"search_qmdb_companies|search_studied_products|pick_example_products|"
+    r"suggest_halal_alternatives|analyze_ingredient_list|compare_halal_items|"
+    r"check_violators_blacklist)\b|құрал\w*\s+шақыр|инструмент\w*\s+вернул",
+    re.I,
+)
+_JARGON_CLEAN_RE = re.compile(
+    r"`?(?:search_qmdb_companies|search_studied_products|pick_example_products|"
+    r"suggest_halal_alternatives|analyze_ingredient_list|compare_halal_items|"
+    r"check_violators_blacklist|db_facts|payload|function_call|tool_call|system_prompt)`?"
+    r"|\bJSON\b",
+    re.I,
+)
+_CERT_CLAIM_RE = re.compile(r"✅|сертификат\w*\s+(?:бар|белсенді|жарамды|действует|активен|подтвержд)", re.I)
+
+
+def _strip_jargon_leak(rich):
+    """Жауапқа ішкі техникалық сөздер (JSON / tool атаулары) шығып кетсе, мәтінді бүлдірмей тазалайды."""
+    cleaned = _JARGON_CLEAN_RE.sub("", rich or "")
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    return cleaned.strip() or (rich or "")
 
 
 def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
-    """Жауаптың база фактілеріне сәйкестігін және қала/орын сұрауын gemini-decision-2 арқылы тексереді."""
+    """Жауаптың база фактілеріне сәйкестігін, қала/орын сұрауын, ойдан үкім мен жаргонды gemini-decision-2 арқылы тексереді."""
     if res is None:
         return None
     if audit_fn is None and (run_agent is not None or getattr(res, "model_used", "") == "decision-gate"):
@@ -944,14 +979,20 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
             for x in (pub_items + prods)
         )
         raw_html = res.rich_html or res.fallback_html or ""
-        # Тек нақты тәуекелді мәртебе болғанда немесе жауап ішінде '?' сұрақ болғанда ғана аудит істейді
-        # (таза анықтамалық/пәтуа жауаптарында +150 мс артық кідіріс болмайды).
+        # Тек нақты тәуекелді мәртебе, сұрақ белгісі ('?'), базада жоқ өнімге сертификат уәдесі
+        # немесе техникалық жаргон белгісі болғанда ғана аудит істейді (таза жауаптарда +0 мс).
         might_ask_loc_or_city = (
             "?" in raw_html
             and not getattr(res, "needs_city_clarification", False)
             and not getattr(res, "needs_location_button", False)
         )
-        if not has_risk and not might_ask_loc_or_city:
+        might_hallucinate_cert = (
+            not pub_items
+            and not prods
+            and bool(_CERT_CLAIM_RE.search(raw_html))
+        )
+        might_leak_jargon = bool(_JARGON_HINT_RE.search(raw_html))
+        if not has_risk and not might_ask_loc_or_city and not might_hallucinate_cert and not might_leak_jargon:
             return None
 
     ans_plain, _ = html_to_text(res.rich_html or res.fallback_html or "")
@@ -970,6 +1011,8 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
                     city=bool(audit.get("asks_user_city")),
                     loc=bool(audit.get("asks_user_location")),
                     contra=bool(audit.get("contradicts_db_status")),
+                    halluc=bool(audit.get("hallucinated_verdict")),
+                    jargon=bool(audit.get("jargon_leak")),
                 )
             return audit
     except Exception as e:
@@ -996,6 +1039,75 @@ def _transcribe_audio(params, transcribe_fn=None):
         return None
 
 
+def _screen_and_transcribe_audio(params, transcribe_fn=None, voice_screen_fn=None, trace=None):
+    """Шикі аудионы gemini-decision-2 арқылы сүзуді gemini-transcribe-1-мен ПАРАЛЛЕЛЬ іске қосады.
+
+    Бос/шулы кездейсоқ басылған аудио болса (~130 мс), транскрипцияны күтпей-ақ бірден None қайтарады.
+    """
+    audio = params.get("audio")
+    if not audio:
+        return None
+    mime = params.get("audio_mime") or "audio/mp4"
+
+    run_screen = voice_screen_fn is not None
+    if not run_screen and transcribe_fn is None:
+        try:
+            import decision_engine
+            run_screen = decision_engine.is_mobile_gate_enabled()
+        except Exception:
+            run_screen = False
+
+    if not run_screen:
+        return _transcribe_audio(params, transcribe_fn=transcribe_fn)
+
+    trans_box = {"done": threading.Event(), "text": None}
+    screen_box = {"done": threading.Event(), "val": None}
+
+    def _do_transcribe():
+        try:
+            trans_box["text"] = _transcribe_audio(params, transcribe_fn=transcribe_fn)
+        finally:
+            trans_box["done"].set()
+
+    def _do_screen():
+        try:
+            if voice_screen_fn is not None:
+                screen_box["val"] = voice_screen_fn(audio, mime)
+            else:
+                import decision_engine
+                screen_box["val"] = decision_engine.screen_voice_message(
+                    audio, mime_type=mime, enabled_fn=decision_engine.is_mobile_gate_enabled,
+                )
+        except Exception as e:
+            print(f"[mobile_chat] voice screen error: {type(e).__name__}: {e}")
+        finally:
+            screen_box["done"].set()
+
+    threading.Thread(target=_do_transcribe, daemon=True).start()
+    threading.Thread(target=_do_screen, daemon=True).start()
+
+    # Алдымен жылдам screen_voice_message (~130 мс) жауабын күтеміз: айқын шу/үнсіздік болса, транскрипцияны күтпей тоқтаймыз!
+    screen_box["done"].wait(timeout=2.5)
+    sc = screen_box["val"]
+    if isinstance(sc, dict) and sc.get("ok"):
+        if trace:
+            trace(
+                "voice_screen",
+                intent=sc.get("intent") or "",
+                halal_prob=round(float(sc.get("is_halal_prob") or 0.0), 3),
+                lang=sc.get("language") or "",
+            )
+        if (
+            sc.get("intent") == "noise_or_other"
+            and not sc.get("is_halal_query")
+            and float(sc.get("is_halal_prob") or 0.0) < 0.25
+        ):
+            return None
+
+    trans_box["done"].wait(timeout=18.0)
+    return trans_box["text"]
+
+
 def _voice_noise_payload(lang):
     msg = (
         "В аудио не удалось разобрать речь. Пожалуйста, запишите сообщение чуть чётче или напишите вопрос текстом."
@@ -1012,7 +1124,7 @@ def _voice_noise_payload(lang):
     }
 
 
-def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None):
+def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None, voice_screen_fn=None):
     """-> (status, payload)."""
     params, refused = _admit(
         db, data, install_id, ip, today, auth_user_id=auth_user_id,
@@ -1021,7 +1133,9 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user
     if refused:
         return refused
     if params.get("audio"):
-        transcript = _transcribe_audio(params, transcribe_fn=transcribe_fn)
+        transcript = _screen_and_transcribe_audio(
+            params, transcribe_fn=transcribe_fn, voice_screen_fn=voice_screen_fn,
+        )
         if not transcript:
             return 200, _voice_noise_payload(params["lang"])
         params["transcript"] = transcript
@@ -1036,7 +1150,7 @@ def handle(db, data, install_id="", ip="", run_agent=None, today=None, auth_user
     return 200, payload
 
 
-def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None):
+def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, title_fn=None, trace=None, auth_user_id="", gate_fn=None, audit_fn=None, transcribe_fn=None, voice_screen_fn=None):
     """Боттағыдай бірте-бірте жауап.
 
     -> (status, payload) бас тартылса, әйтпесе (200, жолдар генераторы):
@@ -1102,7 +1216,9 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
                     "step": "listen",
                     "label": "Слушаю и распознаю аудио…" if params["lang"] == "ru" else "Аудионы тыңдап, түсінуде…",
                 })
-            transcript = _transcribe_audio(params, transcribe_fn=transcribe_fn)
+            transcript = _screen_and_transcribe_audio(
+                params, transcribe_fn=transcribe_fn, voice_screen_fn=voice_screen_fn, trace=trace,
+            )
             if stop_event.is_set():
                 return
             if not transcript:
