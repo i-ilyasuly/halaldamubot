@@ -6108,6 +6108,79 @@ class TestScannerUpgrades(unittest.TestCase):
             org_catalog._S.update(saved_s)
             db_core.CACHE["companies_by_id"] = saved_comp
 
+    def test_restaurant_hides_third_party_resale_but_keeps_sauces_and_dishes(self):
+        """Мейрамхана бетінде бөтен зауыттық сусындар (Coca-Cola, Fanta, Pepsi, Fuse Tea, Piko, Red Bull, BonAqua), снек пен бір реттік ыдыстар мүлде алынып тасталады; барлық соустар (Heinz қоса), комболар мен өз сусындары халал болып қалады."""
+        import org_catalog, db_core
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            db_core.CACHE["companies_by_id"] = {
+                "701": {"id": "701", "title": "«Bahandi»", "certificate_number": "KZ00701", "certificate_expires_iso": "2027-12-01", "category_type": "restaurant", "region_name": "Алматы", "source_ids": [701]},
+                "702": {"id": "702", "title": "«Zigi-Zagi»", "certificate_number": "KZ00702", "certificate_expires_iso": "2027-12-01", "category_type": "manufacturer", "region_name": "Шымкент", "source_ids": [702]},
+            }
+            orgs = {
+                "bahandi": {"k": "bahandi", "t": "Bahandi", "ids": ["701"], "at": "2026-12-30", "kz": "Бургерхана.", "ru": "Бургерная.", "f": []},
+                "zigi-zagi": {"k": "zigi-zagi", "t": "Zigi-Zagi", "ids": ["702"], "at": "2026-12-30", "kz": "Сусын зауыты.", "ru": "Завод напитков.", "f": []},
+            }
+            products = {
+                # Алынып тасталуы тиіс бөтен зауыттық өнімдер мен ыдыстар
+                "h1": {"i": "h1", "o": "bahandi", "q": "701", "n": "Coca-Cola 500 мл", "c": "Wolt мәзірі", "w": "500 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h2": {"i": "h2", "o": "bahandi", "q": "701", "n": "Fanta 1L", "c": "Wolt мәзірі", "w": "1 л", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h3": {"i": "h3", "o": "bahandi", "q": "701", "n": "Sprite 500 мл", "c": "Wolt мәзірі", "w": "500 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h4": {"i": "h4", "o": "bahandi", "q": "701", "n": "Pepsi M", "c": "Wolt мәзірі", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h5": {"i": "h5", "o": "bahandi", "q": "701", "n": "Fuse tea, 500мл", "c": "Wolt мәзірі", "w": "500 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h6": {"i": "h6", "o": "bahandi", "q": "701", "n": "Сок Piko 1л", "c": "Wolt мәзірі", "w": "1 л", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h7": {"i": "h7", "o": "bahandi", "q": "701", "n": "Red Bull 250 мл", "c": "Wolt мәзірі", "w": "250 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h8": {"i": "h8", "o": "bahandi", "q": "701", "n": "Вода BonAqua без газа 0.5 л", "c": "Wolt мәзірі", "w": "0.5 л", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h9": {"i": "h9", "o": "bahandi", "q": "701", "n": "Сникерс", "c": "Wolt мәзірі", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "h10": {"i": "h10", "o": "bahandi", "q": "701", "n": "Ложка одноразовая", "c": "Wolt мәзірі", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                # Қалуы тиіс соустар (Heinz қоса), комболар және өз тағам/сусындары
+                "k1": {"i": "k1", "o": "bahandi", "q": "701", "n": "Чизбургер говядина", "c": "Бургер", "w": "260 г", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k2": {"i": "k2", "o": "bahandi", "q": "701", "n": "Сырный соус HEINZ 25ml", "c": "Соус", "w": "25 мл", "p": "", "b": "", "h": "none", "t": "", "f": []},
+                "k3": {"i": "k3", "o": "bahandi", "q": "701", "n": "Фирменный чесночный соус", "c": "Соус", "w": "30 г", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k4": {"i": "k4", "o": "bahandi", "q": "701", "n": "Комбо Гамбургер с фри и Pepsi", "c": "Комбо", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k5": {"i": "k5", "o": "bahandi", "q": "701", "n": "Монстр бургер", "c": "Бургер", "w": "", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k6": {"i": "k6", "o": "bahandi", "q": "701", "n": "Милкшейк Орео", "c": "Сусын", "w": "300 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k7": {"i": "k7", "o": "bahandi", "q": "701", "n": "Фраппучино Баунти", "c": "Сусын", "w": "300 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                "k8": {"i": "k8", "o": "bahandi", "q": "701", "n": "Компот Bahandi", "c": "Сусын", "w": "500 мл", "p": "", "b": "", "h": "restaurant", "t": "", "f": []},
+                # Өндірушінің өз өнімдері (жасырылмайды!)
+                "m1": {"i": "m1", "o": "zigi-zagi", "q": "702", "n": "Zigi Cola 1 л", "c": "Сусын", "w": "1 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
+                "m2": {"i": "m2", "o": "zigi-zagi", "q": "702", "n": "Zigi Su негазированная 0.5 л", "c": "Су", "w": "0.5 л", "p": "", "b": "", "h": "none", "t": "", "f": []},
+            }
+            org_catalog._install(orgs, products)
+
+            st_code, detail = org_catalog.org_detail(None, "701", today="2027-01-01")
+            self.assertEqual(st_code, 200)
+            shown_ids = {p["id"] for p in detail["products"]}
+            self.assertEqual(shown_ids, {"k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8"})
+            by_id = {p["id"]: p for p in detail["products"]}
+            self.assertEqual(by_id["k2"]["status"], "restaurant")  # Heinz соусы халал болып қалады
+            self.assertEqual(by_id["k4"]["status"], "restaurant")  # Комбо қалады
+            self.assertEqual(by_id["k5"]["status"], "restaurant")  # Монстр бургер қалады
+
+            # Тікелей live_status шақырылса да Coca-Cola/Fanta халал болмайды
+            self.assertNotIn(org_catalog.live_status(products["h1"], "2027-01-01")[0], ("listed", "restaurant"))
+            self.assertNotIn(org_catalog.live_status(products["h2"], "2027-01-01")[0], ("listed", "restaurant"))
+            self.assertEqual(org_catalog.live_status(products["h8"], "2027-01-01")[0], "water")
+            self.assertEqual(org_catalog.live_status(products["h10"], "2027-01-01")[0], "nonfood")
+
+            # Іздеуде Bahandi кола/фанта шықпайды, ал ішкі аудитте (include_resale=True) сақтаулы
+            self.assertEqual(org_catalog.find("Bahandi Coca-Cola", ["bahandi"]), [])
+            audit = org_catalog.hidden_audit_products(org_key="bahandi", include_resale=True)
+            self.assertEqual({x["id"] for x in audit}, {f"h{i}" for i in range(1, 11)})
+
+            # Өндіруші (Zigi-Zagi) бетінде Zigi Cola да, Zigi Su да толық қалады
+            st_z, zigi = org_catalog.org_detail(None, "702", today="2027-01-01")
+            self.assertEqual(st_z, 200)
+            self.assertEqual({p["id"] for p in zigi["products"]}, {"m1", "m2"})
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
 
 if __name__ == '__main__':
     unittest.main()

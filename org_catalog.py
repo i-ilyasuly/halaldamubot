@@ -367,14 +367,132 @@ def _active_org_cert(org_key, today=None):
     return False, "", _org_is_place(org_key)
 
 
-def hidden_audit_products(org_key=None, statuses=("pork",)):
+# Мейрамхана/дәмхана бетінен алынып тасталатын бөтен зауыттық алып-сату тауарлары (Патша, А нұсқасы):
+# ҚМДБ сертификаты мекеменің өз асына, соустарына (Heinz сияқты жабық соустарды қоса) және өз сусындарына беріледі,
+# бірақ бөтен зауыттардың жабық сусындары (Coca-Cola, Fanta, Pepsi, Fuse Tea, Piko, Red Bull, BonAqua), снектері мен
+# бір реттік ыдыстары мекеменің «Халал» каталогынан жасырылады (бастапқы дерек ішкі аудитте сақталады).
+_MENU_CAT_RE = re.compile(r"wolt|glovo|яндекс|yandex|мәзір|меню|сусын|напит", re.I)
+_SAUCE_KEEP_RE = re.compile(
+    r"(?:соус|тұздық|кетчуп|майонез|горчиц|аджик|васаби|тартар|тар-тар|песто|терияки|унаги|"
+    r"heinz|хайнц|хейнц|calve|кальве|kikkoman|киккоман|tabasco|табаско|sriracha|шрирач|махеев|astoria|астория)",
+    re.I,
+)
+_HOUSE_DISH_RE = re.compile(
+    r"(?:\+|бургер|донер|дөнер|шаурм|шашлык|пицц|суши|ролл|\bсет\b|комбо|combo|ланч|обед|завтрак|"
+    r"суп|сорпа|плов|палау|лагман|манты|самс|хачапур|хинкал|кебаб|стейк|крылышк|наггетс|стрипс|\bфри\b|картоф|"
+    r"салат|паста|вок|\bwok\b|рамен|удон|том\s*ям|хот[\s-]?дог|сэндвич|сендвич|круассан|торт|пирог|пирожн|"
+    r"чизкейк|маффин|капкейк|эклер|пончик|донат|десерт|блин|вафл|панкейк|сырник|милкшейк|milkshake|"
+    r"фраппучино|frappuccino|молочн\w*\s+ча[йя]|ча[йя]\s+с\s+|бабл|bubble|сироп|"
+    r"коктейл|смузи|фреш|латте|капучино|\bраф\b|американо|эспрессо|матча|какао|компот|морс|мохито|"
+    r"куриц|говядин|телятин|баранин|лосос|креветк|рыб|тауық|сиыр|қой\s+ет|филе|крылья|ножк|бедро|котлет|бифштекс|"
+    r"гарнир|\bрис\b|лапша|пюре|хлеб|лепешк|\bнан\b|бауырсак)",
+    re.I,
+)
+_OWN_CERT_BRAND_RE = re.compile(r"\b(?:zigi|зиги|айс|эмиль|natige|натиже|фудмастер|foodmaster)\b", re.I)
+_THIRD_PARTY_DRINK_RE = re.compile(
+    r"(?:\bcoca[\s-]?cola\b|кока[\s-]?кола|\bкола\b|\bcola\b|\bfanta\b|\bфанта\b|\bsprite\b|\bспрайт\b|"
+    r"\bpepsi\b|\bпепси\b|\bmirinda\b|\bмиринда\b|\b7[\s-]?up\b|севен[\s-]?ап|\bschweppes\b|\bшвепс\b|"
+    r"mountain\s*dew|маунтин\s*дью|dr\.?\s*pepper|доктор\s*пеппер|"
+    r"\bfuse[\s-]?tea\b|\bфьюз(?:\s*ти|\s*чай)?\b|\blipton\b|\bлиптон\b|\bmaxi[\s-]?tea\b|макси[\s-]?чай|"
+    r"\bpiko\b|\bпико\b|\bda[\s-]?da\b|\bдада\b|\bgracio\b|\bграцио\b|\bj7\b|\bдобрый\b|\brich\b|\bрич\b|\bpulpy\b|\bпалпи\b|сады\s+придонья|"
+    r"\bred[\s-]?bull\b|ред[\s-]?булл|\bgorilla\b|\bгорилла\b|\bburn\b|\bберн\b|\bmonster(?:\s+energy)?\b|\badrenaline\b|\bадреналин\b|\bflash[\s-]?up\b|\bdizzy\b|\bдиззи\b|энергетик|"
+    r"\bbonaqua\b|\bбонаква\b|\btassay\b|\bтассай\b|\bturan\b|\bтуран\b|\bsamal\b|\bсамал\b|\basu\b|\bасу\b|"
+    r"\bborjomi\b|\bборжоми\b|\bsaryagash\b|сарыа[гғ]аш|әсем[\s-]?ай|асем[\s-]?ай|\bcalypso\b|набеглави|ессентуки|нарзан|"
+    r"\bвода\b|ауыз\s*су|минеральн\w*\s+вод|газ(?:ирован|далғ|далмағ)\w*\s+(?:вод|су))",
+    re.I,
+)
+_THIRD_PARTY_SNACK_RE = re.compile(
+    r"(?:\bsnickers\b|\bсникерс\b|\btwix\b|\bтвикс\b|\bmars\b|\bмарс\b|\bbounty\b|\bбаунти\b|"
+    r"\bkit[\s-]?kat\b|кит[\s-]?кат|\boreo\b|\bорео\b|\blay['’]?s\b|\bлейс\b|\bpringles\b|\bпринглс\b|"
+    r"\borbit\b|\bорбит\b|\bdirol\b|\bдирол\b|alpen\s*gold|raffaello|рафаэлло|ferrero|kinder|киндер|chupa\s*chups|чупа[\s-]?чупс|m&m)",
+    re.I,
+)
+_NONFOOD_MENU_RE = re.compile(
+    r"(?:одноразов\w*\s+(?:ложк|вилк|нож|прибор|посуд|контейнер|стакан)|"
+    r"^\s*(?:приборы|ложка|вилка|нож|салфетки?|зубочистки?|трубочк[аи]|свечк[аи]|свечи|палочки(?:\s+для\s+суши)?|пакет(?:\s+(?:майка|фирм|бумаж|крафт|полиэт|больш|мален|\d))?)\b|"
+    r"\bвлажные\s+салфетки\b|\bтермопакет\b)",
+    re.I,
+)
+_VOL_ML_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:мл|ml)\b", re.I)
+_GENERIC_ORG_WORDS = {
+    "cafe", "кафе", "coffee", "кофе", "doner", "донер", "дөнер", "burger", "бургер", "pizza", "пицца",
+    "sushi", "суши", "house", "food", "kitchen", "market", "маркет", "shop", "store", "restaurant",
+    "ресторан", "мейрамхана", "асхана", "halal", "халал", "almaty", "алматы", "astana", "астана",
+    "shymkent", "шымкент", "karaganda", "karagandy", "қарағанды", "aktobe", "ақтөбе", "atyrau", "атырау",
+}
+
+
+def _matches_own_org_label(p):
+    """Тауар атауында мекеменің өз бренд аты тұрса (мыс. Salam Bro → Salam Cola) — бөтен емес, өз жеке өнімі."""
+    org_key = str(p.get("o") or "")
+    if not org_key:
+        return False
+    o = (_S.get("orgs") or {}).get(org_key) or {}
+    raw = f"{o.get('t') or ''} {org_key.replace('-', ' ')}"
+    name_low = str(p.get("n") or "").lower()
+    for w in re.findall(r"[a-zа-яёәғқңөұүһі]{4,}", raw.lower()):
+        if w in _GENERIC_ORG_WORDS:
+            continue
+        if re.search(rf"(?<![a-zа-яёәғқңөұүһі]){re.escape(w)}(?![a-zа-яёәғқңөұүһі])", name_low):
+            return True
+    return False
+
+
+def is_third_party_resale(p, is_place=None):
+    """Мейрамхана/дәмхана бетіндегі бөтен зауыттық сусын, снек, қара су не бір реттік зат па -> bool.
+
+    Ереже тек тамақтану орындарына/дүкендерге (өндірушілерге ЕМЕС) қолданылады.
+    Барлық соустар (Heinz т.б. қоса), комболар, мекеме асханасында жасалған тағамдар мен сусындар САҚТАЛАДЫ.
+    """
+    if not isinstance(p, dict):
+        return False
+    if is_place is None:
+        is_place = _org_is_place(p.get("o")) or p.get("h") == "restaurant" or bool(_MENU_CAT_RE.search(str(p.get("c") or "")))
+    if not is_place:
+        return False
+    name = str(p.get("n") or "").strip()
+    if not name:
+        return False
+    # 1. Азық-түлік емес ұсақ заттар (бір реттік қасық, шанышқы, пакет, салфетка)
+    if p.get("h") == "nonfood" or _NONFOOD_MENU_RE.search(name):
+        return True
+    # 2. Барлық соустар (соның ішінде Heinz, Calve, Kikkoman сияқты жабық брендті соустар) ҚАЛАДЫ
+    if _SAUCE_KEEP_RE.search(name) and not re.search(r"\b(?:сок|шырын|нектар)\b", name, re.I):
+        return False
+    # 3. Комбо тағамдар, негізгі ас және дәмханада дайындалатын сусындар (милкшейк, фраппучино, компот, морс т.б.) ҚАЛАДЫ
+    if _HOUSE_DISH_RE.search(name):
+        return False
+    # 4. Мекеменің өз брендтік тауары немесе ҚМДБ сертификаты бар отандық сусын/сүт брендтері ҚАЛАДЫ
+    if _OWN_CERT_BRAND_RE.search(name) or _matches_own_org_label(p):
+        return False
+    # 5. Бөтен зауыттық сусындар, шырындар, энергетиктер, бөтелкедегі қара сулар
+    if _THIRD_PARTY_DRINK_RE.search(name):
+        return True
+    # 6. Бөтен қапталған тәтті/снектер (тек мл көлемді кофе/сусын болмаса, мыс. «Баунти 300 мл» — кофе сусыны)
+    if _THIRD_PARTY_SNACK_RE.search(name) and not _VOL_ML_RE.search(name):
+        return True
+    return False
+
+
+def _is_hidden_product(p, is_place=None):
+    """Қосымша беті мен іздеуден жасырылатын тауар ма (pork немесе мейрамханадағы бөтен зауыт тауары)."""
+    if not isinstance(p, dict):
+        return True
+    if p.get("h") == "pork":
+        return True
+    return is_third_party_resale(p, is_place=is_place)
+
+
+def hidden_audit_products(org_key=None, statuses=("pork",), include_resale=False):
     """Қосымша беттерінен жасырылған, бірақ базада/жадта бастапқы статусы сақталған тауарларды ішкі аудит үшін қайтарады."""
     wanted = set(statuses or ())
     out = []
     for p in (_S.get("products") or {}).values():
         if org_key and p.get("o") != org_key:
             continue
-        if wanted and p.get("h") not in wanted:
+        is_pork_match = bool(wanted and p.get("h") in wanted)
+        is_resale_match = bool(include_resale and is_third_party_resale(p))
+        if not is_pork_match and not is_resale_match:
             continue
         out.append({
             "id": p.get("i", ""),
@@ -384,18 +502,25 @@ def hidden_audit_products(org_key=None, statuses=("pork",)):
             "weight": p.get("w", ""),
             "barcode": p.get("b", ""),
             "original_status": p.get("h", ""),
+            "hidden_reason": "pork" if is_pork_match else "third_party_resale",
             "note": p.get("t", ""),
         })
     return out
 
 
 def live_status(p, today=None, company=None):
-    """-> (код, күні ДД.АА.ЖЖЖЖ). ҚМДБ сертификаты бүтін мекемеге беріледі; бастапқы p['h'] жасырын түрде сақталады."""
+    """-> (код, күні ДД.АА.ЖЖЖЖ). ҚМДБ сертификаты бүтін мекемеге беріледі; бөтен зауыттық сусындарға мейрамхана сертификаты таралмайды."""
     code = p["h"]
     if code == "nonfood":
         return "nonfood", ""
     if code == "pork":
         return "pork", ""
+    if is_third_party_resale(p):
+        if _NONFOOD_MENU_RE.search(str(p.get("n") or "")):
+            return "nonfood", ""
+        if is_plain_water(p):
+            return "water", ""
+        return "none", ""
     if code in ("none", "unclear") and is_plain_water(p):
         return "water", ""
     today_iso = today or datetime.date.today().isoformat()
@@ -410,7 +535,7 @@ def live_status(p, today=None, company=None):
             is_place = (c.get("category_type") == "restaurant") or (code == "restaurant")
             return ("restaurant" if is_place else "listed"), dmy
         return "expired", dmy
-    # ҚМДБ бүтін мекемеге береді: мекеменің белсенді ҚМДБ сертификаты бар болса, оның барлық көрінетін азық-түлік тауары халал!
+    # ҚМДБ бүтін мекемеге береді: мекеменің белсенді ҚМДБ сертификаты бар болса, оның өз азық-түлік тауарлары мен соустары халал!
     org_alive, org_dmy, is_place = _active_org_cert(p.get("o"), today_iso)
     if org_alive:
         return ("restaurant" if is_place else "listed"), org_dmy
@@ -507,7 +632,7 @@ def by_barcode(code):
     code = str(code or "")
     codes = _S.get("codes") or {}
     p = _S["products"].get(codes.get(code) or codes.get("0" + code if len(code) == 12 else code.lstrip("0").zfill(12)) or "")
-    if p and p.get("h") == "pork":
+    if p and _is_hidden_product(p):
         return None
     return p
 
@@ -519,8 +644,8 @@ def org_of(qmdb_id):
 
 
 def verdict(products, today=None):
-    """Бір брендтің көрінетін тауарларының мәртебесі -> ok | unlisted | expired | none | unclear | mixed | "". Жасырын pork жазбалары қосылмайды."""
-    visible = [p for p in (products or []) if p.get("h") != "pork"]
+    """Бір брендтің көрінетін тауарларының мәртебесі -> ok | unlisted | expired | none | unclear | mixed | "". Жасырын тауарлар қосылмайды."""
+    visible = [p for p in (products or []) if not _is_hidden_product(p)]
     codes = {live_status(p, today)[0] for p in visible} - {"nonfood", "water", "pork"}
     if "restaurant" in codes:
         codes -= {"none", "unclear"}  # мейрамханадағы бөтен сусын мейрамхананың өз асына әсер етпейді
@@ -537,7 +662,7 @@ def careful_brands(today=None):
     """ҚМДБ сертификаты белсенді емес (мерзімі өткен/жоқ) мекемелер -> {ҚМДБ жазбасы: verdict}. Белсенді ҚМДБ мекемесінің барлық тауары халал."""
     mine, out = {}, {}
     for p in _S["products"].values():
-        if p.get("h") == "pork":
+        if _is_hidden_product(p):
             continue
         mine.setdefault(p["o"], []).append(p)
     for key, products in mine.items():
@@ -569,7 +694,7 @@ def barcode_pack(today=None):
     products = _S.get("products") or {}
     for code, pid in (_S.get("codes") or {}).items():
         p = products.get(pid)
-        if not p or p.get("h") == "pork":
+        if not p or _is_hidden_product(p):
             continue
         c = card(p, today)
         c["photos"] = c["photos"][:1]
@@ -588,7 +713,7 @@ def brand_check(qmdb_id="", names="", product="", today=None):
     if not key and not near:
         return None
     key = key or near[0]["o"]
-    mine = [p for p in _S["products"].values() if p["o"] == key and p.get("h") != "pork"]
+    mine = [p for p in _S["products"].values() if p["o"] == key and not _is_hidden_product(p)]
     return {"org": key, "title": clean_brand_title(_S["orgs"][key]["t"]) or _S["orgs"][key]["t"], "named": bool(named), "verdict": verdict(near or mine, today), "total": len(mine),
             "products": [card(p, today) for p in near], "qmdb_id": next((p["q"] for p in near + mine if p["q"]), "")}
 
@@ -640,7 +765,7 @@ def find(text, orgs=(), limit=MAX_CARDS):
             good = s / full >= 0.8 and (len(hit) >= 2 and bool(set(hit) - set(kinds)) or bool(sure) and sure[0] in quoted and len(index[sure[0]]) <= 25)
         if good:
             p = _S["products"][keys[n][0]]
-            if p.get("h") == "pork":
+            if _is_hidden_product(p):
                 continue
             out.append((-round(s, 3), -len(named.intersection(hit)), not p["f"], len([w for w in words if w not in hit]), len(p["n"]), p["i"]))
     out.sort()
@@ -681,7 +806,7 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
         res["products_by_status"] = counts
     # Тауар табылса, мекеменің жалпы санақтары берілмейді
     for k in orgs if orgs and (not cards or ABOUT.search(text)) else []:
-        o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k and p.get("h") != "pork"]
+        o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k and not _is_hidden_product(p)]
         counts = {}
         for p in mine:
             s = status_text(*live_status(p, today), lang)
@@ -1139,8 +1264,8 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0, "water": 0}
     org_is_active = cert_status in ("active", "soon")
     for p in raw_prods:
-        # Бастапқы «pork» жазбалары базада жасырын сақталады (hidden_audit_products), бірақ тауарлар бетінен алынып тасталады
-        if p.get("h") == "pork":
+        # Бастапқы «pork» және мейрамханадағы бөтен зауыттық сусын/снек/бір реттік заттар базада сақталады (hidden_audit_products), бірақ тауарлар бетінен алынып тасталады
+        if _is_hidden_product(p, is_place=(variant == "place")):
             continue
         c = card(p, today_iso)
         if org_is_active and c["status"] not in ("nonfood", "water"):
@@ -1291,7 +1416,7 @@ def example_cards(topic="", query="", limit=4, today=None):
     safe_lim = max(1, min(int(limit or 4), 6))
     combined = f"{topic} {query}".strip()
     low = combined.lower()
-    all_prods = [p for p in prods_map.values() if p.get("h") != "pork"]
+    all_prods = [p for p in prods_map.values() if not _is_hidden_product(p)]
 
     want_water = bool(
         re.search(r"\bwater\b|қара\s*су|қарапайым\s*су|ауыз\s*су|таза\s*су|минералд|питьев|обычн\w*\s+вод|прост\w*\s+вод", low)
@@ -1549,7 +1674,7 @@ def org_vs_side(query_or_id, qmdb_matches=(), lang="kz", today=None):
     pure_facility = None
     kind_label = ""
     if key and slim:
-        raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key and p.get("h") != "pork"]
+        raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key and not _is_hidden_product(p)]
         c_dict = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "water": 0}
         for p in raw_prods:
             st, _ = live_status(p, today_iso)
