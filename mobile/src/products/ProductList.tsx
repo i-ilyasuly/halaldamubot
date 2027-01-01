@@ -47,10 +47,12 @@ export function ProductPhoto({ url, size, onPress }: { url?: string; size: numbe
 function MiniProductCard({
   p,
   showPhoto,
+  showBrand,
   onPress,
 }: {
   p: ApiProduct;
   showPhoto: boolean;
+  showBrand?: boolean;
   onPress: () => void;
 }) {
   const { c, scheme } = useTheme();
@@ -59,7 +61,8 @@ function MiniProductCard({
   useEffect(() => { setStep(0); }, [url]);
   const hasPhoto = showPhoto && !!url && step < 2;
   const imgUri = hasPhoto ? photo(url, step === 0 ? 320 : 1080) : '';
-  const meta = p.weight || '';
+  const brandLabel = showBrand && p.org_title ? (cleanBrandTitle(p.org_title) || p.org_title) : '';
+  const meta = brandLabel || p.weight || '';
 
   return (
     <Pressable
@@ -127,19 +130,21 @@ function MiniProductCard({
 }
 
 /**
- * Чат жауабының басындағы шағын көлденең тауар карточкалары (халал белгісі, баға және ескертусіз).
- * Үстіңгі оң жақ шетіндегі «Мекемеге өту» батырмасы мекеме бетіне (`/place`) апарады.
+ * Чат жауабының басындағы (не мәтін ішіндегі) шағын көлденең тауар карточкалары.
+ * Бір мекеменің тауарлары болса, үстіңгі оң жақта «Мекемеге өту» батырмасы мекеме бетіне (`/place`) апарады.
  */
 export function ProductList({
   items,
   onPhoto,
   onOpenOrg,
   onSelectProduct,
+  hideHeader,
 }: {
   items: ApiProduct[];
   onPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
   onSelectProduct?: (p: ApiProduct) => void;
+  hideHeader?: boolean;
 }) {
   const { c, scheme } = useTheme();
   const green = STATUS[scheme].active;
@@ -151,10 +156,10 @@ export function ProductList({
 
   return (
     <View style={{ gap: 6 }}>
-      {firstOrg && onOpenOrg ? (
+      {!hideHeader && singleOrg && firstOrg && onOpenOrg ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 }}>
           <Text numberOfLines={1} style={{ flex: 1, fontFamily: font.medium, fontSize: 12.5, lineHeight: 16, color: c.textSecondary }}>
-            {singleOrg ? firstOrgTitle : ''}
+            {firstOrgTitle}
           </Text>
           <Pressable
             onPress={() => { tap(10); onOpenOrg(firstOrg, firstOrgTitle); }}
@@ -183,6 +188,7 @@ export function ProductList({
             key={p.id}
             p={p}
             showPhoto={showPhotos}
+            showBrand={!singleOrg}
             onPress={() => {
               if (onSelectProduct) onSelectProduct(p);
               else if (p.photos?.[0]) onPhoto(photo(p.photos[0], 1080));

@@ -5859,12 +5859,201 @@ class TestScannerUpgrades(unittest.TestCase):
             org_catalog._DETAIL_CACHE.update(saved_cache)
             db_core.CACHE["companies_by_id"] = saved_comp
 
+    def test_example_cards_and_inline_rich_html_sanitization(self):
+        """Контраст мысал карточкалары (қара су vs сертификатты сусын, аралас шошқа цехы) және <cards>/<org> санитайзері."""
+        import agent_core, mobile_chat, org_catalog, db_core
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            org_catalog._DETAIL_CACHE.clear()
+            db_core.CACHE["companies_by_id"] = {
+                "19901": {"id": "19901", "title": "«Zigi-Zagi»", "certificate_number": "KZ00499", "certificate_expires_iso": "2027-09-04", "category_type": "manufacturer", "region_name": "Астана", "source_ids": [19901]},
+                "20010": {"id": "20010", "title": "«Аралас Ет» ЖШС", "certificate_number": "KZ00555", "certificate_expires_iso": "2027-10-01", "category_type": "manufacturer", "region_name": "Алматы", "source_ids": [20010]},
+            }
+            orgs = {
+                "zigi-zagi": {"k": "zigi-zagi", "t": "Zigi-Zagi", "ids": ["19901"], "at": "2026-12-30", "kz": "Сусын өндіруші.", "ru": "Производитель напитков.", "f": []},
+                "aralas-et": {"k": "aralas-et", "t": "Аралас Ет", "ids": ["20010"], "at": "2026-12-30", "kz": "Ет өнімдері.", "ru": "Мясные изделия.", "f": []},
+            }
+            products = {
+                "z1": {"i": "z1", "o": "zigi-zagi", "q": "19901", "n": "Zigi-Чай персик", "c": "Салқын шай", "w": "1,25 л", "p": "", "b": "", "h": "listed", "t": "", "f": ["z1.jpg"]},
+                "z2": {"i": "z2", "o": "zigi-zagi", "q": "", "n": "Zigi Su вода негазированная", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": ["z2.jpg"]},
+                "z3": {"i": "z3", "o": "zigi-zagi", "q": "", "n": "Вода Sevens клубника", "c": "Су", "w": "0,5 л", "p": "", "b": "", "h": "none", "t": "", "f": ["z3.jpg"]},
+                "m1": {"i": "m1", "o": "aralas-et", "q": "20010", "n": "Халал шұжық Сервелат", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "listed", "t": "", "f": ["m1.jpg"]},
+                "m2": {"i": "m2", "o": "aralas-et", "q": "", "n": "Бекон шошқа етінен", "c": "Шұжық", "w": "300 г", "p": "", "b": "", "h": "pork", "t": "", "f": ["m2.jpg"]},
+            }
+            org_catalog._install(orgs, products)
+
+            w_cards = org_catalog.example_cards(topic="water", query="Неге Zigi-Zagi қара суына сертификат берілмейді?", limit=4, today="2026-12-31")
+            w_statuses = {c["status"] for c in w_cards}
+            self.assertIn("water", w_statuses)
+            self.assertIn("listed", w_statuses)
+
+            p_cards = org_catalog.example_cards(topic="mixed_pork", query="Бір брендтің барлық тауары халал ма?", limit=4, today="2026-12-31")
+            p_statuses = {c["status"] for c in p_cards}
+            self.assertIn("listed", p_statuses)
+            self.assertIn("pork", p_statuses)
+
+            raw_html = (
+                '<p><org id="zigi-zagi">Zigi-Zagi</org> қарапайым суына сертификат қажет емес:</p>\n'
+                '<cards ids="z2, z1"/>\n'
+                '<cards ids="bad<script>"/>\n'
+                '<p>Ал <org id="bad/id">бөтен</org> тег тазаланады.</p>'
+            )
+            rich, compact, plain = agent_core.sanitize_agent_html(raw_html)
+            self.assertIn('<org id="zigi-zagi">Zigi-Zagi</org>', rich)
+            self.assertIn('<cards ids="z2,z1"/>', rich)
+            self.assertNotIn("bad<script>", rich)
+            self.assertNotIn('id="bad/id"', rich)
+            # Telegram fallback HTML-де <cards> пен <org> тегтері қалмайды (100% кері үйлесімділік)
+            self.assertNotIn("<cards", compact)
+            self.assertNotIn("<org", compact)
+            self.assertIn("Zigi-Zagi", compact)
+            self.assertNotIn("<cards", mobile_chat.html_to_text(rich))
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
+    def test_halal_alternatives_basket_and_strict_clean_facility(self):
+        """Халал баламалар, себет жинау және strict_clean_facility шошқа желісі бар зауыттарды сүзіп тастауы."""
+        import agent_tools, org_catalog, db_core
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            org_catalog._DETAIL_CACHE.clear()
+            db_core.CACHE["companies_by_id"] = {
+                "30001": {"id": "30001", "title": "«Таза Ет»", "certificate_number": "KZ00701", "certificate_expires_iso": "2027-11-01", "category_type": "manufacturer", "region_name": "Астана", "source_ids": [30001]},
+                "30002": {"id": "30002", "title": "«Аралас Зауыт»", "certificate_number": "KZ00702", "certificate_expires_iso": "2027-11-01", "category_type": "manufacturer", "region_name": "Алматы", "source_ids": [30002]},
+                "30003": {"id": "30003", "title": "«Таза Сүт»", "certificate_number": "KZ00703", "certificate_expires_iso": "2027-11-01", "category_type": "manufacturer", "region_name": "Шымкент", "source_ids": [30003]},
+            }
+            orgs = {
+                "taza-et": {"k": "taza-et", "t": "Таза Ет", "ids": ["30001"], "at": "2026-12-30", "kz": "Таза халал шұжық.", "ru": "Чистый халяль.", "f": []},
+                "aralas-zauyt": {"k": "aralas-zauyt", "t": "Аралас Зауыт", "ids": ["30002"], "at": "2026-12-30", "kz": "Аралас цех.", "ru": "Смешанный цех.", "f": []},
+                "taza-sut": {"k": "taza-sut", "t": "Таза Сүт", "ids": ["30003"], "at": "2026-12-30", "kz": "Сүт өнімдері.", "ru": "Молочные продукты.", "f": []},
+            }
+            products = {
+                "p_clean": {"i": "p_clean", "o": "taza-et", "q": "30001", "n": "Шұжық Докторская Халал", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "listed", "t": "", "f": ["c.jpg"]},
+                "p_mix_ok": {"i": "p_mix_ok", "o": "aralas-zauyt", "q": "30002", "n": "Шұжық Мусульманская", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "listed", "t": "", "f": ["m.jpg"]},
+                "p_mix_pork": {"i": "p_mix_pork", "o": "aralas-zauyt", "q": "", "n": "Шұжық Любительская со шпиком", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "pork", "t": "", "f": ["p.jpg"]},
+                "p_milk": {"i": "p_milk", "o": "taza-sut", "q": "30003", "n": "Айран 2,5%", "c": "Сүт", "w": "1 л", "p": "", "b": "", "h": "listed", "t": "", "f": ["s.jpg"]},
+            }
+            org_catalog._install(orgs, products)
+
+            self.assertFalse(org_catalog.has_pork_products("taza-et"))
+            self.assertTrue(org_catalog.has_pork_products("aralas-zauyt"))
+
+            alts_regular = org_catalog.halal_alternatives("шұжық", strict_clean_facility=False, limit=4, today="2026-12-31")
+            self.assertEqual({a["org"] for a in alts_regular}, {"taza-et", "aralas-zauyt"})
+
+            alts_strict = org_catalog.halal_alternatives("шұжық", strict_clean_facility=True, limit=4, today="2026-12-31")
+            self.assertEqual([a["org"] for a in alts_strict], ["taza-et"])
+
+            basket = org_catalog.basket_products(["шұжық", "айран"], strict_clean_facility=True, per_category=2, limit=6, today="2026-12-31")
+            self.assertEqual({b["org"] for b in basket}, {"taza-et", "taza-sut"})
+
+            prefs = agent_tools.detect_user_preferences(
+                "Қандай шұжық алсам болады?",
+                [
+                    ("user", "Маған шошқа еті мүлде кірмеген таза цех керек, балаларға аламын"),
+                    ("model", "Түсіндім, тек таза цехтарды ұсынамын."),
+                ],
+            )
+            self.assertTrue(prefs.get("strict_facility"))
+            self.assertTrue(prefs.get("for_kids"))
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
+    def test_ingredient_xray_vs_comparison_and_mobile_suggestions(self):
+        """Құрам рентгені (X-Ray), екі брендті VS салыстыру, smalltalk vs талқылау маршруты және жалғастырушы сұрақ чиптері."""
+        import agent_core, agent_tools, mobile_chat, org_catalog, db_core
+        saved_s = dict(org_catalog._S)
+        saved_cache = dict(org_catalog._DETAIL_CACHE)
+        saved_comp = dict(db_core.CACHE.get("companies_by_id") or {})
+        try:
+            # 1) Құрам рентгені: қарапайым тілде түсіндіру
+            xray = agent_tools.analyze_ingredients_text("Құрамы: су, қант, кармин E120, моно- и диглицериды жирных кислот E471, сычужный фермент, соевый лецитин", lang="kz")
+            by_status = {}
+            for item in xray:
+                by_status.setdefault(item["status"], []).append(item)
+            self.assertTrue(any("120" in x["title"] or "кармин" in x["title"].lower() for x in by_status.get("haram", [])))
+            self.assertTrue(any("471" in x["title"] or "фермент" in x["title"].lower() for x in by_status.get("doubtful", [])))
+            self.assertTrue(any("лецитин" in x["title"].lower() or "су" == x["title"].lower() for x in by_status.get("halal", [])))
+
+            # 2) VS салыстыру карточкасы + mobile_chat.build_response ішінде кесте мен виджеттердің сақталуы
+            org_catalog._DETAIL_CACHE.clear()
+            db_core.CACHE["companies_by_id"] = {
+                "401": {"id": "401", "title": "«Бренд А»", "certificate_number": "KZ00801", "certificate_expires_iso": "2027-12-01", "category_type": "manufacturer", "region_name": "Астана", "source_ids": [401]},
+                "402": {"id": "402", "title": "«Бренд Б»", "certificate_number": "KZ00802", "certificate_expires_iso": "2025-01-01", "category_type": "manufacturer", "region_name": "Алматы", "source_ids": [402]},
+            }
+            orgs = {
+                "brend-a": {"k": "brend-a", "t": "Бренд А", "ids": ["401"], "at": "2026-12-30", "kz": "Сүт зауыты.", "ru": "Молочный завод.", "f": []},
+                "brend-b": {"k": "brend-b", "t": "Бренд Б", "ids": ["402"], "at": "2026-12-30", "kz": "Аралас зауыт.", "ru": "Смешанный завод.", "f": []},
+            }
+            products = {
+                "a1": {"i": "a1", "o": "brend-a", "q": "401", "n": "Сүт 3,2%", "c": "Сүт", "w": "1 л", "p": "", "b": "", "h": "listed", "t": "", "f": []},
+                "b1": {"i": "b1", "o": "brend-b", "q": "", "n": "Шошқа шұжығы", "c": "Шұжық", "w": "400 г", "p": "", "b": "", "h": "pork", "t": "", "f": []},
+            }
+            org_catalog._install(orgs, products)
+
+            ctx = agent_tools.AgentToolContext(chat_id=991, lang="kz", is_mobile=True)
+            tools = agent_tools.build_agent_tools(ctx)
+            tools.update(agent_tools.studied_tool(ctx))
+            with mock.patch(
+                "search_logic.search_data",
+                side_effect=lambda q, **kw: [db_core.CACHE["companies_by_id"]["401"]] if "Бренд А" in q else [db_core.CACHE["companies_by_id"]["402"]],
+            ):
+                tools["compare_halal_items"]("Бренд А", "Бренд Б")
+            self.assertIsNotNone(ctx.comparison)
+            self.assertEqual(ctx.comparison["left"]["title"], "Бренд А")
+            self.assertTrue(ctx.comparison["left"]["pure_facility"])
+            self.assertEqual(ctx.comparison["right"]["title"], "Бренд Б")
+            self.assertFalse(ctx.comparison["right"]["pure_facility"])
+
+            tools["analyze_ingredient_list"]("су, кармин E120, E471")
+            self.assertTrue(len(ctx.xray_items) >= 2)
+
+            # 3) Қысқа сәлемдесу ғана smalltalk саналады, ал концептуалды сұрақта құралдар ашық қалады
+            self.assertTrue(bool(agent_core._PURE_SMALLTALK_RE.match("Сәлем!")))
+            self.assertTrue(bool(agent_core._PURE_SMALLTALK_RE.match("Рахмет сізге")))
+            self.assertFalse(bool(agent_core._PURE_SMALLTALK_RE.match("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
+            self.assertTrue(bool(agent_core._CONCEPT_EXAMPLE_RE.search("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
+
+            # 4) build_response: VS кестесі жойылмайды, suggestions + xray + comparison + alternatives қайтарылады
+            res = agent_core.AgentResult(
+                rich_html="<p>Екі өндірушіні салыстырайық:</p><table><tr><th>Көрсеткіш</th><th>Бренд А</th><th>Бренд Б</th></tr><tr><td>Мәртебе</td><td>Белсенді</td><td>Аяқталған</td></tr></table>",
+                fallback_html="Екі өндірушіні салыстырайық",
+                plain_summary="Екі өндірушіні салыстырайық",
+                model_used="test",
+                items=ctx.last_items,
+                products=[],
+                alternatives=[org_catalog.card(products["a1"], "2026-12-31")],
+                comparison=ctx.comparison,
+                xray_items=ctx.xray_items,
+            )
+            payload = mobile_chat.build_response(res, question="Бренд А мен Бренд Б салыстыр", lang="kz")
+            self.assertIn("<table", payload["html"])
+            self.assertEqual(payload["comparison"]["left"]["title"], "Бренд А")
+            self.assertEqual(len(payload["alternatives"]), 1)
+            self.assertTrue(len(payload["xray"]) >= 2)
+            self.assertTrue(1 <= len(payload["suggestions"]) <= 3)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            org_catalog._DETAIL_CACHE.clear()
+            org_catalog._DETAIL_CACHE.update(saved_cache)
+            db_core.CACHE["companies_by_id"] = saved_comp
+
 
 if __name__ == '__main__':
     unittest.main()
-
-
-
 
 
 

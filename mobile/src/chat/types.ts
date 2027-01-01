@@ -1,7 +1,7 @@
 import type { CardModel } from '../components/AnswerCard';
 import type { PlacesData } from '../places/PlacesParts';
 import type { PlaceDetail } from '../places/store';
-import type { AgentItem, ApiProduct } from '../api/client';
+import type { AgentItem, ApiComparison, ApiProduct, ApiXrayItem } from '../api/client';
 
 export type Message = {
   id: string;
@@ -13,7 +13,12 @@ export type Message = {
   photoMime?: string;                  // retry/edit кезіндегі дұрыс MIME түрі
   card?: CardModel;
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
+  entities?: AgentItem[];              // мәтін ішіндегі басылатын бренд сілтемелері үшін
   products?: ApiProduct[];             // сұралған тауарлар, суретімен
+  alternatives?: ApiProduct[];         // сертификатты таза халал баламалар
+  suggestions?: string[];              // жауап астындағы жалғаспалы сұрақ чиптері
+  comparison?: ApiComparison;          // екі брендті қатар салыстыру VS карточкасы
+  xray?: ApiXrayItem[];                // құрам рентгені интерактивті чиптері
   links?: { title: string; url: string }[];
   cities?: boolean;                    // «қай қала?» чиптері
   cityList?: string[];                 // сервер қайтарған нақты қалалар тізімі

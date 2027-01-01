@@ -224,6 +224,11 @@ class AgentToolContext:
         self.extra_tools = {}        # тек қосымшаға берілетін құралдар (studied_tool)
         self.products = []           # зерттелген тауарлардың карточкалары (org_catalog.py)
         self.products_callback = None
+        self.alternatives = []       # харам/мерзімі өткен/сертификатсыз тауарға таза халал баламалар
+        self.comparison = None       # екі брендті қатар салыстыратын VS карточкасы ({left, right})
+        self.xray_items = []         # құрам рентгені чиптері ([{code, title, status, summary}])
+        self.strict_facility = False # «шошқа мүлде кірмеген таза цех керек» сессиялық талабы
+        self.preferences = {}
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -240,6 +245,32 @@ class AgentToolContext:
             self.products = (self.products + fresh)[:10]
             if self.products_callback:
                 self.products_callback(list(self.products))
+            # Негізгі карточкаға шыққан тауар баламалар жолағында қайталанбайды
+            shown_ids = {c["id"] for c in self.products}
+            self.alternatives = [a for a in self.alternatives if a["id"] not in shown_ids]
+
+    def show_alternatives(self, cards: list):
+        """Тексерілген халал балама карточкаларды бөлек жолаққа жинайды."""
+        have = {c["id"] for c in self.products} | {c["id"] for c in self.alternatives}
+        fresh = [c for c in cards or [] if c.get("id") and c["id"] not in have]
+        if fresh:
+            self.alternatives = (self.alternatives + fresh)[:6]
+
+    def add_xray(self, items: list):
+        """Құрам рентгені чиптерін қосады (тәуекелділері алдымен тұрады)."""
+        have = {(str(x.get("code") or "").lower(), str(x.get("title") or "").lower()) for x in self.xray_items}
+        merged = list(self.xray_items)
+        for it in items or []:
+            if not isinstance(it, dict) or not it.get("title"):
+                continue
+            sig = (str(it.get("code") or "").lower(), str(it.get("title") or "").lower())
+            if sig in have:
+                continue
+            have.add(sig)
+            merged.append(it)
+        order = {"haram": 0, "doubtful": 1, "halal": 2}
+        merged.sort(key=lambda x: order.get(x.get("status"), 3))
+        self.xray_items = merged[:12]
 
     def record_items_hints(self, items: list, category: str = None):
         if not items:
@@ -268,6 +299,208 @@ class AgentToolContext:
             elif "Мерзімі" in st0 or "Қайтарып" in st0 or "Харам" in st0 or "🚫" in st0:
                 self.reaction_hint = "👎"
                 self.effect_hint = "expired"
+
+
+_STRICT_FACILITY_RE = re.compile(
+    r"шошқ\w*\s+(?:ет\w*\s+)?(?:мүлде\s+|тіпті\s+)?(?:жоқ|кірмеген|кірмейтін|болмасын|өндірмейтін|араласпаған)|"
+    r"таза\s+(?:халал\s+)?(?:цех|зауыт|фабрика|өндіріс)|аралас\s+(?:цех|зауыт|өндіріс)\s+емес|"
+    r"без\s+свинин\w*\s+(?:вообще|на\s+заводе|в\s+цехе|на\s+производстве)|"
+    r"чист\w+\s+(?:халяль\w*\s+)?(?:цех|завод|производств)|где\s+не\s+производят\s+свинин",
+    re.I,
+)
+_PREF_KIDS_RE = re.compile(r"\b(?:балаға|балаларға|балама|сәбиге|ребенку|ребёнку|детям|малышу)\b", re.I)
+_PREF_LACTOSE_RE = re.compile(r"лактозасыз|сүтсіз|без\s+лактоз|безлактозн|без\s+молок", re.I)
+_PREF_SUGAR_RE = re.compile(r"қантсыз|без\s+сахар", re.I)
+
+
+def detect_user_preferences(text: str, history_pairs=None) -> dict:
+    """Ағымдағы сұрақ пен соңғы диалог тарихынан пайдаланушының тұрақты талаптарын анықтайды."""
+    user_texts = [str(text or "")]
+    for pair in list(history_pairs or [])[-8:]:
+        role = pair[0] if isinstance(pair, (tuple, list)) and len(pair) >= 2 else (pair.get("role") if isinstance(pair, dict) else "")
+        if role == "user":
+            body = pair[1] if isinstance(pair, (tuple, list)) else (" ".join(str(x) for x in (pair.get("parts") or [])) or str(pair.get("text") or ""))
+            if body:
+                user_texts.append(str(body))
+    joined = "\n".join(user_texts)
+    recent = "\n".join(user_texts[:3])
+    cur = str(text or "")
+    return {
+        "strict_facility": bool(_STRICT_FACILITY_RE.search(joined)),
+        "for_kids": bool(_PREF_KIDS_RE.search(recent)),
+        "lactose_free": bool(_PREF_LACTOSE_RE.search(joined)),
+        "sugar_free": bool(_PREF_SUGAR_RE.search(cur)),
+    }
+
+
+# Қаптамадағы қиын химиялық/технологиялық атауларды қарапайым адам тілімен түсіндіру сөздігі.
+_PLAIN_INGREDIENT_RULES = (
+    (re.compile(r"\b(?:шошқ\w*|свинин\w*|свиной|свиная|шпик\w*|бекон\w*|лярд\w*|pork|lard|bacon)\b", re.I),
+     "", "Шошқа компоненті", "Свиной компонент", "haram",
+     "Шошқа еті немесе майы (шпик, бекон, лярд) — шариғатта қатаң тыйым салынған (харам).",
+     "Свиное мясо или жир (шпик, бекон, лярд) — строго запрещено (харам)."),
+    (re.compile(r"(?:\bE-?120\b|кармин\w*|кошенил\w*|carmine|cochineal)", re.I),
+     "E120", "Кармин (E120)", "Кармин (E120)", "haram",
+     "Жәндіктен (кошениль) алынатын қызыл бояғыш — ҚМДБ стандарты бойынша харам.",
+     "Красный краситель из насекомых (кошениль) — харам по стандарту ДУМК."),
+    (re.compile(r"\b(?:этил\w*\s+спирт\w*|этанол\w*|алкогол\w*|коньяк\w*|ром\b|ликер\w*|ликёр\w*|шарап\w*|вино\b|ethanol|alcohol)\b", re.I),
+     "", "Алкоголь / этанол", "Алкоголь / этанол", "haram",
+     "Құрамында этил спирті не алкогольді ішімдік бар — тағамда қолдануға болмайды.",
+     "Содержит этиловый спирт или алкоголь — недопустимо в пищевых продуктах."),
+    (re.compile(r"(?:балық\s+желатин\w*|рыб\w+\s+желатин\w*|халал\s+желатин\w*|желатин\s+хал[ая]л\w*|fish\s+gelatin)", re.I),
+     "", "Халал / балық желатині", "Рыбий / халяль желатин", "halal",
+     "Балықтан немесе халал сойылған малдан алынған желатин — рұқсат етілген.",
+     "Желатин из рыбы или халяльного убоя — разрешён."),
+    (re.compile(r"(?:\bE-?441\b|(?<!балық\s)(?<!рыбный\s)(?<!рыбий\s)(?<!халал\s)желатин\w*|gelatin\w*)", re.I),
+     "E441", "Желатин", "Желатин", "doubtful",
+     "Мал сүйегі мен терісінен алынатын қоюлатқыш: балық не халал сиыр желатині болса рұқсат, көзі жазылмаса — күмәнді.",
+     "Загуститель из костей/кожи животных: рыбий или халяль-говяжий разрешён, без указания источника — сомнительно."),
+    (re.compile(r"(?:микроб\w+\s+(?:сычуж\w+\s+)?фермент\w*|өсімдік\s+фермент\w*|microbial\s+rennet)", re.I),
+     "", "Микробтық фермент", "Микробный фермент", "halal",
+     "Жануардан емес, микроорганизмнен алынған ірімшік ұйытқысы — халал.",
+     "Фермент неживотного (микробного) происхождения — халяль."),
+    (re.compile(r"(?:сычуж\w+\s+фермент\w*|мәйек\w*|пепсин\w*|химозин\w*|animal\s+rennet|\brennet\b)", re.I),
+     "", "Мәйек (сычужный фермент)", "Сычужный фермент", "doubtful",
+     "Ірімшік ұйытатын мал асқазанының ферменті: халал сойылған малдікі не микробтық болса рұқсат, әйтпесе күмәнді.",
+     "Фермент для свёртывания сыра: допустим микробный или от халяльного убоя, иначе сомнительно."),
+    (re.compile(r"(?:\bE-?471\b|моно-?\s*(?:и|және)?\s*диглицерид\w*)", re.I),
+     "E471", "Моно- және диглицеридтер (E471)", "Моно- и диглицериды (E471)", "doubtful",
+     "Майдан жасалатын эмульгатор: өсімдік майынан болса халал, мал майынан болса күмәнді.",
+     "Эмульгатор из жиров: растительный — халяль, животный без сертификата — сомнительно."),
+    (re.compile(r"(?:соев\w+\s+лецитин\w*|соя\s+лецитин\w*|күнбағыс\s+лецитин\w*|подсолнечн\w+\s+лецитин\w*|soy\s+lecithin|sunflower\s+lecithin)", re.I),
+     "E322", "Соя / күнбағыс лецитині (E322)", "Соевый / подсолнечный лецитин (E322)", "halal",
+     "Өсімдіктен (соя не күнбағыстан) алынған табиғи эмульгатор — халал.",
+     "Растительный эмульгатор из сои или подсолнечника — халяль."),
+    (re.compile(r"(?:\bE-?322\b|лецитин\w*|lecithin)", re.I),
+     "E322", "Лецитин (E322)", "Лецитин (E322)", "doubtful",
+     "Көбіне соя/күнбағыстан алынады (халал), бірақ мал майынан болмауын қаптамадан қараған жөн.",
+     "Обычно из сои или подсолнечника (халяль), но без уточнения источника помечается как требующий проверки."),
+    (re.compile(r"(?:\bE-?904\b|шеллак\w*|shellac)", re.I),
+     "E904", "Шеллак (E904)", "Шеллак (E904)", "doubtful",
+     "Кәмпит пен дражені жылтырататын жәндік шайыры — шығу тегі мен еріткішіне қарай күмәнді.",
+     "Глазирователь конфет из природной смолы насекомых — требует проверки способа обработки."),
+    (re.compile(r"(?:\bE-?920\b|l-?цистеин\w*|цистеин\w*|l-?cysteine)", re.I),
+     "E920", "L-цистеин (E920)", "L-цистеин (E920)", "doubtful",
+     "Қамыр жақсартқыш: синтетикалық/өсімдік түрі рұқсат, ал мал жүні не шаштан алынғаны тыйым салынған.",
+     "Улучшитель муки: синтетический разрешён, из щетины или волос — запрещён."),
+    (re.compile(r"(?:молочн\w+\s+сыворотк\w*|сух\w+\s+сыворотк\w*|сүт\s+сарысу\w*|whey\s+powder|\bwhey\b)", re.I),
+     "", "Сүт сарысуы (сыворотка)", "Молочная сыворотка", "doubtful",
+     "Ірімшік өндірісінен қалатын сүт сарысуы: қандай ферментпен ұйытылғаны маңызды, сертификатты өнімде қауіпсіз.",
+     "Побочный продукт сыроделия: статус зависит от фермента, которым сворачивали сыр."),
+    (re.compile(r"(?:\bE-?330\b|лимон\w+\s+қышқыл\w*|лимонн\w+\s+кислот\w*|citric\s+acid)", re.I),
+     "E330", "Лимон қышқылы (E330)", "Лимонная кислота (E330)", "halal",
+     "Өсімдік шикізатынан алынатын қышқылдық реттегіш — толық халал.",
+     "Обычный регулятор кислотности растительного происхождения — халяль."),
+    (re.compile(r"(?:\bE-?440\b|пектин\w*|pectin)", re.I),
+     "E440", "Пектин (E440)", "Пектин (E440)", "halal",
+     "Жеміс-жидектен (алма, цитрус) алынатын табиғи қоюлатқыш — халал.",
+     "Натуральный загуститель из яблок или цитрусовых — халяль."),
+    (re.compile(r"(?:\bE-?406\b|агар(?:-агар)?\b|agar)", re.I),
+     "E406", "Агар-агар (E406)", "Агар-агар (E406)", "halal",
+     "Теңіз балдырынан алынатын өсімдік тектес желатин алмастырғыш — халал.",
+     "Растительный заменитель желатина из морских водорослей — халяль."),
+    (re.compile(r"(?:\bE-?500\b|ас\s+сода\w*|пищев\w+\s+сод\w*|гидрокарбонат\s+натрия)", re.I),
+     "E500", "Ас содасы (E500)", "Пищевая сода (E500)", "halal",
+     "Кәдімгі минералды қопсытқыш (ас содасы) — халал.",
+     "Обычный минеральный разрыхлитель (сода) — халяль."),
+)
+_CLEAN_BASIC_RE = re.compile(
+    r"^(?:су|ауыз\s+су|вода|вода\s+питьевая|қант|сахар|тұз|соль|ас\s+тұзы|ұн|бидай\s+ұны|мука|мука\s+пшеничная|"
+    r"күнбағыс\s+майы|өсімдік\s+майы|подсолнечное\s+масло|растительное\s+масло|какао(?:-порошок|\s+ұнтағы)?|"
+    r"сүт|құрғақ\s+сүт|молоко|сухое\s+молоко|жұмыртқа|яйцо|крахмал|картоп\s+крахмалы|жүгері\s+крахмалы)$",
+    re.I,
+)
+
+
+def _additive_status_code(raw_status: str) -> str:
+    low = str(raw_status or "").lower()
+    if "харам" in low or "тыйым" in low or "запрещ" in low or "❌" in low or "🚫" in low:
+        return "haram"
+    if "рұқсат" in low or "халал" in low or "разреш" in low or "✅" in low:
+        return "halal"
+    return "doubtful"
+
+
+def analyze_ingredients_text(raw_text: str, lang: str = "kz") -> list:
+    """Құрам мәтінін не Е-кодтар тізбегін талдап, түсінікті адам тіліндегі X-Ray чиптеріне айналдырады."""
+    s = str(raw_text or "").strip()
+    if not s:
+        return []
+    ru = lang == "ru"
+    from search_logic import search_data
+
+    chips = []
+    seen_codes = set()
+    seen_titles = set()
+
+    def _push(code, title, status, summary):
+        c_norm = str(code or "").upper().strip()
+        t_norm = str(title or "").strip()
+        if not t_norm:
+            return
+        if (c_norm and c_norm in seen_codes) or t_norm.lower() in seen_titles:
+            return
+        if c_norm:
+            seen_codes.add(c_norm)
+        seen_titles.add(t_norm.lower())
+        chips.append({
+            "code": c_norm,
+            "title": t_norm,
+            "status": status if status in ("halal", "doubtful", "haram") else "doubtful",
+            "summary": re.sub(r"\s+", " ", str(summary or "")).strip()[:240],
+        })
+
+    # 1) Ашық сөздіктегі нақты ережелер (мәйек, кармин, желатин, E471, шошқа т.б.)
+    for pat, code, title_kz, title_ru, st, sum_kz, sum_ru in _PLAIN_INGREDIENT_RULES:
+        if code and code in seen_codes:
+            continue
+        if pat.search(s):
+            # Егер E-код ҚМДБ базасында болса, ресми мәртебесімен сәйкестендіреміз
+            db_st = st
+            db_info = ""
+            if code:
+                hits = [i for i in (search_data(code) or []) if i.get("type") == "Қоспа"]
+                if hits:
+                    db_st = _additive_status_code(hits[0].get("status") or "")
+                    db_info = str(hits[0].get("info") or "").strip()
+            # Нақты «соя лецитині» не «балық желатині» деп өсімдік/балық көзі көрсетілсе, halal күйін сақтаймыз
+            final_st = "halal" if (st == "halal" and code in ("E322", "")) else db_st
+            summary = (sum_ru if ru else sum_kz)
+            if not summary and db_info:
+                summary = db_info
+            _push(code, title_ru if ru else title_kz, final_st, summary)
+
+    # 2) Мәтіндегі қалған барлық E-кодтар (ҚМДБ қоспалар базасынан)
+    for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?(\d{3,4}[a-zа-я]?)\b", s):
+        code = "E" + m.upper().translate(str.maketrans("АБВГДЕ", "ABVGDE"))
+        if code in seen_codes:
+            continue
+        hits = [i for i in (search_data(code) or []) if i.get("type") == "Қоспа"]
+        if hits:
+            top = hits[0]
+            st = _additive_status_code(top.get("status") or "")
+            desc = str(top.get("desc") or "").strip()
+            info = str(top.get("info") or desc).strip()
+            if not info:
+                info = (
+                    ("Разрешённая добавка по базе ДУМК." if st == "halal" else "Запрещённая добавка по базе ДУМК." if st == "haram" else "Статус зависит от источника сырья (растительный или животный).")
+                    if ru else
+                    ("ҚМДБ базасы бойынша рұқсат етілген қоспа." if st == "halal" else "ҚМДБ базасы бойынша тыйым салынған қоспа." if st == "haram" else "Үкімі қандай шикізаттан (өсімдік не мал) алынғанына байланысты.")
+                )
+            label = f"{desc} ({code})" if desc and len(desc) <= 32 and code.lower() not in desc.lower() else code
+            _push(code, label, st, info)
+
+    # 3) Үтірмен бөлінген қарапайым таза ингредиенттер (су, қант, ұн, тұз) — тізім толық көрінуі үшін
+    cleaned_body = re.sub(r"^(?:құрамы|состав|ingredients)\s*:\s*", "", s, flags=re.I)
+    for part in re.split(r"[,;•\n]+", cleaned_body):
+        tok = re.sub(r"\([^()]*\)", "", part).strip(" .:-–—")
+        if 2 <= len(tok) <= 30 and _CLEAN_BASIC_RE.match(tok) and len(chips) < 10:
+            _push("", tok[0].upper() + tok[1:], "halal",
+                  "Базовый натуральный ингредиент — халяль." if ru else "Табиғи негізгі азық-түлік құрамы — халал.")
+
+    order = {"haram": 0, "doubtful": 1, "halal": 2}
+    chips.sort(key=lambda x: order.get(x["status"], 3))
+    return chips[:12]
 
 
 def _match_company_city(company: dict, city_stems: list) -> bool:
@@ -660,9 +893,27 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         from search_logic import search_data
         raw_items = search_data(clean_q) or []
         ings = [i for i in raw_items if i.get("type") == "Қоспа"]
+        if ctx.is_mobile:
+            xray = analyze_ingredients_text(clean_q, ctx.lang)
+            if not xray and ings:
+                top = ings[0]
+                st = _additive_status_code(top.get("status") or "")
+                code_m = re.search(r"(?i)\b([EЕ]\d{3,4}[a-zа-я]?)\b", str(top.get("title") or clean_q))
+                code_s = code_m.group(1).upper().replace("Е", "E") if code_m else ""
+                desc_s = str(top.get("desc") or top.get("title") or clean_q).strip()
+                xray = [{
+                    "code": code_s,
+                    "title": f"{desc_s} ({code_s})" if code_s and code_s.lower() not in desc_s.lower() and len(desc_s) <= 32 else (desc_s or code_s),
+                    "status": st,
+                    "summary": str(top.get("info") or desc_s)[:240],
+                }]
+            if xray:
+                ctx.add_xray(xray)
         if ings:
             ctx.record_items_hints(ings[:3])
             return {"query": clean_q, "found": True, "items": [_compact_item(i) for i in ings[:6]]}
+        if ctx.is_mobile and ctx.xray_items:
+            return {"query": clean_q, "found": True, "plain_explanation": ctx.xray_items[:4], "items": []}
         return {"query": clean_q, "found": False, "items": []}
 
     def search_by_category(category: str, city: str = "", limit: int = 5) -> dict:
@@ -829,6 +1080,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                         load_cache()
                         c = org_catalog.card(found_p)
                         ctx.show_products([c])
+                        alts_summary = attach_auto_alternatives(ctx, f"{found_p.get('c') or ''} {found_p.get('n') or ''}", [c])
                         prod_entry = {
                             "name": f"{c['name']} {c['weight']}".strip(),
                             "company": c["org_title"],
@@ -836,12 +1088,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                             "price": c["price"],
                             "note": c["note"],
                         }
-                        return {
+                        out_bc = {
                             "found": True,
                             "barcode": clean_code,
                             "studied": {"products": [prod_entry]},
                             "product": prod_entry,
                         }
+                        if alts_summary:
+                            out_bc["halal_alternatives"] = alts_summary
+                        return out_bc
             except Exception as e:
                 print(f"[agent_tools] lookup_barcode org_catalog error: {e}")
         info = lookup_barcode_openfoodfacts(clean_code)
@@ -850,13 +1105,19 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         brand_q = info.get("brands") or info.get("product_name") or ""
         qmdb_matches = search_data(brand_q)[:3] if brand_q else []
         ctx.record_items_hints(qmdb_matches)
+        ing_txt = str(info.get("ingredients_text", ""))[:500]
+        ecodes_list = info.get("e_codes", [])[:15]
+        if ctx.is_mobile and (ing_txt or ecodes_list):
+            xray = analyze_ingredients_text(f"{ing_txt} {' '.join(str(e) for e in ecodes_list)}", ctx.lang)
+            if xray:
+                ctx.add_xray(xray)
         return {
             "found": True,
             "barcode": clean_code,
             "product_name": info.get("product_name", ""),
             "brands": info.get("brands", ""),
-            "ingredients_text": str(info.get("ingredients_text", ""))[:500],
-            "e_codes": info.get("e_codes", [])[:15],
+            "ingredients_text": ing_txt,
+            "e_codes": ecodes_list,
             "qmdb_matches": [_compact_item(m) for m in qmdb_matches],
         }
 
@@ -879,10 +1140,29 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         res_a = search_data(clean_a) or []
         res_b = search_data(clean_b) or []
         ctx.record_items_hints((res_a[:2] + res_b[:2]))
-        return {
+        out_cmp = {
             "item_a": {"query": clean_a, "total_found": len(res_a), "top_matches": [_compact_item(x) for x in res_a[:3]]},
             "item_b": {"query": clean_b, "total_found": len(res_b), "top_matches": [_compact_item(x) for x in res_b[:3]]},
         }
+        if ctx.is_mobile:
+            ecode_only = re.compile(r"^\s*[eе]-?\s?\d{3,4}[a-zа-я]?\s*$", re.I)
+            if ecode_only.match(clean_a) or ecode_only.match(clean_b):
+                xray = analyze_ingredients_text(f"{clean_a}, {clean_b}", ctx.lang)
+                if xray:
+                    ctx.add_xray(xray)
+            else:
+                try:
+                    import org_catalog
+                    if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+                        org_catalog.ready()
+                    side_a = org_catalog.org_vs_side(clean_a, res_a, ctx.lang)
+                    side_b = org_catalog.org_vs_side(clean_b, res_b, ctx.lang)
+                    if side_a and side_b and (side_a.get("id") != side_b.get("id") or side_a.get("title") != side_b.get("title")):
+                        ctx.comparison = {"left": side_a, "right": side_b}
+                        out_cmp["studied_vs"] = {"left": side_a, "right": side_b}
+                except Exception as e:
+                    print(f"[agent_tools] compare_halal_items vs error: {e}")
+        return out_cmp
 
     def search_qmdb_official_sites(query: str) -> dict:
         """Қазақстан Мұсылмандары Діни Басқармасының (ҚМДБ) ресми сайттарынан (fatua.kz, muftyat.kz, halaldamu.kz, azan.kz, muslim.kz, kitap.muftyat.kz және облыстық өкілдік сайттары) пәтуа, діни үкім, мақала немесе жаңалық іздейді.
@@ -1017,12 +1297,65 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
     }
 
 
+def attach_auto_alternatives(ctx: AgentToolContext, query: str, cards: list) -> list:
+    """Сұралған тауарлар тек шошқа еті / мерзімі өткен / сертификатсыз болса, автоматты түрде 2–3 таза халал балама тіркейді."""
+    if not ctx.is_mobile or not cards:
+        return []
+    statuses = {c.get("status") for c in cards if isinstance(c, dict)}
+    if not statuses or not (statuses <= {"pork", "expired", "none"}):
+        return []
+    try:
+        import org_catalog
+        excl = {c.get("org") for c in cards if c.get("org")}
+        hint = f"{query} {' '.join(str(c.get('name') or '') for c in cards[:2])}".strip()
+        alts = org_catalog.halal_alternatives(
+            hint, exclude_orgs=excl, strict_clean_facility=True, limit=3,
+        )
+        if not alts and not ctx.strict_facility:
+            alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=False, limit=3)
+        if alts:
+            ctx.show_alternatives(alts)
+            return [{"name": a["name"], "company": a["org_title"], "until": a["until"]} for a in alts]
+    except Exception as e:
+        print(f"[agent_tools] attach_auto_alternatives error: {e}")
+    return []
+
+
 def studied_tool(ctx: AgentToolContext) -> dict:
-    """Қосымшаның қосымша құралы: өзіміз зерттеген мекемелердің тауарлары. Дерек жоқ болса, бос."""
+    """Қосымшаның қосымша құралдары: зерттелген тауарлар, көрнекі мысалдар, халал баламалар/себет және құрам рентгені."""
     import org_catalog
 
-    if not org_catalog.ready():
-        return {}
+    def analyze_ingredient_list(ingredients_text: str) -> dict:
+        """Өнімнің толық құрамын (қаптамадағы не фотодағы ингредиенттер тізімін, Е-кодтарды, кармин, мәйек/сычужный фермент, моно- и диглицериды, шеллак, L-цистеин сияқты күрделі терминдерді) қарапайым адам тілімен талдап, интерактивті чиптер шығарады.
+
+        Args:
+            ingredients_text: Қаптамадағы не сұрақтағы ингредиенттер мен Е-кодтар тізімі (мысалы: 'су, қант, кармин E120, E471, сычужный фермент').
+        """
+        ctx.tools_called.append("analyze_ingredient_list")
+        clean_ing = _safe_str(ingredients_text, 1200)
+        ctx.notify("Құрамы талдануда…", "Разбираю состав…")
+        chips = analyze_ingredients_text(clean_ing, ctx.lang)
+        if chips:
+            ctx.add_xray(chips)
+        haram = [c for c in chips if c["status"] == "haram"]
+        doubt = [c for c in chips if c["status"] == "doubtful"]
+        clean = [c for c in chips if c["status"] == "halal"]
+        return {
+            "analyzed_count": len(chips),
+            "haram_count": len(haram),
+            "doubtful_count": len(doubt),
+            "clean_count": len(clean),
+            "items": chips,
+            "note": (
+                "Интерактивные чипы состава уже показаны под ответом. Коротко дай общий вывод простыми человеческими словами (переведи сложные химические термины на понятный бытовой язык)."
+                if ctx.lang == "ru"
+                else "Интерактивті құрам чиптері жауаптың астында өзі шығады. Қиын химиялық сөздерді қарапайым адам тілімен түсіндіріп, қысқа қорытынды бер."
+            ),
+        }
+
+    has_catalog = org_catalog.ready() if (org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs")) else True
+    if not has_catalog:
+        return {"analyze_ingredient_list": analyze_ingredient_list}
 
     def search_studied_products(query: str) -> dict:
         """Нақты ТАУАРДЫҢ не мәзірдегі тағамның (мысалы, «Natige айран», «Zigi Cola», «Aiza пломбир») мәртебесін және зерттелген мекеме туралы мәліметті (құрылған жылы, иесі, бренді, тауарлары) береді. Тауар аталса, алдымен осыны қолдан.
@@ -1041,6 +1374,91 @@ def studied_tool(ctx: AgentToolContext) -> dict:
             ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
         result, cards = org_catalog.look(clean_q, ctx.lang)
         ctx.show_products(cards)
+        if result and cards:
+            alts_summary = attach_auto_alternatives(ctx, clean_q, cards)
+            if alts_summary:
+                result["halal_alternatives"] = alts_summary
+                result["alternatives_note"] = (
+                    "Сертифицированные альтернативы уже показаны отдельным блоком карточек ниже — можешь коротко упомянуть их одним предложением."
+                    if ctx.lang == "ru"
+                    else "Тексерілген сертификатты баламалар төменде бөлек карточка жолағымен шықты — оларды бір сөйлеммен жылы ұсына кетуіңе болады."
+                )
         return result or {"found": False, "message": "Бұл тауар біздің зерттеуде жоқ. Мекеменің ҚМДБ сертификатын search_qmdb_companies арқылы тексер."}
 
-    return {"search_studied_products": search_studied_products}
+    def pick_example_products(topic: str, query: str = "") -> dict:
+        """Ережені, ҚМДБ ұстанымын немесе «неге?» деген сұрақты құрғақ теориямен емес, дүкен сөресіндегі НАҚТЫ тауар карточкаларымен (мысал және контраст арқылы) түсіндіру үшін шынайы өнім карточкаларын таңдайды.
+
+        Args:
+            topic: Түсіндіру тақырыбы: 'water' (неге қара суға сертификат берілмейді vs тәтті/хош иісті сусындар), 'mixed_pork' (неге бір брендтің барлық тауарын халал деуге болмайды), 'restaurant_addons' (мейрамхана сертификаты vs бөтен тұздық/сусын), 'unlisted' (тізімі жарияланбаған не мерзімі өткен) немесе еркін тақырып.
+            query: Қосымша аталған бренд не тауар атауы (мысалы: 'Zigi-Zagi', 'шұжық', 'Bahandi').
+        """
+        ctx.tools_called.append("pick_example_products")
+        clean_t = _safe_str(topic, 120)
+        clean_q = _safe_str(query, 120)
+        ctx.notify("Көрнекі мысалдар іріктелуде…", "Подбираю наглядные примеры…")
+        from db_core import load_cache
+        load_cache()
+        cards = org_catalog.example_cards(clean_t, clean_q, limit=4)
+        ctx.show_products(cards)
+        examples = [
+            {
+                "id": c["id"],
+                "name": f"{c['name']} {c['weight']}".strip(),
+                "company": c["org_title"],
+                "status_code": c["status"],
+                "status": org_catalog.status_text(c["status"], c["until"], ctx.lang),
+            }
+            for c in cards
+        ]
+        return {
+            "found": bool(examples),
+            "examples": examples,
+            "usage_note": (
+                "Эти реальные карточки уже прикреплены к ответу. Приведи их как живой наглядный пример в объяснении! "
+                "Если сравниваешь 2 разные группы товаров в разных абзацах, можешь вставить между абзацами тег <cards ids=\"id1,id2\"/> с точными id из examples."
+                if ctx.lang == "ru"
+                else "Бұл нақты тауар карточкалары жауапқа тіркелді. Оларды түсіндірме ішінде тірі мысал ретінде атап көрсет! "
+                "Егер екі бөлек абзацта екі түрлі мәртебедегі тауарды салыстырсаң, абзац арасына examples ішіндегі нақты id-лермен <cards ids=\"id1,id2\"/> тегін қоя аласың."
+            ),
+        }
+
+    def suggest_halal_alternatives(product_or_category: str, exclude_brand: str = "", basket_categories: str = "") -> dict:
+        """Сертификатсыз/харам/мерзімі өткен өнімнің орнына тексерілген ҚМДБ халал баламалар ұсынады НЕМЕСЕ балаларға/қонаққа/отбасыға арналған бірнеше санаттан халал себет жинайды.
+
+        Args:
+            product_or_category: Ізделіп отырған тауар түрі не санаты (мысалы: 'шұжық', 'балмұздақ', 'сусын', 'тұшпара', 'тәттілер').
+            exclude_brand: Шығарып тасталатын бренд атауы (міндетті емес).
+            basket_categories: Егер пайдаланушы бірнеше санаттан себет сұраса ('дастарханға не алайын', 'балаларға тәтті мен сусын'), үтірмен бөлінген санаттар: мысалы 'сусын, тәтті, шұжық'.
+        """
+        ctx.tools_called.append("suggest_halal_alternatives")
+        clean_cat = _safe_str(product_or_category, 120)
+        clean_excl = _safe_str(exclude_brand, 80)
+        clean_basket = _safe_str(basket_categories, 160)
+        ctx.notify("Сертификатты баламалар іріктелуде…", "Подбираю халяль-альтернативы…")
+        from db_core import load_cache
+        load_cache()
+        if clean_basket:
+            cards = org_catalog.basket_products(clean_basket, strict_clean_facility=True, per_category=2, limit=6)
+            ctx.show_products(cards)
+            return {
+                "mode": "basket",
+                "strict_clean_facility": True,
+                "items": [{"id": c["id"], "name": c["name"], "company": c["org_title"], "until": c["until"]} for c in cards],
+            }
+        excl_keys = org_catalog.orgs_in(clean_excl) if clean_excl else []
+        cards = org_catalog.halal_alternatives(clean_cat, exclude_orgs=excl_keys, strict_clean_facility=True, limit=4)
+        if not cards and not ctx.strict_facility:
+            cards = org_catalog.halal_alternatives(clean_cat, exclude_orgs=excl_keys, strict_clean_facility=False, limit=4)
+        ctx.show_alternatives(cards)
+        return {
+            "mode": "alternatives",
+            "strict_clean_facility": True,
+            "items": [{"id": c["id"], "name": c["name"], "company": c["org_title"], "until": c["until"]} for c in cards],
+        }
+
+    return {
+        "search_studied_products": search_studied_products,
+        "pick_example_products": pick_example_products,
+        "suggest_halal_alternatives": suggest_halal_alternatives,
+        "analyze_ingredient_list": analyze_ingredient_list,
+    }

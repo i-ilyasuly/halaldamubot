@@ -195,11 +195,45 @@ export async function identifyProduct(jpegB64: string, installId: string): Promi
 
 // ---- ЖИ агенті (POST /v1/chat) ----
 export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number; approx?: boolean };
+export type ApiComparisonCounts = {
+  total: number;
+  certified: number;
+  pending: number;
+  uncertified: number;
+  pork: number;
+  water?: number;
+};
+export type ApiComparisonSide = {
+  id: string;
+  org_key: string;
+  title: string;
+  kind_label?: string;
+  region?: string;
+  status: 'active' | 'soon' | 'expired' | 'revoked' | 'none';
+  cert_until?: string;
+  logo_url?: string;
+  counts?: ApiComparisonCounts | null;
+  pure_facility?: boolean | null;
+};
+export type ApiComparison = {
+  left: ApiComparisonSide;
+  right: ApiComparisonSide;
+};
+export type ApiXrayItem = {
+  code: string;
+  title: string;
+  status: 'halal' | 'doubtful' | 'haram';
+  summary: string;
+};
 export type AgentReply = {
   text: string;
   html?: string;
   items: AgentItem[];
   products?: ApiProduct[];
+  alternatives?: ApiProduct[];
+  suggestions?: string[];
+  comparison?: ApiComparison | null;
+  xray?: ApiXrayItem[];
   links: { title: string; url: string }[];
   needs_location: boolean;
   needs_city: boolean;

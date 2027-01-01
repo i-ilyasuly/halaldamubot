@@ -20,7 +20,8 @@ import type { AgentItem, ApiProduct } from '../api/client';
 import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
-import { RichText, StreamingText } from '../chat/RichText';
+import { AlternativesStrip, FollowUpChips, IngredientXrayBar, VsComparisonCard } from '../chat/ChatWidgets';
+import { extractInlineCardIds, RichChatContext, RichText, StreamingText } from '../chat/RichText';
 import { DoubleTapLike, useSelectable } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
@@ -151,6 +152,7 @@ export type ThreadActions = {
   onPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
   onSelectProduct?: (p: ApiProduct) => void;
+  onSuggest?: (q: string) => void;
   onCardButton: (card: CardModel, label: string) => void;
 };
 
@@ -194,20 +196,27 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     // Осы отырыста жазылып жатқан жауап әріптеп шығады; карточкалар мен түймелер мәтін біткен соң.
     if (m.streaming) typing.add(m.id);
     const live = typing.has(m.id) && !typed[m.id];
+    const doneTyping = !m.streaming && !(live && m.html);
     const cityChips = m.cityList?.length ? m.cityList.slice(0, 6) : CITIES.slice(0, 5);
-    const canLike = !m.ask && !m.streaming && !(live && m.html) && !!(m.text || m.html);
+    const canLike = !m.ask && doneTyping && !!(m.text || m.html);
+    const inlineIds = extractInlineCardIds(m.html);
+    const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id)) : undefined;
     return (
       <View style={{ gap: 14 }}>
-        {m.products?.length ? <ProductList items={m.products} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
+        {topProducts?.length ? <ProductList items={topProducts} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {m.html || m.text ? (
-          <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
-            {m.html ? (live
-              ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
-              : <RichText html={m.html} />)
-              : <AssistantText text={m.text} />}
-          </DoubleTapLike>
+          <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: m.entities ?? m.choices, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onSelectProduct: a.onSelectProduct }}>
+            <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
+              {m.html ? (live
+                ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
+                : <RichText html={m.html} />)
+                : <AssistantText text={m.text} />}
+            </DoubleTapLike>
+          </RichChatContext.Provider>
         ) : null}
-        {m.card && (!m.html || (!m.streaming && !live)) ? <AnswerCard m={m.card} a={acts} /> : null}
+        {m.comparison && doneTyping ? <VsComparisonCard comparison={m.comparison} onOpenOrg={a.onOpenOrg} /> : null}
+        {m.xray?.length && doneTyping ? <IngredientXrayBar items={m.xray} /> : null}
+        {m.card && (!m.html || doneTyping) ? <AnswerCard m={m.card} a={acts} /> : null}
         {m.choices ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
@@ -217,7 +226,9 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           </View>
         ) : null}
         {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
-        {!m.card && !m.ask && !m.streaming && !(live && m.html) && (m.text || m.html) ? <View style={{ paddingHorizontal: INSET }}><Actions a={acts} /></View> : null}
+        {m.alternatives?.length && doneTyping ? <AlternativesStrip items={m.alternatives} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
+        {!m.card && !m.ask && doneTyping && (m.text || m.html) ? <View style={{ paddingHorizontal: INSET }}><Actions a={acts} /></View> : null}
+        {m.suggestions?.length && doneTyping && !m.cities && !m.ask ? <FollowUpChips suggestions={m.suggestions} onSuggest={a.onSuggest} /> : null}
       </View>
     );
   };

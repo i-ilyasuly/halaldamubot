@@ -1187,3 +1187,346 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         "verified_at": str((raw_doc or {}).get("reviewed_at") or (raw_doc or {}).get("researched_at") or "")[:10],
     }
 
+
+# ── Сұхбат мысалдары, баламалар және VS салыстыру ────────────────────────────
+
+_CAT_SYNONYMS = {
+    "sausage": "шұжық сосиска колбаса сервелат сардельки ветчина",
+    "dairy": "сүт айран қаймақ ірімшік сүзбе май балмұздақ йогурт молоко кефир сметана сыр творог масло мороженое",
+    "drinks": "сусын шай шырын лимонад кола напиток чай сок газировка",
+    "confectionery": "тәтті шоколад кәмпит печенье вафли торт бәліш конфеты сладости пирожное мармелад зефир",
+    "semifinished": "тұшпара пельмени манты котлет наггетс вареники полуфабрикат самса",
+    "poultry": "тауық құс курица цыпленок филе қанат",
+    "bakery": "нан тоқаш бауырсақ лаваш хлеб выпечка булочка",
+    "snacks": "чипс снек сухарики құрт жаңғақ семечки попкорн",
+    "sauce": "тұздық соус кетчуп майонез горчица",
+}
+_CAT_TOKS = {k: set(_tokens(v)) for k, v in _CAT_SYNONYMS.items()}
+
+
+def has_pork_products(org_key):
+    """Мекеменің зерттелген тауарлары арасында шошқа еті көрсетілгені бар ма -> bool."""
+    if not org_key:
+        return False
+    return any(p["o"] == org_key and p["h"] == "pork" for p in (_S.get("products") or {}).values())
+
+
+def _is_flavored_water(p):
+    name = str(p.get("n") or "").strip()
+    cat = str(p.get("c") or "").strip()
+    if not name or is_plain_water(p):
+        return False
+    has_water_word = bool(re.search(r"(?:^|[\s«\"'(,-])(?:вода|воды|су|суы|water)(?:$|[\s»\"'),.-])", name, re.I) or _WATER_CAT_RE.match(cat))
+    return has_water_word and bool(_WATER_FLAVOR_RE.search(name) or _WATER_FLAVOR_RE.search(cat))
+
+
+def _sort_photo_first(prods):
+    return sorted(prods, key=lambda p: (0 if p.get("f") else 1, len(p.get("n") or ""), p.get("i") or ""))
+
+
+def example_cards(topic="", query="", limit=4, today=None):
+    """Түсіндірме мен сұхбатқа арналған нақты, қарама-қарсы (контраст) тауар карточкаларын іріктейді."""
+    prods_map = _S.get("products") or {}
+    if not prods_map:
+        return []
+    safe_lim = max(1, min(int(limit or 4), 6))
+    combined = f"{topic} {query}".strip()
+    low = combined.lower()
+    all_prods = list(prods_map.values())
+
+    want_water = bool(
+        re.search(r"\bwater\b|қара\s*су|қарапайым\s*су|ауыз\s*су|таза\s*су|минералд|питьев|обычн\w*\s+вод|прост\w*\s+вод", low)
+        or is_plain_water_query(combined)
+    )
+    want_pork_mix = bool(re.search(r"\bpork\b|\bmixed\b|шошқ|свин|бекон|шпик|бір\s+бренд|бәрі\s+халал|все\s+ли\s+товар|весь\s+бренд", low))
+    want_rest_addon = bool(re.search(r"\brestaurant\b|тұздық|соус|кетчуп|мәзір|меню|мейрамхана|кафе|бөтен\s+сусын", low))
+    want_unlisted = bool(re.search(r"\bunlisted\b|\bexpired\b|тізім\w*\s+жариялан|мерзім\w*\s+өт|просрочен|перечень", low))
+
+    mentioned = orgs_in(combined)
+    chosen = []
+    seen_ids = set()
+
+    def _add(items, max_n=None):
+        added = 0
+        for p in _sort_photo_first(items):
+            if p["i"] in seen_ids or len(chosen) >= safe_lim:
+                continue
+            seen_ids.add(p["i"])
+            chosen.append(p)
+            added += 1
+            if max_n and added >= max_n:
+                break
+
+    # 1) Нақты бренд аталған болса (мыс. Zigi-Zagi қара суы мен сертификатты сусындары)
+    if mentioned:
+        mine = [p for p in all_prods if p["o"] in mentioned[:2]]
+        by_st = {}
+        for p in mine:
+            st = live_status(p, today)[0]
+            by_st.setdefault(st, []).append(p)
+
+        if want_water or "water" in by_st and (not query or is_plain_water_query(query) or "су" in low or "вод" in low):
+            _add(by_st.get("water", []), 1)
+            _add(by_st.get("listed", []), 2)
+            _add([p for p in by_st.get("none", []) if _is_flavored_water(p)], 1)
+        elif want_pork_mix and "pork" in by_st:
+            _add(by_st.get("listed", []), 2)
+            _add(by_st.get("pork", []), 2)
+        elif want_rest_addon and "restaurant" in by_st:
+            _add(by_st.get("restaurant", []), 2)
+            _add(by_st.get("none", []), 2)
+        else:
+            direct = find(query or topic, mentioned[:2], limit=safe_lim)
+            _add(direct, max(1, safe_lim - 1))
+            for st_key in ("water", "listed", "restaurant", "pork", "none", "unlisted", "expired"):
+                if len(chosen) >= safe_lim:
+                    break
+                if st_key in by_st and not any(live_status(x, today)[0] == st_key for x in chosen):
+                    _add(by_st[st_key], 1)
+
+        if want_water and len(chosen) < safe_lim and not any(_is_flavored_water(x) and live_status(x, today)[0] == "none" for x in chosen):
+            flavored_none = [p for p in all_prods if _is_flavored_water(p) and live_status(p, today)[0] == "none"]
+            _add(flavored_none, 1)
+        if chosen:
+            return [card(p, today) for p in chosen[:safe_lim]]
+
+    # 2) Жалпы ережені нақты сөредегі тауарлармен көрсету (бренд аталмаса да)
+    by_org = {}
+    for p in all_prods:
+        by_org.setdefault(p["o"], []).append(p)
+
+    if want_water:
+        # Бір брендтің ішінде қара суы («water») да, сертификатты сусыны («listed») да бар мекемені бірінші таңдаймыз (мыс. Zigi-Zagi)
+        best_org = None
+        for ok in (["zigi-zagi"] if "zigi-zagi" in by_org else []) + sorted(by_org):
+            plist = by_org[ok]
+            has_w = any(live_status(x, today)[0] == "water" and x.get("f") for x in plist)
+            has_l = any(live_status(x, today)[0] == "listed" and x.get("f") for x in plist)
+            if has_w and has_l:
+                best_org = ok
+                break
+        if best_org:
+            plist = by_org[best_org]
+            _add([x for x in plist if live_status(x, today)[0] == "water"], 1)
+            _add([x for x in plist if live_status(x, today)[0] == "listed"], 2)
+        else:
+            _add([x for x in all_prods if live_status(x, today)[0] == "water"], 2)
+        _add([x for x in all_prods if _is_flavored_water(x) and live_status(x, today)[0] == "none"], 1)
+        return [card(p, today) for p in chosen[:safe_lim]]
+
+    if want_pork_mix:
+        for ok in sorted(by_org, key=lambda k: (0 if any(x.get("f") for x in by_org[k]) else 1, k)):
+            plist = by_org[ok]
+            l_items = [x for x in plist if live_status(x, today)[0] == "listed" and x.get("f")]
+            p_items = [x for x in plist if live_status(x, today)[0] == "pork" and x.get("f")]
+            if l_items and p_items:
+                _add(l_items, 2)
+                _add(p_items, 2)
+                return [card(p, today) for p in chosen[:safe_lim]]
+
+    if want_rest_addon:
+        for ok in (["bahandi"] if "bahandi" in by_org else []) + sorted(by_org):
+            plist = by_org[ok]
+            r_items = [x for x in plist if live_status(x, today)[0] == "restaurant" and x.get("f")]
+            n_items = [x for x in plist if live_status(x, today)[0] == "none" and x.get("f")]
+            if r_items and n_items:
+                _add(r_items, 2)
+                _add(n_items, 2)
+                return [card(p, today) for p in chosen[:safe_lim]]
+
+    if want_unlisted:
+        _add([x for x in all_prods if live_status(x, today)[0] == "unlisted" and x.get("f")], 2)
+        _add([x for x in all_prods if live_status(x, today)[0] == "listed" and x.get("f")], 2)
+        return [card(p, today) for p in chosen[:safe_lim]]
+
+    _add(find(combined, (), limit=safe_lim), safe_lim)
+    return [card(p, today) for p in chosen[:safe_lim]]
+
+
+def halal_alternatives(query_or_category, exclude_orgs=(), strict_clean_facility=False, limit=4, today=None):
+    """Харам, мерзімі өткен не сертификатсыз тауардың орнына дәл сол санаттан тексерілген белсенді халал баламалар табады."""
+    prods_map = _S.get("products") or {}
+    if not prods_map:
+        return []
+    safe_lim = max(1, min(int(limit or 4), 8))
+    excl = {str(o).strip().lower() for o in (exclude_orgs or ()) if o}
+    for o in orgs_in(str(query_or_category or "")):
+        if o in excl:
+            excl.add(o)
+
+    q_toks = set(_tokens(query_or_category))
+    # Егер сұрақта жалпы санат атауы болса, синоним түбірлерін қосамыз
+    matched_cat_toks = set()
+    low_q = str(query_or_category or "").lower()
+    for ck, ctoks in _CAT_TOKS.items():
+        if ck == low_q.strip() or (q_toks & ctoks):
+            matched_cat_toks |= ctoks
+
+    pork_orgs = {p["o"] for p in prods_map.values() if p["h"] == "pork"}
+    scored = []
+    for p in prods_map.values():
+        ok = p["o"]
+        if ok in excl:
+            continue
+        if strict_clean_facility and ok in pork_orgs:
+            continue
+        st, _ = live_status(p, today)
+        if st != "listed":
+            continue
+        p_toks = set(_tokens(p.get("n") or "")) | set(_tokens(p.get("c") or ""))
+        direct_hits = len(q_toks & p_toks)
+        cat_hits = len(matched_cat_toks & p_toks)
+        if not direct_hits and not cat_hits:
+            continue
+        has_ph = 1 if p.get("f") else 0
+        pure_bonus = 1 if ok not in pork_orgs else 0
+        scored.append((-(direct_hits * 3 + cat_hits), -pure_bonus, -has_ph, len(p.get("n") or ""), p["i"], p))
+
+    scored.sort()
+    chosen, per_org = [], {}
+    # Алдымен әр брендтен 1 тауардан алып, әртүрлі таза брендтерді көрсетеміз
+    for max_per_org in (1, 2):
+        for _, _, _, _, _, p in scored:
+            if len(chosen) >= safe_lim:
+                break
+            if any(x["i"] == p["i"] for x in chosen):
+                continue
+            cnt = per_org.get(p["o"], 0)
+            if cnt >= max_per_org:
+                continue
+            per_org[p["o"]] = cnt + 1
+            chosen.append(p)
+        if len(chosen) >= safe_lim:
+            break
+    return [card(p, today) for p in chosen[:safe_lim]]
+
+
+def basket_products(categories, strict_clean_facility=True, per_category=2, limit=8, today=None):
+    """Дастарханға / балаларға / отбасыға арналған бірнеше санаттан таза сертификатты тауарлар себетін жинайды."""
+    cats = [c.strip() for c in (categories if isinstance(categories, (list, tuple)) else re.split(r"[,;/]+", str(categories or ""))) if str(c).strip()]
+    if not cats:
+        cats = ["сусын", "тәтті", "сүт"]
+    safe_lim = max(2, min(int(limit or 8), 10))
+    out, seen = [], set()
+    for cat in cats[:5]:
+        alts = halal_alternatives(cat, strict_clean_facility=strict_clean_facility, limit=per_category, today=today)
+        for c in alts:
+            if c["id"] not in seen and len(out) < safe_lim:
+                seen.add(c["id"])
+                out.append(c)
+    return out
+
+
+def org_vs_side(query_or_id, qmdb_matches=(), lang="kz", today=None):
+    """Екі брендті/мекемені визуалды VS карточкасында қатар салыстыруға арналған құрылымдық дерек."""
+    import stopped
+
+    today_iso = today or datetime.date.today().isoformat()
+    q_str = str(query_or_id or "").strip()
+    comp_matches = [m for m in (qmdb_matches or ()) if isinstance(m, dict) and m.get("type") != "Қоспа"]
+    qids = [str(m.get("id") or "") for m in comp_matches if m.get("id")]
+    orgs_map = _S.get("orgs") or {}
+    text_keys = orgs_in(q_str)
+    qid_keys = [k for k in map(org_of, qids) if k]
+    q_norm = " ".join(_norm(q_str))
+    exact_keys = [
+        k for k in text_keys
+        if " ".join(_norm(clean_brand_title((orgs_map.get(k) or {}).get("t") or ""))) == q_norm
+    ] if q_norm else []
+    overlap_keys = [k for k in qid_keys if k in text_keys]
+    if exact_keys:
+        key = exact_keys[0]
+    elif overlap_keys:
+        key = overlap_keys[0]
+    elif len(text_keys) == 1:
+        key = text_keys[0]
+    elif qid_keys:
+        key = qid_keys[0]
+    elif text_keys:
+        key = text_keys[0]
+    else:
+        key = q_str if q_str in orgs_map else ""
+    slim = orgs_map.get(key) if key else None
+
+    comp = comp_matches[0] if comp_matches else None
+    if not comp and slim:
+        for qid in slim.get("ids") or []:
+            c_obj = _company(qid)
+            if c_obj:
+                comp = c_obj
+                break
+    if not slim and not comp:
+        return None
+
+    raw_title = (slim or {}).get("t") or (comp or {}).get("title_kz") or (comp or {}).get("title") or q_str
+    title = clean_brand_title(raw_title) or raw_title
+
+    status = "none"
+    cert_until = ""
+    if comp:
+        end_iso = str(comp.get("certificate_expires_iso") or "")[:10]
+        raw_dmy = str(comp.get("date_end") or "").strip()
+        cert_until = ".".join(reversed(end_iso.split("-"))) if end_iso else raw_dmy
+        st_raw = str(comp.get("status") or "")
+        comp_id = str(comp.get("id") or "")
+        if comp.get("is_stopped") or st_raw in ("stopped", "revoked") or "Тоқтат" in st_raw or (comp_id and stopped.is_stopped(comp_id)):
+            status = "revoked"
+        elif end_iso:
+            status = "expired" if end_iso < today_iso else "active"
+        elif "Белсенді" in st_raw or comp.get("is_active_live"):
+            status = "active"
+        elif "аяқталған" in st_raw or "өткен" in st_raw:
+            status = "expired"
+
+    logo_url = str((comp or {}).get("image_url") or "")
+    if not logo_url and slim:
+        for qid in slim.get("ids") or []:
+            c_alt = _company(qid)
+            if c_alt and c_alt.get("image_url"):
+                logo_url = str(c_alt["image_url"])
+                break
+
+    counts = None
+    pure_facility = None
+    kind_label = ""
+    if key and slim:
+        raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] == key]
+        c_dict = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "water": 0}
+        for p in raw_prods:
+            st, _ = live_status(p, today_iso)
+            if st == "nonfood":
+                continue
+            c_dict["total"] += 1
+            if st in ("listed", "restaurant"):
+                c_dict["certified"] += 1
+            elif st == "pork":
+                c_dict["pork"] += 1
+            elif st == "water":
+                c_dict["water"] += 1
+            elif st in ("unlisted", "unclear"):
+                c_dict["pending"] += 1
+            else:
+                c_dict["uncertified"] += 1
+        counts = c_dict
+        pure_facility = c_dict["pork"] == 0
+        kind_label = _short_kind(slim.get("f") or [], "manufacturer" if is_manufacturer((slim.get("ids") or [""])[0]) else "other", lang)
+    elif comp:
+        cat_t = str(comp.get("category_type") or "other")
+        kind_label = _short_kind([], cat_t, lang)
+
+    nav_id = key or str((comp or {}).get("id") or "")
+    region = str((comp or {}).get("region_name") or (comp or {}).get("region") or "").strip()
+    return {
+        "id": nav_id,
+        "org_key": key or "",
+        "title": title,
+        "kind_label": kind_label,
+        "region": region,
+        "status": status,
+        "cert_until": cert_until,
+        "logo_url": logo_url if logo_url.startswith(("http://", "https://")) else "",
+        "counts": counts,
+        "pure_facility": pure_facility,
+    }
+
+

@@ -51,11 +51,13 @@ _RICH_ALLOWED_TAGS = {
     "code", "pre", "a", "blockquote", "cite",
     "ul", "ol", "li",
     "table", "thead", "tbody", "tr", "th", "td",
-    "details", "summary", "img",
+    "details", "summary", "img", "cards", "org",
 }
 _COMPACT_ALLOWED_TAGS = {"b", "i", "u", "s", "code", "pre", "a", "blockquote"}
-_VOID_TAGS = {"br", "hr", "img"}
+_VOID_TAGS = {"br", "hr", "img", "cards"}
 _DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed"}
+_SAFE_CARD_IDS_RE = re.compile(r"^[A-Za-z0-9_,#:-]{1,240}$")
+_SAFE_ORG_ID_RE = re.compile(r"^[A-Za-z0-9_#:-]{1,80}$")
 
 
 @dataclass
@@ -78,6 +80,9 @@ class AgentResult:
     products: list = field(default_factory=list)  # зерттелген тауарлардың карточкалары (org_catalog.py), тек қосымша
     saved_city: str = ""
     available_cities: list = field(default_factory=list)
+    alternatives: list = field(default_factory=list)
+    comparison: dict = None
+    xray_items: list = field(default_factory=list)
 
 
 # Негізгі main бұтағымен толық үйлесімділік (merge кезінде өндірісте агент өздігінен қосылып кетпейді!):
@@ -274,6 +279,21 @@ class _SafeHTMLSanitizer(HTMLParser):
             safe_src = _html.escape(src, quote=True)
             self.out.append(f'<img src="{safe_src}"/>')
             return
+        if t == "cards":
+            ids = re.sub(r"\s+", "", attr_dict.get("ids", ""))
+            if not _SAFE_CARD_IDS_RE.match(ids):
+                return
+            safe_ids = _html.escape(ids, quote=True)
+            self.out.append(f'<cards ids="{safe_ids}"/>')
+            return
+        if t == "org":
+            oid = attr_dict.get("id", "").strip()
+            if not _SAFE_ORG_ID_RE.match(oid):
+                return
+            safe_oid = _html.escape(oid, quote=True)
+            self.out.append(f'<org id="{safe_oid}">')
+            self.stack.append("org")
+            return
         if t in _VOID_TAGS:
             self.out.append(f"<{t}/>")
             return
@@ -393,7 +413,7 @@ def _convert_markdown_lists_and_paragraphs(text: str) -> str:
        жай мәтін абзацтарын <p>...</p> және <br/> тегтеріне орайды — мәтін ЕШҚАШАН бір бұтқа болмайды!
     """
     block_start_re = re.compile(
-        r"^\s*</?(?:h[1-6]|p|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|details|summary|hr|img|pre)\b",
+        r"^\s*</?(?:h[1-6]|p|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|details|summary|hr|img|pre|cards)\b",
         re.IGNORECASE,
     )
     bullet_re = re.compile(r"^\s*(?:[-*•])\s+(.+)$")
@@ -477,7 +497,7 @@ def _convert_markdown_to_html(text: str) -> str:
     # 5. Markdown тізімдерін (* ..., - ..., 1. ...) және жай абзацтарды <p>/<ul>/<ol>/<hr/> тегтеріне айналдыру
     # (Тек мәтінде нақты блоктық HTML жоқ немесе Markdown тізімі/көп жол бар болса)
     has_raw_bullets = bool(re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", s))
-    has_block_html = bool(re.search(r"<(?:p|h[1-6]|table|ul|ol|blockquote|details)\b", s, re.IGNORECASE))
+    has_block_html = bool(re.search(r"<(?:p|h[1-6]|table|ul|ol|blockquote|details|cards)\b", s, re.IGNORECASE))
     if has_raw_bullets or not has_block_html or "\n" in s:
         # Тек қарапайым бір жолды inline тесттерді (<p> қосып бүлдірмеу үшін) сақтаймыз:
         if has_raw_bullets or "\n" in s:
@@ -492,6 +512,7 @@ def _html_to_compact_telegram_html(rich_html: str) -> str:
     """
     s = str(rich_html or "")
     s = re.sub(r"<img\s+[^>]*?/?>", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"<cards\s+[^>]*?/?>", "\n", s, flags=re.IGNORECASE)
     s = re.sub(r"<h[1-6][^>]*>(.*?)</h[1-6]>", r"\n<b>\1</b>\n", s, flags=re.IGNORECASE | re.DOTALL)
     s = re.sub(r"<hr\s*/?>", "\n──────────\n", s, flags=re.IGNORECASE)
 
@@ -533,7 +554,8 @@ _DEBUG_LEAK_RE = re.compile(
     r"\b(?:search_qmdb_companies|search_qmdb_ingredients|search_by_category|"
     r"find_nearby_halal|get_company_details|save_user_city|compare_halal_items|"
     r"check_violators_blacklist|lookup_barcode|search_qmdb_official_sites|"
-    r"get_qmdb_digital_resources)\b)",
+    r"get_qmdb_digital_resources|search_studied_products|pick_example_products|"
+    r"suggest_halal_alternatives|analyze_ingredient_list)\b)",
     re.IGNORECASE,
 )
 
@@ -1246,11 +1268,34 @@ def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route
     ) + ([studied["found"]] if studied else [])
 
 
+_PURE_SMALLTALK_RE = re.compile(
+    r"^\s*(?:сәлем|салем|сәлеметсіз\s+бе|ассалаумағалейкүм|ассалаумағалейкум|уағалейкүмассалам|қайырлы\s+\w+|"
+    r"(?:үлкен\s+|көп\s+)?ра[хқ]мет|алғыс|жарайсың|керемет|жақсы|түсінікті|сау\s+бол\w*|"
+    r"привет|здравствуй\w*|добрый\s+\w+|(?:большое\s+)?спасибо|благодарю|отлично|понятно|пока|до\s+свидания)"
+    r"(?:\s+(?:сізге|саған|бауырым|большое|вам|тебе))?[!.,?\s]*$",
+    re.I,
+)
+_APP_UI_BUG_RE = re.compile(
+    r"(?:батырма|кнопк|экран|интерфейс|қосымша\w*\s+қате|ошибк\w*\s+приложен|зависает|вылетает|карта\w*\s+(?:ашылма|істеме|шықпа)|не\s+открыва)",
+    re.I,
+)
+_CONCEPT_EXAMPLE_RE = re.compile(
+    r"(?=[\s\S]*(?:сертификат|қмдб|думк|халал|халяль|харам))(?=[\s\S]*(?:қара\s*су|қарапайым\s*су|ауыз\s*су|таза\s*су|питьев\w*\s+вод|обычн\w*\s+вод|прост\w*\s+вод|"
+    r"бір\s+бренд|бәрі\s+халал|все\s+ли\s+товар|весь\s+бренд|тұздық|соус|бөтен\s+сусын|тізім\w*\s+жариялан|зиги|zigi))",
+    re.I,
+)
+_ING_LIST_TRIGGER_RE = re.compile(
+    r"(?:^|\b)(?:құрамы|состав|ingredients)\s*:|(?:кармин|кошенил|сычуж\w*\s+фермент|мәйек|диглицерид|шеллак|l-?цистеин)",
+    re.I,
+)
+
+
 def _look_studied(ctx, text):
     """Зерттелген мекеме не тауар сұралды ма -> {found, more, brands} не None; more — ҚМДБ базасы да қаралсын ба."""
-    if "search_studied_products" not in getattr(ctx, "extra_tools", {}) or re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text):
+    if "search_studied_products" not in getattr(ctx, "extra_tools", {}) or re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text) or _ING_LIST_TRIGGER_RE.search(text):
         return None
     import org_catalog
+    from agent_tools import attach_auto_alternatives
     from db_core import CACHE
     index = _brand_index()
     names = index.names(text)
@@ -1267,6 +1312,10 @@ def _look_studied(ctx, text):
         ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
     ctx.tools_called.append("search_studied_products")  # дерек табылды: модельге «құрал шақыр» деп қайта айтылмайды
     ctx.show_products(cards)
+    if cards:
+        alts_summary = attach_auto_alternatives(ctx, text, cards)
+        if alts_summary:
+            result["halal_alternatives"] = alts_summary
     # Тауар не мекеменің тарихы сұралса, жауабы осы жерде. «Bahandi халал ма?», «Bahandi қайда?» дегенге ҚМДБ базасы да керек.
     alone = bool(cards or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
     return {"found": {"tool": "search_studied_products", "args": {"query": text}, "result": result}, "more": not alone,
@@ -1275,7 +1324,10 @@ def _look_studied(ctx, text):
 
 def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False):
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
-    calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
+    if "analyze_ingredient_list" in tools_map and _ING_LIST_TRIGGER_RE.search(text):
+        calls = [("analyze_ingredient_list", {"ingredients_text": text})] + [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
+    else:
+        calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
     if not calls:
         bm = re.search(r"(?<!\d)(\d{8}|\d{12,14})(?!\d)", text)
         if bm and "lookup_barcode" in tools_map:
@@ -1376,13 +1428,24 @@ def run_halal_agent(
 
     clean_text = (text or "").strip()
     if image_bytes and not clean_text:
-        clean_text = (
-            "Пользователь отправил фото. Определи бренд, заведение, штрих-код или Е-добавки на фото "
-            "и проверь их по официальной базе ДУМК «Халал Даму»."
-            if lang == "ru"
-            else "Пайдаланушы сурет жіберді. Суреттегі брендті, мекемені, штрих-кодты немесе Е-қоспаларды "
-                 "анықтап, ҚМДБ «Халал Даму» ресми базасынан тексеріп бер."
-        )
+        if look_first:
+            clean_text = (
+                "Пользователь отправил фото. Если на фото витрина/полка с несколькими товарами или меню — проверь все различимые бренды и подскажи лучшие сертифицированные варианты. "
+                "Если на фото состав продукта — вызови analyze_ingredient_list с распознанным составом и объясни сложные термины простыми словами. "
+                "Если один товар, заведение или штрих-код — проверь по базе ДУМК «Халал Даму»."
+                if lang == "ru"
+                else "Пайдаланушы сурет жіберді. Егер суретте дүкен сөресі (бірнеше бренд) немесе кафе мәзірі болса — көрініп тұрған брендтерді қатар тексеріп, ең сенімді сертификатты таңдауды көрсет. "
+                     "Егер қаптаманың құрамы болса — оқылған құрамға analyze_ingredient_list шақырып, қиын химиялық сөздерді қарапайым тілмен түсіндір. "
+                     "Бір тауар, мекеме не штрих-код болса — ҚМДБ «Халал Даму» базасынан тексеріп бер."
+            )
+        else:
+            clean_text = (
+                "Пользователь отправил фото. Определи бренд, заведение, штрих-код или Е-добавки на фото "
+                "и проверь их по официальной базе ДУМК «Халал Даму»."
+                if lang == "ru"
+                else "Пайдаланушы сурет жіберді. Суреттегі брендті, мекемені, штрих-кодты немесе Е-қоспаларды "
+                     "анықтап, ҚМДБ «Халал Даму» ресми базасынан тексеріп бер."
+            )
 
     # Код деңгейінде міндетті Қара тізім тексерісі (RAM кэштен <1мс!)
     auto_blacklist_warning = None
@@ -1409,6 +1472,15 @@ def run_halal_agent(
     elif image_bytes:
         ctx.notify("Сурет талдануда…", "Анализирую фото…")
 
+    history_pairs = _load_recent_history_pairs(
+        user_id, max_turns=6, preloaded_history=preloaded_history
+    )
+    if look_first:
+        from agent_tools import detect_user_preferences
+        prefs = detect_user_preferences(clean_text, history_pairs)
+        ctx.preferences = prefs
+        ctx.strict_facility = bool(prefs.get("strict_facility"))
+
     tools_map = build_agent_tools(ctx)
     if look_first:  # тек мобильді қосымша: зерттелген мекемелердің тауарлары
         from agent_tools import studied_tool
@@ -1423,13 +1495,24 @@ def run_halal_agent(
         user_city=user_city,
         format_note=format_note,
     )
-    history_pairs = _load_recent_history_pairs(
-        user_id, max_turns=6, preloaded_history=preloaded_history
-    )
 
     user_prompt = clean_text
     if format_note and user_city:
         user_prompt += f"\n\n[Қолданушының қаласы: {user_city}]"
+    if look_first and ctx.preferences:
+        pref_notes = []
+        if ctx.preferences.get("strict_facility"):
+            pref_notes.append(
+                "Только 100% чистые халяль-цеха без линий со свининой (если у завода есть свиные позиции — обязательно предупреди и предложи чистую альтернативу)"
+                if lang == "ru"
+                else "Тек шошқа еті мүлде кірмеген 100% таза халал цех керек (аралас цех болса бірден ескертіп, таза балама ұсын)"
+            )
+        if ctx.preferences.get("lactose_free"):
+            pref_notes.append("Без лактозы / без молока" if lang == "ru" else "Лактозасыз / сүтсіз")
+        if ctx.preferences.get("for_kids"):
+            pref_notes.append("Выбор для детей" if lang == "ru" else "Балаларға арналған таңдау")
+        if pref_notes:
+            user_prompt += f"\n\n[Пайдаланушы қалауы: {'; '.join(pref_notes)}]"
     if auto_blacklist_warning:
         user_prompt = (
             f"{user_prompt}\n\n"
@@ -1444,6 +1527,18 @@ def run_halal_agent(
                 route=route, food_category=food_category, is_broad_category=is_broad_category,
                 is_followup=is_followup,
             )
+            # Ереже талқылауы немесе «Неге қара суға сертификат бермейді?» сияқты ұзын/концептуалды хабарламада
+            # нақты сөредегі контраст тауар карточкаларын (<1 мс) алдын ала тіркейміз!
+            if (
+                not found
+                and not is_followup
+                and "pick_example_products" in tools_map
+                and not _APP_UI_BUG_RE.search(clean_text)
+                and _CONCEPT_EXAMPLE_RE.search(clean_text)
+            ):
+                ex_res = _execute_tool_call(tools_map, "pick_example_products", {"topic": clean_text[:120], "query": clean_text[:120]})
+                if ex_res and ex_res.get("examples"):
+                    found = [{"tool": "pick_example_products", "args": {"topic": "contrast_examples"}, "result": ex_res}]
         except Exception as e:  # табылмаса, модель бұрынғыша өзі іздейді
             print(f"[agent_core] look_first error: {type(e).__name__}: {e}")
             found = []
@@ -1475,8 +1570,8 @@ def run_halal_agent(
     fail_reasons = []
 
     # gemini-decision-2 бағасы бойынша адаптивті жылдамдық:
-    # dialog_only сұрауда 11 құрал схемасын (-1241 токен) жібермейміз; қарапайым дайын деректе minimal ойлану.
-    is_dialog_only = bool(look_first and route == "dialog_only" and not image_bytes and not found)
+    # тек қысқа сәлемдесу/алғыста ғана құралдарды өшіреміз — ал ереже талқылауы мен пікірде модель мысал карточкаларын шақыра алуы тиіс!
+    is_dialog_only = bool(look_first and route == "dialog_only" and not image_bytes and not found and _PURE_SMALLTALK_RE.match(clean_text))
     is_fast_simple = bool(look_first and not image_bytes and (is_dialog_only or (bool(found) and complexity == "simple")))
     stream_interval = 0.06 if look_first else 0.35
     min_stream_chars = 12 if look_first else 24
@@ -1644,6 +1739,9 @@ def run_halal_agent(
                 products=list(ctx.products),
                 saved_city=ctx.saved_city,
                 available_cities=list(ctx.available_cities),
+                alternatives=list(ctx.alternatives),
+                comparison=ctx.comparison,
+                xray_items=list(ctx.xray_items),
             )
 
         except Exception as err:
@@ -1674,4 +1772,5 @@ def _answer_from_base(ctx, found, warning, lang):
     return AgentResult(rich_html=rich, fallback_html=fallback, plain_summary=_append_structured_ids_to_summary(plain, ctx.last_items, ctx.products),
                        model_used="base", tools_called=list(ctx.tools_called), needs_city_clarification=ctx.needs_city_clarification,
                        items=list(ctx.last_items), last_category=ctx.last_category, map_links=list(ctx.map_links), products=list(ctx.products),
-                       saved_city=ctx.saved_city, available_cities=list(ctx.available_cities))
+                       saved_city=ctx.saved_city, available_cities=list(ctx.available_cities),
+                       alternatives=list(ctx.alternatives), comparison=ctx.comparison, xray_items=list(ctx.xray_items))

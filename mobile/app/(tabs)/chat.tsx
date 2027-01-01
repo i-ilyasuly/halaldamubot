@@ -58,7 +58,7 @@ const decodeEntities = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m,
   }
   return m;
 });
-const plain = (html: string) => decodeEntities(html.replace(/<br\s*\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '')).trim();
+const plain = (html: string) => decodeEntities(html.replace(/<br\s*\/?>|<cards\b[^>]*?\/?>|<\/(p|li|h\d|tr|blockquote)>/gi, '\n').replace(/<[^>]+>/g, '')).trim();
 const asText = (m: Message) => (
   m.text
   || (m.html ? plain(m.html) : '')
@@ -388,6 +388,7 @@ export default function ChatScreen() {
       setPlus(false);
       setPickedProduct(p);
     },
+    onSuggest: (q) => send(q),
     onHold: (m, at) => { setPlus(false); setOwn({ m, at }); },
     onCardButton: (card) => {
       if (card.place) openRoute(card.place).then((ok) => { if (!ok) Alert.alert(t('place.routeFail')); });

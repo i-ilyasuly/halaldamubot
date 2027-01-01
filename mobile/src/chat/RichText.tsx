@@ -1,11 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, Text, TextStyle, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import type { AgentItem, ApiProduct } from '../api/client';
 import { Glyph } from '../components/Glyph';
 import { Icon } from '../components/Icon';
 import { Status } from '../components/Status';
 import { t } from '../i18n';
+import { cleanBrandTitle } from '../places/detail/model';
+import { tap } from '../places/haptics';
+import { ProductList } from '../products/ProductList';
 import { dimmed } from '../theme/motion';
 import { useHue } from '../theme/hue';
 import { STATUS } from '../theme/status';
@@ -16,9 +20,31 @@ import { CELL, gapBetween, gridOf, HEAD, LIST, statusWidth } from './answerStyle
 import { useSelectable } from './DoubleTapLike';
 import { useTextSize } from './textSize';
 
+export type RichChatCtx = {
+  products?: ApiProduct[];
+  alternatives?: ApiProduct[];
+  items?: AgentItem[];
+  onPhoto?: (uri: string) => void;
+  onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+  onSelectProduct?: (p: ApiProduct) => void;
+};
+export const RichChatContext = createContext<RichChatCtx>({});
+
+export function extractInlineCardIds(html?: string): Set<string> {
+  const ids = new Set<string>();
+  if (!html || !/<cards\b/i.test(html)) return ids;
+  for (const m of html.matchAll(/<cards\b[^>]*?\bids\s*=\s*"([^"]+)"[^>]*?\/?>/gi)) {
+    for (const raw of m[1].split(',')) {
+      const id = raw.trim();
+      if (id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
 export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
-const VOID = new Set(['br', 'hr', 'img']);
+const VOID = new Set(['br', 'hr', 'img', 'cards']);
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
 const decode = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
   if (ENT[e] !== undefined) return ENT[e];
@@ -52,7 +78,7 @@ export function parseHtml(html: string): Node {
   return root;
 }
 
-const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'details', 'hr', 'div']);
+const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'details', 'hr', 'div', 'cards']);
 // memo: хабарлама жіберілген сәтте ескі жауаптар қайта салынбайды, қимыл бірқалыпты өтеді.
 export const RichText = React.memo(function RichText({ html }: { html: string }) {
   const tree = useMemo(() => parseHtml(html), [html]);
@@ -89,7 +115,7 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
   return <Blocks nodes={cut(tree, { left: shown }).children} root />;
 }
 
-const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
+const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' || n.tag === 'cards' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
 
 // Ағаштың алғашқы `left` таңбасын ғана қалдырады (тегтер бұзылмайды).
 function cut(n: Node, budget: { left: number }): Node {
@@ -97,7 +123,7 @@ function cut(n: Node, budget: { left: number }): Node {
   for (const k of n.children) {
     if (budget.left <= 0) break;
     if (typeof k === 'string') { children.push(k.slice(0, budget.left)); budget.left -= k.length; }
-    else if (k.tag === 'br' || k.tag === 'hr') { children.push(k); budget.left -= 1; }
+    else if (k.tag === 'br' || k.tag === 'hr' || k.tag === 'cards') { children.push(k); budget.left -= 1; }
     else if (k.tag === 'table') children.push(cutTable(k, budget));
     else {
       const part = cut(k, budget);
@@ -127,7 +153,7 @@ const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string
 const hasSafeLink = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((k.tag === 'a' && SAFE_URL.test(k.attrs.href ?? '')) || hasSafeLink(k)));
 const isSourceChips = (n: Node) => n.tag === 'p' && isSource(n) && hasSafeLink(n);
 const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n));
-const FULL_BLEED = new Set(['table', 'details']);
+const FULL_BLEED = new Set(['table', 'details', 'cards']);
 
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте, callout, аккордеон карточкамен бір шетте). */
 function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
@@ -267,14 +293,71 @@ function Marks({ s }: { s: string }) {
   return <>{nodes}</>;
 }
 
+const normEntityKey = (s: string) =>
+  s.toLowerCase().replace(/[«»"'`.,!?;:()]/g, ' ').replace(/\s+/g, ' ').trim();
+
+function resolveEntityTarget(rawLabel: string, ctx: RichChatCtx): (() => void) | undefined {
+  const key = normEntityKey(rawLabel);
+  if (!key || key.length < 2 || key.length > 60) return undefined;
+  const allProds = [...(ctx.products ?? []), ...(ctx.alternatives ?? [])];
+  if (ctx.onSelectProduct && allProds.length) {
+    const exactProd = allProds.find((p) => normEntityKey(p.name) === key || normEntityKey(`${p.name} ${p.weight || ''}`) === key);
+    if (exactProd) return () => { tap(8); ctx.onSelectProduct!(exactProd); };
+  }
+  if (ctx.onOpenOrg) {
+    for (const p of allProds) {
+      if (!p.org) continue;
+      const cleanOrg = cleanBrandTitle(p.org_title) || p.org_title;
+      if (normEntityKey(cleanOrg) === key || normEntityKey(p.org_title) === key || normEntityKey(p.org.replace(/-/g, ' ')) === key) {
+        return () => { tap(8); ctx.onOpenOrg!(p.org, cleanOrg); };
+      }
+    }
+    for (const it of ctx.items ?? []) {
+      if (it.kind !== 'company' || !it.id) continue;
+      const cleanIt = cleanBrandTitle(it.title) || it.title;
+      if (normEntityKey(cleanIt) === key || normEntityKey(it.title) === key) {
+        return () => { tap(8); ctx.onOpenOrg!(it.id, cleanIt); };
+      }
+    }
+  }
+  return undefined;
+}
+
 function Inline({ n }: { n: Node | string }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const S = useTextSize();
+  const chatCtx = useContext(RichChatContext);
   if (typeof n === 'string') return <Marks s={n} />;
   if (n.tag === 'br') return <>{'\n'}</>;
   const kids = n.children.map((k, i) => <Inline key={i} n={k} />);
   switch (n.tag) {
-    case 'b': case 'strong': return <Text style={{ fontFamily: font.semibold }}>{kids}</Text>;
+    case 'org': {
+      const oid = (n.attrs.id ?? '').trim();
+      const label = plainOf(n).trim() || oid;
+      const canOpen = !!oid && !!chatCtx.onOpenOrg;
+      return (
+        <Text
+          onPress={canOpen ? () => { tap(8); chatCtx.onOpenOrg!(oid, label); } : undefined}
+          style={{ fontFamily: font.semibold, color: canOpen ? STATUS[scheme].active.fg : c.textPrimary, textDecorationLine: canOpen ? 'underline' : 'none' }}
+        >
+          {kids}
+        </Text>
+      );
+    }
+    case 'b': case 'strong': {
+      const onTap = resolveEntityTarget(plainOf(n), chatCtx);
+      if (onTap) {
+        return (
+          <Text
+            onPress={onTap}
+            style={{ fontFamily: font.semibold, color: STATUS[scheme].active.fg, textDecorationLine: 'underline' }}
+          >
+            {kids}
+          </Text>
+        );
+      }
+      return <Text style={{ fontFamily: font.semibold }}>{kids}</Text>;
+    }
     case 'i': case 'em': case 'cite': return <Text style={{ fontStyle: 'italic' }}>{kids}</Text>;
     case 'u': return <Text style={{ textDecorationLine: 'underline' }}>{kids}</Text>;
     case 's': case 'del': return <Text style={{ textDecorationLine: 'line-through' }}>{kids}</Text>;
@@ -331,10 +414,28 @@ function Callout({ n, style }: { n: Node; style?: TextStyle }) {
   );
 }
 
+function InlineCardsBlock({ n }: { n: Node }) {
+  const ctx = useContext(RichChatContext);
+  const rawIds = (n.attrs.ids ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!rawIds.length || !ctx.products?.length) return null;
+  const byId = new Map(ctx.products.map((p) => [p.id, p]));
+  const matched = rawIds.map((id) => byId.get(id)).filter((p): p is ApiProduct => !!p);
+  if (!matched.length) return null;
+  return (
+    <ProductList
+      items={matched}
+      onPhoto={ctx.onPhoto ?? (() => {})}
+      onOpenOrg={ctx.onOpenOrg}
+      onSelectProduct={ctx.onSelectProduct}
+    />
+  );
+}
+
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c } = useTheme();
   const S = useTextSize();
   if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
+  if (n.tag === 'cards') return <InlineCardsBlock n={n} />;
   if (n.tag in HEAD) return <Blocks nodes={n.children} style={S.HEAD[n.tag]} />;
   if (n.tag === 'ul' || n.tag === 'ol') return <List n={n} style={style} />;
   if (n.tag === 'blockquote') return <Callout n={n} style={style} />;
