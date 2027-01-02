@@ -2236,8 +2236,8 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
 
         single_org = len(org_keys) == 1
         if single_org and prev_user_q:
-            # Алдыңғы сұрақ («Бургер сататындар») — нақты өнім ниеті, ағымдағысы — мекемені нақтылау
-            intent_query = f"{prev_user_q}. {clean_text[:140]}".strip()
+            # Алдыңғы сұрақ («Бургер сататындар») — нақты өнім ниеті; оны ұзын мекеме сұрауымен сұйылтпаймыз!
+            intent_query = prev_user_q
         else:
             intent_query = clean_text[:200].strip()
         if not intent_query:
@@ -2279,8 +2279,8 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
                         ranked_cards.append((1 if c.get("photos") else 0, float(h.get("score") or 0.0), c))
                         seen_ids.add(pid)
                         org_counts[ok] = org_counts.get(ok, 0) + 1
-                    # Жоғары семантикалық сәйкестік (0.04+ айырма) сақталады, тең деңгейде фотосы бар өнім жоғары тұрады
-                    ranked_cards.sort(key=lambda x: (round(x[1] * 25) / 25, x[0], x[1]), reverse=True)
+                    # Дәл семантикалық ұпай басым (тек ~0.016 тең деңгейде ғана фотосы бар өнім жоғары тұрады)
+                    ranked_cards.sort(key=lambda x: (round(x[1] * 60) / 60, x[0], x[1]), reverse=True)
         except Exception as se:
             print(f"[agent_core] context products semantic error: {type(se).__name__}: {se}")
 
