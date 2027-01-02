@@ -172,7 +172,10 @@ def route(db, method, path, args, app_schema=None):
         raw_id = path[len("/v1/org/"):] if path.startswith("/v1/org/") else args.get("id", "")
         lang = "ru" if args.get("lang") == "ru" else "kz"
         snap = sync_core.fetch_snapshot(db, "companies") or {"items": []}
-        status, payload = org_catalog.org_detail(db, raw_id, lang=lang, today=datetime.date.today().isoformat(), snapshot_items=snap.get("items", []))
+        status, payload = org_catalog.org_detail(
+            db, raw_id, lang=lang, today=datetime.date.today().isoformat(),
+            snapshot_items=snap.get("items", []), requested_city=args.get("city", ""),
+        )
         return status, payload, (120 if status == 200 else 0)
 
     if path == "/v1/auth/config":

@@ -767,10 +767,12 @@ _MOBILE_GATE_PHOTO_QUESTION = {
         "criteria": {
             "packaged_branded": (
                 "Factory-packaged retail food/drink/medicine/cosmetic product (box, bottle, pouch, wrapper, can, jar, carton, vacuum pack, branded cup) "
-                "with visible packaging design, logo, or brand label."
+                "that MUST have a clearly visible, readable brand name, logo, or printed front label. "
+                "A plain/blank unlabelled bottle, jar, cup, or container with NO readable brand name or logo is NOT packaged_branded."
             ),
             "unpackaged_food": (
-                "Unpackaged loose or prepared food/dish without branded factory packaging: plain cake or cake slice, pastry, burger, kebab, pizza, soup, salad, raw meat on a plate/board/counter."
+                "Unpackaged loose or prepared food/dish, OR a plain/unlabelled bottle, jar, cup, or container without any readable brand name or front label: "
+                "plain cake or cake slice, pastry, burger, kebab, pizza, soup, salad, raw meat on a plate/board/counter, homemade/unlabelled drink bottle."
             ),
             "ingredients_or_doc": (
                 "Close-up of an ingredients list / E-codes text, barcode only, halal certificate, store sign, or menu text."

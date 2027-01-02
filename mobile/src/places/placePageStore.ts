@@ -23,10 +23,10 @@ export const placePageStore = {
     }
     return hit.data;
   },
-  fetch: async (id: string, lang: 'kz' | 'ru'): Promise<ApiOrgDetail> => {
+  fetch: async (id: string, lang: 'kz' | 'ru', city = ''): Promise<ApiOrgDetail> => {
     const cached = placePageStore.cached(id, lang);
     if (cached) return cached;
-    const data = await api.org(id, lang);
+    const data = await api.org(id, lang, city);
     if (detailCache.size >= 40) {
       const first = detailCache.keys().next().value;
       if (first) detailCache.delete(first);

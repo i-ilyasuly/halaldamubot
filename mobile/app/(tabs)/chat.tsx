@@ -439,7 +439,7 @@ export default function ChatScreen() {
           lat: i.lat ?? undefined,
           lon: i.lon ?? undefined,
         });
-        router.push({ pathname: '/place', params: { id: i.id } });
+        router.push({ pathname: '/place', params: { id: i.id, ...(i.region ? { city: i.region } : {}) } });
         return;
       }
       choose(id, i);
@@ -451,10 +451,10 @@ export default function ChatScreen() {
     onShare: openShare,
     onMore: (m, y) => { Keyboard.dismiss(); setMenu({ y, m }); },
     onPhoto: openPhoto,
-    onOpenOrg: (orgKey, orgTitle) => {
+    onOpenOrg: (orgKey, orgTitle, city) => {
       Keyboard.dismiss();
       placePageStore.open({ id: orgKey, title: orgTitle || orgKey, subtitle: '', cert: '', tone: 'halal', badge: '' });
-      router.push({ pathname: '/place', params: { id: orgKey } });
+      router.push({ pathname: '/place', params: { id: orgKey, ...(city ? { city } : {}) } });
     },
     onSelectProduct: (p) => {
       Keyboard.dismiss();

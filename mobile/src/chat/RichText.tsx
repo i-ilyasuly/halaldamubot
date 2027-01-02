@@ -26,7 +26,7 @@ export type RichChatCtx = {
   alternatives?: ApiProduct[];
   items?: AgentItem[];
   onPhoto?: (uri: string) => void;
-  onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+  onOpenOrg?: (orgKey: string, orgTitle: string, city?: string) => void;
   onSelectProduct?: (p: ApiProduct) => void;
 };
 export const RichChatContext = createContext<RichChatCtx>({});
@@ -348,6 +348,10 @@ function Marks({ s }: { s: string }) {
 const normEntityKey = (s: string) =>
   s.toLowerCase().replace(/[«»"'`.,!?;:()]/g, ' ').replace(/\s+/g, ' ').trim();
 
+function itemRegion(it?: AgentItem): string {
+  return it && it.kind === 'company' ? (it.region || '') : '';
+}
+
 function resolveEntityTarget(rawLabel: string, ctx: RichChatCtx): (() => void) | undefined {
   const key = normEntityKey(rawLabel);
   if (!key || key.length < 2 || key.length > 60) return undefined;
@@ -357,18 +361,20 @@ function resolveEntityTarget(rawLabel: string, ctx: RichChatCtx): (() => void) |
     if (exactProd) return () => { tap(8); ctx.onSelectProduct!(exactProd); };
   }
   if (ctx.onOpenOrg) {
+    const firstItemCity = itemRegion((ctx.items ?? []).find((it) => !!itemRegion(it)));
     for (const p of allProds) {
       if (!p.org) continue;
       const cleanOrg = cleanBrandTitle(p.org_title) || p.org_title;
       if (normEntityKey(cleanOrg) === key || normEntityKey(p.org_title) === key || normEntityKey(p.org.replace(/-/g, ' ')) === key) {
-        return () => { tap(8); ctx.onOpenOrg!(p.org, cleanOrg); };
+        const matchIt = (ctx.items ?? []).find((it) => it.kind === 'company' && (normEntityKey(cleanBrandTitle(it.title) || it.title) === key || normEntityKey(it.title) === key));
+        return () => { tap(8); ctx.onOpenOrg!(p.org, cleanOrg, itemRegion(matchIt) || firstItemCity || undefined); };
       }
     }
     for (const it of ctx.items ?? []) {
       if (it.kind !== 'company' || !it.id) continue;
       const cleanIt = cleanBrandTitle(it.title) || it.title;
       if (normEntityKey(cleanIt) === key || normEntityKey(it.title) === key) {
-        return () => { tap(8); ctx.onOpenOrg!(it.id, cleanIt); };
+        return () => { tap(8); ctx.onOpenOrg!(it.id, cleanIt, it.region || undefined); };
       }
     }
   }
@@ -387,9 +393,11 @@ function Inline({ n }: { n: Node | string }) {
       const oid = (n.attrs.id ?? '').trim();
       const label = plainOf(n).trim() || oid;
       const canOpen = !!oid && !!chatCtx.onOpenOrg;
+      const matchIt = (chatCtx.items ?? []).find((it) => it.kind === 'company' && (it.id === oid || normEntityKey(cleanBrandTitle(it.title) || it.title) === normEntityKey(label)));
+      const ctxCity = itemRegion(matchIt) || itemRegion((chatCtx.items ?? []).find((it) => !!itemRegion(it))) || undefined;
       return (
         <Text
-          onPress={canOpen ? () => { tap(8); chatCtx.onOpenOrg!(oid, label); } : undefined}
+          onPress={canOpen ? () => { tap(8); chatCtx.onOpenOrg!(oid, label, ctxCity); } : undefined}
           style={{ fontFamily: font.semibold, color: canOpen ? c.brandLink : c.textPrimary }}
         >
           {kids}

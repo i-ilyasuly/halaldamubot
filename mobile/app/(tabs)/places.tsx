@@ -445,7 +445,8 @@ export default function Places() {
               tap(10);
               Keyboard.dismiss();
               placePageStore.open(p);
-              router.push({ pathname: '/place', params: { id: p.id } });
+              const ctxCity = area && area !== ALL_KZ ? area : '';
+              router.push({ pathname: '/place', params: { id: p.id, ...(ctxCity ? { city: ctxCity } : {}) } });
             }}
             onToggleSave={toggleSave}
             onRouteMenu={setRouteFor}

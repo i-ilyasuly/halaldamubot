@@ -827,3 +827,53 @@ export function OrgVisualTags({
   );
 }
 
+/** Мекеме бетінің жоғарғы қала таңдау батырмасы (Карта бетіндегі логика сияқты — тек 2+ қаласы бар брендте шығады). */
+export function OrgCityPicker({
+  city,
+  cityCount,
+  branchCount,
+  onPress,
+}: {
+  city: string;
+  cityCount: number;
+  branchCount: number;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  if (cityCount < 2) return null;
+  const label = city || t('org.cityAll');
+
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <Pressable
+        onPress={() => { tap(10); onPress(); }}
+        accessibilityRole="button"
+        accessibilityLabel={t('org.cityPick')}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: 12,
+          paddingVertical: 7,
+          borderRadius: 999,
+          backgroundColor: c.bgSurface,
+          borderWidth: 1,
+          borderColor: c.borderDefault,
+          opacity: dimmed(pressed),
+        })}
+      >
+        <Icon name="pin" color={c.brandSoftFg} size={15} />
+        <Text numberOfLines={1} style={{ ...type.footnoteStrong, color: c.textPrimary }}>
+          {label}
+        </Text>
+        {branchCount > 0 ? (
+          <Text numberOfLines={1} style={{ ...type.label, color: c.textTertiary }}>
+            · {t('org.cityBranches', { n: branchCount })}
+          </Text>
+        ) : null}
+        <Icon name="chevR" color={c.textSecondary} size={14} />
+      </Pressable>
+    </View>
+  );
+}
+

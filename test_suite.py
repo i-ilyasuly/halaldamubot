@@ -7742,6 +7742,58 @@ class TestSemanticIndex3072(unittest.TestCase):
         self.assertEqual(res["rescued_category"], "semantic")
         self.assertEqual(res["count"], 1)
 
+    def test_brand_family_unification_and_city_switcher(self):
+        """Бір брендтің әр қаладағы бөлек org_key мен ҚМДБ жазбалары бір бетке бірігеді, қалалар нормаланады."""
+        import org_catalog
+
+        self.assertEqual(
+            org_catalog._short_kind([("Қызмет түрі", "Корпоративтік асхана (Кейтеринг)", "", "")], "restaurant", "kz"),
+            "Корпоративтік асхана",
+        )
+        self.assertEqual(org_catalog._normalize_city("г. Алматы"), "Алматы")
+        self.assertEqual(org_catalog._normalize_city("Қарағанды қ.", "Теміртау қ., Металлургов 1"), "Теміртау")
+
+        fake_orgs = {
+            "degirmen-karagandy": {"k": "degirmen-karagandy", "t": "Degirmen", "ids": ["16387"], "f": [], "kz": "", "ru": "", "at": ""},
+            "degirmen-astana": {"k": "degirmen-astana", "t": "Degirmen", "ids": ["17775"], "f": [], "kz": "", "ru": "", "at": ""},
+            "degirmen-qarmet": {"k": "degirmen-qarmet", "t": "Degirmen Qarmet", "ids": ["26422"], "f": [], "kz": "", "ru": "", "at": ""},
+        }
+        fake_prods = {
+            "p_d1": {"i": "p_d1", "o": "degirmen-karagandy", "n": "Искандер кебаб", "w": "", "c": "Wolt мәзірі", "h": "restaurant", "f": [], "b": "", "d": "", "s": "", "u": "", "t": ""},
+            "p_d2": {"i": "p_d2", "o": "degirmen-astana", "n": "Искандер кебаб", "w": "", "c": "Кебаб", "h": "restaurant", "f": ["ph1"], "b": "", "d": "", "s": "", "u": "", "t": ""},
+        }
+        fake_snap = [
+            {"k": "c_16387", "data": {"id": "16387", "title": "«Degirmen» Karagandy", "category_type": "restaurant", "image_url": "https://img/deg.png", "certificate_expires_iso": "2026-08-24", "region_name": "Қарағанды қ.", "address": "Қарағанды, Бұқар жырау 50"}},
+            {"k": "c_17775", "data": {"id": "17775", "title": "«Degirmen» Astana", "category_type": "restaurant", "image_url": "https://img/deg.png", "certificate_expires_iso": "2027-03-16", "region_name": "Астана қ.", "address": "Астана, Мәңгілік Ел 10"}},
+            {"k": "c_26422", "data": {"id": "26422", "title": "«Degirmen» Qarmet", "category_type": "restaurant", "image_url": "https://img/deg.png", "certificate_expires_iso": "2027-08-12", "region_name": "Қарағанды қ.", "address": "Теміртау, Металлургов 1"}},
+        ]
+        old_s = dict(org_catalog._S)
+        try:
+            org_catalog._S.update(
+                orgs=fake_orgs,
+                products=fake_prods,
+                ids={"16387": "degirmen-karagandy", "17775": "degirmen-astana", "26422": "degirmen-qarmet"},
+            )
+            with mock.patch("semantic_index.get_visual_passports", return_value={}), \
+                 mock.patch("semantic_index.get_org_visual_summaries", return_value={}):
+                rc, d = org_catalog.org_detail(None, "26422", lang="kz", today="2027-01-02", snapshot_items=fake_snap, requested_city="Астана")
+                self.assertEqual(rc, 200)
+                self.assertEqual(d["title"], "Degirmen")
+                self.assertEqual(d["default_city"], "Астана")
+                city_map = {c["name"]: c for c in d["cities"]}
+                self.assertIn("Астана", city_map)
+                self.assertIn("Қарағанды", city_map)
+                self.assertIn("Теміртау", city_map)
+                self.assertEqual(city_map["Астана"]["status"], "active")
+                self.assertEqual(city_map["Қарағанды"]["status"], "expired")
+                self.assertEqual(city_map["Теміртау"]["status"], "active")
+                # «Wolt мәзірі» жойылады, дубликат тауар біріктіріледі
+                self.assertNotIn("Wolt мәзірі", d["categories"])
+                self.assertEqual(len(d["products"]), 1)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(old_s)
+
 
 if __name__ == '__main__':
     unittest.main()

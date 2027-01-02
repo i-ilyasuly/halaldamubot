@@ -1398,10 +1398,13 @@ def _short_kind(fields, category, lang):
     ru = lang == "ru"
     for fn, fv, _, _ in fields:
         if fn in ("Түрі", "Қызмет түрі") and fv:
-            parts = [p.strip() for p in re.split(r"[,;/]+", fv) if p.strip()]
-            # Егер «стрит-фуд, бургерхана желісі» болса — нақтырақ атауын таңдаймыз
+            # Жақша ішіндегі үтірлерді бөлмей, сыртқы бөлгіштерден кесеміз және артық жақшаны тазалаймыз
+            cleaned = re.sub(r"\([^)]*\)", "", str(fv)).strip() or str(fv)
+            parts = [p.strip(" ()[]«»\"'") for p in re.split(r"[,;/]+", cleaned) if p.strip(" ()[]«»\"'")]
+            if not parts:
+                continue
             pick = parts[-1] if len(parts) > 1 and len(parts[-1]) <= 28 else parts[0]
-            pick = re.sub(r"\s+желісі$", "", pick, flags=re.I).strip()
+            pick = re.sub(r"\s+желісі$", "", pick, flags=re.I).strip(" ()[]«»\"'")
             if 2 <= len(pick) <= 34:
                 return _cap_first(pick)
     defaults = {
@@ -1411,6 +1414,153 @@ def _short_kind(fields, category, lang):
         "other": "Заведение" if ru else "Мекеме",
     }
     return defaults.get(category, defaults["other"])
+
+
+_CITY_CANON_RULES = (
+    (r"алмат\w*|almaty", "Алматы"),
+    (r"астан\w*|нұр-?сұлтан|нур-?султан|astana", "Астана"),
+    (r"шымкент|чимкент|shymkent", "Шымкент"),
+    (r"теміртау|темиртау|temirtau", "Теміртау"),
+    (r"қарағанд\w*|караганд\w*|karagand\w*", "Қарағанды"),
+    (r"ақтөб\w*|актоб\w*|aktobe", "Ақтөбе"),
+    (r"атырау|atyrau", "Атырау"),
+    (r"ақтау|актау|aktau", "Ақтау"),
+    (r"тараз|taraz", "Тараз"),
+    (r"павлодар|pavlodar", "Павлодар"),
+    (r"өскемен|усть-?каменогорск|oskemen", "Өскемен"),
+    (r"семей|семипалатинск|semey", "Семей"),
+    (r"қостанай|костанай|kostanay", "Қостанай"),
+    (r"қызылорд\w*|кызылорд\w*|kyzylorda", "Қызылорда"),
+    (r"орал|уральск|uralsk|oral\b", "Орал"),
+    (r"петропавл\w*|petropavl\w*", "Петропавл"),
+    (r"түркістан|туркестан|turkistan", "Түркістан"),
+    (r"көкшетау|кокшетау|kokshetau", "Көкшетау"),
+    (r"талдықорған|талдыкорган|taldykorgan", "Талдықорған"),
+    (r"екібастұз|экибастуз|ekibastuz", "Екібастұз"),
+    (r"жезқазған|жезказган|zhezkazgan", "Жезқазған"),
+    (r"жаркент|zharkent", "Жаркент"),
+    (r"қаскелең|каскелен|kaskelen", "Қаскелең"),
+    (r"қонаев|конаев|қапшағай|капшагай|konaev", "Қонаев"),
+    (r"балқаш|балхаш|balkhash", "Балқаш"),
+    (r"сәтбаев|сатпаев|satpaev", "Сәтбаев"),
+    (r"рудный|rudny", "Рудный"),
+    (r"кентау|kentau", "Кентау"),
+    (r"жаңаөзен|жанаозен|zhanaozen", "Жаңаөзен"),
+    (r"сарыағаш|сарыагаш|saryagash", "Сарыағаш"),
+    (r"құлсары|кульсары|kulsary", "Құлсары"),
+    (r"ақсай|аксай|aksai", "Ақсай"),
+    (r"бейнеу|beineu", "Бейнеу"),
+    (r"ақсу|аксу|aksu", "Ақсу"),
+)
+_CITY_CANON_COMPILED = [(re.compile(rf"(?:^|[\s,.;/(-])(?:{pat})(?:$|[\s,.;/)-])", re.I), canon) for pat, canon in _CITY_CANON_RULES]
+_ORG_CITY_SUFFIX_RE = re.compile(
+    r"-(?:almaty|astana|shymkent|karagandy|karaganda|aktobe|atyrau|aktau|taraz|pavlodar|"
+    r"oskemen|ust-kamenogorsk|semey|kostanay|kyzylorda|oral|uralsk|petropavl|turkistan|"
+    r"kokshetau|taldykorgan|temirtau|ekibastuz|zhezkazgan|balhash|balkhash|satpaev|rudny|"
+    r"kentau|konaev|kaskelen|zharkent|saryagash|shu|aksu|stepnogorsk|burlin|aksai|beineu|"
+    r"zhanaozen|kulsary|qarmet|premium)$",
+    re.I,
+)
+_TITLE_CITY_SUFFIX_RE = re.compile(
+    r"\s+(?:almaty|astana|shymkent|karagandy|karaganda|temirtau|aktobe|atyrau|aktau|taraz|"
+    r"pavlodar|oskemen|semey|kostanay|kyzylorda|oral|uralsk|petropavl|turkistan|kokshetau|"
+    r"taldykorgan|алматы|астана|шымкент|қарағанды|караганда|теміртау|темиртау|ақтөбе|атырау|ақтау|тараз)$",
+    re.I,
+)
+_GENERIC_BRAND_KEYS = {
+    "адал", "береке", "берекет", "кәусар", "каусар", "халал", "halal", "дастархан", "шаңырақ",
+    "алтын", "бақыт", "арман", "достық", "самал", "нұр", "жарқын", "ақбұлақ", "мерей",
+    "бәйтерек", "өмір", "шуақ", "жаңа", "асхана", "кафе", "дүкен", "ет", "нан", "тәтті",
+    "шашлычок", "донер", "суши", "пицца", "бургер", "пекарня", "кондитерская", "мизам",
+}
+
+
+def _normalize_city(raw_city, address=""):
+    """Қала атауын бірыңғай стандартқа келтіреді (`г. Алматы`, `Алматы қ.` -> `Алматы`)."""
+    raw_c = str(raw_city or "").strip()
+    addr = str(address or "").strip()
+    # Егер мекенжайда нақты қала (мыс. Теміртау, Екібастұз) аталса, облыс атауынан басым түседі
+    for src in (addr, raw_c):
+        if not src:
+            continue
+        for rx, canon in _CITY_CANON_COMPILED:
+            if rx.search(src):
+                # Облыс атауы (мыс. Қарағанды облысы) ішінде Теміртау болса, алдымен addr-дан табылады
+                if src == addr or "обл" not in raw_c.lower() or canon in ("Алматы", "Астана", "Шымкент"):
+                    return canon
+    if raw_c:
+        cleaned = re.sub(r"^(?:г\.|город|қ\.|қаласы)\s*", "", raw_c, flags=re.I)
+        cleaned = re.sub(r"\s*(?:қ\.|қаласы|г\.)$", "", cleaned, flags=re.I).strip(" ,.-")
+        if cleaned:
+            return _cap_first(cleaned)
+    return ""
+
+
+def _base_brand_slug(org_key):
+    s = str(org_key or "").strip().lower()
+    prev = None
+    while s and s != prev:
+        prev = s
+        s = _ORG_CITY_SUFFIX_RE.sub("", s)
+    return s
+
+
+def _norm_brand_key(title):
+    t = _TITLE_CITY_SUFFIX_RE.sub("", clean_brand_title(title or "") or str(title or "")).strip()
+    return re.sub(r"[^a-zа-яёәғқңөұүһі0-9]+", "", t.lower())
+
+
+def _resolve_brand_family(primary_key, primary_title, primary_logo, primary_cat, primary_qids, snapshot_items):
+    """Бір брендтің әр қалаға шашырап кеткен барлық org_key мен ҚМДБ жазбаларын бір отбасына біріктіреді."""
+    orgs_map = _S.get("orgs") or {}
+    sib_keys = []
+    if primary_key and primary_key in orgs_map:
+        sib_keys.append(primary_key)
+
+    base_slug = _base_brand_slug(primary_key) if primary_key else ""
+    if len(base_slug) >= 3:
+        for ok in orgs_map:
+            if ok not in sib_keys and _base_brand_slug(ok) == base_slug:
+                sib_keys.append(ok)
+
+    # ҚМДБ снапшотынан туысқан жазбаларды жинау (логотип + қала суффиксті org_key + нақты желі атауы)
+    logo_clean = str(primary_logo or "").strip()
+    bkey = _norm_brand_key(primary_title)
+    distinctive_brand = len(bkey) >= 4 and bkey not in _GENERIC_BRAND_KEYS
+
+    sib_qids = list(dict.fromkeys(str(x).replace("c_", "") for x in (primary_qids or []) if str(x).strip()))
+    for ok in list(sib_keys):
+        for qid in ((orgs_map.get(ok) or {}).get("ids") or []):
+            q = str(qid).replace("c_", "")
+            if q and q not in sib_qids:
+                sib_qids.append(q)
+
+    for it in snapshot_items or []:
+        d = it.get("data") or {}
+        k_clean = re.sub(r"^c_", "", str(it.get("k") or ""))
+        if not k_clean:
+            continue
+        it_logo = str(d.get("image_url") or "").strip()
+        it_cat = d.get("category_type") if d.get("category_type") in ("restaurant", "store", "manufacturer") else "other"
+        it_bkey = _norm_brand_key(d.get("title_kz") or d.get("title") or "")
+        it_org = org_of(k_clean)
+
+        same_logo = bool(logo_clean and it_logo and logo_clean == it_logo)
+        same_slug = bool(it_org and len(base_slug) >= 3 and _base_brand_slug(it_org) == base_slug)
+        same_brand = bool(distinctive_brand and it_bkey == bkey and (not primary_cat or primary_cat == "other" or it_cat == primary_cat))
+
+        if same_logo or same_slug or same_brand:
+            if k_clean not in sib_qids:
+                sib_qids.append(k_clean)
+            if it_org and it_org not in sib_keys and it_org in orgs_map:
+                sib_keys.append(it_org)
+                for qid in ((orgs_map.get(it_org) or {}).get("ids") or []):
+                    q = str(qid).replace("c_", "")
+                    if q and q not in sib_qids:
+                        sib_qids.append(q)
+
+    return sib_keys, sib_qids
+
 
 
 def _extract_cert_number(fields, company):
@@ -1612,8 +1762,32 @@ def _build_suggestions(counts, variant, faq, lang):
     return out[:3]
 
 
-def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
-    """Мекеме бетінің толық дерегі: екі санат түрі (place | manufacturer), өнімдер, паспорт, филиалдар, ескерту."""
+def _cert_live_status(c, today_iso):
+    if not c:
+        return "none", ""
+    end = str(c.get("certificate_expires_iso") or "")[:10]
+    dmy = ".".join(reversed(end.split("-"))) if end else ""
+    if c.get("is_stopped") or str(c.get("status") or "") in ("stopped", "revoked"):
+        return "revoked", dmy
+    if end:
+        if end < today_iso:
+            return "expired", dmy
+        try:
+            days = (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(today_iso)).days
+        except ValueError:
+            days = 999
+        return ("soon" if days <= 30 else "active"), dmy
+    if c.get("is_active_live"):
+        return "active", dmy
+    return "none", dmy
+
+
+def _status_priority(st):
+    return {"active": 0, "soon": 1, "expired": 2, "revoked": 3, "none": 4}.get(st, 5)
+
+
+def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None, requested_city=""):
+    """Мекеме бетінің толық дерегі: бір бренд = бір бірыңғай бет, қалалар бойынша динамикалық сертификат пен филиалдар."""
     ru = lang == "ru"
     today_iso = today or datetime.date.today().isoformat()
     raw = str(raw_id or "").strip()
@@ -1692,26 +1866,32 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     variant = "manufacturer" if category == "manufacturer" else "place"
     kind_label = _short_kind(fields_raw, category, lang)
 
-    # 4. Сертификаттың тірі күйі
-    cert_status = "none"
-    cert_until = ""
-    if comp:
-        end = str(comp.get("certificate_expires_iso") or "")[:10]
-        cert_until = ".".join(reversed(end.split("-"))) if end else ""
-        if comp.get("is_stopped") or str(comp.get("status") or "") in ("stopped", "revoked"):
-            cert_status = "revoked"
-        elif end:
-            if end < today_iso:
-                cert_status = "expired"
-            else:
-                try:
-                    days = (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(today_iso)).days
-                except ValueError:
-                    days = 999
-                cert_status = "soon" if days <= 30 else "active"
-        elif comp.get("is_active_live"):
-            cert_status = "active"
-    else:
+    # 3b. Бір бренд = Бір бет: барлық қалалық туысқан org_key мен ҚМДБ жазбаларын жинаймыз
+    logo_hint = str((comp or {}).get("image_url") or "")
+    if not logo_hint:
+        for qid in qids:
+            c_alt = snap_by_id.get(qid) or _company(qid)
+            if c_alt and c_alt.get("image_url"):
+                logo_hint = str(c_alt["image_url"])
+                break
+
+    sib_keys, all_qids = _resolve_brand_family(key, title, logo_hint, category, qids or ([base_id] if base_id.isdigit() else []), snapshot_items)
+    is_unified = len(sib_keys) > 1 or len(all_qids) > len(qids or ([base_id] if base_id.isdigit() else []))
+    if is_unified:
+        # Біріккен желі атауынан қала суффиксін («Degirmen Temirtau» -> «Degirmen») алып тастаймыз
+        short_cand = _TITLE_CITY_SUFFIX_RE.sub("", title).strip()
+        if len(short_cand) >= 3:
+            title = short_cand
+        # Егер отбасы ішінде қысқа базалық бренд атауы (мыс. «Degirmen») бар болса, соны канондық атау етеміз
+        for sk in sib_keys:
+            st_raw = clean_brand_title(((_S.get("orgs") or {}).get(sk) or {}).get("t") or "")
+            st_clean = _TITLE_CITY_SUFFIX_RE.sub("", st_raw).strip()
+            if st_clean and len(st_clean) < len(title) and title.lower().startswith(st_clean.lower()):
+                title = st_clean
+
+    # 4. Сертификаттың тірі күйі (бастапқы + барлық қалалық туысқандар)
+    cert_status, cert_until = _cert_live_status(comp, today_iso)
+    if cert_status == "none" and not comp:
         for fn, fv, _, grp in fields_raw:
             if grp == "Сертификат" and re.search(r"мәртебе", fn or "", re.I):
                 low = fv.lower()
@@ -1722,27 +1902,44 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
                     cert_until = m.group(0)
 
     cert_number = _extract_cert_number(fields_raw, comp)
-    cert_url = _extract_cert_url(fields_raw, comp, qids[0] if qids else base_id)
+    cert_url = _extract_cert_url(fields_raw, comp, all_qids[0] if all_qids else base_id)
 
     certs, seen_c = [], set()
-    for qid in (qids or ([base_id] if base_id.isdigit() else []))[:8]:
+    cert_by_city = {}  # norm_city -> best cert dict
+    for qid in (all_qids or ([base_id] if base_id.isdigit() else []))[:40]:
         c = snap_by_id.get(qid) or _company(qid)
         if not c:
             continue
-        c_end = str(c.get("certificate_expires_iso") or "")[:10]
-        c_dmy = ".".join(reversed(c_end.split("-"))) if c_end else ""
+        c_st, c_dmy = _cert_live_status(c, today_iso)
         c_num = _extract_cert_number([], c)
-        c_st = "revoked" if (c.get("is_stopped") or str(c.get("status") or "") in ("stopped", "revoked")) else ("expired" if (c_end and c_end < today_iso) else ("active" if c_end else "none"))
-        sig = (c_num or c.get("title") or "", c_dmy, c_st)
-        if sig in seen_c:
-            continue
-        seen_c.add(sig)
-        certs.append({"number": c_num, "until": c_dmy, "status": c_st, "title": clean_brand_title(c.get("title_kz") or c.get("title") or "") or title, "url": _extract_cert_url([], c, qid)})
+        c_city = _normalize_city(c.get("region_name") or c.get("region") or "", c.get("address") or "")
+        c_url = _extract_cert_url([], c, qid)
+        c_title = clean_brand_title(c.get("title_kz") or c.get("title") or "") or title
+        sig = (c_num or c_title, c_dmy, c_st, c_city)
+        if sig not in seen_c:
+            seen_c.add(sig)
+            certs.append({"number": c_num, "until": c_dmy, "status": c_st, "title": c_title, "url": c_url, "city": c_city})
+        if c_city:
+            prev = cert_by_city.get(c_city)
+            if prev is None or (_status_priority(c_st), c_dmy) < (_status_priority(prev["status"]), prev["until"]):
+                cert_by_city[c_city] = {"number": c_num, "until": c_dmy, "status": c_st, "url": c_url, "title": c_title}
     if not certs and (cert_number or cert_until or cert_status != "none"):
-        certs.append({"number": cert_number, "until": cert_until, "status": cert_status, "title": title, "url": cert_url})
+        certs.append({"number": cert_number, "until": cert_until, "status": cert_status, "title": title, "url": cert_url, "city": ""})
+    # Егер біріккен брендте кемінде бір белсенді қала болса, жалпы статус соған сәйкес көтеріледі
+    if certs:
+        best_c = min(certs, key=lambda x: (_status_priority(x["status"]), 0 if x["until"] else 1))
+        if _status_priority(best_c["status"]) < _status_priority(cert_status):
+            cert_status = best_c["status"]
+            if best_c["until"]:
+                cert_until = best_c["until"]
+            if best_c["number"]:
+                cert_number = best_c["number"]
+            if best_c["url"]:
+                cert_url = best_c["url"]
 
-    # 5. Тауарлар (жадтан немесе Firestore-дан) + тірі мәртебе
-    raw_prods = [p for p in (_S.get("products") or {}).values() if key and p["o"] == key]
+    # 5. Тауарлар (барлық туысқан org_key-лерден біріктірілген) + тірі мәртебе
+    sib_set = set(sib_keys) if sib_keys else ({key} if key else set())
+    raw_prods = [p for p in (_S.get("products") or {}).values() if p["o"] in sib_set]
     if not raw_prods and key and db is not None:
         try:
             from google.cloud.firestore_v1.base_query import FieldFilter
@@ -1795,23 +1992,23 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
             prod_card["photos"] = [f"{PHOTO_URL}/{key}/{best_pid}"]
 
     vp_map = {}
-    org_vis_summary = {}
+    all_vis_summaries = {}
     _generic_cat_re = None
-    if key:
+    if sib_set:
         try:
             import semantic_index
             vp_map = semantic_index.get_visual_passports() or {}
-            org_vis_summary = (semantic_index.get_org_visual_summaries() or {}).get(key) or {}
+            all_vis_summaries = semantic_index.get_org_visual_summaries() or {}
             _generic_cat_re = semantic_index._GENERIC_MENU_CAT_RE
         except Exception:
             pass
 
     products = []
+    seen_prod_sig = {}
     cat_counts = {}
     counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0, "water": 0}
     org_is_active = cert_status in ("active", "soon")
     for p in raw_prods:
-        # Бастапқы «pork» және мейрамханадағы бөтен зауыттық сусын/снек/бір реттік заттар базада сақталады (hidden_audit_products), бірақ тауарлар бетінен алынып тасталады
         if _is_hidden_product(p, is_place=(variant == "place")):
             continue
         c = card(p, today_iso)
@@ -1820,18 +2017,34 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
             if cert_until and not c["until"]:
                 c["until"] = cert_until
         _fallback_photos(c)
+        p_org = p.get("o") or key or ""
         cat = _cap_first(p.get("c") or "")
         # Егер санат бос не жалпылама («Wolt мәзірі», «Кафе мәзірі», «Мәзір») болса — VLM паспортынан таза санат аламыз
-        if key and vp_map and (not cat or (_generic_cat_re and _generic_cat_re.search(cat))):
+        if p_org and vp_map and (not cat or (_generic_cat_re and _generic_cat_re.search(cat))):
             for fid in (p.get("f") or []):
-                vp = vp_map.get(f"{key}:{fid}")
+                vp = vp_map.get(f"{p_org}:{fid}")
                 if isinstance(vp, dict):
                     vcat = _cap_first(vp.get("cat_ru" if ru else "cat_kz") or vp.get("cat_kz") or vp.get("cat_ru") or "")
                     if vcat and not (_generic_cat_re and _generic_cat_re.search(vcat)):
                         cat = vcat
                         break
+        # Суреті жоқ өнімде «Wolt мәзірі» / «Кафе мәзірі» қалып қойса, бос қыламыз — чип ретінде шықпайды!
+        if cat and _generic_cat_re and _generic_cat_re.search(cat):
+            cat = ""
         c["category"] = cat
+
+        # Көп қалалы біріктіруде бірдей тауар екі рет қайталанбауы үшін дедупликация (суреті бары басым)
+        psig = (re.sub(r"\W+", "", (c.get("name") or "").lower()), (c.get("weight") or "").lower())
+        if psig[0] and psig in seen_prod_sig:
+            prev_i = seen_prod_sig[psig]
+            if c["photos"] and not products[prev_i]["photos"]:
+                products[prev_i] = c
+            continue
+        if psig[0]:
+            seen_prod_sig[psig] = len(products)
         products.append(c)
+
+    for c in products:
         counts["total"] += 1
         st = c["status"]
         if st in ("listed", "restaurant"):
@@ -1844,57 +2057,110 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
             counts["nonfood"] += 1
         else:
             counts["uncertified"] += 1
-        if cat:
-            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        if c.get("category"):
+            cat_counts[c["category"]] = cat_counts.get(c["category"], 0) + 1
 
     # Реті: сертификатты (суреті бары алда) → таза су → басқа
     rank = {"listed": 0, "restaurant": 0, "water": 1, "unlisted": 2, "unclear": 2, "none": 3, "expired": 4, "nonfood": 5}
     products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
     categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
 
-    # Визуалды мамандану тегтері (org_visual_summaries.json -> «Пицца», «Роллдар», «Суши сеттері»)
+    # Визуалды мамандану тегтері (барлық туысқан org_key-лердің org_visual_summaries бірігуі)
     visual_tags, _seen_vtags = [], set()
-    for tc in (org_vis_summary.get("top_categories") or [])[:10]:
-        if isinstance(tc, dict):
-            lbl = _cap_first(tc.get("cat_ru" if ru else "cat_kz") or tc.get("cat_kz") or tc.get("cat_ru") or "")
-            alt_sig = str(tc.get("cat_ru") or tc.get("cat_kz") or "").strip().lower()
-        elif isinstance(tc, str):
-            lbl = _cap_first(tc)
-            alt_sig = lbl.lower()
-        else:
-            continue
-        if not lbl or len(lbl) > 34 or (_generic_cat_re and _generic_cat_re.search(lbl)):
-            continue
-        sig = re.sub(r"\b(?:және|мен|бен|пен|и)\b", "", lbl.lower()).strip()
-        if sig in _seen_vtags or (alt_sig and alt_sig in _seen_vtags):
-            continue
-        _seen_vtags.add(sig)
-        if alt_sig:
-            _seen_vtags.add(alt_sig)
-        visual_tags.append(lbl)
+    for sk in (sib_keys or ([key] if key else [])):
+        s_obj = all_vis_summaries.get(sk) or {}
+        for tc in (s_obj.get("top_categories") or [])[:10]:
+            if isinstance(tc, dict):
+                lbl = _cap_first(tc.get("cat_ru" if ru else "cat_kz") or tc.get("cat_kz") or tc.get("cat_ru") or "")
+                alt_sig = str(tc.get("cat_ru") or tc.get("cat_kz") or "").strip().lower()
+            elif isinstance(tc, str):
+                lbl = _cap_first(tc)
+                alt_sig = lbl.lower()
+            else:
+                continue
+            if not lbl or len(lbl) > 34 or (_generic_cat_re and _generic_cat_re.search(lbl)):
+                continue
+            sig = re.sub(r"\b(?:және|мен|бен|пен|и)\b", "", lbl.lower()).strip()
+            if sig in _seen_vtags or (alt_sig and alt_sig in _seen_vtags):
+                continue
+            _seen_vtags.add(sig)
+            if alt_sig:
+                _seen_vtags.add(alt_sig)
+            visual_tags.append(lbl)
+            if len(visual_tags) >= 5:
+                break
         if len(visual_tags) >= 5:
             break
 
-    # 6. Мұқаба суреті (Hero): брендтің ресми логотипі (рандомды тауар суреті қойылмайды)
-    logo_url = str((comp or {}).get("image_url") or "")
+    # 6. Мұқаба суреті (Hero): брендтің ресми логотипі
+    logo_url = logo_hint
     if not logo_url:
-        for qid in qids:
+        for qid in all_qids:
             c_alt = snap_by_id.get(qid) or _company(qid)
             if c_alt and c_alt.get("image_url"):
                 logo_url = str(c_alt["image_url"])
                 break
     cover_photo = logo_url
 
-    # 7. Филиалдар мен мекенжай
-    branches = _merge_branches(qids, base_id, raw_doc, snapshot_items)
+    # 7. Филиалдар мен қалалар бойынша жинақтау (барлық туысқан ҚМДБ жазбаларынан)
+    branches = _merge_branches(all_qids, base_id, raw_doc, snapshot_items)
+    # Әр филиалдың қала атауын нормалаймыз
+    for b in branches:
+        b["city"] = _normalize_city(b.get("city") or "", b.get("address") or "")
+
+    # Қалалар тізімі (әр қаланың өз сертификат мәртебесі, куәлігі, филиал саны)
+    city_buckets = {}
+    for b in branches:
+        cn = b.get("city") or ""
+        if not cn:
+            continue
+        bk = city_buckets.setdefault(cn, {"count": 0, "lat": None, "lon": None})
+        bk["count"] += 1
+        if bk["lat"] is None and isinstance(b.get("lat"), (int, float)) and isinstance(b.get("lon"), (int, float)):
+            bk["lat"], bk["lon"] = b["lat"], b["lon"]
+    for cn in cert_by_city:
+        city_buckets.setdefault(cn, {"count": 0, "lat": None, "lon": None})
+
+    cities = []
+    for cn, bk in city_buckets.items():
+        cc = cert_by_city.get(cn)
+        # Егер брендтің 1 ғана ортақ сертификаты болса (Bahandi сияқты), сол барлық қалаға жүреді
+        st_c = cc["status"] if cc else cert_status
+        num_c = cc["number"] if cc else cert_number
+        unt_c = cc["until"] if cc else cert_until
+        url_c = cc["url"] if cc else cert_url
+        cities.append({
+            "name": cn,
+            "status": st_c,
+            "cert_number": num_c,
+            "cert_until": unt_c,
+            "cert_url": url_c,
+            "branch_count": bk["count"],
+            "lat": bk["lat"],
+            "lon": bk["lon"],
+        })
+    cities.sort(key=lambda x: (_status_priority(x["status"]), -x["branch_count"], x["name"]))
+
     picked_branch = None
     if branch_part.isdigit() and int(branch_part) < len(branches):
         picked_branch = branches[int(branch_part)]
     elif branches:
         picked_branch = branches[0]
-    city = (picked_branch or {}).get("city") or (comp or {}).get("region_name") or (comp or {}).get("region") or ""
+
+    # Бастапқы контекст қаласы: ?city= -> сұралған ҚМДБ жазбасының қаласы -> бірінші филиал
+    norm_req_city = _normalize_city(requested_city) if requested_city else ""
+    comp_city = _normalize_city((comp or {}).get("region_name") or (comp or {}).get("region") or "", (comp or {}).get("address") or "")
+    branch_city = (picked_branch or {}).get("city") or ""
+    city_names = {x["name"] for x in cities}
+    default_city = ""
+    for cand in (norm_req_city, comp_city, branch_city):
+        if cand and (not city_names or cand in city_names):
+            default_city = cand
+            break
+    city = default_city or branch_city or comp_city
     if not city:
-        city = next((fv for fn, fv, _, _ in fields_raw if re.search(r"қала|өңір|город", fn or "", re.I)), "")
+        city = _normalize_city(next((fv for fn, fv, _, _ in fields_raw if re.search(r"қала|өңір|город", fn or "", re.I)), ""))
+
     raw_comp_addr = str((comp or {}).get("address") or "").strip()
     if len(raw_comp_addr) > 140 and ("\n" in raw_comp_addr or " · " in raw_comp_addr):
         raw_comp_addr = re.split(r"[\r\n]+", raw_comp_addr)[0].strip()
@@ -1909,12 +2175,10 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         if grp != "Сертификат" and fn and fv and not _HIDDEN.search(fn) and not re.search(r"баға|цена|прайс", fn, re.I) and not _PHONE.search(fv)
     ][:32]
 
-    conflicts = (raw_doc or {}).get("conflicts") or []
     faq = [
         {"q": str(x.get("q") or "").strip(), "a": _PHONE.sub("", str(x.get("a") or "")).strip()}
         for x in ((raw_doc or {}).get("faq") or []) if isinstance(x, dict) and x.get("q") and x.get("a")
     ][:12]
-    # ҚМДБ сертификаты бүтін мекемеге беріледі: сары/қызыл ескертпе карточкасы көрсетілмейді
     alert = None
     suggestions = _build_suggestions(counts, variant, faq, lang)
 
@@ -1927,6 +2191,8 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         "category": category,
         "kind_label": kind_label,
         "city": city,
+        "default_city": default_city,
+        "cities": cities,
         "address": address,
         "lat": lat if isinstance(lat, (int, float)) else None,
         "lon": lon if isinstance(lon, (int, float)) else None,

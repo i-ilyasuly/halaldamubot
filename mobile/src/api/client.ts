@@ -72,7 +72,17 @@ export type ApiOrgAlert = {
   cta: string;
   filter: OrgAlertFilter;
 };
-export type ApiOrgCert = { number: string; until: string; status: 'active' | 'expired' | 'revoked' | 'soon' | 'none'; title: string; url: string };
+export type ApiOrgCert = { number: string; until: string; status: 'active' | 'expired' | 'revoked' | 'soon' | 'none'; title: string; url: string; city?: string };
+export type ApiOrgCity = {
+  name: string;
+  status: 'active' | 'soon' | 'expired' | 'revoked' | 'none';
+  cert_number: string;
+  cert_until: string;
+  cert_url: string;
+  branch_count: number;
+  lat: number | null;
+  lon: number | null;
+};
 export type ApiOrgField = { group: string; name: string; value: string };
 export type ApiOrgFaq = { q: string; a: string };
 export type ApiOrgBranch = { id: string; name: string; city: string; address: string; lat: number | null; lon: number | null; note?: string };
@@ -85,6 +95,8 @@ export type ApiOrgDetail = {
   category: PlaceCategory;
   kind_label: string;
   city: string;
+  default_city?: string;
+  cities?: ApiOrgCity[];
   address: string;
   lat: number | null;
   lon: number | null;
@@ -132,8 +144,8 @@ export const api = {
   // stopped — картаға сертификаты тоқтатылғандары да керек (статусы revoked).
   // kind: eat — тамақтану, shop — дүкен, visit — баруға болатынның бәрі; count — радиустағы толық саны.
   places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string, stopped = false) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}), ...(stopped ? { stopped: 1 } : {}) }),
-  /** Мекеме бетінің толық паспорты: екі санат түрі, өнімдер, сертификаттар, филиалдар және ескертулер. */
-  org: (id: string, lang: 'kz' | 'ru' = 'kz') => get<ApiOrgDetail>('/v1/org', { id, lang }),
+  /** Мекеме бетінің толық паспорты: бір бренд = бір бет, қалалар бойынша сертификат пен филиалдар. */
+  org: (id: string, lang: 'kz' | 'ru' = 'kz', city = '') => get<ApiOrgDetail>('/v1/org', { id, lang, ...(city ? { city } : {}) }),
   /** Векторлық индекс арқылы 0 теңгелік ұқсас белсенді халал өнімдерді табу. */
   similarProducts: (productId: string, city = '', limit = 6) =>
     get<{ product_id: string; city: string; items: ApiProduct[]; ms?: number }>('/v1/products/similar', {

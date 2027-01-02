@@ -9,15 +9,18 @@ import { kindOf } from '../src/components/AnswerCard';
 import { AppLoader } from '../src/components/AppLoader';
 import { OptionSheet } from '../src/components/OptionSheet';
 import { PhotoViewer } from '../src/components/PhotoViewer';
+import { statusText } from '../src/components/Status';
 import { ask, knownLocation } from '../src/chat/send';
 import { chatStore } from '../src/chat/store';
 import { getLang, t } from '../src/i18n';
 import { openRoute, RouteApp, sharePlace } from '../src/places/actions';
+import { metres } from '../src/places/address';
 import { tap } from '../src/places/haptics';
 import {
   cleanBrandTitle,
   demoOrgDetail,
   mergeSeedAndDetail,
+  orgStatusKind,
   orgSubtitle,
   OrgTab,
   ProductBucket,
@@ -27,6 +30,7 @@ import {
   COLLAPSE_AT,
   OrgBottomDock,
   OrgCertStrip,
+  OrgCityPicker,
   OrgHeaderRow,
   OrgHero,
   OrgStickyHeader,
@@ -79,7 +83,7 @@ export default function PlacePage() {
   const top = useTopInset();
   const insets = useSafeAreaInsets();
   const kb = useKeyboardHeight();
-  const params = useLocalSearchParams<{ id?: string; demo?: string }>();
+  const params = useLocalSearchParams<{ id?: string; demo?: string; city?: string }>();
   const demo = useMemo<'bahandi' | 'rokos' | null>(() => {
     if (params.demo === 'bahandi' || params.demo === 'rokos') return params.demo;
     return getWebDemo();
@@ -87,6 +91,7 @@ export default function PlacePage() {
 
   const seed = useMemo(() => (demo ? null : placePageStore.seed()), [demo]);
   const targetId = demo ? demo : (typeof params.id === 'string' && params.id ? params.id : seed?.id ?? '');
+  const reqCity = typeof params.city === 'string' ? params.city.trim() : '';
   const lang: 'kz' | 'ru' = getLang() === 'ru' ? 'ru' : 'kz';
 
   const [detail, setDetail] = useState<ApiOrgDetail | null>(() => {
@@ -107,6 +112,9 @@ export default function PlacePage() {
   const [zoomUri, setZoomUri] = useState<string | null>(null);
   const [pickedProduct, setPickedProduct] = useState<(ApiProduct & { category?: string }) | null>(null);
   const [routeTarget, setRouteTarget] = useState<PlaceDetail | null>(null);
+  const [citySheet, setCitySheet] = useState(false);
+  const [selectedCity, setSelectedCity] = useState<string>('');
+  const cityInitRef = useRef<string>('');
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
 
   const scrollRef = useRef<Animated.ScrollView>(null);
@@ -138,7 +146,7 @@ export default function PlacePage() {
     let alive = true;
     setLoading(!placePageStore.cached(targetId, lang));
     placePageStore
-      .fetch(targetId, lang)
+      .fetch(targetId, lang, reqCity)
       .then((remote) => {
         if (!alive) return;
         setDetail(mergeSeedAndDetail(seed, remote));
@@ -148,7 +156,63 @@ export default function PlacePage() {
         if (alive) setLoading(false);
       });
     return () => { alive = false; };
-  }, [demo, targetId, lang, seed]);
+  }, [demo, targetId, lang, seed, reqCity]);
+
+  // 4 сатылы бастапқы қала таңдау: сілтемедегі ?city= -> backend default_city -> қолданушы қаласы -> Барлық қалалар
+  useEffect(() => {
+    const cities = detail?.cities ?? [];
+    if (!detail || cities.length < 2) return;
+    const initKey = `${detail.org_key || detail.id}|${reqCity}|${cities.length}`;
+    if (cityInitRef.current === initKey) return;
+    cityInitRef.current = initKey;
+    const findMatch = (raw: string) => {
+      const low = raw.trim().toLowerCase();
+      if (!low) return '';
+      const exact = cities.find((c) => c.name.toLowerCase() === low);
+      if (exact) return exact.name;
+      const pref = cities.find((c) => low.includes(c.name.toLowerCase().slice(0, 5)) || c.name.toLowerCase().includes(low.slice(0, 5)));
+      return pref?.name || '';
+    };
+    const picked =
+      findMatch(reqCity) ||
+      findMatch(detail.default_city || '') ||
+      findMatch(prefsStore.get().city || '') ||
+      '';
+    setSelectedCity(picked);
+  }, [detail, reqCity]);
+
+  // Таңдалған қалаға қарай динамикалық мәртебе, куәлік, филиалдар және бағыт нүктесі
+  const viewDetail = useMemo<ApiOrgDetail | null>(() => {
+    if (!detail) return null;
+    const cities = detail.cities ?? [];
+    if (!selectedCity || cities.length < 2) return detail;
+    const cInfo = cities.find((x) => x.name === selectedCity);
+    if (!cInfo) return detail;
+    const cityBranches = detail.branches.filter((b) => b.city === selectedCity);
+    const nearest = (() => {
+      if (!cityBranches.length) return null;
+      if (!me) return cityBranches[0];
+      return [...cityBranches].sort((a, b) => {
+        const da = typeof a.lat === 'number' && typeof a.lon === 'number' ? metres(me, { lat: a.lat, lon: a.lon }) : Infinity;
+        const db = typeof b.lat === 'number' && typeof b.lon === 'number' ? metres(me, { lat: b.lat, lon: b.lon }) : Infinity;
+        return da - db;
+      })[0];
+    })();
+    const cityCerts = detail.certificates.filter((x) => !x.city || x.city === selectedCity);
+    return {
+      ...detail,
+      city: cInfo.name,
+      status: cInfo.status,
+      cert_number: cInfo.cert_number || detail.cert_number,
+      cert_until: cInfo.cert_until || detail.cert_until,
+      cert_url: cInfo.cert_url || detail.cert_url,
+      certificates: cityCerts.length ? cityCerts : detail.certificates,
+      branches: cityBranches.length ? cityBranches : detail.branches,
+      address: nearest?.address || cInfo.name,
+      lat: nearest?.lat ?? cInfo.lat ?? detail.lat,
+      lon: nearest?.lon ?? cInfo.lon ?? detail.lon,
+    };
+  }, [detail, selectedCity, me]);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -157,66 +221,67 @@ export default function PlacePage() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (citySheet) { setCitySheet(false); return true; }
       if (pickedProduct) { setPickedProduct(null); return true; }
       if (routeTarget) { setRouteTarget(null); return true; }
       goBack();
       return true;
     });
     return () => sub.remove();
-  }, [goBack, pickedProduct, routeTarget]);
+  }, [goBack, citySheet, pickedProduct, routeTarget]);
 
   const saved = useSaved();
-  const saveKey = `place|${detail?.id ?? targetId}`;
+  const saveKey = `place|${detail?.org_key || detail?.id || targetId}`;
   const isSaved = useMemo(() => saved.some((x) => x.key === saveKey), [saved, saveKey]);
 
   const toggleSave = useCallback(() => {
-    if (!detail) return;
+    if (!viewDetail) return;
     if (savedStore.get().some((x) => x.key === saveKey)) {
       savedStore.remove(saveKey);
     } else {
-      const rt = toRouteTarget(detail);
+      const rt = toRouteTarget(viewDetail);
       savedStore.add({
         key: saveKey,
         group: 'place',
-        title: detail.title,
-        sub: orgSubtitle(detail),
+        title: viewDetail.title,
+        sub: orgSubtitle(viewDetail),
         badge: rt.badge,
         tone: rt.tone,
         kind: kindOf(rt.tone),
       });
     }
-  }, [detail, saveKey]);
+  }, [viewDetail, saveKey]);
 
   const handleShare = useCallback(async () => {
-    if (!detail) return;
-    const r = await sharePlace(toRouteTarget(detail));
+    if (!viewDetail) return;
+    const r = await sharePlace(toRouteTarget(viewDetail));
     if (r !== 'shared') Alert.alert(t(r === 'copied' ? 'place.copied' : 'place.shareFail'));
-  }, [detail]);
+  }, [viewDetail]);
 
   const handleRoute = useCallback(
     async (branch?: ApiOrgBranch) => {
-      if (!detail) return;
-      if (!(await openRoute(toRouteTarget(detail, branch)))) Alert.alert(t('place.routeFail'));
+      if (!viewDetail) return;
+      if (!(await openRoute(toRouteTarget(viewDetail, branch)))) Alert.alert(t('place.routeFail'));
     },
-    [detail],
+    [viewDetail],
   );
 
   const sendToChat = useCallback(
     (question: string) => {
-      if (!detail) return;
+      if (!viewDetail) return;
       const q = question.trim();
       if (!q) return;
       Keyboard.dismiss();
       setAskText('');
-      const brand = cleanBrandTitle(detail.title) || detail.title;
+      const brand = cleanBrandTitle(viewDetail.title) || viewDetail.title;
       const lowQ = q.toLowerCase();
-      const hasName = lowQ.includes(brand.toLowerCase()) || lowQ.includes(detail.title.toLowerCase());
+      const hasName = lowQ.includes(brand.toLowerCase()) || lowQ.includes(viewDetail.title.toLowerCase());
       const full = hasName ? q : `${brand}: ${q}`;
       chatStore.newChat();
       router.navigate('/chat');
       ask(full);
     },
-    [detail],
+    [viewDetail],
   );
 
   const routeOptions = useMemo(
@@ -228,7 +293,24 @@ export default function PlacePage() {
     [],
   );
 
-  if (!detail) {
+  const cityOptions = useMemo(() => {
+    const cities = detail?.cities ?? [];
+    if (cities.length < 2) return [];
+    return [
+      {
+        value: '',
+        label: t('org.cityAll'),
+        note: detail?.branches.length ? t('org.cityBranches', { n: detail.branches.length }) : undefined,
+      },
+      ...cities.map((ci) => {
+        const stLabel = statusText(orgStatusKind(ci.status));
+        const parts = [stLabel, ci.branch_count > 0 ? t('org.cityBranches', { n: ci.branch_count }) : ''].filter(Boolean);
+        return { value: ci.name, label: ci.name, note: parts.join(' · ') };
+      }),
+    ];
+  }, [detail]);
+
+  if (!viewDetail || !detail) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bgBase, alignItems: 'center', justifyContent: 'center' }}>
         <AppLoader size="lg" color={c.brandPrimary} label={t('org.loading')} />
@@ -236,14 +318,15 @@ export default function PlacePage() {
     );
   }
 
-  const subtitle = orgSubtitle(detail);
+  const subtitle = orgSubtitle(viewDetail);
   const bottomSafe = Math.max(insets.bottom, 12);
   const dockOffset = kb > 0 ? kb + 8 : bottomSafe;
+  const orgCities = detail.cities ?? [];
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bgBase }}>
       <OrgStickyHeader
-        detail={detail}
+        detail={viewDetail}
         topInset={top}
         scrollY={scrollY}
         scrolled={scrolled}
@@ -260,7 +343,7 @@ export default function PlacePage() {
         contentContainerStyle={{ paddingBottom: bottomSafe + 132 }}
       >
         <OrgHero
-          detail={detail}
+          detail={viewDetail}
           topInset={top}
           saved={isSaved}
           onBack={goBack}
@@ -279,13 +362,20 @@ export default function PlacePage() {
             gap: 14,
           }}
         >
-          <OrgHeaderRow detail={detail} subtitle={subtitle} />
+          <OrgHeaderRow detail={viewDetail} subtitle={subtitle} />
+
+          <OrgCityPicker
+            city={selectedCity}
+            cityCount={orgCities.length}
+            branchCount={viewDetail.branches.length}
+            onPress={() => setCitySheet(true)}
+          />
 
           <OrgVisualTags
-            tags={detail.visual_tags}
+            tags={viewDetail.visual_tags}
             onPickTag={(tag) => {
               setTab('products');
-              if (detail.categories.includes(tag)) {
+              if (viewDetail.categories.includes(tag)) {
                 setCategory(tag);
                 setQuery('');
               } else {
@@ -296,7 +386,7 @@ export default function PlacePage() {
           />
 
           <OrgCertStrip
-            detail={detail}
+            detail={viewDetail}
             onPress={() => setTab('passport')}
           />
 
@@ -306,13 +396,13 @@ export default function PlacePage() {
           >
             <OrgTabs
               tab={tab}
-              productsCount={detail.counts.total || detail.products.length}
+              productsCount={viewDetail.counts.total || viewDetail.products.length}
               onChange={(next) => setTab(next)}
             />
 
             {tab === 'products' ? (
               <ProductsTab
-                detail={detail}
+                detail={viewDetail}
                 loading={loading}
                 query={query}
                 onQueryChange={setQuery}
@@ -323,13 +413,13 @@ export default function PlacePage() {
                 onSelectProduct={setPickedProduct}
               />
             ) : tab === 'passport' ? (
-              <PassportTab detail={detail} />
+              <PassportTab detail={viewDetail} />
             ) : (
               <BranchesTab
-                detail={detail}
+                detail={viewDetail}
                 me={me}
                 onRouteBranch={(b) => handleRoute(b)}
-                onRouteMenuBranch={(b) => setRouteTarget(toRouteTarget(detail, b))}
+                onRouteMenuBranch={(b) => setRouteTarget(toRouteTarget(viewDetail, b))}
               />
             )}
           </View>
@@ -338,28 +428,28 @@ export default function PlacePage() {
 
       <OrgBottomDock
         scrolled={scrolled || kb > 0}
-        suggestions={kb > 0 ? [] : detail.suggestions}
+        suggestions={kb > 0 ? [] : viewDetail.suggestions}
         askValue={askText}
         onAskChange={setAskText}
-        onAskSubmit={() => sendToChat(askText || detail.suggestions[0] || '')}
+        onAskSubmit={() => sendToChat(askText || viewDetail.suggestions[0] || '')}
         onSuggestionPress={(q) => sendToChat(q)}
         onRoute={() => handleRoute()}
-        onRouteMenu={() => setRouteTarget(toRouteTarget(detail))}
+        onRouteMenu={() => setRouteTarget(toRouteTarget(viewDetail))}
         onShare={handleShare}
         bottomOffset={dockOffset}
       />
 
       <ProductDetailModal
         product={pickedProduct}
-        variant={pickedProduct?.org && pickedProduct.org !== detail.org_key ? (pickedProduct.status === 'restaurant' ? 'place' : 'manufacturer') : detail.variant}
-        city={prefsStore.get().city || detail.city || ''}
+        variant={pickedProduct?.org && pickedProduct.org !== viewDetail.org_key ? (pickedProduct.status === 'restaurant' ? 'place' : 'manufacturer') : viewDetail.variant}
+        city={selectedCity || prefsStore.get().city || viewDetail.city || ''}
         onClose={() => setPickedProduct(null)}
         onZoomPhoto={(uri) => { setPickedProduct(null); setZoomUri(uri); }}
         onOpenOrg={
-          pickedProduct?.org && pickedProduct.org !== detail.org_key
+          pickedProduct?.org && pickedProduct.org !== viewDetail.org_key
             ? (orgKey, orgTitle) => {
                 placePageStore.open({ id: orgKey, title: orgTitle, subtitle: '', cert: '', tone: 'halal', badge: '' });
-                router.push({ pathname: '/place', params: { id: orgKey } });
+                router.push({ pathname: '/place', params: { id: orgKey, ...(selectedCity ? { city: selectedCity } : {}) } });
               }
             : undefined
         }
@@ -368,6 +458,18 @@ export default function PlacePage() {
       />
 
       <PhotoViewer uri={zoomUri} onClose={() => setZoomUri(null)} />
+
+      <OptionSheet
+        visible={citySheet}
+        title={t('org.cityPick')}
+        value={selectedCity}
+        options={cityOptions}
+        onPick={(nextCity) => {
+          setCitySheet(false);
+          setSelectedCity(nextCity);
+        }}
+        onClose={() => setCitySheet(false)}
+      />
 
       <OptionSheet
         visible={!!routeTarget}

@@ -1688,13 +1688,19 @@ def run_halal_agent(
                 p = (org_catalog._S.get("products") or {}).get(pid)
                 if p and not org_catalog._is_hidden_product(p):
                     vcard = org_catalog.card(p)
-                    ctx.show_products([vcard])
-                    ctx.record_verified_from_studied({"companies": []}, cards=[vcard])
-                    alts_summary = attach_auto_alternatives(ctx, f"{p.get('c') or ''} {p.get('n') or ''}", [vcard])
-                    ctx.notify(
-                        f"Базадан тауар танылды: {vcard.get('org_title') or vcard.get('name')}…",
-                        f"Товар узнан в базе: {vcard.get('org_title') or vcard.get('name')}…",
-                    )
+                    v_score = float(photo_visual_match.get("score") or 0.0)
+                    is_exp_ad = bool(photo_visual_match.get("is_expired_ad"))
+                    strong_exact = is_exp_ad or v_score >= 0.92
+                    if strong_exact:
+                        ctx.show_products([vcard])
+                        ctx.record_verified_from_studied({"companies": []}, cards=[vcard])
+                        alts_summary = attach_auto_alternatives(ctx, f"{p.get('c') or ''} {p.get('n') or ''}", [vcard])
+                        ctx.notify(
+                            f"Базадан тауар танылды: {vcard.get('org_title') or vcard.get('name')}…",
+                            f"Товар узнан в базе: {vcard.get('org_title') or vcard.get('name')}…",
+                        )
+                    else:
+                        alts_summary = ""
                     v_fact = {
                         "product_id": pid,
                         "name": vcard.get("name") or "",
@@ -1704,21 +1710,34 @@ def run_halal_agent(
                         "status": org_catalog.status_text(vcard.get("status") or "", vcard.get("until") or "", lang),
                         "valid_until": vcard.get("until") or "",
                         "note": vcard.get("note") or "",
-                        "visual_similarity": round(float(photo_visual_match.get("score") or 0.0), 3),
-                        "is_expired_ad": bool(photo_visual_match.get("is_expired_ad")),
+                        "visual_similarity": round(v_score, 3),
+                        "is_expired_ad": is_exp_ad,
                     }
                     if alts_summary:
                         v_fact["halal_alternatives"] = alts_summary
+                    if is_exp_ad:
+                        v_note = (
+                            "\nАБАЙЛА: Бұл сурет сертификат мерзімі өтіп кеткен мекеменің жарнама/мәзіріне сәйкес келеді! "
+                            "Мұны `<blockquote>⚠️ ...</blockquote>` блогымен ашық ескертіп, белсенді баламаларды ұсын."
+                        )
+                    elif strong_exact:
+                        v_note = (
+                            "\nМАҢЫЗДЫ ТЕКСЕРІС: Алдымен қолданушы жіберген суретке өзің мұқият қара! "
+                            "ЕГЕР суретте бренд атауы/этикеткасы мүлде көрінбесе (мыс. жазусыз бөтелке не үй өнімі) НЕМЕСЕ суреттегі түс, пішін, этикетка мына тауарға 100% сәйкес келмесе — "
+                            "оны ЕШҚАШАН бұл бренд деп растама, этикеткасы/өндірушісі көрінбейтінін ашық айт! "
+                            "Ал ЕГЕР этикеткасы мен бренд атауы дәл сәйкес келсе — жоғарыға бекітілген расталған база мәртебесіне сүйеніп жауап бер."
+                        )
+                    else:
+                        v_note = (
+                            "\nҚАТАҢ ЕРЕЖЕ: Бұл тек ықтимал визуалды ұқсастық (карточка әлі бекітілген жоқ). "
+                            "ЕГЕР суретте ешқандай бренд атауы/этикеткасы көрінбесе (мыс. жазусыз бөтелке, үй тағамы) НЕМЕСЕ суреттегі қаптама, түсі мен жазуы мына кандидатқа 100% сәйкес келмесе — "
+                            "бұл кандидатты МҮЛДЕ АТАМА және халал деп растама! Пайдаланушыға суретте бренд/этикетка көрінбейтінін айтып, атауын не құрамын сұра. "
+                            "Тек этикеткадағы жазу 100% сәйкес келсе ғана `search_studied_products` шақырып раста."
+                        )
                     user_prompt += (
                         "\n\n[ВИЗУАЛДЫ ТАНЫЛҒАН ТАУАР — photo_verify 3072-dim]: "
                         + json.dumps(v_fact, ensure_ascii=False)
-                        + (
-                            "\nАБАЙЛА: Бұл сурет сертификат мерзімі өтіп кеткен мекеменің жарнама/мәзіріне сәйкес келеді! Мұны `<blockquote>⚠️ ...</blockquote>` блогымен ашық ескертіп, белсенді баламаларды ұсын."
-                            if v_fact["is_expired_ad"]
-                            else "\nЕгер суреттегі қаптама мен бренд атауы осы тауарға шынымен сәйкес келсе, "
-                                 "тауар карточкасы экранның жоғарғы жағына бекітілді — дәл осы расталған база мәртебесіне сүйеніп жауап бер "
-                                 "және қажет болса мекеме мәліметтерін нақтылау үшін `search_qmdb_companies` шақыр."
-                        )
+                        + v_note
                     )
         except Exception as e:
             print(f"[agent_core] photo_visual_match attach error: {type(e).__name__}: {e}")
