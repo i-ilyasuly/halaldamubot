@@ -7579,6 +7579,95 @@ class TestSemanticIndex3072(unittest.TestCase):
         self.assertEqual(payload["match"], "visual")
         self.assertEqual(payload["item"]["id"], "c_777")
 
+    def test_phase4_vlm_enrichment_roles_discovery_and_similar_api(self):
+        from types import SimpleNamespace
+        import decision_engine, mobile_api, org_catalog, semantic_index
+
+        orgs = {
+            "abayas-taraz": {"title": "Abayas", "qmdb_ids": ["2001"], "desc_kz": ["Тараз кафесі."], "fields": []},
+            "happy-cake": {"title": "Happy Cake", "qmdb_ids": ["2002"], "desc_kz": ["Кондитерлік."], "fields": []},
+            "expired-cafe": {"title": "Old Burger", "qmdb_ids": ["2003"], "desc_kz": ["Бургер."], "fields": []},
+        }
+        prods = {
+            "p_sushi": org_catalog.slim_product("p_sushi", {"org": "abayas-taraz", "name": 'Сет "Самурай"', "category": "Wolt мәзірі", "halal": org_catalog.LABELS[1], "qmdb_id": "2001", "photos": ["ph_s"]}),
+            "p_cake": org_catalog.slim_product("p_cake", {"org": "happy-cake", "name": "Шоколадты торт", "category": "торт", "halal": org_catalog.LABELS[0], "qmdb_id": "2002", "photos": ["ph_c"]}),
+            "p_exp": org_catalog.slim_product("p_exp", {"org": "expired-cafe", "name": "Комбо бургер", "category": "Wolt мәзірі", "halal": org_catalog.LABELS[3], "qmdb_id": "2003", "photos": ["ph_e"]}),
+        }
+        vp_map = {
+            "abayas-taraz:ph_s": {"cat_kz": "Суши және ролл сеттері", "cat_ru": "Сеты суши и роллов", "syn": ["суши сет", "роллдар"], "comp": ["күріш", "балық", "нори"], "look": "Лосось роллдары жинағы", "ocr": [], "occ": "отбасылық сет"},
+        }
+        os_map = {
+            "abayas-taraz": {"photo_count": 20, "top_categories": [{"cat_kz": "Суши және ролл сеттері", "cat_ru": "Сеты суши и роллов", "count": 14}], "occasions": ["отбасылық сет"], "top_badges": []},
+        }
+        corpus = semantic_index.collect_corpus(orgs, prods, [], visual_passports=vp_map, org_visual_summaries=os_map)
+        by_id = {r["vec_id"]: r for r in corpus}
+        # 1. VLM Visual Passport replaces generic "Wolt мәзірі" and enriches org card
+        self.assertIn("Суши және ролл сеттері", by_id["prod:p_sushi"]["embed_input"])
+        self.assertNotIn("Wolt мәзірі", by_id["prod:p_sushi"]["embed_input"])
+        self.assertIn("Визуалды бағыттар: Суши және ролл сеттері", by_id["org:abayas-taraz"]["embed_input"])
+
+        base_idx, _ = semantic_index.sync_incremental(corpus, None, embed_fn=lambda t: self._deterministic_vec(t, dims=3072), max_workers=1)
+        v_sushi = self._deterministic_vec("img_sushi", dims=3072)
+        v_cake = self._deterministic_vec("img_cake", dims=3072)
+        v_exp = self._deterministic_vec("img_exp_ad", dims=3072)
+        photo_recs = [
+            semantic_index.build_photo_record_stub("abayas-taraz", {"id": "ph_s"}, product_id="p_sushi", qmdb_ids=["2001"], visual_role="restaurant_menu"),
+            semantic_index.build_photo_record_stub("happy-cake", {"id": "ph_c"}, product_id="p_cake", qmdb_ids=["2002"], visual_role="unpacked_retail"),
+            semantic_index.build_photo_record_stub("expired-cafe", {"id": "ph_e"}, product_id="p_exp", qmdb_ids=["2003"], visual_role="expired_menu"),
+        ]
+        unified = semantic_index.merge_photo_vectors(base_idx, photo_recs, {"photo:abayas-taraz:ph_s": v_sushi, "photo:happy-cake:ph_c": v_cake, "photo:expired-cafe:ph_e": v_exp})
+        restored = semantic_index.SemanticIndex.from_npz_bytes(unified.to_npz_bytes())
+
+        # 2. search_photo_verify NEVER confirms unpacked_retail/restaurant_menu as verified halal, but catches expired_menu ad (>=0.90)
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_cake):
+            self.assertIsNone(semantic_index.search_photo_verify(b"cake", "image/jpeg", index=restored))
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_exp):
+            exp_hit = semantic_index.search_photo_verify(b"ad", "image/jpeg", index=restored)
+        self.assertIsNotNone(exp_hit)
+        self.assertTrue(exp_hit["is_expired_ad"])
+        self.assertEqual(exp_hit["org_key"], "expired-cafe")
+
+        # 3. search_visual_discovery finds active unpacked_retail/restaurant_menu and EXCLUDES expired_menu
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_cake):
+            disc = semantic_index.search_visual_discovery(b"cake", "image/jpeg", index=restored)
+        self.assertEqual([h["product_id"] for h in disc], ["p_cake"])
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_exp):
+            self.assertEqual(semantic_index.search_visual_discovery(b"ad", "image/jpeg", min_score=0.80, index=restored), [])
+
+        # 4. decision_engine parses photo_intent="find_similar" -> photo_wants_similar=True
+        def _fake_dec(blocks, questions, enabled_fn=None):
+            self.assertIn("photo_intent", questions)
+            return {
+                "scope": SimpleNamespace(choice="halal_domain", confidence=0.98, probabilities={"halal_domain": 0.98}),
+                "is_on_topic": SimpleNamespace(noul=0.97),
+                "allow_fatwa": SimpleNamespace(noul=0.1),
+                "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+                "route": SimpleNamespace(choice="product_check", confidence=0.9),
+                "food_category": SimpleNamespace(choice="none", confidence=0.9),
+                "is_broad_category": SimpleNamespace(noul=0.1),
+                "needs_contrast_examples": SimpleNamespace(noul=0.1),
+                "complexity": SimpleNamespace(choice="standard", confidence=0.9),
+                "asks_local_availability": SimpleNamespace(noul=0.2),
+                "is_pure_filler": SimpleNamespace(noul=0.01),
+                "photo_relevance": SimpleNamespace(choice="halal_food_photo", confidence=0.96),
+                "photo_packaging": SimpleNamespace(choice="unpackaged_food", confidence=0.95),
+                "photo_intent": SimpleNamespace(choice="find_similar", confidence=0.93),
+            }
+        with mock.patch("decision_engine._run_decisions", side_effect=_fake_dec):
+            g = decision_engine.gate_mobile_request("Осындай торт қайда сатады?", image_bytes=b"\xff\xd8CAKE", image_mime="image/jpeg")
+        self.assertTrue(g["photo_wants_similar"])
+        self.assertEqual(g["photo_intent"], "find_similar")
+
+        # 5. GET /v1/products/similar endpoint routes cleanly
+        def _req(args):
+            return SimpleNamespace(method="GET", path="/v1/products/similar", args=args, headers={})
+        with mock.patch.object(mobile_api, "_warm_once"), mock.patch.object(mobile_api, "_modules"), \
+             mock.patch("semantic_index.find_similar_products", return_value={"product_id": "p_cake", "city": "Алматы", "items": [{"id": "p_sushi"}], "ms": 2.1}) as m_sim:
+            body, st, _ = mobile_api.mobile_api(_req({"product_id": "p_cake", "city": "Алматы", "limit": "6"}))
+            self.assertEqual(st, 200)
+            self.assertIn(b'"product_id":"p_cake"', body)
+            m_sim.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

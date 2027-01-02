@@ -205,6 +205,7 @@ def build_org_canonical_card(
     org_doc: dict,
     products_of_org: list = (),
     qmdb_companies: list = (),
+    org_visual_summary: Optional[dict] = None,
 ) -> dict:
     """Мекеменің барлық таза мағыналық дерегін `gemini-embedding-2` ресми пішіміне (`title: ... | text: ...`) жинайды."""
     import org_catalog
@@ -309,6 +310,20 @@ def build_org_canonical_card(
         sections.append("Өнім санаттары: " + ", ".join(merged_cats))
     if sample_dishes:
         sections.append("Негізгі ассортимент: " + ", ".join(d for d in sample_dishes if d))
+    if isinstance(org_visual_summary, dict) and org_visual_summary:
+        v_cats = [
+            f"{c.get('cat_kz') or ''} ({c.get('cat_ru') or ''})" if c.get("cat_ru") else str(c.get("cat_kz") or "")
+            for c in (org_visual_summary.get("top_categories") or [])[:6]
+            if c.get("cat_kz")
+        ]
+        if v_cats:
+            sections.append("Визуалды бағыттар: " + ", ".join(v_cats))
+        v_occ = [str(x) for x in (org_visual_summary.get("occasions") or [])[:4] if x]
+        if v_occ:
+            sections.append("Форматы: " + ", ".join(v_occ))
+        v_badges = [str(x) for x in (org_visual_summary.get("top_badges") or [])[:4] if x]
+        if v_badges:
+            sections.append("Қаптама белгілері: " + ", ".join(v_badges))
     if cert_items and not visible_prods:
         sections.append("Сертификатталған тізім: " + "; ".join(cert_items[:18]))
     if extracted["facts"]:
@@ -399,8 +414,15 @@ def build_qmdb_fallback_card(company: dict) -> Optional[dict]:
     }
 
 
-def build_product_canonical_card(product: dict, parent_org: Optional[dict] = None) -> Optional[dict]:
-    """Зерттелген тауарды ата-ана мекемесінің контекстімен байланыстырып канондық вектор мәтініне айналдырады."""
+_GENERIC_MENU_CAT_RE = re.compile(r"(?:wolt|мәзір|меню|тағам\s*/\s*сусын|тапсырыс)", re.I)
+
+
+def build_product_canonical_card(
+    product: dict,
+    parent_org: Optional[dict] = None,
+    visual_passport: Optional[dict] = None,
+) -> Optional[dict]:
+    """Зерттелген тауарды ата-ана мекемесінің контексті және VLM Визуалды Паспортымен байланыстырып канондық вектор мәтініне айналдырады."""
     import org_catalog
 
     if not isinstance(product, dict):
@@ -442,18 +464,43 @@ def build_product_canonical_card(product: dict, parent_org: Optional[dict] = Non
     full_prod_name = f"{name} ({weight})" if weight else name
     header = f"{org_title} — {full_prod_name}" if org_title else full_prod_name
 
+    vp = visual_passport if isinstance(visual_passport, dict) else {}
+    vp_cat_kz = _clean_text_fragment(vp.get("cat_kz") or "", 70)
+    vp_cat_ru = _clean_text_fragment(vp.get("cat_ru") or "", 70)
+
     sections = []
     if org_title:
         alias_part = f" ({', '.join(org_aliases)})" if org_aliases else ""
         sections.append(f"Бренд: {org_title}{alias_part}")
     if org_kind:
         sections.append(f"Мекеме бағыты: {org_kind}")
-    if category:
+    if vp_cat_kz:
+        cat_lbl = f"{vp_cat_kz} / {vp_cat_ru}" if vp_cat_ru and vp_cat_ru.lower() != vp_cat_kz.lower() else vp_cat_kz
+        if category and not _GENERIC_MENU_CAT_RE.search(category) and category.lower() not in cat_lbl.lower():
+            cat_lbl = f"{cat_lbl} ({category})"
+        sections.append(f"Санаты: {cat_lbl}")
+    elif category:
         sections.append(f"Санаты: {category}")
+    if vp:
+        syns = [str(s).strip() for s in (vp.get("syn") or [])[:6] if str(s).strip()]
+        if syns:
+            sections.append("Синонимдер: " + ", ".join(syns))
+        comps = [str(c).strip() for c in (vp.get("comp") or [])[:6] if str(c).strip()]
+        if comps:
+            sections.append("Көрінетін құрамы: " + ", ".join(comps))
+        look = _clean_text_fragment(vp.get("look") or "", 150)
+        if look:
+            sections.append("Көрінісі: " + look)
+        ocr = [str(b).strip() for b in (vp.get("ocr") or [])[:5] if str(b).strip()]
+        if ocr:
+            sections.append("Қаптама белгілері: " + ", ".join(ocr))
+        occ = _clean_text_fragment(vp.get("occ") or "", 55)
+        if occ:
+            sections.append("Порция: " + occ)
     if clean_note:
         sections.append(clean_note)
 
-    body = " | ".join(sections)[:900]
+    body = " | ".join(sections)[:1100]
     embed_input = f"title: {header} | text: {body}" if body else f"title: {header}"
     prod_photo_ids = [str(x).strip() for x in (slim.get("f") or []) if str(x).strip()]
     return {
@@ -478,8 +525,9 @@ def build_photo_record_stub(
     brand_title: str = "",
     product_id: str = "",
     qmdb_ids: list = (),
+    visual_role: str = "packaged_retail",
 ) -> Optional[dict]:
-    """Болашақ 3-кезең (сурет эмбеддингі) үшін мультимодальды байланыс жазбасы.
+    """Мультимодальды сурет векторының байланыс жазбасы (`visual_role` рөлімен бірге).
 
     Сурет векторы дәл сол `org_key` және `product_id` кілтімен байланысатындықтан,
     мәтін мен сурет векторлары бір мекемеге/тауарға тиесілі екенін 100% дәл біледі.
@@ -493,10 +541,12 @@ def build_photo_record_stub(
     b_lbl = _clean_text_fragment(brand_title or org_key, 80)
     caption_parts = [p for p in (b_lbl, prod_name, f"({photo_kind})" if photo_kind else "", barcode) if p]
     caption = " — ".join(caption_parts[:2]) + (" " + " ".join(caption_parts[2:]) if len(caption_parts) > 2 else "")
+    role = str(visual_role or "packaged_retail").strip()
     return {
         "vec_id": f"photo:{org_key}:{photo_id}",
         "kind": "photo",
         "modality": "image",
+        "visual_role": role,
         "org_key": org_key,
         "product_id": str(product_id or ""),
         "photo_kind": photo_kind,
@@ -506,11 +556,18 @@ def build_photo_record_stub(
         "title": prod_name or b_lbl,
         "text": caption.strip(),
         "embed_input": f"gcs://{org_key}/{photo_id}_1080.webp",
-        "content_hash": _content_hash(f"image:{org_key}:{photo_id}:{caption.strip()}"),
+        "content_hash": _content_hash(f"image:{org_key}:{photo_id}:{role}:{caption.strip()}"),
     }
 
 
-def collect_corpus(orgs: dict, products: dict, qmdb_companies: list = ()) -> list:
+def collect_corpus(
+    orgs: dict,
+    products: dict,
+    qmdb_companies: list = (),
+    *,
+    visual_passports: Optional[dict] = None,
+    org_visual_summaries: Optional[dict] = None,
+) -> list:
     """Барлық мекемелер, паспортсыз ҚМДБ жазбалары және көрінетін тауарлардан біртұтас корпус жинайды."""
     prods_by_org = collections.defaultdict(list)
     for p in (products or {}).values():
@@ -524,6 +581,9 @@ def collect_corpus(orgs: dict, products: dict, qmdb_companies: list = ()) -> lis
             cid = str(qc["id"]).replace("c_", "")
             qmdb_by_id[cid] = qc
 
+    vp_map = visual_passports if isinstance(visual_passports, dict) else {}
+    os_map = org_visual_summaries if isinstance(org_visual_summaries, dict) else {}
+
     covered_qids = set()
     records = []
 
@@ -532,7 +592,15 @@ def collect_corpus(orgs: dict, products: dict, qmdb_companies: list = ()) -> lis
         qids = [str(x).replace("c_", "") for x in (odoc.get("qmdb_ids") or odoc.get("ids") or []) if str(x).strip()]
         covered_qids.update(qids)
         linked_qmdb = [qmdb_by_id[qid] for qid in qids if qid in qmdb_by_id]
-        records.append(build_org_canonical_card(org_key, odoc, prods_by_org.get(org_key, ()), linked_qmdb))
+        records.append(
+            build_org_canonical_card(
+                org_key,
+                odoc,
+                prods_by_org.get(org_key, ()),
+                linked_qmdb,
+                org_visual_summary=os_map.get(org_key),
+            )
+        )
 
     # Паспорты әлі жоқ жаңа ҚМДБ мекемелері (паспорт шыққан күні автоматты түрде org:{key}-мен алмасады)
     for cid in sorted(qmdb_by_id):
@@ -549,7 +617,9 @@ def collect_corpus(orgs: dict, products: dict, qmdb_companies: list = ()) -> lis
     for pid in sorted(products or {}):
         p = products[pid]
         ok = p.get("o") or p.get("org") or ""
-        pcard = build_product_canonical_card(p, parent_org=(orgs or {}).get(ok))
+        photos = p.get("f") or p.get("photos") or []
+        vp = vp_map.get(f"{ok}:{photos[0]}") if (ok and photos and vp_map) else None
+        pcard = build_product_canonical_card(p, parent_org=(orgs or {}).get(ok), visual_passport=vp)
         if pcard is not None:
             records.append(pcard)
 
@@ -844,9 +914,10 @@ class SemanticIndex:
         return int(self.matrix.nbytes)
 
     def to_npz_bytes(self) -> bytes:
-        """Бүкіл матрица мен метадеректі (бекітілген `photo_ids` графымен бірге) бір атомарлы `.npz` ағынына жинайды."""
-        compact_meta = [
-            {
+        """Бүкіл матрица мен метадеректі (бекітілген `photo_ids` графы мен `visual_role` рөлімен бірге) бір атомарлы `.npz` ағынына жинайды."""
+        compact_meta = []
+        for m in self.meta:
+            row = {
                 "vec_id": m["vec_id"],
                 "kind": m["kind"],
                 "modality": m.get("modality", "text"),
@@ -856,8 +927,9 @@ class SemanticIndex:
                 "photo_ids": list(m.get("photo_ids") or []),
                 "content_hash": m["content_hash"],
             }
-            for m in self.meta
-        ]
+            if m.get("visual_role"):
+                row["visual_role"] = str(m["visual_role"])
+            compact_meta.append(row)
         header = {
             "model": self.model,
             "dims": self.dims,
@@ -905,10 +977,11 @@ class SemanticIndex:
         kind: Optional[str] = None,
         modality: Optional[str] = None,
         org_keys: Optional[set] = None,
+        visual_roles: Optional[set] = None,
         top_k: int = 20,
         min_score: float = 0.30,
     ) -> list[dict]:
-        """BLAS косинустық іздеу (~8 мс `float32` кэшпен, 40k+ жазбада бөліктелген `float16->float32`)."""
+        """BLAS косинустық іздеу (~10 мс `float32` кэшпен, 45k+ жазбада бөліктелген `float16->float32`)."""
         n = self.matrix.shape[0]
         if n == 0 or query_vec is None:
             return []
@@ -916,7 +989,7 @@ class SemanticIndex:
         if q.shape[0] != self.dims:
             return []
 
-        if n <= 40000:
+        if n <= 45000:
             if self._matrix_f32 is None:
                 self._matrix_f32 = np.ascontiguousarray(self.matrix, dtype=np.float32)
             scores = self._matrix_f32 @ q
@@ -927,13 +1000,15 @@ class SemanticIndex:
                 chunk_f32 = self.matrix[start:end].astype(np.float32)
                 scores[start:end] = chunk_f32 @ q
 
-        if kind or modality or org_keys:
+        if kind or modality or org_keys or visual_roles:
             org_filter = set(org_keys) if org_keys else None
+            role_filter = set(visual_roles) if visual_roles else None
             mask = np.fromiter(
                 (
                     (not kind or m["kind"] == kind)
                     and (not modality or m.get("modality", "text") == modality)
                     and (org_filter is None or m.get("org_key") in org_filter)
+                    and (role_filter is None or m.get("visual_role", "packaged_retail") in role_filter)
                     for m in self.meta
                 ),
                 dtype=bool,
@@ -958,6 +1033,7 @@ class SemanticIndex:
                 "vec_id": m["vec_id"],
                 "kind": m["kind"],
                 "modality": m.get("modality", "text"),
+                "visual_role": m.get("visual_role", "packaged_retail") if m.get("modality") == "image" else "",
                 "org_key": m.get("org_key", ""),
                 "product_id": m.get("product_id", ""),
                 "qmdb_ids": list(m.get("qmdb_ids") or []),
@@ -1128,7 +1204,7 @@ def merge_photo_vectors(
     photo_records: list[dict],
     photo_vectors: dict[str, np.ndarray],
 ) -> SemanticIndex:
-    """Қолданыстағы мәтіндік `SemanticIndex`-ке бекітілген қаптамалы (`packaged`) сурет векторларын біріктіреді."""
+    """Қолданыстағы мәтіндік `SemanticIndex`-ке барлық рөлдік (`visual_role`) сурет векторларын біріктіреді."""
     kept_meta = []
     rows = []
     # Бұрынғы мәтін векторларын толық сақтаймыз (фото векторларын жаңа жиынмен алмастырамыз)
@@ -1147,6 +1223,7 @@ def merge_photo_vectors(
             "vec_id": vid,
             "kind": "photo",
             "modality": "image",
+            "visual_role": str(rec.get("visual_role") or "packaged_retail"),
             "org_key": rec.get("org_key", ""),
             "product_id": rec.get("product_id", ""),
             "qmdb_ids": list(rec.get("qmdb_ids") or []),
@@ -1157,6 +1234,9 @@ def merge_photo_vectors(
     return SemanticIndex(mat, kept_meta, model=base_index.model, dims=base_index.dims)
 
 
+_DISCOVERY_ACTIVE_ROLES = frozenset({"packaged_retail", "unpacked_retail", "restaurant_menu"})
+
+
 def search_photo_verify(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",
@@ -1164,22 +1244,25 @@ def search_photo_verify(
     top_k: int = 5,
     min_score: float = 0.84,
     min_margin: float = 0.04,
+    allow_packaged: bool = True,
+    check_expired_ad: bool = True,
+    expired_ad_min_score: float = 0.90,
     index: Optional[SemanticIndex] = None,
 ) -> Optional[dict]:
-    """Қаптамалы тауар суретін `photo_verify` (`modality="image"`) кеңістігінен іздейді.
+    """Қаптамалы тауар суретін `packaged_retail` кеңістігінен дәл тексереді (+ қаласа мерзімі өткен кафе жарнамасын ұстайды).
 
     Қауіпсіздік қағидасы:
-      - Тек `packaged` зауыттық қаптама суреттері ғана `modality="image"` индексінде жатады.
+      - Нақты сертификат растау ТЕК `visual_role="packaged_retail"` ішінен жүргізіледі (қаптамасыз тағам ешқашан расталмайды!).
       - Екінші орындағы бөтен бренд `min_score`-дан сәл төмен болса да маржаны тексеру үшін
-        іздеу төменгі шекпен (`min_score - min_margin - 0.05`) жүргізіледі; егер маржа
-        `min_margin`-нан кіші болса, жалған халал қаупін болдырмау үшін None қайтарады.
+        іздеу төменгі шекпен (`min_score - min_margin - 0.05`) жүргізіледі.
+      - Егер `check_expired_ad=True` болса және сурет мерзімі өткен кафенің жарнамалық мәзіріне
+        `>= 0.90` дәлдікпен сәйкес келсе, `is_expired_ad=True` ескерту жалаушасымен қайтарады.
     """
     if not image_bytes:
         return None
     idx = index if index is not None else get_live_index()
     if idx is None:
         return None
-    # Индексте кемінде 1 сурет векторы бар-жоғын жылдам тексереміз
     if not any(m.get("modality") == "image" for m in idx.meta):
         return None
     try:
@@ -1189,22 +1272,246 @@ def search_photo_verify(
         print(f"[semantic_index] search_photo_verify embed error: {type(e).__name__}: {str(e)[:160]}")
         return None
 
-    search_floor = max(0.0, float(min_score) - float(min_margin) - 0.05)
-    hits = idx.search(qvec, kind="photo", modality="image", top_k=max(top_k, 8), min_score=search_floor)
-    if not hits or hits[0]["score"] < float(min_score):
-        return None
-    top1 = hits[0]
-    other_org = next((h for h in hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
-    if other_org is not None and (top1["score"] - other_org["score"]) < float(min_margin):
-        return None
+    if allow_packaged:
+        search_floor = max(0.0, float(min_score) - float(min_margin) - 0.05)
+        hits = idx.search(
+            qvec,
+            kind="photo",
+            modality="image",
+            visual_roles={"packaged_retail"},
+            top_k=max(top_k, 8),
+            min_score=search_floor,
+        )
+        if hits and hits[0]["score"] >= float(min_score):
+            top1 = hits[0]
+            other_org = next((h for h in hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
+            if other_org is None or (top1["score"] - other_org["score"]) >= float(min_margin):
+                return {
+                    "org_key": top1.get("org_key", ""),
+                    "product_id": top1.get("product_id", ""),
+                    "qmdb_ids": list(top1.get("qmdb_ids") or []),
+                    "photo_ids": list(top1.get("photo_ids") or []),
+                    "score": top1["score"],
+                    "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
+                    "visual_role": "packaged_retail",
+                    "is_expired_ad": False,
+                    "candidates": [h for h in hits if h["score"] >= float(min_score)][:top_k],
+                }
+
+    if check_expired_ad:
+        exp_floor = max(0.0, float(expired_ad_min_score) - float(min_margin) - 0.04)
+        exp_hits = idx.search(
+            qvec,
+            kind="photo",
+            modality="image",
+            visual_roles={"expired_menu"},
+            top_k=6,
+            min_score=exp_floor,
+        )
+        if exp_hits and exp_hits[0]["score"] >= float(expired_ad_min_score):
+            top1 = exp_hits[0]
+            other_org = next((h for h in exp_hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
+            if other_org is None or (top1["score"] - other_org["score"]) >= float(min_margin):
+                return {
+                    "org_key": top1.get("org_key", ""),
+                    "product_id": top1.get("product_id", ""),
+                    "qmdb_ids": list(top1.get("qmdb_ids") or []),
+                    "photo_ids": list(top1.get("photo_ids") or []),
+                    "score": top1["score"],
+                    "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
+                    "visual_role": "expired_menu",
+                    "is_expired_ad": True,
+                    "candidates": [h for h in exp_hits if h["score"] >= float(expired_ad_min_score)][:top_k],
+                }
+    return None
+
+
+def search_visual_discovery(
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    *,
+    text_query: str = "",
+    top_k: int = 8,
+    min_score: float = 0.68,
+    max_per_org: int = 2,
+    index: Optional[SemanticIndex] = None,
+) -> list[dict]:
+    """Визуалды ұқсас тауарлар мен тағамдарды іздеу (Visual Discovery + Composed Image Retrieval).
+
+    Барлық белсенді рөлдерден (`packaged_retail`, `unpacked_retail`, `restaurant_menu`) іздейді;
+    `expired_menu` мен `third_party_drink` ешқашан ұсынысқа түспейді.
+    Егер `text_query` берілсе, сурет пен мәтін іздеуін Weighted RRF арқылы біріктіреді.
+    """
+    if not image_bytes:
+        return []
+    idx = index if index is not None else get_live_index()
+    if idx is None or not any(m.get("modality") == "image" for m in idx.meta):
+        return []
+    try:
+        qvec_f16 = embed_image_bytes(image_bytes, mime_type=mime_type or "image/jpeg")
+        qvec = _l2_unit(qvec_f16.astype(np.float32))
+    except Exception as e:
+        print(f"[semantic_index] search_visual_discovery embed error: {type(e).__name__}: {str(e)[:160]}")
+        return []
+
+    img_hits = idx.search(
+        qvec,
+        kind="photo",
+        modality="image",
+        visual_roles=_DISCOVERY_ACTIVE_ROLES,
+        top_k=max(top_k * 4, 24),
+        min_score=min_score,
+    )
+    if not img_hits:
+        return []
+
+    # Мәтіндік нақтылау болса (мыс. «1-2 адамдық бенто түрі», «пісірілген ролл») -> Weighted RRF
+    clean_tq = " ".join(str(text_query or "").split()).strip()
+    txt_ranks: dict[str, int] = {}
+    if len(clean_tq) >= 6:
+        try:
+            tvec = embed_query_text(clean_tq)
+            if tvec is not None:
+                thits = idx.search(tvec, kind="product", modality="text", top_k=30, min_score=0.45)
+                for r_i, th in enumerate(thits, start=1):
+                    pid = th.get("product_id") or ""
+                    if pid and pid not in txt_ranks:
+                        txt_ranks[pid] = r_i
+        except Exception:
+            pass
+
+    scored = []
+    seen_pids = set()
+    for r_i, h in enumerate(img_hits, start=1):
+        pid = h.get("product_id") or ""
+        if not pid or pid in seen_pids:
+            continue
+        seen_pids.add(pid)
+        rrf = 1.35 / (60.0 + r_i)
+        if pid in txt_ranks:
+            rrf += 1.0 / (60.0 + txt_ranks[pid])
+        scored.append((rrf, h))
+    scored.sort(key=lambda x: (-x[0], -x[1]["score"]))
+
+    out = []
+    org_counts: dict[str, int] = {}
+    for _, h in scored:
+        ok = h.get("org_key") or ""
+        if ok and org_counts.get(ok, 0) >= max_per_org:
+            continue
+        if ok:
+            org_counts[ok] = org_counts.get(ok, 0) + 1
+        out.append({
+            "product_id": h["product_id"],
+            "org_key": ok,
+            "qmdb_ids": list(h.get("qmdb_ids") or []),
+            "photo_ids": list(h.get("photo_ids") or []),
+            "visual_role": h.get("visual_role", ""),
+            "score": h["score"],
+        })
+        if len(out) >= top_k:
+            break
+    return out
+
+
+def find_similar_products(
+    product_id: str,
+    *,
+    city: str = "",
+    limit: int = 6,
+    active_only: bool = True,
+    db=None,
+    index: Optional[SemanticIndex] = None,
+) -> dict:
+    """0 теңгелік, <5 мс векторлық «Ұқсас халал тауарлар» іздеуі (Gemini API шақырылмайды!)."""
+    t0 = time.perf_counter()
+    pid = str(product_id or "").strip()
+    idx = index if index is not None else get_live_index()
+    if not pid or idx is None:
+        return {"product_id": pid, "city": city, "items": [], "ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+    import org_catalog
+    if db is not None and not org_catalog.ready():
+        org_catalog.ready(db)
+    prods_map = org_catalog._S.get("products") or {}
+    src_p = prods_map.get(pid)
+
+    # 1. Өнімнің бар сурет және/немесе мәтін векторларын тікелей RAM матрицасынан аламыз
+    txt_row = idx.by_vec_id.get(f"prod:{pid}")
+    img_row = None
+    if src_p and src_p.get("o") and (src_p.get("f") or []):
+        img_row = idx.by_vec_id.get(f"photo:{src_p['o']}:{src_p['f'][0]}")
+    if img_row is None:
+        for i_m, m in enumerate(idx.meta):
+            if m.get("modality") == "image" and m.get("product_id") == pid:
+                img_row = i_m
+                break
+
+    if txt_row is None and img_row is None:
+        return {"product_id": pid, "city": city, "items": [], "ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+    rrf_scores: dict[str, float] = {}
+    if img_row is not None:
+        iv = idx.matrix[img_row].astype(np.float32)
+        ihits = idx.search(iv, kind="photo", modality="image", visual_roles=_DISCOVERY_ACTIVE_ROLES, top_k=40, min_score=0.62)
+        for rank, h in enumerate(ihits, start=1):
+            cpid = h.get("product_id") or ""
+            if cpid and cpid != pid:
+                rrf_scores[cpid] = rrf_scores.get(cpid, 0.0) + 1.25 / (60.0 + rank)
+    if txt_row is not None:
+        tv = idx.matrix[txt_row].astype(np.float32)
+        thits = idx.search(tv, kind="product", modality="text", top_k=40, min_score=0.52)
+        for rank, h in enumerate(thits, start=1):
+            cpid = h.get("product_id") or ""
+            if cpid and cpid != pid:
+                rrf_scores[cpid] = rrf_scores.get(cpid, 0.0) + 1.0 / (60.0 + rank)
+
+    # Қала бойынша басымдық беру (бар болса)
+    city_org_keys = set()
+    clean_city = str(city or "").strip().lower()
+    if clean_city:
+        try:
+            from db_core import CACHE, load_cache
+            load_cache()
+            for comp in CACHE.get("companies") or ():
+                reg = str(comp.get("region_name") or "").lower()
+                cities_c = [str(c).lower() for c in (comp.get("cities") or [])]
+                if clean_city[:5] in reg or any(clean_city[:5] in c for c in cities_c):
+                    ok = org_catalog.org_of(comp.get("id"))
+                    if ok:
+                        city_org_keys.add(ok)
+        except Exception:
+            pass
+
+    ranked = sorted(rrf_scores.items(), key=lambda x: -x[1])
+    city_cards, other_cards = [], []
+    org_used: dict[str, int] = {}
+    for cpid, _sc in ranked:
+        p = prods_map.get(cpid)
+        if not p or org_catalog._is_hidden_product(p):
+            continue
+        code, _ = org_catalog.live_status(p)
+        if active_only and code not in ("listed", "restaurant", "unlisted"):
+            continue
+        ok = p.get("o") or ""
+        if ok and org_used.get(ok, 0) >= 2:
+            continue
+        card = org_catalog.card(p)
+        if ok:
+            org_used[ok] = org_used.get(ok, 0) + 1
+        if city_org_keys and ok in city_org_keys:
+            city_cards.append(card)
+        else:
+            other_cards.append(card)
+        if len(city_cards) >= limit:
+            break
+
+    items = (city_cards + other_cards)[:limit]
     return {
-        "org_key": top1.get("org_key", ""),
-        "product_id": top1.get("product_id", ""),
-        "qmdb_ids": list(top1.get("qmdb_ids") or []),
-        "photo_ids": list(top1.get("photo_ids") or []),
-        "score": top1["score"],
-        "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
-        "candidates": [h for h in hits if h["score"] >= float(min_score)][:top_k],
+        "product_id": pid,
+        "city": city,
+        "items": items,
+        "ms": round((time.perf_counter() - t0) * 1000, 1),
     }
 
 
@@ -1322,6 +1629,27 @@ def get_live_index(gcs_client=None) -> Optional[SemanticIndex]:
         return _LIVE_STATE["index"]
 
 
+def _load_json_from_gcs(
+    filename: str,
+    gcs_client=None,
+    *,
+    bucket_name: str = DEFAULT_BUCKET,
+    prefix: str = DEFAULT_PREFIX,
+) -> dict:
+    try:
+        if gcs_client is None:
+            from google.cloud import storage
+            gcs_client = storage.Client()
+        blob = gcs_client.bucket(bucket_name).blob(f"{prefix.rstrip('/')}/{filename}")
+        if not blob.exists():
+            return {}
+        data = json.loads(blob.download_as_bytes().decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        print(f"[semantic_index] load {filename} warning: {type(e).__name__}: {str(e)[:120]}")
+        return {}
+
+
 def sync_live_index(db, gcs_client=None, *, max_workers: int = 4, force_upload: bool = False) -> dict:
     """Толық автоматты дельта-синхрон: `approve` немесе апталық радар/жаңартудан кейін ТЕК өзгергендерді
     `3 072`-dim векторизациялап, GCS-ке атомарлы жариялайды және сервер жадын тірідей жаңартады."""
@@ -1340,7 +1668,15 @@ def sync_live_index(db, gcs_client=None, *, max_workers: int = 4, force_upload: 
         products = dict(org_catalog._S.get("products") or {})
         orgs = load_full_orgs_from_firestore(db, slim_orgs)
         qmdb_companies = list(CACHE.get("companies") or [])
-        records = collect_corpus(orgs, products, qmdb_companies)
+        vp_map = _load_json_from_gcs("visual_passports.json", gcs_client=gcs_client)
+        os_map = _load_json_from_gcs("org_visual_summaries.json", gcs_client=gcs_client)
+        records = collect_corpus(
+            orgs,
+            products,
+            qmdb_companies,
+            visual_passports=vp_map,
+            org_visual_summaries=os_map,
+        )
 
         existing = load_index_from_gcs(gcs_client=gcs_client)
         idx, stats = sync_incremental(records, existing, max_workers=max_workers)

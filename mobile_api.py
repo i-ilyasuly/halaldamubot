@@ -200,6 +200,19 @@ def route(db, method, path, args, app_schema=None):
         )
         return 200, payload, 300
 
+    if path == "/v1/products/similar":
+        pid = str(args.get("product_id") or args.get("id") or "").strip()
+        if not pid:
+            return 400, {"error": "missing_product_id"}, 0
+        city = str(args.get("city") or "").strip()
+        try:
+            limit = max(1, min(12, int(args.get("limit", "6"))))
+        except (TypeError, ValueError):
+            limit = 6
+        import semantic_index
+        res = semantic_index.find_similar_products(pid, city=city, limit=limit, db=db)
+        return 200, res, 60
+
     if not path.startswith("/v1/sync/"):
         return 404, {"error": "not_found"}, 0
 

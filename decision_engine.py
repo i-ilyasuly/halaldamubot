@@ -778,6 +778,21 @@ _MOBILE_GATE_PHOTO_QUESTION = {
             "other": "Not food or unclear/unrelated image.",
         },
     },
+    "photo_intent": {
+        "type": "choice",
+        "instructions": "Determine whether the user wants to verify the exact halal status of the specific item in the photo, or wants to discover/find where to buy similar dishes/products.",
+        "criteria": {
+            "verify_exact": (
+                "User asks if THIS specific product/dish in the photo is halal, asks about its ingredients/certificate, "
+                "or sent a photo with no text or a short check request like 'халал ма?', 'тексерші', 'можно ли это?'."
+            ),
+            "find_similar": (
+                "User explicitly asks where to buy or find something LIKE the photo, who sells/makes such a cake/dish/box, "
+                "or asks for halal alternatives matching the photo (e.g. 'осындай торт қайда сатады?', 'мынандай бар ма?', "
+                "'кім жасайды?', 'где купить такой же?', 'хочу такой же халяль')."
+            ),
+        },
+    },
 }
 
 _OFF_SCOPES = ("non_food_fiqh", "offtopic_general", "prompt_injection")
@@ -940,6 +955,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     photo_pkg = getattr(photo_pkg_ans, "choice", "") if photo_pkg_ans else ""
     photo_pkg_conf = float(getattr(photo_pkg_ans, "confidence", 0.0) or 0.0) if photo_pkg_ans else 0.0
 
+    photo_intent_ans = answers.get("photo_intent")
+    photo_intent = getattr(photo_intent_ans, "choice", "") if photo_intent_ans else ""
+    photo_intent_conf = float(getattr(photo_intent_ans, "confidence", 0.0) or 0.0) if photo_intent_ans else 0.0
+
     allowed = True
     reason = "ok"
     if (
@@ -1000,6 +1019,9 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "photo_packaging_confidence": round(photo_pkg_conf, 3),
         "photo_is_packaged": bool(image_bytes and photo_pkg == "packaged_branded" and photo_pkg_conf >= 0.65),
         "photo_is_unpackaged_dish": bool(image_bytes and photo_pkg == "unpackaged_food" and photo_pkg_conf >= 0.65),
+        "photo_intent": photo_intent,
+        "photo_intent_confidence": round(photo_intent_conf, 3),
+        "photo_wants_similar": bool(image_bytes and clean_text and photo_intent == "find_similar" and photo_intent_conf >= 0.65),
         "suppress_promo": (
             frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"]
             and frust_conf >= DECISION_THRESHOLDS["min_score_confidence"]

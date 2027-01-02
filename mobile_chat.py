@@ -1141,33 +1141,71 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["asks_local_availability"] = True
                 if gate.get("photo_is_unpackaged_dish"):
                     gate_extra["unpacked_dish_photo"] = True
+                if gate.get("photo_wants_similar"):
+                    gate_extra["photo_wants_similar"] = True
                 if gate.get("chat_icon"):
                     gate_icon = str(gate["chat_icon"])
         except Exception as e:
             print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
 
-    # Екі деңгейлі визуалды қауіпсіздік (3-кезең):
-    # - Қаптамасыз тағам/торт (unpacked_dish_photo=True) ЕШҚАШАН photo_verify-мен сәйкестендірілмейді!
-    # - Тек зауыттық қаптамасы бар өнім (packaged_branded немесе gate қолжетімсіз) ғана 3072-dim сурет индексінен тексеріледі.
-    if params.get("image") and not gate_extra.get("unpacked_dish_photo") and run_agent is None:
-        gate_pkg = str((gate or {}).get("photo_packaging") or "") if isinstance(gate, dict) else ""
-        should_verify_photo = (
-            bool(isinstance(gate, dict) and gate.get("photo_is_packaged"))
-            or (not isinstance(gate, dict) or not gate.get("ok"))
-            or gate_pkg == ""
-        )
-        if should_verify_photo:
-            try:
-                import semantic_index as _si
-                if _si.is_semantic_index_enabled():
-                    vmatch = _si.search_photo_verify(params["image"], params.get("mime") or "image/jpeg")
-                    if vmatch and vmatch.get("product_id"):
-                        gate_extra["photo_visual_match"] = vmatch
-                        tr = callbacks.get("trace")
+    # 4-кезең: Екі ниетті мультимодальды жүйе (Verification vs Visual Discovery):
+    # - photo_wants_similar=True («осындай торт/палау қайда сатады?») -> search_visual_discovery (барлық белсенді тауарлардан сурет+мәтін RRF!)
+    # - unpacked_dish_photo=True + verify_exact -> ЕШҚАШАН халал деп бекітпейді; expired_menu жарнамасын тексереді + alternatives жолағына ұқсас халал баламалар табады!
+    # - packaged_branded (немесе gate қолжетімсіз) -> search_photo_verify (packaged_retail + expired_menu жарнама қорғанысы).
+    if params.get("image") and run_agent is None:
+        try:
+            import semantic_index as _si
+            if _si.is_semantic_index_enabled():
+                tr = callbacks.get("trace")
+                if gate_extra.get("photo_wants_similar"):
+                    vhits = _si.search_visual_discovery(
+                        params["image"],
+                        params.get("mime") or "image/jpeg",
+                        text_query=params.get("text") or "",
+                        top_k=8,
+                    )
+                    if vhits:
+                        gate_extra["photo_visual_discovery"] = vhits
                         if tr:
-                            tr("photo_verify", product_id=vmatch["product_id"], org=vmatch.get("org_key", ""), score=vmatch.get("score", 0.0))
-            except Exception as e:
-                print(f"[mobile_chat] photo_verify error: {type(e).__name__}: {e}")
+                            tr("visual_discovery", count=len(vhits), top_org=vhits[0].get("org_key", ""), top_score=vhits[0].get("score", 0.0))
+                elif gate_extra.get("unpacked_dish_photo"):
+                    # 1) Мерзімі өткен кафенің жарнамалық комбо-суреті ме? (тек >= 0.90)
+                    exp_match = _si.search_photo_verify(
+                        params["image"],
+                        params.get("mime") or "image/jpeg",
+                        allow_packaged=False,
+                        check_expired_ad=True,
+                    )
+                    if exp_match and exp_match.get("is_expired_ad"):
+                        gate_extra["photo_visual_match"] = exp_match
+                        if tr:
+                            tr("photo_verify_expired_ad", product_id=exp_match["product_id"], org=exp_match.get("org_key", ""), score=exp_match.get("score", 0.0))
+                    # 2) Төменгі «Сертификатты халал баламалар» жолағына визуалды ұқсас белсенді өнімдерді табамыз
+                    vhits = _si.search_visual_discovery(
+                        params["image"],
+                        params.get("mime") or "image/jpeg",
+                        text_query=params.get("text") or "",
+                        top_k=6,
+                    )
+                    if vhits:
+                        gate_extra["photo_visual_discovery"] = vhits
+                        if tr:
+                            tr("visual_discovery_alts", count=len(vhits), top_org=vhits[0].get("org_key", ""), top_score=vhits[0].get("score", 0.0))
+                else:
+                    gate_pkg = str((gate or {}).get("photo_packaging") or "") if isinstance(gate, dict) else ""
+                    should_verify_photo = (
+                        bool(isinstance(gate, dict) and gate.get("photo_is_packaged"))
+                        or (not isinstance(gate, dict) or not gate.get("ok"))
+                        or gate_pkg == ""
+                    )
+                    if should_verify_photo:
+                        vmatch = _si.search_photo_verify(params["image"], params.get("mime") or "image/jpeg")
+                        if vmatch and vmatch.get("product_id"):
+                            gate_extra["photo_visual_match"] = vmatch
+                            if tr:
+                                tr("photo_verify", product_id=vmatch["product_id"], org=vmatch.get("org_key", ""), score=vmatch.get("score", 0.0), expired_ad=bool(vmatch.get("is_expired_ad")))
+        except Exception as e:
+            print(f"[mobile_chat] photo search error: {type(e).__name__}: {e}")
 
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent

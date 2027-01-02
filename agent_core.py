@@ -1451,6 +1451,8 @@ def run_halal_agent(
     asks_local_availability: bool = False,
     photo_visual_match: dict = None,
     unpacked_dish_photo: bool = False,
+    photo_visual_discovery: list = None,
+    photo_wants_similar: bool = False,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1566,26 +1568,115 @@ def run_halal_agent(
             f"[ЖҮЙЕЛІК ҚАРА ТІЗІМ ЕСКЕРТУІ — МІНДЕТТІ КӨРСЕТ]: {auto_blacklist_warning}"
         )
 
-    # Екі деңгейлі визуалды қауіпсіздік (3-кезең):
-    # 1) Қаптамасыз тағам/торт суреті -> Халал деп ЕШҚАШАН бекітпей, ашық ⚠️ ескерту жасап, сертификатты баламалар ұсыну.
-    if image_bytes and unpacked_dish_photo:
+    # 4-кезең: Мультимодальды Визуалды Қауіпсіздік және Visual Discovery (3-А UX):
+    def _resolve_visual_discovery_cards(hits: list, max_cards: int = 6) -> list:
+        """Visual Discovery нәтижелерінен тек белсенді сертификаты бар тауар карточкаларын қала басымдығымен жинайды."""
+        if not hits or not look_first:
+            return []
+        try:
+            import org_catalog
+            from db_core import CACHE, load_cache
+            if not org_catalog.ready():
+                return []
+            load_cache()
+            city_orgs = set()
+            clean_c = (user_city or "").strip().lower()
+            if clean_c:
+                for comp in CACHE.get("companies") or ():
+                    reg = str(comp.get("region_name") or "").lower()
+                    cs = [str(x).lower() for x in (comp.get("cities") or [])]
+                    if clean_c[:5] in reg or any(clean_c[:5] in x for x in cs):
+                        ok = org_catalog.org_of(comp.get("id"))
+                        if ok:
+                            city_orgs.add(ok)
+            prods_map = org_catalog._S.get("products") or {}
+            local_cards, other_cards = [], []
+            for h in hits:
+                pid = str(h.get("product_id") or "")
+                p = prods_map.get(pid)
+                if not p or org_catalog._is_hidden_product(p):
+                    continue
+                code, _ = org_catalog.live_status(p)
+                if code not in ("listed", "restaurant", "unlisted"):
+                    continue
+                c = org_catalog.card(p)
+                if city_orgs and (p.get("o") or "") in city_orgs:
+                    local_cards.append(c)
+                else:
+                    other_cards.append(c)
+            return (local_cards + other_cards)[:max_cards]
+        except Exception as e:
+            print(f"[agent_core] visual_discovery cards error: {type(e).__name__}: {e}")
+            return []
+
+    # 1) Пайдаланушы нақты «осындай өнім/тағам қайда сатады / кім жасайды?» (find_similar) деп сұраса -> жоғарғы негізгі карточкалар!
+    if image_bytes and photo_wants_similar:
+        disc_cards = _resolve_visual_discovery_cards(photo_visual_discovery or [], max_cards=6)
+        if disc_cards:
+            ctx.show_products(disc_cards)
+            ctx.record_verified_from_studied({"companies": []}, cards=disc_cards)
+            ctx.notify("Ұқсас халал өнімдер табылды…", "Найдены похожие халяль-товары…")
+            disc_summary = [
+                {"name": c.get("name"), "brand": c.get("org_title"), "status": c.get("status"), "until": c.get("until")}
+                for c in disc_cards
+            ]
+            if lang == "ru":
+                user_prompt += (
+                    "\n\n[ВИЗУАЛЬНЫЙ ПОИСК ПОХОЖИХ ХАЛЯЛЬ-ТОВАРОВ — photo_discovery 3072-dim]: "
+                    + json.dumps(disc_summary, ensure_ascii=False)
+                    + "\nПользователь хочет найти, где купить или заказать что-то ПОХОЖЕЕ на фото. "
+                      "Карточки похожих сертифицированных товаров уже показаны вверху! Кратко опиши, что изображено на фото, "
+                      "и представь эти проверенные халяль-варианты (при необходимости уточни филиалы в городе через `search_qmdb_companies`)."
+                )
+            else:
+                user_prompt += (
+                    "\n\n[СУРЕТКЕ ҰҚСАС ХАЛАЛ ӨНІМДЕР — photo_discovery 3072-dim]: "
+                    + json.dumps(disc_summary, ensure_ascii=False)
+                    + "\nПайдаланушы дәл осы суретке ҰҚСАС тауарды/тағамды қайдан сатып алуға не тапсырыс беруге болатынын сұрап тұр. "
+                      "Ұқсас сертификатты өнімдердің карточкалары экранның жоғарғы жағына қойылды! Суретте не тұрғанын қысқаша атап, "
+                      "осы сенімді халал нұсқаларды таныстыр (қажет болса қаладағы филиалдарын `search_qmdb_companies` арқылы нақтыла)."
+                )
+    # 2) Қаптамасыз тағам/торт суреті + «халал ма?» / жазусыз -> Халал деп ЕШҚАШАН бекітпей, ашық ⚠️ ескерту + төменгі alternatives жолағына ұқсас халал баламалар!
+    elif image_bytes and unpacked_dish_photo:
+        alt_cards = _resolve_visual_discovery_cards(photo_visual_discovery or [], max_cards=6)
+        if alt_cards:
+            ctx.show_alternatives(alt_cards)
+        alt_names = [f"{c.get('org_title')}: {c.get('name')}" for c in alt_cards[:4]]
+        exp_ad_note = ""
+        if isinstance(photo_visual_match, dict) and photo_visual_match.get("is_expired_ad"):
+            exp_org = photo_visual_match.get("org_key") or ""
+            exp_ad_note = (
+                f"\n[ВНИМАНИЕ — РЕКЛАМА ИСТЁКШЕГО ЗАВЕДЕНИЯ]: Фото с высокой точностью ({photo_visual_match.get('score')}) совпадает с меню заведения `{exp_org}`, у которого сертификат ДУМК истёк/приостановлен! Предупреди об этом пользователя."
+                if lang == "ru"
+                else f"\n[НАЗАР АУДАР — МЕРЗІМІ ӨТКЕН МЕКЕМЕНІҢ ЖАРНАМАСЫ]: Бұл сурет сертификат мерзімі өтіп кеткен `{exp_org}` мекемесінің мәзіріне ({photo_visual_match.get('score')}) дәл сәйкес келеді! Мұны ашық ескерт."
+            )
         if lang == "ru":
             user_prompt += (
                 "\n\n[ПРАВИЛО БЕЗОПАСНОСТИ — ФОТО БЕЗ ЗАВОДСКОЙ УПАКОВКИ]: "
                 "На фото изображено неупакованное блюдо/торт/выпечка/еда без видимого бренда и заводской упаковки. "
-                "1) ОБЯЗАТЕЛЬНО начни ответ с блока `<blockquote>⚠️ По фото блюда без заводской упаковки и бренда невозможно подтвердить его халал-статус: по внешнему виду не видно состав (желатин, эмульгаторы, происхождение мяса/масла) и место приготовления.</blockquote>`. "
+                "1) ОБЯЗАТЕЛЬНО начни ответ с блока `<blockquote>⚠️ По фото блюда без заводской упаковки и бренда невозможно подтвердить его халал-статус: по внешнему виду не видно состав (желатин, эмульгаторы, происхождение мяса/масла) и место приготовления. Если вы знаете бренд или производителя — напишите его название, и я проверю сертификат.</blockquote>`. "
                 "2) НИКОГДА не утверждай, что конкретное блюдо на фото сертифицировано или принадлежит какому-то бренду из базы. "
-                "3) Определи вид блюда/десерта и ОБЯЗАТЕЛЬНО вызови `search_studied_products` или `search_places_by_category`, чтобы предложить пользователю проверенные сертифицированные ДУМК «Халал Даму» аналоги или заведения в его городе!"
+                + (
+                    f"3) Визуально похожие сертифицированные халяль-аналоги ({'; '.join(alt_names)}) УЖЕ прикреплены в отдельном блоке «Сертифицированные аналоги» ниже — коротко упомяни в 1 предложении, что если пользователь ищет похожий халяль-вариант, проверенные варианты показаны ниже!"
+                    if alt_names
+                    else "3) Определи вид блюда/десерта и ОБЯЗАТЕЛЬНО вызови `search_studied_products` или `search_places_by_category`, чтобы предложить пользователю проверенные сертифицированные ДУМК «Халал Даму» аналоги или заведения в его городе!"
+                )
+                + exp_ad_note
             )
         else:
             user_prompt += (
                 "\n\n[ҚАУІПСІЗДІК ЕРЕЖЕСІ — ҚАПТАМАСЫЗ ТАҒАМ СУРЕТІ]: "
                 "Суретте зауыттық қаптамасы мен нақты бренді көрінбейтін ашық тағам/торт/бәліш көрсетілген. "
-                "1) Жауапты МІНДЕТТІ түрде мына ескерту блогынан баста: `<blockquote>⚠️ Қаптамасы мен бренді көрінбейтін ашық тағамның суретіне қарап оның халал екенін растау мүмкін емес — сыртқы түрінен құрамын (желатин, май, ет көзі) және қайда пісірілгенін анықтауға болмайды.</blockquote>`. "
+                "1) Жауапты МІНДЕТТІ түрде мына ескерту блогынан баста: `<blockquote>⚠️ Қаптамасы мен бренді көрінбейтін ашық тағамның суретіне қарап оның халал екенін растау мүмкін емес — сыртқы түрінен құрамын (желатин, май, ет көзі) және қайда пісірілгенін анықтауға болмайды. Егер өндірушінің немесе кафенің атын білсеңіз, жазыңыз — сертификатын тексеріп беремін.</blockquote>`. "
                 "2) Суреттегі нақты тағамды «халал» немесе «пәлен мекеменікі» деп ЕШҚАШАН бекітпе. "
-                "3) Бұл қандай тағам/тәтті түрі екенін атап, пайдаланушының қаласындағы ҚМДБ «Халал Даму» сертификаты бар сенімді баламаларды немесе мекемелерді табу үшін МІНДЕТТІ түрде `search_studied_products` не `search_places_by_category` шақыр!"
+                + (
+                    f"3) Осыған ұқсас сертификатты халал нұсқалар ({'; '.join(alt_names)}) төмендегі бөлек «Сертификатты баламалар» жолағына ҚОЙЫЛДЫ — егер пайдаланушы осындай халал өнім іздесе, тексерілген баламалар төменде көрсетілгенін 1 сөйлеммен айтып өт!"
+                    if alt_names
+                    else "3) Бұл қандай тағам/тәтті түрі екенін атап, пайдаланушының қаласындағы ҚМДБ «Халал Даму» сертификаты бар сенімді баламаларды немесе мекемелерді табу үшін МІНДЕТТІ түрде `search_studied_products` не `search_places_by_category` шақыр!"
+                )
+                + exp_ad_note
             )
-    # 2) Қаптамалы тауар 3072-dim photo_verify индексінен дәл танылса -> карточканы бірден бекітіп, фактіні агентке береміз.
+    # 3) Қаптамалы тауар (немесе мерзімі өткен кафе жарнамасы) 3072-dim photo_verify индексінен дәл танылса
     elif image_bytes and look_first and isinstance(photo_visual_match, dict) and photo_visual_match.get("product_id"):
         try:
             import org_catalog
@@ -1614,15 +1705,20 @@ def run_halal_agent(
                         "valid_until": vcard.get("until") or "",
                         "note": vcard.get("note") or "",
                         "visual_similarity": round(float(photo_visual_match.get("score") or 0.0), 3),
+                        "is_expired_ad": bool(photo_visual_match.get("is_expired_ad")),
                     }
                     if alts_summary:
                         v_fact["halal_alternatives"] = alts_summary
                     user_prompt += (
                         "\n\n[ВИЗУАЛДЫ ТАНЫЛҒАН ТАУАР — photo_verify 3072-dim]: "
                         + json.dumps(v_fact, ensure_ascii=False)
-                        + "\nЕгер суреттегі қаптама мен бренд атауы осы тауарға шынымен сәйкес келсе, "
-                          "тауар карточкасы экранның жоғарғы жағына бекітілді — дәл осы расталған база мәртебесіне сүйеніп жауап бер "
-                          "және қажет болса мекеме мәліметтерін нақтылау үшін `search_qmdb_companies` шақыр."
+                        + (
+                            "\nАБАЙЛА: Бұл сурет сертификат мерзімі өтіп кеткен мекеменің жарнама/мәзіріне сәйкес келеді! Мұны `<blockquote>⚠️ ...</blockquote>` блогымен ашық ескертіп, белсенді баламаларды ұсын."
+                            if v_fact["is_expired_ad"]
+                            else "\nЕгер суреттегі қаптама мен бренд атауы осы тауарға шынымен сәйкес келсе, "
+                                 "тауар карточкасы экранның жоғарғы жағына бекітілді — дәл осы расталған база мәртебесіне сүйеніп жауап бер "
+                                 "және қажет болса мекеме мәліметтерін нақтылау үшін `search_qmdb_companies` шақыр."
+                        )
                     )
         except Exception as e:
             print(f"[agent_core] photo_visual_match attach error: {type(e).__name__}: {e}")
