@@ -623,6 +623,46 @@ def embed_single_text(text: str, dims: int = EMBED_DIMS, client=None) -> np.ndar
     raise last_err
 
 
+_VERTEX_EMBED_CLIENT = None
+
+
+def _embed_batch_vertex_texts(texts: list[str], dims: int = EMBED_DIMS) -> list[np.ndarray]:
+    """Vertex AI `global/gemini-embedding-2` (AI Studio-мен 100% бірдей 3 072 кеңістік, cosine=0.999993).
+    Тек ірі дельта-синхрон кезінде AI Studio Free Tier 429 шегінен асқанда ғана қолданылады."""
+    global _VERTEX_EMBED_CLIENT
+    from google import genai
+    from google.genai import types as gtypes
+
+    if _VERTEX_EMBED_CLIENT is None:
+        proj = (os.environ.get("PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT") or "momyn-t1").strip()
+        _VERTEX_EMBED_CLIENT = genai.Client(vertexai=True, project=proj, location="global")
+    cfg = gtypes.EmbedContentConfig(output_dimensionality=int(dims))
+    contents = [gtypes.Content(parts=[gtypes.Part.from_text(text=str(t or "").strip())]) for t in texts]
+    last_err = None
+    for attempt in range(4):
+        try:
+            resp = _VERTEX_EMBED_CLIENT.models.embed_content(model=EMBED_MODEL, contents=contents, config=cfg)
+            if len(resp.embeddings) != len(texts):
+                raise ValueError(f"Күтілген вектор саны {len(texts)}, келгені {len(resp.embeddings)}")
+            out = []
+            for e in resp.embeddings:
+                u = _l2_unit(np.asarray(e.values, dtype=np.float32))
+                if u.shape[0] != dims:
+                    raise ValueError(f"Күтілген өлшем {dims}, келгені {u.shape[0]}")
+                out.append(u.astype(np.float16))
+            return out
+        except Exception as e:
+            last_err = e
+            if attempt < 3:
+                time.sleep(min(12.0, 1.2 * (2 ** attempt)))
+                continue
+            if len(texts) > 10:
+                mid = len(texts) // 2
+                return _embed_batch_vertex_texts(texts[:mid], dims=dims) + _embed_batch_vertex_texts(texts[mid:], dims=dims)
+            raise
+    raise last_err
+
+
 def embed_batch_texts(
     texts: list[str],
     dims: int = EMBED_DIMS,
@@ -634,12 +674,13 @@ def embed_batch_texts(
 
     Ескерту: `embedContent` ішіне тізім беруден айырмашылығы — `batchEmbedContents` әр мәтінге
     жеке `EmbedContentRequest` жасайды және жеке-жеке 100% дәл вектор қайтарады (cosine=1.0000).
+    Шағын дельталар тегін AI Studio арқылы өтеді; 429 квотасына тірелсе Vertex AI `global`-ға автоматты ауысады.
     """
     if not texts:
         return []
     key = (api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("INTAKE_GEMINI_API_KEY") or "").strip()
     if not key:
-        raise RuntimeError("GEMINI_API_KEY табылмады")
+        return _embed_batch_vertex_texts(texts, dims=dims)
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBED_MODEL}:batchEmbedContents"
     payload = {
@@ -654,7 +695,8 @@ def embed_batch_texts(
     }
     raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     last_err = None
-    for attempt in range(5):
+    hit_429 = False
+    for attempt in range(3):
         try:
             req = urllib.request.Request(
                 url,
@@ -676,18 +718,27 @@ def embed_batch_texts(
             return out
         except urllib.error.HTTPError as e:
             last_err = e
-            if e.code in (429, 500, 502, 503, 504) and attempt < 4:
-                time.sleep(min(20.0, 1.5 * (2 ** attempt)))
+            if e.code == 429:
+                hit_429 = True
+                break
+            if e.code in (500, 502, 503, 504) and attempt < 2:
+                time.sleep(min(10.0, 1.5 * (2 ** attempt)))
                 continue
             break
         except Exception as e:
             last_err = e
-            if attempt < 4:
-                time.sleep(min(15.0, 1.2 * (2 ** attempt)))
+            if attempt < 2:
+                time.sleep(min(8.0, 1.2 * (2 ** attempt)))
                 continue
             break
 
-    # Егер бүтін бума бір себеппен іркілсе, бір-бірден сақтандыру жолымен 100% аяқтаймыз
+    if hit_429 or os.environ.get("K_SERVICE"):
+        try:
+            return _embed_batch_vertex_texts(texts, dims=dims)
+        except Exception as ve:
+            print(f"[semantic_index] Vertex batch fallback error: {type(ve).__name__}: {str(ve)[:160]}")
+
+    # Егер бүтін бума бір себеппен іркілсе, бір-бірден сақтандыру жолымен аяқтаймыз
     if len(texts) > 1:
         return [embed_single_text(t, dims=dims) for t in texts]
     raise last_err
