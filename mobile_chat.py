@@ -1050,6 +1050,7 @@ def _is_city_only(text: str) -> bool:
 def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
     gate_extra = {}
     gate_icon = ""
+    gate = None
     should_gate = gate_fn is not None or run_agent is None
     if should_gate:
         try:
@@ -1092,6 +1093,7 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         followup=bool(gate.get("is_followup_to_previous")),
                         local_avail=bool(gate.get("asks_local_availability")),
                         filler=bool(gate.get("is_pure_filler")),
+                        photo_pkg=gate.get("photo_packaging") or "",
                         icon=gate.get("chat_icon") or "",
                     )
                 if (
@@ -1137,10 +1139,35 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["is_followup"] = True
                 if gate.get("asks_local_availability"):
                     gate_extra["asks_local_availability"] = True
+                if gate.get("photo_is_unpackaged_dish"):
+                    gate_extra["unpacked_dish_photo"] = True
                 if gate.get("chat_icon"):
                     gate_icon = str(gate["chat_icon"])
         except Exception as e:
             print(f"[mobile_chat] decision gate error: {type(e).__name__}: {e}")
+
+    # Екі деңгейлі визуалды қауіпсіздік (3-кезең):
+    # - Қаптамасыз тағам/торт (unpacked_dish_photo=True) ЕШҚАШАН photo_verify-мен сәйкестендірілмейді!
+    # - Тек зауыттық қаптамасы бар өнім (packaged_branded немесе gate қолжетімсіз) ғана 3072-dim сурет индексінен тексеріледі.
+    if params.get("image") and not gate_extra.get("unpacked_dish_photo") and run_agent is None:
+        gate_pkg = str((gate or {}).get("photo_packaging") or "") if isinstance(gate, dict) else ""
+        should_verify_photo = (
+            bool(isinstance(gate, dict) and gate.get("photo_is_packaged"))
+            or (not isinstance(gate, dict) or not gate.get("ok"))
+            or gate_pkg == ""
+        )
+        if should_verify_photo:
+            try:
+                import semantic_index as _si
+                if _si.is_semantic_index_enabled():
+                    vmatch = _si.search_photo_verify(params["image"], params.get("mime") or "image/jpeg")
+                    if vmatch and vmatch.get("product_id"):
+                        gate_extra["photo_visual_match"] = vmatch
+                        tr = callbacks.get("trace")
+                        if tr:
+                            tr("photo_verify", product_id=vmatch["product_id"], org=vmatch.get("org_key", ""), score=vmatch.get("score", 0.0))
+            except Exception as e:
+                print(f"[mobile_chat] photo_verify error: {type(e).__name__}: {e}")
 
     if run_agent is None:
         from agent_core import run_halal_agent as run_agent

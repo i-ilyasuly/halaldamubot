@@ -7455,6 +7455,130 @@ class TestSemanticIndex3072(unittest.TestCase):
             self.assertIn(b'"ok":true', body_ok)
             m_sync.assert_called_once()
 
+    def test_phase3_photo_verify_merge_preserve_and_margin_safety(self):
+        import numpy as np
+        import org_catalog, semantic_index
+
+        orgs = {
+            "brand-a": {"title": "Brand A", "qmdb_ids": ["1001"], "desc_kz": ["Халал сусын."], "fields": []},
+            "brand-b": {"title": "Brand B", "qmdb_ids": ["1002"], "desc_kz": ["Халал сүт."], "fields": []},
+        }
+        prods = {
+            "p_a": org_catalog.slim_product("p_a", {"org": "brand-a", "name": "Шырын А", "halal": org_catalog.LABELS[0], "qmdb_id": "1001", "photos": ["ph_a"]}),
+            "p_b": org_catalog.slim_product("p_b", {"org": "brand-b", "name": "Сүт Б", "halal": org_catalog.LABELS[0], "qmdb_id": "1002", "photos": ["ph_b"]}),
+        }
+        records = semantic_index.collect_corpus(orgs, prods, [])
+        base_idx, _ = semantic_index.sync_incremental(
+            records, None, embed_fn=lambda t: self._deterministic_vec(t, dims=3072), max_workers=1
+        )
+        self.assertEqual(len(base_idx.meta), 4)
+
+        # 1. merge_photo_vectors adds 2 packaged photo vectors in the same 3072-dim index
+        v_a = self._deterministic_vec("img_brand_a", dims=3072)
+        v_b = self._deterministic_vec("img_brand_b", dims=3072)
+        photo_recs = [
+            semantic_index.build_photo_record_stub("brand-a", {"id": "ph_a", "product": "Шырын А"}, brand_title="Brand A", product_id="p_a", qmdb_ids=["1001"]),
+            semantic_index.build_photo_record_stub("brand-b", {"id": "ph_b", "product": "Сүт Б"}, brand_title="Brand B", product_id="p_b", qmdb_ids=["1002"]),
+        ]
+        unified = semantic_index.merge_photo_vectors(base_idx, photo_recs, {"photo:brand-a:ph_a": v_a, "photo:brand-b:ph_b": v_b})
+        self.assertEqual(len(unified.meta), 6)
+
+        # 2. Text-only incremental sync MUST preserve active packaged photo vectors & prune deleted products
+        prods_after_delete = {"p_a": prods["p_a"]}
+        records2 = semantic_index.collect_corpus(orgs, prods_after_delete, [])
+        synced, stats = semantic_index.sync_incremental(
+            records2, unified, embed_fn=lambda t: self._deterministic_vec(t, dims=3072), max_workers=1
+        )
+        self.assertEqual(stats["preserved_images"], 1)  # ph_a сақталды, өшірілген p_b суреті тазаланды!
+        self.assertEqual(stats["reused_unchanged"], 2)  # org:brand-a мен prod:p_a қайта эмбеддинг жасалмады!
+        self.assertEqual(stats["embedded_delta"], 1)    # тек тауары азайған org:brand-b жаңарды!
+        img_metas = [m for m in synced.meta if m.get("modality") == "image"]
+        self.assertEqual([m["product_id"] for m in img_metas], ["p_a"])
+
+        # 3. search_photo_verify matches exact packaged product and REJECTS ambiguous close two-brand match
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_a):
+            hit = semantic_index.search_photo_verify(b"fake_jpg", "image/jpeg", index=unified)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["product_id"], "p_a")
+        self.assertEqual(hit["org_key"], "brand-a")
+
+        # Екі бөлек брендтің ортасындағы күмәнді вектор -> min_margin бұғаттауы тиіс (0% жалған халал!)
+        ambig = (v_a.astype(np.float32) + v_b.astype(np.float32))
+        ambig = (ambig / np.linalg.norm(ambig)).astype(np.float16)
+        with mock.patch("semantic_index.embed_image_bytes", return_value=ambig):
+            rejected = semantic_index.search_photo_verify(b"fake_jpg", "image/jpeg", min_score=0.50, min_margin=0.05, index=unified)
+        self.assertIsNone(rejected)
+
+    def test_phase3_decision_gate_photo_packaging_and_unpacked_safety(self):
+        from types import SimpleNamespace
+        import decision_engine, mobile_chat
+
+        def _fake_decisions(blocks, questions, enabled_fn=None):
+            self.assertIn("photo_packaging", questions)
+            return {
+                "scope": SimpleNamespace(choice="halal_domain", confidence=0.98, probabilities={"halal_domain": 0.98}),
+                "is_on_topic": SimpleNamespace(noul=0.97),
+                "allow_fatwa": SimpleNamespace(noul=0.1),
+                "user_frustration": SimpleNamespace(score=0.0, confidence=0.9),
+                "route": SimpleNamespace(choice="product_check", confidence=0.9),
+                "food_category": SimpleNamespace(choice="none", confidence=0.9),
+                "is_broad_category": SimpleNamespace(noul=0.1),
+                "needs_contrast_examples": SimpleNamespace(noul=0.1),
+                "complexity": SimpleNamespace(choice="standard", confidence=0.9),
+                "asks_local_availability": SimpleNamespace(noul=0.2),
+                "is_pure_filler": SimpleNamespace(noul=0.01),
+                "photo_relevance": SimpleNamespace(choice="halal_food_photo", confidence=0.96),
+                "photo_packaging": SimpleNamespace(choice="unpackaged_food", confidence=0.94),
+            }
+
+        with mock.patch("decision_engine._run_decisions", side_effect=_fake_decisions):
+            g = decision_engine.gate_mobile_request("Бұл торт халал ма?", image_bytes=b"\xff\xd8\xff\xe0CAKE", image_mime="image/jpeg")
+        self.assertTrue(g["ok"])
+        self.assertTrue(g["allowed"])
+        self.assertEqual(g["photo_packaging"], "unpackaged_food")
+        self.assertTrue(g["photo_is_unpackaged_dish"])
+        self.assertFalse(g["photo_is_packaged"])
+
+        # mobile_chat._run: unpacked_dish_photo=True кезінде search_photo_verify ЕШҚАШАН шақырылмауы тиіс!
+        captured = {}
+        def _fake_agent(**kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(rich_html="<blockquote>⚠️</blockquote>", fallback_html="⚠️", plain_summary="⚠️", stopped=False, items=[], products=[], model_used="test")
+
+        params = {"text": "Бұл торт халал ма?", "lang": "kz", "location": None, "history": [], "city": "Алматы", "image": b"\xff\xd8\xff\xe0CAKE", "mime": "image/jpeg"}
+        with mock.patch("semantic_index.search_photo_verify") as m_pv:
+            mobile_chat._run(params, _fake_agent, gate_fn=lambda **_: g)
+            m_pv.assert_not_called()
+        self.assertTrue(captured.get("unpacked_dish_photo"))
+        self.assertNotIn("photo_visual_match", captured)
+
+    def test_phase3_mobile_identify_visual_fallback(self):
+        import base64
+        import mobile_identify
+
+        img_b64 = base64.b64encode(b"\xff\xd8\xff\xe0PACKAGED").decode("ascii")
+        idx = mobile_identify.build_index([
+            {"k": "c_777", "data": {"title": "«Алтын Дән»", "legal_name": "ЖШС Алтын Дән", "status": "active", "certificate_expires_iso": "2028-01-01"}},
+        ])
+        fake_seen = {
+            "is_product": True, "brand": "", "other_names": [], "product": "",
+            "maker_printed": "", "maker_known": "", "halal_mark": "none", "confidence": 0.4,
+        }
+        status, payload = mobile_identify.handle(
+            db=None,
+            data={"image_b64": img_b64, "image_mime": "image/jpeg"},
+            look_fn=lambda *_: fake_seen,
+            load_fn=lambda *_: (idx, {}),
+            admit_fn=lambda *_: True,
+            today="2027-01-02",
+            studied_fn=lambda *_: None,
+            screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": False, "photo_side": "front_brand", "readability": 2.0, "halal_mark": "none"},
+            photo_verify_fn=lambda *_: {"product_id": "p_777", "org_key": "altyn-dan", "qmdb_ids": ["777"], "score": 0.91},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["match"], "visual")
+        self.assertEqual(payload["item"]["id"], "c_777")
+
 
 if __name__ == '__main__':
     unittest.main()

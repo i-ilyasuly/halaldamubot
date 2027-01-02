@@ -261,7 +261,7 @@ def _same_org(item, org):
     return bool(item) and org_catalog.org_of(item["id"]) == org
 
 
-def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None, screen_fn=None):
+def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None, screen_fn=None, photo_verify_fn=None):
     """-> (status, payload)."""
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
@@ -342,6 +342,45 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
         row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in (f"c_{brand['qmdb_id']}", brand["qmdb_id"])), None)
         if row:
             match, item = "brand", _public(row, today)
+
+    # 3-кезең: 3072-dim қаптамалы сурет резерві (photo_verify) — мәтін/бренд оқылмай қалса визуалды түрде таниды.
+    photo_side = (screen or {}).get("photo_side", "") if isinstance(screen, dict) else ""
+    if (
+        seen["is_product"]
+        and (match == "none" or not brand)
+        and photo_side not in ("ingredients_back", "blurry", "not_product")
+        and (photo_verify_fn is not None or look_fn is None)
+    ):
+        try:
+            vmatch = None
+            if photo_verify_fn is not None:
+                vmatch = photo_verify_fn(image, mime)
+            else:
+                import semantic_index as _si
+                if _si.is_semantic_index_enabled():
+                    vmatch = _si.search_photo_verify(image, mime)
+            if isinstance(vmatch, dict) and vmatch.get("product_id"):
+                qids = [str(q).replace("c_", "") for q in (vmatch.get("qmdb_ids") or []) if str(q).strip()]
+                if match == "none" and qids:
+                    qid_set = set(qids) | {f"c_{q}" for q in qids}
+                    row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in qid_set), None)
+                    if row:
+                        match, item = "visual", _public(row, today)
+                if not brand:
+                    import org_catalog
+                    if org_catalog.ready():
+                        p = (org_catalog._S.get("products") or {}).get(str(vmatch["product_id"]))
+                        if p and not org_catalog._is_hidden_product(p):
+                            org = (org_catalog._S.get("orgs") or {}).get(p.get("o") or "") or {}
+                            brand = org_catalog.brand_check(
+                                qids[0] if qids else "",
+                                org.get("t") or p.get("o") or "",
+                                p.get("n") or "",
+                                today=today,
+                            )
+        except Exception as e:
+            print(f"[identify] photo_verify error: {type(e).__name__}: {e}")
+
     extra = {}
     if screen:
         extra["screen"] = {

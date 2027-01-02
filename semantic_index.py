@@ -979,14 +979,33 @@ def sync_incremental(
     max_workers: int = 4,
     checkpoint_every: int = 0,
     checkpoint_cb: Optional[Callable[[SemanticIndex, dict], None]] = None,
+    preserve_existing_images: bool = True,
 ) -> tuple[SemanticIndex, dict]:
-    """Корпусты бұрынғы индекспен салыстырып, ТЕК жаңа немесе өзгерген жазбаларды ғана векторизациялайды."""
+    """Корпусты бұрынғы индекспен салыстырып, ТЕК жаңа немесе өзгерген жазбаларды ғана векторизациялайды.
+
+    `preserve_existing_images=True`: мәтіндік дельта-синхрон кезінде бұрын салынған `photo_verify`
+    (`modality="image"`) векторларын жоғалтпай сақтайды (тек өшірілген тауарлардікін ғана тазалайды).
+    """
     can_reuse = existing is not None and existing.is_compatible(model=model, dims=dims, schema_version=SCHEMA_VERSION)
 
     reusable_rows = {}
+    preserved_images: list[tuple[dict, np.ndarray]] = []
     if can_reuse:
+        active_prod_ids = {r.get("product_id") for r in corpus_records if r.get("product_id")}
+        active_org_keys = {r.get("org_key") for r in corpus_records if r.get("org_key")}
+        incoming_ids = {r["vec_id"] for r in corpus_records}
         for idx, m in enumerate(existing.meta):
             reusable_rows[m["vec_id"]] = (m["content_hash"], existing.matrix[idx])
+            if (
+                preserve_existing_images
+                and m.get("modality") == "image"
+                and m["vec_id"] not in incoming_ids
+            ):
+                pid_m = m.get("product_id") or ""
+                ok_m = m.get("org_key") or ""
+                still_alive = (pid_m in active_prod_ids) if pid_m else (ok_m in active_org_keys)
+                if still_alive or not active_prod_ids:
+                    preserved_images.append((dict(m), existing.matrix[idx]))
 
     to_embed = []
     reused_count = 0
@@ -1000,8 +1019,8 @@ def sync_incremental(
 
     removed_count = 0
     if can_reuse:
-        current_ids = {r["vec_id"] for r in corpus_records}
-        removed_count = sum(1 for vid in reusable_rows if vid not in current_ids)
+        kept_ids = {r["vec_id"] for r in corpus_records} | {m["vec_id"] for m, _ in preserved_images}
+        removed_count = sum(1 for vid in reusable_rows if vid not in kept_ids)
 
     fresh_vectors: dict[str, np.ndarray] = {}
     if to_embed:
@@ -1010,7 +1029,7 @@ def sync_incremental(
                 for i, rec in enumerate(to_embed, 1):
                     fresh_vectors[rec["vec_id"]] = np.asarray(embed_fn(rec["embed_input"]), dtype=np.float16)
                     if checkpoint_every and checkpoint_cb and i % checkpoint_every == 0:
-                        partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                        partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model, preserved_images=preserved_images)
                         checkpoint_cb(partial, {"embedded_so_far": i, "total_to_embed": len(to_embed)})
             else:
                 done_cnt = 0
@@ -1021,7 +1040,7 @@ def sync_incremental(
                         fresh_vectors[vid] = np.asarray(fut.result(), dtype=np.float16)
                         done_cnt += 1
                         if checkpoint_every and checkpoint_cb and done_cnt % checkpoint_every == 0:
-                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model, preserved_images=preserved_images)
                             checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
         else:
             bfn = embed_batch_fn or (lambda chunk_txts: embed_batch_texts(chunk_txts, dims=dims))
@@ -1037,7 +1056,7 @@ def sync_incremental(
                     done_cnt += len(batch)
                     if checkpoint_every and checkpoint_cb and (done_cnt - last_cp) >= checkpoint_every:
                         last_cp = done_cnt
-                        partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                        partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model, preserved_images=preserved_images)
                         checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
             else:
                 with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -1050,13 +1069,14 @@ def sync_incremental(
                         done_cnt += len(batch)
                         if checkpoint_every and checkpoint_cb and (done_cnt - last_cp) >= checkpoint_every:
                             last_cp = done_cnt
-                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model, preserved_images=preserved_images)
                             checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
 
-    final_index = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+    final_index = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model, preserved_images=preserved_images)
     stats = {
         "total_records": len(final_index.meta),
         "reused_unchanged": reused_count,
+        "preserved_images": len(preserved_images),
         "embedded_delta": len(fresh_vectors),
         "removed_stale": removed_count,
         "dims": dims,
@@ -1073,6 +1093,7 @@ def _assemble_index(
     *,
     dims: int,
     model: str,
+    preserved_images: list = (),
 ) -> SemanticIndex:
     kept_meta = []
     rows = []
@@ -1095,8 +1116,94 @@ def _assemble_index(
             "photo_ids": list(rec.get("photo_ids") or []),
             "content_hash": rec["content_hash"],
         })
+    for m_img, vec_img in preserved_images or ():
+        rows.append(np.asarray(vec_img, dtype=np.float16))
+        kept_meta.append(m_img)
     mat = np.vstack(rows).astype(np.float16) if rows else np.zeros((0, dims), dtype=np.float16)
     return SemanticIndex(mat, kept_meta, model=model, dims=dims)
+
+
+def merge_photo_vectors(
+    base_index: SemanticIndex,
+    photo_records: list[dict],
+    photo_vectors: dict[str, np.ndarray],
+) -> SemanticIndex:
+    """Қолданыстағы мәтіндік `SemanticIndex`-ке бекітілген қаптамалы (`packaged`) сурет векторларын біріктіреді."""
+    kept_meta = []
+    rows = []
+    # Бұрынғы мәтін векторларын толық сақтаймыз (фото векторларын жаңа жиынмен алмастырамыз)
+    for i, m in enumerate(base_index.meta):
+        if m.get("modality") == "image":
+            continue
+        kept_meta.append(dict(m))
+        rows.append(base_index.matrix[i])
+    for rec in photo_records:
+        vid = rec["vec_id"]
+        vec = photo_vectors.get(vid)
+        if vec is None:
+            continue
+        rows.append(np.asarray(vec, dtype=np.float16))
+        kept_meta.append({
+            "vec_id": vid,
+            "kind": "photo",
+            "modality": "image",
+            "org_key": rec.get("org_key", ""),
+            "product_id": rec.get("product_id", ""),
+            "qmdb_ids": list(rec.get("qmdb_ids") or []),
+            "photo_ids": [rec["photo_id"]] if rec.get("photo_id") else list(rec.get("photo_ids") or []),
+            "content_hash": rec["content_hash"],
+        })
+    mat = np.vstack(rows).astype(np.float16) if rows else np.zeros((0, base_index.dims), dtype=np.float16)
+    return SemanticIndex(mat, kept_meta, model=base_index.model, dims=base_index.dims)
+
+
+def search_photo_verify(
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    *,
+    top_k: int = 5,
+    min_score: float = 0.78,
+    min_margin: float = 0.04,
+    index: Optional[SemanticIndex] = None,
+) -> Optional[dict]:
+    """Қаптамалы тауар суретін `photo_verify` (`modality="image"`) кеңістігінен іздейді.
+
+    Қауіпсіздік қағидасы:
+      - Тек `packaged` зауыттық қаптама суреттері ғана `modality="image"` индексінде жатады.
+      - Егер екі түрлі мекеменің ұпайы бір-біріне тым жақын болса (`margin < min_margin`),
+        жалған халал қаупін болдырмау үшін None қайтарады.
+    """
+    if not image_bytes:
+        return None
+    idx = index if index is not None else get_live_index()
+    if idx is None:
+        return None
+    # Индексте кемінде 1 сурет векторы бар-жоғын жылдам тексереміз
+    if not any(m.get("modality") == "image" for m in idx.meta):
+        return None
+    try:
+        qvec_f16 = embed_image_bytes(image_bytes, mime_type=mime_type or "image/jpeg")
+        qvec = _l2_unit(qvec_f16.astype(np.float32))
+    except Exception as e:
+        print(f"[semantic_index] search_photo_verify embed error: {type(e).__name__}: {str(e)[:160]}")
+        return None
+
+    hits = idx.search(qvec, kind="photo", modality="image", top_k=max(top_k, 5), min_score=min_score)
+    if not hits:
+        return None
+    top1 = hits[0]
+    other_org = next((h for h in hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
+    if other_org is not None and (top1["score"] - other_org["score"]) < float(min_margin):
+        return None
+    return {
+        "org_key": top1.get("org_key", ""),
+        "product_id": top1.get("product_id", ""),
+        "qmdb_ids": list(top1.get("qmdb_ids") or []),
+        "photo_ids": list(top1.get("photo_ids") or []),
+        "score": top1["score"],
+        "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
+        "candidates": hits[:top_k],
+    }
 
 
 def fuse_rrf(lexical_ids: list[str], semantic_ids: list[str], *, k: int = 60, limit: int = 12) -> list[str]:

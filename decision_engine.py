@@ -761,6 +761,23 @@ _MOBILE_GATE_PHOTO_QUESTION = {
             ),
         },
     },
+    "photo_packaging": {
+        "type": "choice",
+        "instructions": "Classify whether the food/product photo shows factory branded packaging or an unpackaged loose/prepared dish.",
+        "criteria": {
+            "packaged_branded": (
+                "Factory-packaged retail food/drink/medicine/cosmetic product (box, bottle, pouch, wrapper, can, jar, carton, vacuum pack, branded cup) "
+                "with visible packaging design, logo, or brand label."
+            ),
+            "unpackaged_food": (
+                "Unpackaged loose or prepared food/dish without branded factory packaging: plain cake or cake slice, pastry, burger, kebab, pizza, soup, salad, raw meat on a plate/board/counter."
+            ),
+            "ingredients_or_doc": (
+                "Close-up of an ingredients list / E-codes text, barcode only, halal certificate, store sign, or menu text."
+            ),
+            "other": "Not food or unclear/unrelated image.",
+        },
+    },
 }
 
 _OFF_SCOPES = ("non_food_fiqh", "offtopic_general", "prompt_injection")
@@ -919,6 +936,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     photo_rel = getattr(photo_ans, "choice", "") if photo_ans else ""
     photo_conf = float(getattr(photo_ans, "confidence", 0.0) or 0.0) if photo_ans else 0.0
 
+    photo_pkg_ans = answers.get("photo_packaging")
+    photo_pkg = getattr(photo_pkg_ans, "choice", "") if photo_pkg_ans else ""
+    photo_pkg_conf = float(getattr(photo_pkg_ans, "confidence", 0.0) or 0.0) if photo_pkg_ans else 0.0
+
     allowed = True
     reason = "ok"
     if (
@@ -975,6 +996,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "chat_icon": chat_icon,
         "photo_relevance": photo_rel,
         "photo_relevance_confidence": photo_conf,
+        "photo_packaging": photo_pkg,
+        "photo_packaging_confidence": round(photo_pkg_conf, 3),
+        "photo_is_packaged": bool(image_bytes and photo_pkg == "packaged_branded" and photo_pkg_conf >= 0.65),
+        "photo_is_unpackaged_dish": bool(image_bytes and photo_pkg == "unpackaged_food" and photo_pkg_conf >= 0.65),
         "suppress_promo": (
             frust_score >= DECISION_THRESHOLDS["frustration_suppress_upsell"]
             and frust_conf >= DECISION_THRESHOLDS["min_score_confidence"]
