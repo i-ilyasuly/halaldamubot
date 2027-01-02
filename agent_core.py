@@ -2279,8 +2279,8 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
                         ranked_cards.append((1 if c.get("photos") else 0, float(h.get("score") or 0.0), c))
                         seen_ids.add(pid)
                         org_counts[ok] = org_counts.get(ok, 0) + 1
-                    # Дәл семантикалық ұпай басым (тек ~0.016 тең деңгейде ғана фотосы бар өнім жоғары тұрады)
-                    ranked_cards.sort(key=lambda x: (round(x[1] * 60) / 60, x[0], x[1]), reverse=True)
+                    # Дәл семантикалық ұпай басым; фотосы бар өнімге тек шағын (+0.008) басымдық беріледі
+                    ranked_cards.sort(key=lambda x: (x[1] + (0.008 if x[0] else 0.0), x[1]), reverse=True)
         except Exception as se:
             print(f"[agent_core] context products semantic error: {type(se).__name__}: {se}")
 

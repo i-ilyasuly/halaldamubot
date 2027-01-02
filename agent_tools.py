@@ -1043,15 +1043,116 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         include_nw = cat_key in NATIONWIDE_PRODUCT_CATEGORIES
         items = _search_by_category(cat_key, city_stems=city_stems, active_only=True, limit=500, include_nationwide=include_nw)
         items = [i for i in items if "Белсенді" in str(i.get("status") or "")]  # базадағы белгі ескірсе де, бүгінгі күнмен есептелген мәртебе шешеді
+
+        # Жүйелі семантикалық тексеріс: нақты тағам/өнім сұралғанда («бургер», «суши», «пицца», «рамен», «торт» т.б.)
+        # 3072-dim зерттелген мәзір индексі арқылы дәл сол тағам бар орындарды растап, мәзірінде мүлде жоқ орындарды (мыс. BAUYRDAQ) сүземіз!
+        _BROAD_PLACE_CATS = {
+            "кафе", "ресторан", "мейрамхана", "дәмхана", "дүкен", "магазин", "өндіруші",
+            "catering", "store", "all_places", "fastfood", "фастфуд", "еда", "тамақ",
+        }
+        matched_dishes_by_org: dict[str, list[str]] = {}
+        org_specialty_by_org: dict[str, list[str]] = {}
+        is_specific_dish = bool(clean_cat) and clean_cat.lower().strip() not in _BROAD_PLACE_CATS
+        if is_specific_dish and items:
+            try:
+                import org_catalog
+                import semantic_index as _si
+                if org_catalog.ready() and _si.is_semantic_index_enabled():
+                    idx = _si.get_live_index()
+                    qvec = _si.embed_query(clean_cat) if idx is not None else None
+                    if idx is not None and qvec is not None:
+                        # Қаладағы барлық үміткер мекемелерді (соның ішінде басқа санаттағы дәмханаларды да) жинаймыз
+                        pool_items = list(items)
+                        if city_stems and cat_key in (DINING_SUBCATEGORIES | {"catering"}):
+                            seen_ids = {str(x.get("id") or "") for x in pool_items}
+                            for extra_it in _search_by_category("catering", city_stems=city_stems, active_only=True, limit=200):
+                                eid = str(extra_it.get("id") or "")
+                                if eid and eid not in seen_ids and "Белсенді" in str(extra_it.get("status") or ""):
+                                    pool_items.append(extra_it)
+                                    seen_ids.add(eid)
+                        cand_org_keys = {}
+                        for it in pool_items:
+                            ok = org_catalog.org_of(it.get("id"))
+                            if ok and ok not in cand_org_keys:
+                                cand_org_keys[ok] = it
+                        if cand_org_keys:
+                            hits = idx.search(
+                                qvec,
+                                kind="product",
+                                modality="text",
+                                org_keys=set(cand_org_keys.keys()),
+                                top_k=80,
+                                min_score=0.56,
+                            )
+                            prods_map = org_catalog._S.get("products") or {}
+                            best_score_by_org: dict[str, float] = {}
+                            for h in hits:
+                                pid = str(h.get("product_id") or "")
+                                p = prods_map.get(pid)
+                                if not p or org_catalog._is_hidden_product(p):
+                                    continue
+                                ok = str(p.get("o") or h.get("org_key") or "")
+                                if not ok:
+                                    continue
+                                sc = float(h.get("score") or 0.0)
+                                if sc > best_score_by_org.get(ok, 0.0):
+                                    best_score_by_org[ok] = sc
+                                pname = str(p.get("n") or "").strip()
+                                if pname:
+                                    lst = matched_dishes_by_org.setdefault(ok, [])
+                                    if pname not in lst and len(lst) < 4:
+                                        lst.append(pname)
+                            if best_score_by_org:
+                                # Нақты тағамы расталған орындарды 1-кезекке қоямыз;
+                                # мәзірі зерттелген (>=5 тауар), бірақ сұралған тағамы МҮЛДЕ жоқ орындарды сүзіп тастаймыз!
+                                verified_items = []
+                                unstudied_items = []
+                                seen_verified_orgs = set()
+                                for ok, _sc in sorted(best_score_by_org.items(), key=lambda kv: kv[1], reverse=True):
+                                    if ok in cand_org_keys and ok not in seen_verified_orgs:
+                                        verified_items.append(cand_org_keys[ok])
+                                        seen_verified_orgs.add(ok)
+                                for it in items:
+                                    ok = org_catalog.org_of(it.get("id"))
+                                    if ok and ok in seen_verified_orgs:
+                                        continue
+                                    # Зерттелген мәзірі бар (>=5 өнім) бірақ сұралған тағамы табылмаған орынды алып тастаймыз
+                                    if ok and org_catalog.org_product_count(ok) >= 5:
+                                        continue
+                                    unstudied_items.append(it)
+                                items = verified_items + unstudied_items
+                            # Әр мекеменің негізгі бағытын (visual_tags) қосымша береміз
+                            vsum = _si.get_org_visual_summaries() or {}
+                            for ok in cand_org_keys:
+                                tags = (vsum.get(ok) or {}).get("top_tags") or []
+                                if tags:
+                                    org_specialty_by_org[ok] = [str(t) for t in tags[:3] if t]
+            except Exception as _se:
+                print(f"[agent_tools] search_by_category semantic verify error: {type(_se).__name__}: {_se}")
+
         items[:5] = [_only_in_city(i, city_stems) for i in items[:5]]
         ctx.record_items_hints(items[:5], category=cat_key)
+        compact_items = []
+        for i in items[:min(safe_lim, 5)]:
+            ci = _compact_item(i)
+            try:
+                import org_catalog
+                ok = org_catalog.org_of(i.get("id")) if org_catalog.ready() else None
+                if ok:
+                    if matched_dishes_by_org.get(ok):
+                        ci["matched_dishes"] = matched_dishes_by_org[ok]
+                    if org_specialty_by_org.get(ok):
+                        ci["specialty"] = org_specialty_by_org[ok]
+            except Exception:
+                pass
+            compact_items.append(ci)
         res = {
             "category_key": cat_key,
             "city": clean_city,
             "total_found": len(items),  # толық саны: бұрын көрсетілген бесеуі «барлығы бесеу» болып айтылатын
-            "shown_count": len(items[:min(safe_lim, 5)]),
+            "shown_count": len(compact_items),
             "numbered_buttons_attached": len(items) >= 2,
-            "items": [_compact_item(i) for i in items[:min(safe_lim, 5)]],
+            "items": compact_items,
         }
         if cat_key in DINING_SUBCATEGORIES and not items and city_stems:
             fallback_cafes = [
