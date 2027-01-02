@@ -226,7 +226,7 @@ export function DoubleTapLike({
   );
 
   return (
-    <GestureDetector gesture={tap}>
+    <GestureDetector gesture={tap} touchAction="pan-y">
       <View
         collapsable={false}
         pointerEvents={lockSelect ? 'box-only' : 'auto'}

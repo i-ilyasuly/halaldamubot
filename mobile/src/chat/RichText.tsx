@@ -16,7 +16,7 @@ import { STATUS } from '../theme/status';
 import { TINTS } from '../theme/tiles';
 import { useTheme } from '../theme/useTheme';
 import { font } from '../theme/fonts';
-import { ANY_MARK, kindAfter, LEADING_RICH, MARK_CHAR, RICH_ICON_MAP, RichIconMeta, SOURCE_MARK, statusLead, wholeStatus } from './marks';
+import { ANY_MARK, kindAfter, LEADING_RICH, LEADING_STATUS, MARK_CHAR, RICH_ICON_MAP, RichIconMeta, SOURCE_MARK, STATUS_ICON_MAP, statusLead, wholeStatus } from './marks';
 import { CELL, gapBetween, gridOf, HEAD, LIST, statusWidth } from './answerStyle';
 import { useSelectable } from './DoubleTapLike';
 import { useTextSize } from './textSize';
@@ -163,16 +163,18 @@ function extractLeadingRich(nodes: (Node | string)[], descendP = false): { meta:
     const k = nodes[i];
     if (typeof k === 'string') {
       if (!k.trim()) continue;
-      const m = LEADING_RICH.exec(k);
+      const mRich = LEADING_RICH.exec(k);
+      const mStat = !mRich && descendP ? LEADING_STATUS.exec(k) : null;
+      const m = mRich ?? mStat;
       if (!m) return null;
-      const meta = RICH_ICON_MAP[m[1]];
+      const meta = mRich ? RICH_ICON_MAP[m[1]] : STATUS_ICON_MAP[m[1]];
       if (!meta) return null;
       const tail = k.slice(m[0].length);
       const rest = [...nodes.slice(0, i), ...(tail ? [tail] : []), ...nodes.slice(i + 1)];
       return { meta, rest };
     }
     if (LEAD_WRAP.has(k.tag) || (descendP && k.tag === 'p')) {
-      const inner = extractLeadingRich(k.children, false);
+      const inner = extractLeadingRich(k.children, descendP && k.tag !== 'p');
       if (!inner) return null;
       const hasContent = inner.rest.some((x) => (typeof x === 'string' ? x.length > 0 : true));
       const rest = [...nodes.slice(0, i), ...(hasContent ? [{ ...k, children: inner.rest }] : []), ...nodes.slice(i + 1)];

@@ -47,8 +47,15 @@ export const RICH_ICON_MAP: Record<string, RichIconMeta> = {
   '💊': { glyph: 'pill', tint: 'teal' },
 };
 
+export const STATUS_ICON_MAP: Record<string, RichIconMeta> = {
+  '✅': { glyph: 'verify-bold', tint: 'green' },
+  '⚠': { glyph: 'danger-bold', tint: 'amber' },
+  '❌': { glyph: 'close-circle-bold', tint: 'red' },
+};
+
 const RICH_ALT = Object.keys(RICH_ICON_MAP).join('|');
 export const LEADING_RICH = new RegExp(`^\\s*(${RICH_ALT})\\uFE0F?[ \\u00a0]*`, 'u');
+export const LEADING_STATUS = /^\s*(✅|❌|⚠)\uFE0F?[ \u00a0]*/u;
 export const ANY_MARK = new RegExp(`(✅|❌|⚠|${RICH_ALT})\\uFE0F?[ \\u00a0]*`, 'u');
 const WORDS: [StatusKind, RegExp][] = [
   ['active', /^(белсенді|жарамды|активен|действу|действителен)/i],

@@ -7018,6 +7018,75 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             self.assertFalse(agent_core._is_safe_dialog_only("бургер", route="dialog_only"))
             self.assertFalse(agent_core._is_safe_dialog_only("Неге қара суға сертификат бермейді?", route="dialog_only"))
 
+    def test_bio_man_global_fallback_packaging_and_specialty_filter(self):
+        """«Био ман» жалған брендке түспей BioHAYAT Bio Man-ды табады, 120 капсул сәйкеседі, Hani 1/7 боксы бургер болмайды."""
+        import db_core, org_catalog
+
+        saved_s = dict(org_catalog._S)
+        saved_by_id = db_core.CACHE.get("companies_by_id")
+        try:
+            db_core.CACHE["companies_by_id"] = {
+                "19071": {"id": "19071", "title": "«BioHAYAT»", "certificate_expires_iso": "2027-12-01"},
+                "19072": {"id": "19072", "title": "«Bio Food KZ»", "certificate_expires_iso": "2027-03-18"},
+                "19073": {"id": "19073", "title": "«Hani»", "certificate_expires_iso": "2027-12-01"},
+            }
+            orgs = {
+                "bio-food-kz": org_catalog.slim_org("bio-food-kz", {"title": "Bio Food KZ", "qmdb_ids": ["19072"], "desc_kz": ["Сүт зауыты."], "fields": [{"name": "Басқа атаулары", "value": "Био"}]}),
+                "biohayat-almaty": org_catalog.slim_org("biohayat-almaty", {"title": "BioHAYAT", "qmdb_ids": ["19071"], "desc_kz": ["Биоқоспалар."], "fields": []}),
+                "hani": org_catalog.slim_org("hani", {"title": "Hani", "qmdb_ids": ["19073"], "desc_kz": ["Кондитерлік."], "fields": [{"name": "Не сатады", "value": "Торт, макарон, десерт"}]}),
+            }
+            prods = {
+                "bm": org_catalog.slim_product("bm", {"org": "biohayat-almaty", "name": "BioHAYAT “Bio Man” в капсулах", "weight": "", "category": "БАД", "halal": org_catalog.LABELS[0], "qmdb_id": "19071", "photos": ["https://example.com/bm.jpg"]}),
+                "om": org_catalog.slim_product("om", {"org": "biohayat-almaty", "name": "BioHayat Kids OMEGA 3-6-9", "weight": "", "category": "БАД", "halal": org_catalog.LABELS[0], "qmdb_id": "19071", "photos": ["https://example.com/om.jpg"]}),
+                "h1": org_catalog.slim_product("h1", {"org": "hani", "name": "brunch box № 7 Burger Collection", "category": "Бранч", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+                "h2": org_catalog.slim_product("h2", {"org": "hani", "name": "Медовик торт", "category": "Торт", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+                "h3": org_catalog.slim_product("h3", {"org": "hani", "name": "Наполеон торт", "category": "Торт", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+                "h4": org_catalog.slim_product("h4", {"org": "hani", "name": "Красный бархат торт", "category": "Торт", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+                "h5": org_catalog.slim_product("h5", {"org": "hani", "name": "Фисташковый рулет", "category": "Десерт", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+                "h6": org_catalog.slim_product("h6", {"org": "hani", "name": "Круассан ягодный", "category": "Десерт", "halal": org_catalog.LABELS[0], "qmdb_id": "19073"}),
+            }
+            org_catalog._install(orgs, prods)
+
+            # 1) «Био ман»: Bio Food KZ-ке қамалмай, бүкіл базадан BioHAYAT Bio Man табылады
+            res, cards = org_catalog.look("Био ман", "kz")
+            self.assertEqual([c["id"] for c in cards], ["bm"])
+            self.assertEqual(res["products"][0]["company"], "BioHAYAT")
+
+            # 2) Суреттен «BioHAYAT Bio Man 120 капсул» -> капсул/капсулах және 120 саны сәйкеседі
+            hits = org_catalog.find("BioHAYAT Bio Man 120 капсул", ["biohayat-almaty"])
+            self.assertEqual([p["i"] for p in hits], ["bm"])
+
+            # 3) Hani кондитерлігінде 6 тауар ішінде 1-ақ Burger Collection -> search_blob-қа «burger» кірмейді
+            self.assertNotIn("burger", org_catalog.org_search_blob("19073"))
+            self.assertIn("торт", org_catalog.org_search_blob("19073"))
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            db_core.CACHE["companies_by_id"] = saved_by_id
+
+    def test_instant_filler_and_photo_queried_products(self):
+        """«Ммм»/«Аае» LLM-сіз лезде жауап қайтарады, ал суретте queried_products дәл өнімді таңдайды."""
+        from types import SimpleNamespace
+        import agent_core, mobile_chat
+
+        res = mobile_chat._run({"text": "Ммм", "lang": "kz", "city": "Қарағанды", "history": [], "location": None, "image": None, "mime": "", "audio": None, "audio_mime": "", "source": "text"}, run_agent=None)
+        self.assertEqual(res.model_used, "filler-fast")
+        self.assertEqual(res.tools_called, [])
+        self.assertNotIn("дұрыс айтасыз", res.plain_summary.lower())
+        self.assertNotIn("уағалейкум", res.plain_summary.lower())
+
+        ctx = SimpleNamespace(
+            products=[
+                {"id": "om", "org": "biohayat-almaty", "name": "BioHayat Kids OMEGA 3-6-9", "photos": ["u1"]},
+                {"id": "bm", "org": "biohayat-almaty", "name": "BioHAYAT “Bio Man” в капсулах", "photos": ["u2"]},
+            ],
+            queried_products=["BioHAYAT Bio Man 120 капсул"],
+            queried_companies=[],
+            last_items=[],
+        )
+        agent_core._maybe_attach_photo_product(ctx, "BioHAYAT компаниясы сертификатты.", "")
+        self.assertEqual([p["id"] for p in ctx.products], ["bm"])
+
 
 if __name__ == '__main__':
     unittest.main()

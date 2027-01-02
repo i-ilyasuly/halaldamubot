@@ -66,6 +66,7 @@ for _to, _words in {
     "pechen": "cookie cookies печенье печеньесі печеньелері", "limonad": "лимонад лимонады lemonade сусын сусыны напиток газировка soda drink", "iogur": "йогурт йогурты yogurt yoghurt", "mak": "макарон", "testo": "қамыр қамыры тесто", "sosis": "сосиска сосискасы сосиски", "file": "филе филесі", "smes": "ассорти набор",
     "muka": "ұн ұны ұндары flour мука муки мукой мучной", "tosap": "тосап тосабы варенье варенья джем jam", "pirog": "бәліш бәліші бәліштері пирог пироги пирогов pie", "konfe": "кәмпит кәмпиті кәмпиттері конфета конфеты конфет candy",
     "shoko": "шоколад шоколады шоколадтары chocolate", "kimiz": "қымыз қымызы кумыс", "kotle": "котлет котлеті котлеттері котлета котлеты", "naget": "наггетс наггетсі наггетстері наггетсы nugget nuggets", "tvoro": "сүзбе сүзбесі творог творога",
+    "kapsu": "капсула капсулы капсул капсулах капсулада capsule capsules", "table": "таблетка таблетки таблеток таблетках tablet tablets", "poros": "порошок порошка порошке порошки powder",
 }.items():
     _SAME[_to] = _words
 _STOP = """халал халалма халяль харам ба ма ме бе па пе бар жоқ бола болады ма осы мына мынау анау қандай қайсы қалай неге неше қанша тұрады бағасы кім қайда қашан туралы айтшы айтып берші берші маған
@@ -168,22 +169,21 @@ def _install(orgs, products):
                     if k not in short_orgs[ws[0]]:
                         short_orgs[ws[0]].append(k)
     prod_cats = {}
-    prod_words = {}
+    prod_word_counts = {}
+    prod_org_totals = {}
     for p in products.values():
         if _is_hidden_product(p):
             continue
         org_k = p["o"]
+        prod_org_totals[org_k] = prod_org_totals.get(org_k, 0) + 1
         cat = (p.get("c") or "").strip()
         if cat:
             prod_cats.setdefault(org_k, set()).add(cat)
         name = (p.get("n") or "").strip()
         if name:
-            bag = prod_words.setdefault(org_k, set())
-            if len(bag) < 120:
-                for w in re.findall(r"[a-zа-яёәғқңөұүһі]{3,}", name.lower()):
-                    bag.add(w)
-                    if len(bag) >= 120:
-                        break
+            counts = prod_word_counts.setdefault(org_k, {})
+            for w in set(re.findall(r"[a-zа-яёәғқңөұүһі]{3,}", name.lower())):
+                counts[w] = counts.get(w, 0) + 1
     tags = {}
     search_blobs = {}
     for k, o in orgs.items():
@@ -194,9 +194,15 @@ def _install(orgs, products):
         for cat in sorted(prod_cats.get(k) or ())[:8]:
             parts.append(cat)
         tag_str = ", ".join(dict.fromkeys(s.strip() for s in parts if s.strip()))[:220]
+        total_p = prod_org_totals.get(k, 0)
+        min_hits = 1 if total_p <= 5 else 2
+        recurring_words = [
+            w for w, cnt in sorted((prod_word_counts.get(k) or {}).items(), key=lambda x: (-x[1], x[0]))
+            if cnt >= min_hits
+        ][:120]
         blob_parts = [clean_brand_title(o["t"]), o["t"], k.replace("-", " "), tag_str]
         blob_parts.extend(sorted(prod_cats.get(k) or ()))
-        blob_parts.extend(sorted(prod_words.get(k) or ()))
+        blob_parts.extend(recurring_words)
         blob_str = " ".join(s for s in blob_parts if s).lower()[:1600]
         for qid in o.get("ids") or []:
             sqid = str(qid)
@@ -844,9 +850,10 @@ def find(text, orgs=(), limit=MAX_CARDS):
     if not known:
         return []
     rare = max(idf.values()) + 1
-    # Түрін білдіретін сөз («балмұздағы», «сусыны») тауардың атауында жазылмауы мүмкін: табылмаса да, көп кемітпейді.
-    whole = sum(idf[w] if w in index else rare for w in asked if w not in _KINDS) + sum(idf.get(w, rare) for w in asked if w in _KINDS and w in index)
-    kinds = [w for w in asked if w in _KINDS]
+    # Түрін білдіретін сөз («балмұздағы», «сусыны») және қаптама саны («120», «500») тауардың атауында жазылмауы мүмкін: табылмаса да, көп кемітпейді.
+    opt_words = set(_KINDS) | {w for w in asked if w.isdigit()}
+    whole = sum(idf[w] if w in index else rare for w in asked if w not in opt_words) + sum(idf.get(w, rare) for w in asked if w in opt_words and w in index)
+    kinds = [w for w in asked if w in opt_words]
     score = {}
     for w in known:
         for n in index[w]:
@@ -858,7 +865,7 @@ def find(text, orgs=(), limit=MAX_CARDS):
     for n, s in score.items():
         _, words, quoted, named = keys[n]
         hit = [w for w in known if w in words]
-        full = whole - sum(idf[w] * 0.8 for w in kinds if w in index and w not in words)
+        full = max(1e-6, whole - sum(idf[w] * 0.8 for w in kinds if w in index and w not in words))
         if orgs:
             good = s / full >= 0.45
         else:  # мекемесі аталмаса, талап қатаң: сұрақтың барлық сөзі дерлік сол тауарда болуы керек
@@ -914,6 +921,12 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     orgs = orgs_in(text, qmdb_ids)[:3]
     # «Bahandi бургері қайда?» — орын сұралып тұр: тауар тізбесі кедергі болмасын.
     products = [p for p in [by_barcode(code[0])] if p] if code else [] if PLACE.search(text or "") else find(text, orgs)
+    # Егер orgs жалған/аттас брендке түсіп («Био ман» -> Bio Food KZ) 0 тауар тапса, бүкіл базадан дәл тауарды іздейміз:
+    if not products and orgs and not code and not PLACE.search(text or "") and not ABOUT.search(text or ""):
+        global_hits = find(text, ())
+        if global_hits:
+            products = global_hits
+            orgs = list(dict.fromkeys(p["o"] for p in global_hits if p.get("o") in _S["orgs"]))[:3]
     if not products and not orgs:
         return None, []
     brand_only_cards = False

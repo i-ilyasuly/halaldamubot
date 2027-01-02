@@ -1748,7 +1748,7 @@ def run_halal_agent(
     stream_interval = 0.06 if look_first else 0.35
     min_stream_chars = 12 if look_first else 24
 
-    def model_config(use_thinking_level):
+    def model_config(use_thinking_level, disable_tools: bool = False):
         # Vertex gemini-2.5-flash: артық жасырын thinking токендерін өшіру -> 3–4 есе жылдам жауап (~2–3с)
         lvl = trace.level if trace else tier_level
         thinking = gtypes.ThinkingConfig(thinking_level=lvl) if use_thinking_level else gtypes.ThinkingConfig(thinking_budget=0)
@@ -1757,7 +1757,7 @@ def run_halal_agent(
             thinking_config=thinking,
             automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True),
         )
-        if not is_dialog_only:
+        if not is_dialog_only and not disable_tools:
             cfg_kwargs["tools"] = tool_callables
         return gtypes.GenerateContentConfig(**cfg_kwargs)
 
@@ -1822,14 +1822,15 @@ def run_halal_agent(
                 if rem_call <= 1.0:
                     raise TimeoutError(f"Agent wall-clock budget ({MAX_AGENT_SECONDS}s) exceeded")
 
-                # Тек жеке чатта live streaming draft қосамыз
+                # Тек жеке чатта live streaming draft қосамыз; соңғы раундта құралсыз таза қорытынды жазуды міндеттейміз
+                round_cfg = model_config(use_thinking_level, disable_tools=True) if round_idx == MAX_TOOL_ROUNDS else config
                 turn_stream_cb = stream_callback if (stream_callback and not is_group) else None
                 turn_result, opening = opening, None
                 turn_text, fcalls, model_content, was_stopped = turn_result or _stream_model_turn(
                     client_obj=client_obj,
                     model_name=model_name,
                     contents=contents,
-                    config=config,
+                    config=round_cfg,
                     deadline=deadline,
                     stream_callback=turn_stream_cb,
                     stop_check=stop_check,
@@ -1848,8 +1849,9 @@ def run_halal_agent(
                     )
 
                 if not fcalls:
-                    # Діни үкім тек ресми дереккөзбен айтылады: әуелі модельге ескертіледі, көнбесе, жауабы көрсетілмейді.
-                    unsourced = bool(ctx.sources) and not fatwas.settled(turn_text, ctx.sources)
+                    # Діни үкім тек ресми дереккөзбен айтылады — бірақ нақты компания/тауар не сурет талдауында
+                    # жанама пәтуа іздеуі (мыс. желатин) бүкіл компания жауабын өшіріп тастамауы тиіс!
+                    unsourced = bool(ctx.sources) and not ctx.last_items and not ctx.products and not image_bytes and not fatwas.settled(turn_text, ctx.sources)
                     untried = look_first and not ctx.tools_called and _short_question(clean_text) and bool(_RULING_NEEDED.search(clean_text))
                     foreign = look_first and _wrong_language(clean_text, turn_text, lang)
                     if (unsourced or untried or foreign) and not nudged and round_idx < MAX_TOOL_ROUNDS:
@@ -1952,16 +1954,20 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
     try:
         import org_catalog
 
-        blob = f"{plain_summary or ''} {clean_text or ''}".strip()
+        queried_p = [str(q).strip() for q in (getattr(ctx, "queried_products", None) or []) if str(q).strip()]
+        queried_c = [str(q).strip() for q, _ in (getattr(ctx, "queried_companies", None) or []) if str(q).strip()]
+        query_toks = set(org_catalog._tokens(" ".join(queried_p + queried_c)))
+        blob = f"{' '.join(queried_p)} {plain_summary or ''} {clean_text or ''}".strip()
         blob_toks = set(org_catalog._tokens(blob))
         quoted_toks = set(org_catalog._tokens(" ".join(re.findall(r"[«\"']([^»\"']{2,60})[»\"']", plain_summary or ""))))
 
         def _score_card(c):
             ntoks = set(org_catalog._tokens(c.get("name") or ""))
+            p_hit = len(ntoks & query_toks)
             q_hit = len(ntoks & quoted_toks)
             b_hit = len(ntoks & blob_toks)
             has_photo = 1 if c.get("photos") else 0
-            return (q_hit, b_hit, has_photo, -len(c.get("name") or ""))
+            return (p_hit, q_hit, b_hit, has_photo, -len(c.get("name") or ""))
 
         # 1) Егер модель search_studied_products шақырып, бір мекемеден бірнеше өнім қайтарса — суреттегі дәл 1 өнімді қалдырамыз
         if ctx.products:
@@ -1986,6 +1992,14 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
         for ok in org_catalog.orgs_in(blob):
             if ok not in org_keys:
                 org_keys.append(ok)
+
+        # Алдымен суреттен модель оқыған нақты сұраулар бойынша іздейміз (мыс. «BioHAYAT Bio Man 120 капсул»)
+        for q in queried_p:
+            hits = org_catalog.find(q, org_keys[:2], limit=4) or org_catalog.find(q, (), limit=4)
+            if hits:
+                cards = [org_catalog.card(p) for p in hits]
+                ctx.products = [max(cards, key=_score_card)]
+                return
         if not org_keys:
             return
 

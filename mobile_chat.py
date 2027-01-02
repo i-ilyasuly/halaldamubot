@@ -1009,7 +1009,45 @@ def _mentions_known_entity(text: str) -> bool:
     return False
 
 
+def _filler_result(lang="kz", city=""):
+    """«Ммм», «Аае», «аа», «хм», «түсінікті» сияқты таза 1 сөзді реакцияларға LLM-сіз (<5 мс) сабырлы жауап."""
+    from types import SimpleNamespace
+
+    ru = lang == "ru"
+    if ru:
+        rich = "<p>Понятно. Какой продукт, бренд или заведение проверить дальше?</p>"
+    else:
+        rich = "<p>Түсінікті. Тағы қандай өнімді, брендті немесе мекемені тексеріп берейін?</p>"
+    plain, _ = html_to_text(rich)
+    return SimpleNamespace(
+        rich_html=rich,
+        fallback_html=rich,
+        plain_summary=plain,
+        items=[],
+        products=[],
+        sources=[],
+        needs_location_button=False,
+        needs_city_clarification=False,
+        saved_city="",
+        available_cities=[],
+        tools_called=[],
+        stopped=False,
+        model_used="filler-fast",
+    )
+
+
 def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
+    if run_agent is None and not params.get("image") and not params.get("audio"):
+        try:
+            import agent_core
+            if agent_core._PURE_FILLER_RE.match(params.get("text") or ""):
+                res = _filler_result(params["lang"], params.get("city") or "")
+                sc = callbacks.get("stream_callback")
+                if sc:
+                    sc(res.rich_html)
+                return res
+        except Exception:
+            pass
     gate_extra = {}
     gate_icon = ""
     should_gate = gate_fn is not None or run_agent is None
@@ -1148,7 +1186,7 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
     """Жауаптың база фактілеріне сәйкестігін, қала/орын сұрауын, ойдан үкім мен жаргонды gemini-decision-2 арқылы тексереді."""
     if res is None:
         return None
-    if audit_fn is None and (run_agent is not None or getattr(res, "model_used", "") == "decision-gate"):
+    if audit_fn is None and (run_agent is not None or getattr(res, "model_used", "") in ("decision-gate", "filler-fast")):
         return None
 
     pub_items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]

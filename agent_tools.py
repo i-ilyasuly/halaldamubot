@@ -230,6 +230,7 @@ class AgentToolContext:
         self.strict_facility = False # «шошқа мүлде кірмеген таза цех керек» сессиялық талабы
         self.preferences = {}
         self.queried_companies = []  # [(clean_q, [matched_companies...]), ...] — 2 рет search_qmdb_companies шақырылғанда дәл VS құру үшін
+        self.queried_products = []   # [clean_q, ...] — суреттен оқылған тауар атаулары (_maybe_attach_photo_product үшін)
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -1398,6 +1399,8 @@ def studied_tool(ctx: AgentToolContext) -> dict:
         """
         ctx.tools_called.append("search_studied_products")
         clean_q = _safe_str(query, 150)
+        if clean_q:
+            ctx.queried_products.append(clean_q)
         q_raw = re.sub(r'[«»"\'`<>]+', "", clean_q)
         q_raw = re.sub(r"\s+", " ", q_raw).strip()
         q_lbl = q_raw if len(q_raw) <= 14 else q_raw[:13].rstrip() + "…"

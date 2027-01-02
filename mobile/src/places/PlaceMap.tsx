@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Image, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, PanResponder, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { font } from '../theme/fonts';
 import { STATUS } from '../theme/status';
 import { useTheme } from '../theme/useTheme';
@@ -43,13 +43,21 @@ export type PlaceMapProps = {
   bottomPadding?: number; // төменгі парақ жауып тұрған биіктік (Google белгісі көрінуі керек)
 };
 
-// Веб (тек экранды тексеруге): көшелері шартты карта, белгілері нағыз. Нағыз карта — PlaceMap.native.tsx.
-export function PlaceMap({ spec, points, only, me, selected, onSelect, onClusterFocus, mapRef, width, height, radius, focus, zoom, lite, topPadding = 0, bottomPadding = 0 }: PlaceMapProps) {
+// Веб: саусақпен/тінтуірмен жылжыту (pan) және үлкейту (zoom) қолдайтын интерактивті карта. Нағыз Google Maps — PlaceMap.native.tsx.
+export function PlaceMap({ spec, points, only, me, selected, onSelect, onTouch, onViewChange, onClusterFocus, mapRef, width, height, radius, focus, reveal, zoom, lite, topPadding = 0, bottomPadding = 0 }: PlaceMapProps) {
   const { scheme } = useTheme();
   const { width: screen } = useWindowDimensions();
   if (!lite && typeof window !== 'undefined') (window as unknown as { mapFocus?: unknown }).mapFocus = focus; // камера қайда қарап тұрғанын тексеруге
-  const w = lite ? screen - 32 : screen, aim = focus ? { lat: focus.lat, lon: focus.lon, dLat: focus.delta, dLon: focus.delta } : aimAt(lite && me ? [...points, me] : points);
+  const w = typeof width === 'number' ? width : lite ? screen - 32 : Math.min(screen, 430);
+  const aim = focus ? { lat: focus.lat, lon: focus.lon, dLat: focus.delta, dLon: focus.delta } : aimAt(lite && me ? [...points, me] : points);
   const [extra, setExtra] = useState(0);
+  const [pan, setPan] = useState({ dLat: 0, dLon: 0 });
+  const focusKey = focus ? `${focus.lat},${focus.lon},${focus.delta},${focus.n ?? 0}` : '';
+  const revealKey = reveal ? `${reveal.lat},${reveal.lon},${reveal.n}` : '';
+  useEffect(() => {
+    setPan({ dLat: 0, dLon: 0 });
+    setExtra(0);
+  }, [focusKey, revealKey]);
   useEffect(() => { if (zoom) setExtra((v) => v + zoom.by); }, [zoom]);
   useEffect(() => {
     if (!mapRef) return;
@@ -62,8 +70,55 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
     };
     return () => { stop(); if (mapRef.current) mapRef.current = null; };
   }, [mapRef]);
-  const z = zoomFor(aim, w, height - topPadding - bottomPadding) + extra;
-  const view: View3 = { lat: aim.lat, lon: aim.lon, zoom: z };
+
+  const baseZ = zoomFor(aim, w, height - topPadding - bottomPadding);
+  const z = Math.min(19, Math.max(2, baseZ + extra));
+  const curLat = Math.min(80, Math.max(-80, aim.lat + pan.dLat));
+  const curLon = aim.lon + pan.dLon;
+  const view: View3 = { lat: curLat, lon: curLon, zoom: z };
+
+  const panRef = useRef(pan);
+  panRef.current = pan;
+  const zRef = useRef(z);
+  zRef.current = z;
+  const latRef = useRef(curLat);
+  latRef.current = curLat;
+  const onTouchRef = useRef(onTouch);
+  onTouchRef.current = onTouch;
+  const onViewRef = useRef(onViewChange);
+  onViewRef.current = onViewChange;
+  const aimRef = useRef(aim);
+  aimRef.current = aim;
+
+  const dragOrigin = useRef({ dLat: 0, dLon: 0 });
+  const responder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) => !lite && (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4),
+        onPanResponderGrant: () => {
+          dragOrigin.current = { ...panRef.current };
+          onTouchRef.current?.();
+        },
+        onPanResponderMove: (_, g) => {
+          const scale = 256 * 2 ** zRef.current;
+          const cosLat = Math.max(0.15, Math.cos((latRef.current * Math.PI) / 180));
+          const dLon = -(g.dx / scale) * 360;
+          const dLat = (g.dy / scale) * 360 * cosLat;
+          setPan({ dLat: dragOrigin.current.dLat + dLat, dLon: dragOrigin.current.dLon + dLon });
+        },
+        onPanResponderRelease: () => {
+          onViewRef.current?.({
+            lat: Math.min(80, Math.max(-80, aimRef.current.lat + panRef.current.dLat)),
+            lon: aimRef.current.lon + panRef.current.dLon,
+            zoom: zRef.current,
+            heading: 0,
+          });
+        },
+      }),
+    [lite],
+  );
+
   const visible = points.filter((p) => !only || only.has(p.id));
   const clustered = !lite && z > 0 && z < CLUSTER_ZOOM && visible.length > 25;
   const clusters = clustered ? clusterPoints(visible, z) : [];
@@ -71,8 +126,20 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
   const at = project(view), midY = topPadding + (height - topPadding - bottomPadding) / 2;
   const put = (p: { lat: number; lon: number }, left: number, top: number) => ({ position: 'absolute' as const, left: w / 2 + at(p).x - left, top: midY + at(p).y - top });
   const green = STATUS[scheme].active;
+  const webWheel = lite ? undefined : {
+    onWheel: (e: { deltaY?: number; preventDefault?: () => void }) => {
+      if (typeof e.deltaY !== 'number' || e.deltaY === 0) return;
+      e.preventDefault?.();
+      onTouchRef.current?.();
+      setExtra((v) => v + (e.deltaY! < 0 ? 0.45 : -0.45));
+    },
+  };
   return (
-    <View>
+    <View
+      {...(lite ? {} : responder.panHandlers)}
+      {...(webWheel as Record<string, unknown>)}
+      style={lite ? undefined : ({ touchAction: 'none', userSelect: 'none', cursor: 'grab' } as never)}
+    >
       <MapCanvas spec={points.length ? { ...spec, pins: [], me: { x: -99, y: -99 } } : spec} width={width} height={height} radius={radius} />
       <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: radius }}>
         {clustered ? clusters.map((cl) => {
@@ -88,7 +155,7 @@ export function PlaceMap({ spec, points, only, me, selected, onSelect, onCluster
           );
         }) : (
           <>
-            {visible.map((p) => { const pin = NAMED.has(p.kind) ? 30 : 22; return <Image key={p.id} source={pinOf(scheme, p.kind).image} style={{ ...put(p, pin / 2, pin / 2), width: pin, height: pin, zIndex: pinOf(scheme, p.kind).z }} />; })}
+            {visible.map((p) => { const pin = NAMED.has(p.kind) ? 30 : 22; return <Pressable key={p.id} onPress={() => onSelect?.(p.id)} style={{ ...put(p, pin / 2, pin / 2), zIndex: pinOf(scheme, p.kind).z }}><Image source={pinOf(scheme, p.kind).image} style={{ width: pin, height: pin }} /></Pressable>; })}
             {tags.map(({ p, w: tw, side }) => <Pressable key={`${p.id}-${side}`} testID="tag" onPress={() => onSelect?.(p.id)} style={{ zIndex: 7, ...put(p, side === 'left' ? tw - TAG.at : TAG.at, TAG.h / 2) }}><Tag title={p.title} kind={p.kind} scheme={scheme} side={side} /></Pressable>)}
             {chosen && NAMED.has(chosen.kind) ? <View testID="chosen" style={{ zIndex: 10, ...put(chosen, TAG_ON.at, TAG_ON.h / 2), transform: [{ translateY: -5 }] }}><Tag title={chosen.title} kind={chosen.kind} scheme={scheme} on /></View> : null}
           </>
