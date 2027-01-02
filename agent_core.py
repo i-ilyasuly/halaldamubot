@@ -1983,7 +1983,7 @@ def run_halal_agent(
                     rich_html = f"{rich_html}\n<hr/>\n{hybrid_card}"
                     fallback_html = _html_to_compact_telegram_html(rich_html)
 
-            if look_first and image_bytes:
+            if look_first and image_bytes and not photo_wants_similar:
                 _maybe_attach_photo_product(ctx, plain_summary, clean_text)
             elif look_first and not image_bytes and clean_text:
                 _maybe_attach_post_alternatives(ctx, clean_text)
@@ -2057,21 +2057,23 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
             has_photo = 1 if c.get("photos") else 0
             return (p_hit, q_hit, b_hit, has_photo, -len(c.get("name") or ""))
 
-        # 1) Егер модель search_studied_products шақырып, бір мекемеден бірнеше өнім қайтарса — суреттегі дәл 1 өнімді қалдырамыз
-        if ctx.products:
-            orgs_present = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
-            if len(orgs_present) == 1 and len(ctx.products) > 1:
-                best = max(ctx.products, key=_score_card)
-                ctx.products = [best]
-            return
-
-        # 2) Егер модель суреттегі бренд/өнімді анықтай алмағанын ашық айтса — төбесіне кездейсоқ тауар (HESS, Zigi-Zagi т.б.) ІЛМЕЙМІЗ!
+        # 0) Егер модель суреттегі бренд/өнімді анықтай алмағанын/табылмағанын ашық айтса —
+        # сәтсіз құрал іздеуінен қалып қойған кездейсоқ бөтен тауарларды (Zigi-Zagi, HESS т.б.) ТАЗАЛАЙМЫЗ!
         _unidentified_re = re.compile(
             r"анықталмад|табылмад|белгісіз|көрінбейд|мүмкін\s+емес|бренд\w*\s+жоқ|"
             r"не\s+найден|не\s+удалось\s+определить|неизвестн|не\s+видно\s+бренд|невозможно\s+подтвердить|без\s+заводской\s+упаковки",
             re.I,
         )
         if _unidentified_re.search((plain_summary or "")[:360]):
+            ctx.products = []
+            return
+
+        # 1) Егер модель search_studied_products шақырып, бір мекемеден бірнеше өнім қайтарса — суреттегі дәл 1 өнімді қалдырамыз
+        if ctx.products:
+            orgs_present = {p.get("org") for p in ctx.products if isinstance(p, dict) and p.get("org")}
+            if len(orgs_present) == 1 and len(ctx.products) > 1:
+                best = max(ctx.products, key=_score_card)
+                ctx.products = [best]
             return
 
         # 3) Егер модель тек search_qmdb_companies шақырып, тауар базасын қарамай қалса — RAM-нан дәл өнімді табамыз
