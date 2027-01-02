@@ -2065,7 +2065,16 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
                 ctx.products = [best]
             return
 
-        # 2) Егер модель тек search_qmdb_companies шақырып, тауар базасын қарамай қалса — RAM-нан дәл өнімді табамыз
+        # 2) Егер модель суреттегі бренд/өнімді анықтай алмағанын ашық айтса — төбесіне кездейсоқ тауар (HESS, Zigi-Zagi т.б.) ІЛМЕЙМІЗ!
+        _unidentified_re = re.compile(
+            r"анықталмад|табылмад|белгісіз|көрінбейд|мүмкін\s+емес|бренд\w*\s+жоқ|"
+            r"не\s+найден|не\s+удалось\s+определить|неизвестн|не\s+видно\s+бренд|невозможно\s+подтвердить|без\s+заводской\s+упаковки",
+            re.I,
+        )
+        if _unidentified_re.search((plain_summary or "")[:360]):
+            return
+
+        # 3) Егер модель тек search_qmdb_companies шақырып, тауар базасын қарамай қалса — RAM-нан дәл өнімді табамыз
         if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
             org_catalog.ready()
         if not org_catalog._S.get("products"):
@@ -2080,16 +2089,19 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
         for ok in org_catalog.orgs_in(blob):
             if ok not in org_keys:
                 org_keys.append(ok)
-
-        # Алдымен суреттен модель оқыған нақты сұраулар бойынша іздейміз (мыс. «BioHAYAT Bio Man 120 капсул»)
-        for q in queried_p:
-            hits = org_catalog.find(q, org_keys[:2], limit=4) or org_catalog.find(q, (), limit=4)
-            if hits:
-                cards = [org_catalog.card(p) for p in hits]
-                ctx.products = [max(cards, key=_score_card)]
-                return
         if not org_keys:
             return
+
+        # Алдымен суреттен модель оқыған нақты сұраулар бойынша (тек расталған org_keys ішінен!) іздейміз
+        for q in queried_p:
+            hits = org_catalog.find(q, org_keys[:2], limit=4)
+            if hits:
+                cards = [org_catalog.card(p) for p in hits]
+                best = max(cards, key=_score_card)
+                sc = _score_card(best)
+                if sc[0] + sc[1] >= 1:
+                    ctx.products = [best]
+                    return
 
         # Жауаптағы нақты атаулар (тырнақшадағылар бірінші) арқылы дәл өнімді іздейміз
         quoted_str = " ".join(re.findall(r"[«\"']([^»\"']{2,60})[»\"']", plain_summary or ""))
@@ -2098,7 +2110,9 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
         if hits:
             cards = [org_catalog.card(p) for p in hits]
             best = max(cards, key=_score_card)
-            ctx.products = [best]
+            sc = _score_card(best)
+            if sc[0] + sc[1] >= 1:
+                ctx.products = [best]
     except Exception as e:
         print(f"[agent_core] _maybe_attach_photo_product error: {e}")
 
