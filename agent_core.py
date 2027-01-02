@@ -52,10 +52,10 @@ _RICH_ALLOWED_TAGS = {
     "code", "pre", "a", "blockquote", "cite",
     "ul", "ol", "li",
     "table", "thead", "tbody", "tr", "th", "td",
-    "details", "summary", "img", "cards", "org",
+    "details", "summary", "img", "cards", "org", "org-card",
 }
 _COMPACT_ALLOWED_TAGS = {"b", "i", "u", "s", "code", "pre", "a", "blockquote"}
-_VOID_TAGS = {"br", "hr", "img", "cards"}
+_VOID_TAGS = {"br", "hr", "img", "cards", "org-card"}
 _DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed"}
 _SAFE_CARD_IDS_RE = re.compile(r"^[A-Za-z0-9_,#:-]{1,240}$")
 _SAFE_ORG_ID_RE = re.compile(r"^[A-Za-z0-9_#:-]{1,80}$")
@@ -314,6 +314,13 @@ class _SafeHTMLSanitizer(HTMLParser):
             safe_ids = _html.escape(ids, quote=True)
             self.out.append(f'<cards ids="{safe_ids}"/>')
             return
+        if t == "org-card":
+            oid = attr_dict.get("id", "").strip()
+            if not _SAFE_ORG_ID_RE.match(oid):
+                return
+            safe_oid = _html.escape(oid, quote=True)
+            self.out.append(f'<org-card id="{safe_oid}"/>')
+            return
         if t == "org":
             oid = attr_dict.get("id", "").strip()
             if not _SAFE_ORG_ID_RE.match(oid):
@@ -441,7 +448,7 @@ def _convert_markdown_lists_and_paragraphs(text: str) -> str:
        жай мәтін абзацтарын <p>...</p> және <br/> тегтеріне орайды — мәтін ЕШҚАШАН бір бұтқа болмайды!
     """
     block_start_re = re.compile(
-        r"^\s*</?(?:h[1-6]|p|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|details|summary|hr|img|pre|cards)\b",
+        r"^\s*</?(?:h[1-6]|p|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|details|summary|hr|img|pre|cards|org-card)\b",
         re.IGNORECASE,
     )
     bullet_re = re.compile(r"^\s*(?:[-*•])\s+(.+)$")
@@ -525,7 +532,7 @@ def _convert_markdown_to_html(text: str) -> str:
     # 5. Markdown тізімдерін (* ..., - ..., 1. ...) және жай абзацтарды <p>/<ul>/<ol>/<hr/> тегтеріне айналдыру
     # (Тек мәтінде нақты блоктық HTML жоқ немесе Markdown тізімі/көп жол бар болса)
     has_raw_bullets = bool(re.search(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", s))
-    has_block_html = bool(re.search(r"<(?:p|h[1-6]|table|ul|ol|blockquote|details|cards)\b", s, re.IGNORECASE))
+    has_block_html = bool(re.search(r"<(?:p|h[1-6]|table|ul|ol|blockquote|details|cards|org-card)\b", s, re.IGNORECASE))
     if has_raw_bullets or not has_block_html or "\n" in s:
         # Тек қарапайым бір жолды inline тесттерді (<p> қосып бүлдірмеу үшін) сақтаймыз:
         if has_raw_bullets or "\n" in s:
@@ -540,7 +547,7 @@ def _html_to_compact_telegram_html(rich_html: str) -> str:
     """
     s = str(rich_html or "")
     s = re.sub(r"<img\s+[^>]*?/?>", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"<cards\s+[^>]*?/?>", "\n", s, flags=re.IGNORECASE)
+    s = re.sub(r"<(?:cards|org-card)\s+[^>]*?/?>", "\n", s, flags=re.IGNORECASE)
     s = re.sub(r"<h[1-6][^>]*>(.*?)</h[1-6]>", r"\n<b>\1</b>\n", s, flags=re.IGNORECASE | re.DOTALL)
     s = re.sub(r"<hr\s*/?>", "\n──────────\n", s, flags=re.IGNORECASE)
 
