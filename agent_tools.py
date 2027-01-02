@@ -1142,11 +1142,47 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             except Exception as _se:
                 print(f"[agent_tools] search_by_category semantic verify error: {type(_se).__name__}: {_se}")
 
+        # Орналасу (GPS) белгілі болса — барлық мекеменің қашықтығын есептеп, ең жақынын тізімнің басына қоямыз!
+        if ctx.user_location and items:
+            try:
+                import geo_points
+                from search_logic import _false_spots
+                ulat, ulon = ctx.user_location
+                centers = _false_spots()
+                enriched_loc = []
+                any_near = False
+                for it in items:
+                    pt, _ = geo_points.resolve(
+                        str(it.get("id") or ""),
+                        str(it.get("address") or ""),
+                        it.get("map_link"),
+                        it.get("lat"),
+                        it.get("lon"),
+                        centers,
+                    )
+                    if pt:
+                        dkm = round(geo_points.km((ulat, ulon), pt), 2)
+                        it_copy = dict(it)
+                        it_copy["distance_km"] = dkm
+                        if dkm <= 35.0:
+                            any_near = True
+                        enriched_loc.append(it_copy)
+                    else:
+                        enriched_loc.append(it)
+                if any_near:
+                    # Ең жақын орын 1-орынға шығады (қаладағы сәйкес орындар ішінен)
+                    enriched_loc.sort(key=lambda x: x.get("distance_km", 10 ** 6))
+                    items = enriched_loc
+            except Exception as _le:
+                print(f"[agent_tools] search_by_category distance sort error: {type(_le).__name__}: {_le}")
+
         items[:5] = [_only_in_city(i, city_stems) for i in items[:5]]
         ctx.record_items_hints(items[:5], category=cat_key)
         compact_items = []
-        for i in items[:min(safe_lim, 5)]:
+        for idx_i, i in enumerate(items[:min(safe_lim, 5)]):
             ci = _compact_item(i)
+            if idx_i == 0 and ci.get("distance_km") is not None and float(ci["distance_km"]) <= 35.0:
+                ci["nearest_to_user"] = True
             try:
                 import org_catalog
                 ok = org_catalog.org_of(i.get("id")) if org_catalog.ready() else None
@@ -1166,6 +1202,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "numbered_buttons_attached": len(items) >= 2,
             "items": compact_items,
         }
+        if compact_items and compact_items[0].get("nearest_to_user"):
+            res["nearest_place_hint"] = (
+                f"Ближе всего к пользователю: {compact_items[0].get('title')} (~{compact_items[0].get('distance_km')} км) — обязательно упомяни это естественно в описании!"
+                if ctx.lang == "ru"
+                else f"Пайдаланушыға ең жақыны: {compact_items[0].get('title')} (~{compact_items[0].get('distance_km')} км) — мұны бірінші орынның сипаттамасында табиғи түрде атап өт!"
+            )
         if cat_key in DINING_SUBCATEGORIES and not items and city_stems:
             fallback_cafes = [
                 _only_in_city(i, city_stems)

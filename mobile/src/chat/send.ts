@@ -186,9 +186,10 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
   try {
     const chat = chatStore.get().chats.find((c) => c.id === chatId);
     const accessToken = await authStore.getAccessToken().catch(() => null);
+    const knownLoc = extra.lat !== undefined && extra.lon !== undefined ? { lat: extra.lat, lon: extra.lon } : await silentKnownLocation().catch(() => null);
     const r = await askAgent({
       text: q, lang: getLang() === 'ru' ? 'ru' : 'kz', history: (chat?.memory ?? []).map(({ role, text }) => ({ role, text })), want_title: !chat?.memory.length,
-      lat: extra.lat, lon: extra.lon, city: extra.city || prefsStore.get().city || undefined,
+      lat: knownLoc?.lat, lon: knownLoc?.lon, city: extra.city || prefsStore.get().city || undefined,
       image_b64: photo?.base64, image_mime: photo?.mime,
       audio_b64: audio?.base64, audio_mime: audio?.mime,
       source: audio ? 'voice' : extra.source,
@@ -428,6 +429,32 @@ export async function sendLocation(question: string) {
 }
 
 /** fresh: «менің орным» батырмасы — ескі орын емес, дәл қазіргісі. */
+/** Рұқсат сұрамай-ақ бұрын сақталған немесе рұқсат берілген соңғы координатты қайтарады (чатқа ең жақын орынды көрсету үшін). */
+async function silentKnownLocation(): Promise<{ lat: number; lon: number } | null> {
+  if (lastLoc) return lastLoc;
+  try {
+    const raw = await AsyncStorage.getItem(LOC_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (typeof p?.lat === 'number' && typeof p?.lon === 'number') {
+        lastLoc = { lat: p.lat, lon: p.lon };
+        return lastLoc;
+      }
+    }
+  } catch { /* кэш оқылмаса */ }
+  try {
+    const perm = await Location.getForegroundPermissionsAsync();
+    if (perm.status !== 'granted') return null;
+    const pos = await Location.getLastKnownPositionAsync({ maxAge: 600000 });
+    if (pos?.coords) {
+      lastLoc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      AsyncStorage.setItem(LOC_KEY, JSON.stringify(lastLoc)).catch(() => {});
+      return lastLoc;
+    }
+  } catch { /* веб не GPS қолжетімсіз */ }
+  return null;
+}
+
 export async function currentLocation(fresh = false): Promise<{ lat: number; lon: number } | null> {
   const perm = await Location.requestForegroundPermissionsAsync();
   if (perm.status !== 'granted') return null;
