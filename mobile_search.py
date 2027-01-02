@@ -129,7 +129,7 @@ def _semantic_rescue_items(q, coords_fn=None, limit=MAX_RESULTS):
                 if not comp or qid in seen:
                     continue
                 seen.add(qid)
-                fmt = search_logic.format_item_dict(comp, "Мекеме", confidence="exact")
+                fmt = search_logic.format_item_dict(comp, "Мекеме")
                 out.append(to_api_item(fmt, coords_fn or search_logic.extract_coords))
                 break
             if len(out) >= limit:
