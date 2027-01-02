@@ -4,7 +4,7 @@ import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native
 import { scheduleOnRN } from 'react-native-worklets';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct } from '../src/api/client';
+import type { ApiOrgBranch, ApiOrgDetail, ApiProduct } from '../src/api/client';
 import { kindOf } from '../src/components/AnswerCard';
 import { AppLoader } from '../src/components/AppLoader';
 import { OptionSheet } from '../src/components/OptionSheet';
@@ -31,6 +31,7 @@ import {
   OrgHero,
   OrgStickyHeader,
   OrgTabs,
+  OrgVisualTags,
 } from '../src/places/detail/OrgParts';
 import {
   BranchesTab,
@@ -40,6 +41,7 @@ import {
 } from '../src/places/detail/OrgTabsContent';
 import { placePageStore } from '../src/places/placePageStore';
 import type { PlaceDetail } from '../src/places/store';
+import { prefsStore } from '../src/prefs';
 import { savedStore, useSaved } from '../src/saved/savedStore';
 import { useKeyboardHeight } from '../src/theme/useKeyboardHeight';
 import { useTheme } from '../src/theme/useTheme';
@@ -103,7 +105,7 @@ export default function PlacePage() {
   const [askText, setAskText] = useState('');
   const [scrolled, setScrolled] = useState(false);
   const [zoomUri, setZoomUri] = useState<string | null>(null);
-  const [pickedProduct, setPickedProduct] = useState<ApiOrgProduct | null>(null);
+  const [pickedProduct, setPickedProduct] = useState<(ApiProduct & { category?: string }) | null>(null);
   const [routeTarget, setRouteTarget] = useState<PlaceDetail | null>(null);
   const [me, setMe] = useState<{ lat: number; lon: number } | null>(null);
 
@@ -279,6 +281,20 @@ export default function PlacePage() {
         >
           <OrgHeaderRow detail={detail} subtitle={subtitle} />
 
+          <OrgVisualTags
+            tags={detail.visual_tags}
+            onPickTag={(tag) => {
+              setTab('products');
+              if (detail.categories.includes(tag)) {
+                setCategory(tag);
+                setQuery('');
+              } else {
+                setCategory('all');
+                setQuery(tag);
+              }
+            }}
+          />
+
           <OrgCertStrip
             detail={detail}
             onPress={() => setTab('passport')}
@@ -335,9 +351,19 @@ export default function PlacePage() {
 
       <ProductDetailModal
         product={pickedProduct}
-        variant={detail.variant}
+        variant={pickedProduct?.org && pickedProduct.org !== detail.org_key ? (pickedProduct.status === 'restaurant' ? 'place' : 'manufacturer') : detail.variant}
+        city={prefsStore.get().city || detail.city || ''}
         onClose={() => setPickedProduct(null)}
         onZoomPhoto={(uri) => { setPickedProduct(null); setZoomUri(uri); }}
+        onOpenOrg={
+          pickedProduct?.org && pickedProduct.org !== detail.org_key
+            ? (orgKey, orgTitle) => {
+                placePageStore.open({ id: orgKey, title: orgTitle, subtitle: '', cert: '', tone: 'halal', badge: '' });
+                router.push({ pathname: '/place', params: { id: orgKey } });
+              }
+            : undefined
+        }
+        onSelectProduct={(p) => setPickedProduct(p)}
         onAskAi={(q) => sendToChat(q)}
       />
 

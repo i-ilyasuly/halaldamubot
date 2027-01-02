@@ -780,3 +780,50 @@ export function OrgHeaderRow({ detail, subtitle }: { detail: ApiOrgDetail; subti
     </View>
   );
 }
+
+/** Визуалды паспорттан жиналған мекеменің негізгі мамандану тегтері (мыс. «Пицца · Роллдар · Суши сеттері»). */
+export function OrgVisualTags({
+  tags,
+  onPickTag,
+}: {
+  tags?: string[];
+  onPickTag?: (tag: string) => void;
+}) {
+  const { c } = useTheme();
+  if (!tags?.length) return null;
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: 6, paddingRight: 4 }}
+    >
+      {tags.slice(0, 5).map((tag) => (
+        <Pressable
+          key={tag}
+          disabled={!onPickTag}
+          onPress={() => {
+            if (!onPickTag) return;
+            tap(8);
+            onPickTag(tag);
+          }}
+          accessibilityRole={onPickTag ? 'button' : 'text'}
+          style={({ pressed }) => ({
+            paddingHorizontal: 11,
+            paddingVertical: 6,
+            borderRadius: 999,
+            backgroundColor: c.bgSurface,
+            borderWidth: 1,
+            borderColor: c.borderDefault,
+            opacity: onPickTag ? dimmed(pressed) : 1,
+          })}
+        >
+          <Text numberOfLines={1} style={{ ...type.labelStrong, color: c.textSecondary }}>
+            {tag}
+          </Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+

@@ -99,6 +99,7 @@ export type ApiOrgDetail = {
   alert: ApiOrgAlert | null;
   products: ApiOrgProduct[];
   categories: string[];
+  visual_tags?: string[];
   desc: string[];
   fields: ApiOrgField[];
   conflicts: string[];
@@ -133,6 +134,13 @@ export const api = {
   places: (lat: number, lon: number, radius_km: number, limit = 3, kind?: 'eat' | 'shop' | 'visit', brand?: string, stopped = false) => get<{ count: number; brand?: string; items: ApiPlace[]; unplaced?: ApiPlace[] }>('/v1/places', { lat, lon, radius_km, limit, ...(kind ? { kind } : {}), ...(brand ? { brand } : {}), ...(stopped ? { stopped: 1 } : {}) }),
   /** Мекеме бетінің толық паспорты: екі санат түрі, өнімдер, сертификаттар, филиалдар және ескертулер. */
   org: (id: string, lang: 'kz' | 'ru' = 'kz') => get<ApiOrgDetail>('/v1/org', { id, lang }),
+  /** Векторлық индекс арқылы 0 теңгелік ұқсас белсенді халал өнімдерді табу. */
+  similarProducts: (productId: string, city = '', limit = 6) =>
+    get<{ product_id: string; city: string; items: ApiProduct[]; ms?: number }>('/v1/products/similar', {
+      product_id: productId,
+      ...(city ? { city } : {}),
+      limit,
+    }),
   search: (q: string) => get<{ query: string; count: number; items: ApiItem[]; rescued_category?: string }>('/v1/search', { q }),
   barcode: (code: string) => get<{
     barcode: string;

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image, Linking, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { api } from '../../api/client';
 import type { ApiOrgBranch, ApiOrgDetail, ApiOrgProduct, ApiProduct, OrgVariant } from '../../api/client';
 import { AppLoader } from '../../components/AppLoader';
 import { Glyph } from '../../components/Glyph';
@@ -648,20 +649,86 @@ export function BranchesTab({
   );
 }
 
-/** Өнім карточкасын басқанда ашылатын толық терезе (үлкен сурет, мәртебе түсіндірмесі, бренд беті, штрих-код, ЖИ-ден сұрау). */
+function SimilarMiniCard({
+  item,
+  onPress,
+}: {
+  item: ApiProduct;
+  onPress: () => void;
+}) {
+  const { c, scheme } = useTheme();
+  const mainPhoto = item.photos?.[0] ?? '';
+  const [step, setStep] = useState(0);
+  useEffect(() => { setStep(0); }, [mainPhoto]);
+  const hasPhoto = !!mainPhoto && step < 2;
+  const imgUri = hasPhoto ? photo(mainPhoto, step === 0 ? 320 : 1080) : '';
+  const brand = cleanBrandTitle(item.org_title) || item.org_title || '';
+  const dotColor = STATUS[scheme].active.icon;
+
+  return (
+    <Pressable
+      onPress={() => { tap(8); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={item.name}
+      style={({ pressed }) => ({
+        width: 132,
+        borderRadius: 14,
+        backgroundColor: c.bgSurface,
+        borderWidth: 1,
+        borderColor: c.borderDefault,
+        overflow: 'hidden',
+        opacity: dimmed(pressed),
+      })}
+    >
+      <View style={{ width: '100%', height: 92, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
+        {hasPhoto ? (
+          <Image
+            key={`${imgUri}-${step}`}
+            source={{ uri: imgUri }}
+            onError={() => setStep((s) => s + 1)}
+            resizeMode="contain"
+            style={{ width: 124, height: 86 }}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <Glyph name="box" color={c.textTertiary} size={26} />
+        )}
+      </View>
+      <View style={{ padding: 8, gap: 3 }}>
+        <Text numberOfLines={2} style={{ ...type.footnoteStrong, color: c.textPrimary }}>
+          {item.name}
+        </Text>
+        {brand ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor }} />
+            <Text numberOfLines={1} style={{ flex: 1, ...type.label, color: c.textSecondary }}>
+              {brand}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/** Өнім карточкасын басқанда ашылатын толық терезе (үлкен сурет, мәртебе түсіндірмесі, ұқсас халал өнімдер, бренд беті, штрих-код, ЖИ-ден сұрау). */
 export function ProductDetailModal({
   product,
   variant,
+  city = '',
   onClose,
   onZoomPhoto,
   onOpenOrg,
+  onSelectProduct,
   onAskAi,
 }: {
   product: (ApiProduct & { category?: string }) | null;
   variant: OrgVariant;
+  city?: string;
   onClose: () => void;
   onZoomPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string) => void;
+  onSelectProduct?: (p: ApiProduct) => void;
   onAskAi: (question: string) => void;
 }) {
   const { c, scheme } = useTheme();
@@ -669,7 +736,14 @@ export function ProductDetailModal({
   const { width: winW } = useWindowDimensions();
   const mainPhoto = product?.photos?.[0] ?? '';
   const [step, setStep] = useState(0);
+  const [similarState, setSimilarState] = useState<'idle' | 'loading' | 'done'>('idle');
+  const [similarItems, setSimilarItems] = useState<ApiProduct[]>([]);
+
   useEffect(() => { setStep(0); }, [mainPhoto]);
+  useEffect(() => {
+    setSimilarState('idle');
+    setSimilarItems([]);
+  }, [product?.id]);
 
   if (!product) return null;
 
@@ -681,6 +755,23 @@ export function ProductDetailModal({
   const imgW = Math.max(160, Math.round(winW - 38));
   const brandTitle = cleanBrandTitle(product.org_title) || product.org_title || '';
   const subParts = [product.category || brandTitle, product.weight].filter(Boolean);
+  const cleanCity = city.trim();
+
+  const loadSimilar = () => {
+    if (!product.id || similarState === 'loading') return;
+    tap(10);
+    setSimilarState('loading');
+    const reqId = product.id;
+    api.similarProducts(reqId, cleanCity, 6)
+      .then((res) => {
+        setSimilarItems(Array.isArray(res.items) ? res.items : []);
+        setSimilarState('done');
+      })
+      .catch(() => {
+        setSimilarItems([]);
+        setSimilarState('done');
+      });
+  };
 
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -694,7 +785,7 @@ export function ProductDetailModal({
             padding: 18,
             paddingBottom: Math.max(insets.bottom, 16) + 8,
             gap: 12,
-            maxHeight: '84%',
+            maxHeight: '86%',
             boxShadow: SHADOW.lift,
           }}
         >
@@ -753,9 +844,71 @@ export function ProductDetailModal({
                 {t('org.barcode')}: {product.barcode}
               </Text>
             ) : null}
+
+            {similarState === 'loading' ? (
+              <View style={{ paddingVertical: 14, alignItems: 'center' }}>
+                <AppLoader size="sm" color={c.brandPrimary} label={t('prod.similarTitle')} />
+              </View>
+            ) : similarState === 'done' ? (
+              <View style={{ gap: 8, paddingTop: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={{ ...type.bodyStrong, color: c.textPrimary }}>{t('prod.similarTitle')}</Text>
+                  {cleanCity && similarItems.length ? (
+                    <Text numberOfLines={1} style={{ ...type.label, color: c.textTertiary }}>
+                      {t('prod.similarCity', { city: cleanCity })}
+                    </Text>
+                  ) : null}
+                </View>
+                {similarItems.length ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingRight: 4 }}>
+                    {similarItems.map((it) => (
+                      <SimilarMiniCard
+                        key={it.id}
+                        item={it}
+                        onPress={() => {
+                          if (onSelectProduct) onSelectProduct(it);
+                          else if (onOpenOrg && it.org) {
+                            onClose();
+                            onOpenOrg(it.org, cleanBrandTitle(it.org_title) || it.org_title || it.org);
+                          }
+                        }}
+                      />
+                    ))}
+                  </ScrollView>
+                ) : (
+                  <Text style={{ ...type.footnote, color: c.textTertiary }}>{t('prod.similarEmpty')}</Text>
+                )}
+              </View>
+            ) : null}
           </ScrollView>
 
           <View style={{ gap: 8 }}>
+            {product.id && similarState === 'idle' ? (
+              <Pressable
+                onPress={loadSimilar}
+                accessibilityRole="button"
+                accessibilityLabel={cleanCity ? t('prod.findSimilar') : t('prod.findSimilarAny')}
+                style={({ pressed }) => ({
+                  height: 44,
+                  paddingHorizontal: 16,
+                  borderRadius: 999,
+                  backgroundColor: c.bgSurface,
+                  borderWidth: 1,
+                  borderColor: c.borderDefault,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  opacity: dimmed(pressed),
+                })}
+              >
+                <Icon name="search18" color={c.brandSoftFg} size={17} />
+                <Text numberOfLines={1} style={{ flexShrink: 1, ...type.bodyStrong, color: c.textPrimary }}>
+                  {cleanCity ? t('prod.findSimilar') : t('prod.findSimilarAny')}
+                </Text>
+              </Pressable>
+            ) : null}
+
             {onOpenOrg && product.org ? (
               <Pressable
                 onPress={() => {

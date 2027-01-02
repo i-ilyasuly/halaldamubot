@@ -94,11 +94,55 @@ def _default_category_search():
     return search_logic.search_by_category, search_logic.extract_coords
 
 
-def search(q, search_fn=None, coords_fn=None, category_fn=None, rescue_fn=None):
+def _semantic_rescue_items(q, coords_fn=None, limit=MAX_RESULTS):
+    """3 072-өлшемді индекс арқылы тағам/өнім сұрауына («палау», «бенто торт», «суши Тараз») сәйкес ҚМДБ мекемелерін табады."""
+    try:
+        import semantic_index
+        if not semantic_index.is_semantic_index_enabled():
+            return []
+        hits = semantic_index.semantic_search_place_ids(q, top_k=limit)
+        if not hits:
+            return []
+        from db_core import CACHE, load_cache
+        import org_catalog
+        import search_logic
+        load_cache()
+        by_id = {}
+        for comp in CACHE.get("companies") or ():
+            cid = str(comp.get("id") or "")
+            if cid:
+                by_id[cid] = comp
+        out, seen = [], set()
+        for h in hits:
+            qids = list(h.get("qmdb_ids") or [])
+            ok = h.get("org_key") or ""
+            if ok and not qids:
+                slim_org = (org_catalog._S.get("orgs") or {}).get(ok) or {}
+                qids = [str(x).replace("c_", "") for x in (slim_org.get("ids") or []) if str(x).strip()]
+            for qid in qids:
+                comp = by_id.get(qid)
+                if not comp or qid in seen:
+                    continue
+                seen.add(qid)
+                fmt = search_logic.format_item_dict(comp, "Мекеме", confidence="exact")
+                out.append(to_api_item(fmt, coords_fn or search_logic.extract_coords))
+                break
+            if len(out) >= limit:
+                break
+        # Белсенді мекемелер бірінші тұрады
+        out.sort(key=lambda x: 0 if x.get("status") == "active" else 1)
+        return out[:limit]
+    except Exception as e:
+        print(f"[mobile_search] semantic rescue error: {type(e).__name__}: {e}")
+        return []
+
+
+def search(q, search_fn=None, coords_fn=None, category_fn=None, rescue_fn=None, semantic_fn=None):
     """-> (status, payload). Бос/тым ұзын сұраныс = 400.
 
-    0 нәтиже болғанда (тек сөздік іздеу ештеңе таппаса) gemini-decision-2 арқылы
-    тағам/орын санатын анықтап, сол санаттағы белсенді мекемелерді ұсынады.
+    0 нәтиже болғанда:
+      1) 3 072-өлшемді семантикалық индекс арқылы тағам/өнім бойынша мекемелерді табады;
+      2) Табылмаса gemini-decision-2 арқылы жалпы санатты анықтап, сол санаттағы белсенді мекемелерді ұсынады.
     """
     q = (q or "").strip()
     if not q:
@@ -111,6 +155,11 @@ def search(q, search_fn=None, coords_fn=None, category_fn=None, rescue_fn=None):
     raw = search_fn(q) or []
     items = [to_api_item(i, coords_fn) for i in raw[:MAX_RESULTS]]
     rescued_category = ""
+    if not items and (semantic_fn is not None or (is_default and rescue_fn is None)):
+        sem_items = semantic_fn(q) if semantic_fn is not None else _semantic_rescue_items(q, coords_fn, MAX_RESULTS)
+        if sem_items:
+            items = sem_items[:MAX_RESULTS]
+            rescued_category = "semantic"
     if not items and (rescue_fn is not None or is_default):
         try:
             if rescue_fn is not None:
@@ -414,7 +463,7 @@ def _place_tags(key, d):
             if s and low not in seen and not re.search(r"(?:\+\s?7|\b8)(?:[\s()-]*\d){10}\b", s):
                 seen.add(low)
                 out.append(s)
-    return ", ".join(out)[:260]
+    return ", ".join(out)[:420]
 
 
 def _place(it, d, status, lat, lon, dist):

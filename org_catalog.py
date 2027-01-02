@@ -274,8 +274,32 @@ def _install(orgs, products):
 
 
 def place_tags(qmdb_id):
-    """Карта іздеуі үшін зерттелген паспорттың «Не сатады / Түрі / Санат» кілт сөздері (телефонсыз)."""
-    return (_S.get("tags") or {}).get(str(qmdb_id).split("#")[0], "")
+    """Карта іздеуі үшін зерттелген паспорттың «Не сатады / Түрі / Санат» және VLM визуалды кілт сөздері (телефонсыз)."""
+    bare = str(qmdb_id).split("#")[0]
+    base = (_S.get("tags") or {}).get(bare, "")
+    extra_parts = []
+    try:
+        ok = org_of(bare)
+        if ok:
+            import semantic_index
+            summary = semantic_index.get_org_visual_summaries().get(ok) or {}
+            for tc in (summary.get("top_categories") or [])[:6]:
+                if isinstance(tc, dict):
+                    for k in ("cat_kz", "cat_ru"):
+                        v = str(tc.get(k) or "").strip()
+                        if v:
+                            extra_parts.append(v)
+                elif isinstance(tc, str) and tc.strip():
+                    extra_parts.append(tc.strip())
+            for syn in (summary.get("top_synonyms") or [])[:8]:
+                s = str(syn or "").strip()
+                if s:
+                    extra_parts.append(s)
+    except Exception:
+        pass
+    if not extra_parts:
+        return base
+    return (f"{base}, " if base else "") + ", ".join(dict.fromkeys(extra_parts))
 
 
 def org_search_blob(qmdb_id):
@@ -1770,6 +1794,18 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         if best_pid:
             prod_card["photos"] = [f"{PHOTO_URL}/{key}/{best_pid}"]
 
+    vp_map = {}
+    org_vis_summary = {}
+    _generic_cat_re = None
+    if key:
+        try:
+            import semantic_index
+            vp_map = semantic_index.get_visual_passports() or {}
+            org_vis_summary = (semantic_index.get_org_visual_summaries() or {}).get(key) or {}
+            _generic_cat_re = semantic_index._GENERIC_MENU_CAT_RE
+        except Exception:
+            pass
+
     products = []
     cat_counts = {}
     counts = {"total": 0, "certified": 0, "pending": 0, "uncertified": 0, "pork": 0, "nonfood": 0, "water": 0}
@@ -1785,6 +1821,15 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
                 c["until"] = cert_until
         _fallback_photos(c)
         cat = _cap_first(p.get("c") or "")
+        # Егер санат бос не жалпылама («Wolt мәзірі», «Кафе мәзірі», «Мәзір») болса — VLM паспортынан таза санат аламыз
+        if key and vp_map and (not cat or (_generic_cat_re and _generic_cat_re.search(cat))):
+            for fid in (p.get("f") or []):
+                vp = vp_map.get(f"{key}:{fid}")
+                if isinstance(vp, dict):
+                    vcat = _cap_first(vp.get("cat_ru" if ru else "cat_kz") or vp.get("cat_kz") or vp.get("cat_ru") or "")
+                    if vcat and not (_generic_cat_re and _generic_cat_re.search(vcat)):
+                        cat = vcat
+                        break
         c["category"] = cat
         products.append(c)
         counts["total"] += 1
@@ -1806,6 +1851,29 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
     rank = {"listed": 0, "restaurant": 0, "water": 1, "unlisted": 2, "unclear": 2, "none": 3, "expired": 4, "nonfood": 5}
     products.sort(key=lambda x: (rank.get(x["status"], 9), 0 if x["photos"] else 1, x["name"].lower()))
     categories = [c for c, _ in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))][:12]
+
+    # Визуалды мамандану тегтері (org_visual_summaries.json -> «Пицца», «Роллдар», «Суши сеттері»)
+    visual_tags, _seen_vtags = [], set()
+    for tc in (org_vis_summary.get("top_categories") or [])[:10]:
+        if isinstance(tc, dict):
+            lbl = _cap_first(tc.get("cat_ru" if ru else "cat_kz") or tc.get("cat_kz") or tc.get("cat_ru") or "")
+            alt_sig = str(tc.get("cat_ru") or tc.get("cat_kz") or "").strip().lower()
+        elif isinstance(tc, str):
+            lbl = _cap_first(tc)
+            alt_sig = lbl.lower()
+        else:
+            continue
+        if not lbl or len(lbl) > 34 or (_generic_cat_re and _generic_cat_re.search(lbl)):
+            continue
+        sig = re.sub(r"\b(?:және|мен|бен|пен|и)\b", "", lbl.lower()).strip()
+        if sig in _seen_vtags or (alt_sig and alt_sig in _seen_vtags):
+            continue
+        _seen_vtags.add(sig)
+        if alt_sig:
+            _seen_vtags.add(alt_sig)
+        visual_tags.append(lbl)
+        if len(visual_tags) >= 5:
+            break
 
     # 6. Мұқаба суреті (Hero): брендтің ресми логотипі (рандомды тауар суреті қойылмайды)
     logo_url = str((comp or {}).get("image_url") or "")
@@ -1873,6 +1941,7 @@ def org_detail(db, raw_id, lang="kz", today=None, snapshot_items=None):
         "alert": alert,
         "products": products,
         "categories": categories,
+        "visual_tags": visual_tags,
         "desc": desc_list,
         "fields": safe_fields,
         "conflicts": [],

@@ -1629,6 +1629,15 @@ def get_live_index(gcs_client=None) -> Optional[SemanticIndex]:
         return _LIVE_STATE["index"]
 
 
+_VLM_META_STATE = {
+    "passports": None,
+    "summaries": None,
+    "passports_at": 0.0,
+    "summaries_at": 0.0,
+}
+_VLM_META_LOCK = threading.Lock()
+
+
 def _load_json_from_gcs(
     filename: str,
     gcs_client=None,
@@ -1648,6 +1657,96 @@ def _load_json_from_gcs(
     except Exception as e:
         print(f"[semantic_index] load {filename} warning: {type(e).__name__}: {str(e)[:120]}")
         return {}
+
+
+def get_visual_passports(gcs_client=None) -> dict:
+    """12 965 суреттің VLM паспортын (`org:photo_id -> {cat_kz, cat_ru, syn, ...}`) жадта 10 мин кэштейді."""
+    if not is_semantic_index_enabled():
+        return {}
+    now = time.monotonic()
+    cur = _VLM_META_STATE["passports"]
+    if cur is not None and (now - _VLM_META_STATE["passports_at"]) < REFRESH_CHECK_S:
+        return cur
+    with _VLM_META_LOCK:
+        if _VLM_META_STATE["passports"] is not None and (time.monotonic() - _VLM_META_STATE["passports_at"]) < REFRESH_CHECK_S:
+            return _VLM_META_STATE["passports"]
+        data = _load_json_from_gcs("visual_passports.json", gcs_client=gcs_client)
+        _VLM_META_STATE["passports"] = data
+        _VLM_META_STATE["passports_at"] = time.monotonic()
+        return data
+
+
+def get_org_visual_summaries(gcs_client=None) -> dict:
+    """360+ мекеменің визуалды түйіндемесін (`org_key -> {top_categories, top_synonyms, ...}`) жадта 10 мин кэштейді."""
+    if not is_semantic_index_enabled():
+        return {}
+    now = time.monotonic()
+    cur = _VLM_META_STATE["summaries"]
+    if cur is not None and (now - _VLM_META_STATE["summaries_at"]) < REFRESH_CHECK_S:
+        return cur
+    with _VLM_META_LOCK:
+        if _VLM_META_STATE["summaries"] is not None and (time.monotonic() - _VLM_META_STATE["summaries_at"]) < REFRESH_CHECK_S:
+            return _VLM_META_STATE["summaries"]
+        data = _load_json_from_gcs("org_visual_summaries.json", gcs_client=gcs_client)
+        _VLM_META_STATE["summaries"] = data
+        _VLM_META_STATE["summaries_at"] = time.monotonic()
+        return data
+
+
+def semantic_search_place_ids(
+    query: str,
+    *,
+    top_k: int = 12,
+    index: Optional[SemanticIndex] = None,
+    embed_fn=None,
+) -> list[dict]:
+    """Картадағы тағам/өнім іздеуі («палау», «бенто торт», «суши Тараз»):
+    3 072-өлшемді индекс арқылы сәйкес мекемелердің `org_key` және `qmdb_ids` тізімін қайтарады."""
+    q = str(query or "").strip()
+    if len(q) < 2:
+        return []
+    idx = index if index is not None else get_live_index()
+    if idx is None:
+        return []
+    try:
+        qvec = embed_fn(q) if embed_fn is not None else embed_query(q)
+    except Exception as e:
+        print(f"[semantic_index] semantic_search_place_ids embed warning: {type(e).__name__}: {str(e)[:120]}")
+        return []
+    if qvec is None:
+        return []
+
+    org_scores: dict[str, float] = {}
+    org_qids: dict[str, list[str]] = {}
+    for h in idx.search(qvec, kind="org", modality="text", top_k=top_k * 2, min_score=0.50):
+        ok = str(h.get("org_key") or "").strip()
+        qids = [str(x).replace("c_", "") for x in (h.get("qmdb_ids") or []) if str(x).strip()]
+        ident = ok or (f"qmdb:{qids[0]}" if qids else "")
+        if not ident:
+            continue
+        sc = float(h.get("score") or 0.0)
+        if sc > org_scores.get(ident, 0.0):
+            org_scores[ident] = sc
+        if qids:
+            org_qids.setdefault(ident, []).extend(x for x in qids if x not in org_qids.get(ident, []))
+
+    for h in idx.search(qvec, kind="product", modality="text", top_k=top_k * 3, min_score=0.52):
+        ok = str(h.get("org_key") or "").strip()
+        if not ok:
+            continue
+        sc = float(h.get("score") or 0.0) * 0.96
+        if sc > org_scores.get(ok, 0.0):
+            org_scores[ok] = sc
+
+    ranked = sorted(org_scores.items(), key=lambda x: -x[1])[:top_k]
+    return [
+        {
+            "org_key": ("" if ident.startswith("qmdb:") else ident),
+            "qmdb_ids": org_qids.get(ident, []),
+            "score": round(sc, 4),
+        }
+        for ident, sc in ranked
+    ]
 
 
 def sync_live_index(db, gcs_client=None, *, max_workers: int = 4, force_upload: bool = False) -> dict:

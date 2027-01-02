@@ -7668,7 +7668,82 @@ class TestSemanticIndex3072(unittest.TestCase):
             self.assertIn(b'"product_id":"p_cake"', body)
             m_sim.assert_called_once()
 
+    def test_vlm_org_detail_and_map_dish_search(self):
+        """Org бетінде «Wolt мәзірі» орнына VLM таза санаттары, visual_tags және Картадағы тағам іздеуі жұмыс істейді."""
+        import numpy as np
+        import mobile_search
+        import org_catalog
+        import semantic_index
+
+        fake_orgs = {
+            "abayas-taraz": {"k": "abayas-taraz", "t": "Abayas", "ids": ["9991"], "f": [], "kz": "", "ru": "", "at": ""},
+        }
+        fake_prods = {
+            "p_ab1": {"i": "p_ab1", "o": "abayas-taraz", "n": "Филадельфия", "w": "", "c": "Wolt мәзірі", "h": "restaurant", "f": ["ph1"], "b": "", "d": "", "s": "", "u": "", "t": ""},
+            "p_ab2": {"i": "p_ab2", "o": "abayas-taraz", "n": "Пепперони", "w": "", "c": "Кафе мәзірі", "h": "restaurant", "f": ["ph2"], "b": "", "d": "", "s": "", "u": "", "t": ""},
+        }
+        fake_vp = {
+            "abayas-taraz:ph1": {"cat_kz": "Роллдар", "cat_ru": "Роллы"},
+            "abayas-taraz:ph2": {"cat_kz": "Пицца", "cat_ru": "Пицца"},
+        }
+        fake_os = {
+            "abayas-taraz": {
+                "top_categories": [
+                    {"cat_kz": "Пицца", "cat_ru": "Пицца", "count": 11},
+                    {"cat_kz": "Роллдар", "cat_ru": "Роллы", "count": 6},
+                    {"cat_kz": "Суши және ролл сеттері", "cat_ru": "Сеты суши и роллов", "count": 3},
+                    {"cat_kz": "Суши мен ролл сеттері", "cat_ru": "Сеты суши и роллов", "count": 2},
+                ],
+                "top_synonyms": ["филадельфия", "суши сет"],
+            }
+        }
+        fake_snap = [
+            {"k": "c_9991", "data": {"id": "9991", "title": "Abayas", "category_type": "restaurant", "certificate_expires_iso": "2028-01-01", "region_name": "Тараз"}},
+        ]
+        old_s = dict(org_catalog._S)
+        try:
+            org_catalog._S.update(orgs=fake_orgs, products=fake_prods, ids={"9991": "abayas-taraz"}, tags={"9991": "кафе"})
+            with mock.patch("semantic_index.get_visual_passports", return_value=fake_vp), \
+                 mock.patch("semantic_index.get_org_visual_summaries", return_value=fake_os):
+                # 1. /v1/org таза VLM санаттары + deduplicated visual_tags
+                rc, detail = org_catalog.org_detail(None, "abayas-taraz", lang="kz", today="2027-01-02", snapshot_items=fake_snap)
+                self.assertEqual(rc, 200)
+                self.assertNotIn("Wolt мәзірі", detail["categories"])
+                self.assertIn("Роллдар", detail["categories"])
+                self.assertIn("Пицца", detail["categories"])
+                self.assertEqual(detail["visual_tags"], ["Пицца", "Роллдар", "Суши және ролл сеттері"])
+
+                # 2. place_tags VLM тағам кілт сөздерімен байиды
+                ptags = org_catalog.place_tags("9991")
+                self.assertIn("Пицца", ptags)
+                self.assertIn("Роллдар", ptags)
+                self.assertIn("филадельфия", ptags)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(old_s)
+
+        # 3. semantic_search_place_ids + /v1/search тағам құтқаруы
+        v1 = np.zeros(8, dtype=np.float32); v1[0] = 1.0
+        idx = semantic_index.SemanticIndex(
+            matrix=np.stack([v1]),
+            meta=[{"vec_id": "org:abayas-taraz", "kind": "org", "modality": "text", "org_key": "abayas-taraz", "qmdb_ids": ["9991"]}],
+            dims=8,
+        )
+        hits = semantic_index.semantic_search_place_ids("суши Тараз", top_k=5, index=idx, embed_fn=lambda _: v1)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["org_key"], "abayas-taraz")
+
+        st, res = mobile_search.search(
+            "том ям",
+            search_fn=lambda _: [],
+            semantic_fn=lambda _: [{"kind": "company", "id": "9991", "title": "Abayas", "status": "active"}],
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(res["rescued_category"], "semantic")
+        self.assertEqual(res["count"], 1)
+
 
 if __name__ == '__main__':
     unittest.main()
+
 

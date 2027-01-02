@@ -567,9 +567,11 @@ export default function ChatScreen() {
       <ProductDetailModal
         product={pickedProduct}
         variant={pickedProduct?.status === 'restaurant' ? 'place' : 'manufacturer'}
+        city={prefsStore.get().city || ''}
         onClose={() => setPickedProduct(null)}
         onZoomPhoto={(uri) => { setPickedProduct(null); openPhoto(uri); }}
         onOpenOrg={actions.onOpenOrg}
+        onSelectProduct={(p) => setPickedProduct(p)}
         onAskAi={(q) => send(q)}
       />
       <PhotoViewer uri={zoom} onClose={() => setZoom(null)} />
