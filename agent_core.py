@@ -1987,7 +1987,7 @@ def run_halal_agent(
             if look_first and image_bytes and not photo_wants_similar:
                 _maybe_attach_photo_product(ctx, plain_summary, clean_text)
             elif look_first and not image_bytes and clean_text:
-                _maybe_attach_post_alternatives(ctx, clean_text)
+                _maybe_attach_post_alternatives(ctx, clean_text, route=route)
                 _maybe_attach_context_products(ctx, clean_text, history_pairs)
 
             plain_summary = _append_structured_ids_to_summary(plain_summary, ctx.last_items, ctx.products)
@@ -2121,7 +2121,7 @@ def _maybe_attach_photo_product(ctx, plain_summary: str, clean_text: str):
         print(f"[agent_core] _maybe_attach_photo_product error: {e}")
 
 
-def _maybe_attach_post_alternatives(ctx, clean_text: str):
+def _maybe_attach_post_alternatives(ctx, clean_text: str, route: str = ""):
     """Салыстыру VS карточкасын толықтырады және сұралған өнім базада жоқ/мерзімі өткен/шошқа етті болса, таза халал баламалар қосады."""
     if ctx.comparison is None and _COMPARE_BRANDS_RE.search(clean_text):
         try:
@@ -2186,7 +2186,11 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
                 alts = org_catalog.halal_alternatives(hint, exclude_orgs=excl, strict_clean_facility=False, limit=3)
                 if alts:
                     ctx.show_alternatives(alts)
-        elif ("search_qmdb_companies" in ctx.tools_called or "search_studied_products" in ctx.tools_called) and not ctx.needs_city_clarification:
+        elif (
+            "search_studied_products" in ctx.tools_called
+            and not ctx.needs_city_clarification
+            and route not in ("places_search", "fatwa_question", "general_chat", "chitchat", "off_topic")
+        ):
             has_active_comp = any("Белсенді" in str(it.get("status") or "") for it in ctx.last_items)
             if not has_active_comp:
                 alts = org_catalog.halal_alternatives(clean_text, strict_clean_facility=False, limit=3)
