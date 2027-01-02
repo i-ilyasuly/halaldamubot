@@ -351,6 +351,81 @@ def near_first(cards, location):
     return sorted(cards, key=lambda c: c.get("distance_m", 10 ** 9))
 
 
+_BRAND_STATUS_RANK = {"active": 0, "soon": 1, "expired": 2, "revoked": 3, "unknown": 4}
+
+
+def _dedup_brand_items(cards):
+    """Бір брендтің бірнеше филиалын/қаласын 1 мекеме карточкасына біріктіреді (қала/филиал мекеме бетінен ауыстырылады)."""
+    if not cards or len(cards) <= 1:
+        return cards
+    org_of_fn = None
+    try:
+        import org_catalog
+        if org_catalog.ready():
+            org_of_fn = org_catalog.org_of
+    except Exception:
+        pass
+
+    def _brand_key(c):
+        if org_of_fn and c.get("id"):
+            ok = org_of_fn(c.get("id"))
+            if ok:
+                return f"org:{ok}"
+        raw = str(c.get("title") or "").lower()
+        norm = re.sub(r"[«»\"'`’.,:;!?()\[\]{}—–\-]+", " ", raw)
+        norm = re.sub(r"\b(?:ип|жк|тоо|жшс|ао|ақ|кх|шқ|кафе|ресторан|мейрамхана|дәмхана|кондитерлік|кондитерская|фастфуд)\b", " ", norm)
+        norm = re.sub(r"\s+", "", norm).strip()
+        return f"name:{norm}" if len(norm) >= 2 else f"id:{c.get('id') or raw}"
+
+    groups = {}
+    order = []
+    out = []
+    for c in cards:
+        if not isinstance(c, dict) or c.get("kind") != "company":
+            out.append(("other", c))
+            continue
+        k = _brand_key(c)
+        if k not in groups:
+            groups[k] = []
+            order.append(k)
+            out.append(("brand", k))
+        groups[k].append(c)
+
+    merged = {}
+    for k in order:
+        grp = groups[k]
+        if len(grp) == 1:
+            merged[k] = grp[0]
+            continue
+        # Ең жақсы өкілін таңдаймыз: белсенді -> жақын қашықтық -> логотипі бар
+        best = min(
+            grp,
+            key=lambda x: (
+                _BRAND_STATUS_RANK.get(str(x.get("status") or "unknown"), 4),
+                x.get("distance_m", 10 ** 9),
+                0 if x.get("image_url") else 1,
+            ),
+        )
+        one = dict(best)
+        # Барлық бірегей филиал мекенжайларын ұқыпты біріктіреміз
+        addrs = []
+        seen_a = set()
+        for g in grp:
+            for part in str(g.get("address") or "").split(" · "):
+                p = part.strip()
+                pk = p.lower()
+                if p and pk not in seen_a:
+                    seen_a.add(pk)
+                    addrs.append(p)
+            if not one.get("image_url") and g.get("image_url"):
+                one["image_url"] = g["image_url"]
+        if addrs:
+            one["address"] = " · ".join(addrs)[:300]
+        merged[k] = one
+
+    return [v if kind == "other" else merged[v] for kind, v in out]
+
+
 def early_items(cards, question):
     """Тізім мәтіннен бұрын тек сұраққа анық жауап болса беріледі: атауы сұралған не жақын маңнан табылған."""
     return len(cards) > 1 and (any("distance_m" in c for c in cards) or _named(cards, question))
@@ -600,7 +675,7 @@ def build_suggestions(question, res, items, products, alternatives, xray, compar
 
 def build_response(res, question="", location=None, lang="kz", audit=None):
     rich = rich_raw = res.rich_html or ""
-    items = near_first([public_item(i) for i in (res.items or [])[:MAX_ITEMS]], location)
+    items = _dedup_brand_items(near_first([public_item(i) for i in (res.items or [])[:MAX_ITEMS]], location))
     # Боттың өзі қосатын кесте қосымшада карточка болып көрсетіледі — мәтінде қайталамаймыз;
     # ал ірі бөлімдерді бөлетін <hr/> нәзік сызығы сақталады.
     if items and "<hr/>" in rich:
@@ -638,11 +713,13 @@ def build_response(res, question="", location=None, lang="kz", audit=None):
                     items = [matched[0]]
         else:
             shown_set = set(shown_orgs)
-            items = [i for i in items if org_catalog.org_of(i.get("id")) not in shown_set]
+            # Егер мәтін ішінде <org-card> болса, мекеме карточкаларын өшірмейміз — олар инлайн көрсетіледі!
+            if not re.search(r"(?i)<org-card\b", rich or ""):
+                items = [i for i in items if org_catalog.org_of(i.get("id")) not in shown_set]
     if alternatives:
         items = [i for i in items if i.get("kind") != "company" or i.get("status") == "active"]
     plain_for_title = re.sub(r"<[^>]+>", " ", rich or "")
-    items = [_clean_company_card_title(c, plain_for_title, question) for c in items]
+    items = _dedup_brand_items([_clean_company_card_title(c, plain_for_title, question) for c in items])
     if len(items) > 1 and not comparison:
         if re.search(r"(?i)<org-card\b", rich or ""):
             rich = re.sub(r"(?is)\s*<ul\b[^>]*>.*?</ul>\s*(?=<org-card\b)", "\n", rich or "").strip()
@@ -1507,7 +1584,7 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         if stop_event.is_set():
             return
         # Мәтін жазылмай тұрып тізім беріледі: соңында бет «секіріп» өзгермейді.
-        cards = near_first([public_item(i) for i in found[:MAX_ITEMS]], params["location"])
+        cards = _dedup_brand_items(near_first([public_item(i) for i in found[:MAX_ITEMS]], params["location"]))
         if lists_companies(cards):
             many.set()
         else:
@@ -1524,7 +1601,9 @@ def handle_stream(db, data, install_id="", ip="", run_agent=None, today=None, ti
         rich = clean_rich(rich)
         if many.is_set():
             rich = strip_tables(rich)
-        if shown:
+        if re.search(r"(?i)<org-card\b", rich or ""):
+            rich = re.sub(r"(?is)\s*<ul\b[^>]*>.*?</ul>\s*(?=<org-card\b)", "\n", rich or "").strip()
+        elif shown:
             rich = drop_listed(rich, shown)
         if rich:
             if trace:

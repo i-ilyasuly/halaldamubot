@@ -289,8 +289,8 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         ) : null}
         {m.comparison && doneTyping ? <VsComparisonCard comparison={m.comparison} onOpenOrg={a.onOpenOrg} /> : null}
         {m.xray?.length && doneTyping ? <IngredientXrayBar items={m.xray} /> : null}
-        {m.card && (!m.html || doneTyping) ? <AnswerCard m={m.card} a={acts} /> : null}
-        {bottomChoices?.length && (!m.html || doneTyping) ? <Choices items={bottomChoices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
+        {m.card && doneTyping ? <AnswerCard m={m.card} a={acts} /> : null}
+        {bottomChoices?.length && doneTyping ? <Choices items={bottomChoices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -315,20 +315,30 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           const htmlText = m.html ? m.html.replace(/<[^>]+>/g, '').trim() : '';
           return !!(htmlText || m.text?.trim() || m.card || m.places || m.state);
         });
+        const showBusy = last && !!busy && !hasVisibleAnswer;
         // Орны соңғы сұраққа ғана керек. key өзгермейді: жаңа сұрақ келгенде ескілері қайта салынбайды.
         const at = (f: (id: string, v: number) => void, k: 'y' | 'height') => (last ? (e: LayoutChangeEvent) => f(turn.id, e.nativeEvent.layout[k]) : undefined);
+        const userMsgs = turn.items.filter((m) => m.role === 'user');
+        const assistantMsgs = turn.items.filter((m) => m.role !== 'user');
         return (
           <View key={turn.id} onLayout={at(layout.onTurn, 'y')} style={{ gap: 16, minHeight: last ? room : undefined }}>
-            {turn.items.map((m, k) => {
-              const mine = m.role === 'user';
+            {userMsgs.map((m, k) => {
               const fresh = !seen.has(m.id) && flying !== m.id;
               return (
-                <Appear key={m.id} on={fresh} delay={mine ? 0 : later} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
-                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} onPick={a.onPick} /> : answer(m)}
+                <Appear key={m.id} on={fresh} delay={0} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
+                  <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} onPick={a.onPick} />
                 </Appear>
               );
             })}
-            {last && busy && !hasVisibleAnswer ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy status={busy} /></Appear> : null}
+            {showBusy ? <Appear key="busy" delay={later} style={{ paddingHorizontal: INSET }}><Busy status={busy!} /></Appear> : null}
+            {assistantMsgs.map((m) => {
+              const fresh = !seen.has(m.id) && flying !== m.id;
+              return (
+                <Appear key={m.id} on={fresh} delay={later}>
+                  {answer(m)}
+                </Appear>
+              );
+            })}
             <View onLayout={at(layout.onEnd, 'y')} style={{ marginTop: -16 }} />
           </View>
         );

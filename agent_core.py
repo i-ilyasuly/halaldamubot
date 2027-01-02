@@ -1987,6 +1987,7 @@ def run_halal_agent(
                 _maybe_attach_photo_product(ctx, plain_summary, clean_text)
             elif look_first and not image_bytes and clean_text:
                 _maybe_attach_post_alternatives(ctx, clean_text)
+                _maybe_attach_context_products(ctx, clean_text, history_pairs)
 
             plain_summary = _append_structured_ids_to_summary(plain_summary, ctx.last_items, ctx.products)
             print(
@@ -2192,6 +2193,118 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
                     ctx.show_alternatives(alts)
     except Exception as e:
         print(f"[agent_core] _maybe_attach_post_alternatives error: {e}")
+
+
+def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
+    """3072-dim семантикалық индекс арқылы әңгіме контекстіне сай өнімдерді тіркеп, дәл ретімен сұрыптайды.
+
+    Стоп-сөздерсіз, таза векторлық семантика:
+      1) Бір мекемеге кіргенде (мыс. «Бургер сататындар» -> Bahandi карточкасын басқанда) — сол мекеменің
+         өнімдерін алдыңғы сұрақ + ағымдағы контекст бойынша сұрыптап (бургерлерді бірінші!) жоғарыға шығарады.
+      2) Бірнеше мекеме тізімінде (мыс. «Бургер сататындар» -> Bahandi, Hani, BAUYRDAQ) — сол мекемелердің
+         сұраққа семантикалық сәйкес өнімдерін (бургерлерді!) әр мекемеден іріктеп жоғарыға қосады.
+    """
+    if ctx.comparison or "pick_example_products" in ctx.tools_called or ctx.needs_city_clarification:
+        return
+    try:
+        import org_catalog
+        if org_catalog._S.get("checked") is not None or not org_catalog._S.get("orgs"):
+            org_catalog.ready()
+        if not org_catalog._S.get("products"):
+            return
+
+        # 1) Жауаптағы белсенді/көрсетілетін мекемелердің org_key тізімі (болмаса сұрақта аталған брендтен аламыз)
+        org_keys = []
+        for it in (ctx.last_items or []):
+            ok = org_catalog.org_of(it.get("id"))
+            if ok and ok not in org_keys and org_catalog.org_product_count(ok) > 0:
+                org_keys.append(ok)
+        if not org_keys:
+            for ok in org_catalog.orgs_in(clean_text):
+                if ok and ok not in org_keys and org_catalog.org_product_count(ok) > 0:
+                    org_keys.append(ok)
+        if not org_keys:
+            return
+
+        # 2) Әңгіме контекстінің таза семантикалық ниеті (ағымдағы сұрақ + алдыңғы қолданушы сұрағы)
+        prev_user_q = ""
+        for u_prev, _ in reversed(history_pairs or ()):
+            u_str = str(u_prev or "").strip()
+            if u_str and u_str != clean_text and len(u_str) >= 3:
+                prev_user_q = u_str[:160]
+                break
+
+        single_org = len(org_keys) == 1
+        if single_org and prev_user_q:
+            # Алдыңғы сұрақ («Бургер сататындар») — нақты өнім ниеті, ағымдағысы — мекемені нақтылау
+            intent_query = f"{prev_user_q}. {clean_text[:140]}".strip()
+        else:
+            intent_query = clean_text[:200].strip()
+        if not intent_query:
+            return
+
+        # 3) 3072-dim semantic_index арқылы көрсетілетін мекемелер ішіндегі өнімдерді рейтингтеу (~10 мс)
+        prods_map = org_catalog._S.get("products") or {}
+        ranked_cards = []
+        seen_ids = set()
+        try:
+            import semantic_index as _si
+            idx = _si.get_live_index() if _si.is_semantic_index_enabled() else None
+            if idx is not None:
+                qvec = _si.embed_query(intent_query)
+                if qvec is not None:
+                    min_sc = 0.40 if single_org else 0.50
+                    hits = idx.search(
+                        qvec,
+                        kind="product",
+                        modality="text",
+                        org_keys=set(org_keys[:8]),
+                        top_k=36,
+                        min_score=min_sc,
+                    )
+                    per_org_cap = 12 if single_org else 3
+                    org_counts = {}
+                    # Фотосы бар және семантикалық ұпайы жоғары өнімдерді бірінші қоямыз
+                    for h in hits:
+                        pid = str(h.get("product_id") or "")
+                        if not pid or pid in seen_ids:
+                            continue
+                        p = prods_map.get(pid)
+                        if not p or org_catalog._is_hidden_product(p):
+                            continue
+                        ok = str(p.get("o") or h.get("org_key") or "")
+                        if org_counts.get(ok, 0) >= per_org_cap:
+                            continue
+                        c = org_catalog.card(p)
+                        ranked_cards.append((1 if c.get("photos") else 0, float(h.get("score") or 0.0), c))
+                        seen_ids.add(pid)
+                        org_counts[ok] = org_counts.get(ok, 0) + 1
+                    # Жоғары семантикалық сәйкестік (0.04+ айырма) сақталады, тең деңгейде фотосы бар өнім жоғары тұрады
+                    ranked_cards.sort(key=lambda x: (round(x[1] * 25) / 25, x[0], x[1]), reverse=True)
+        except Exception as se:
+            print(f"[agent_core] context products semantic error: {type(se).__name__}: {se}")
+
+        picked = [c for _, _, c in ranked_cards][:12]
+
+        if single_org:
+            # Жалғыз мекемеде семантикалық сәйкес өнімдер бірінші тұрады, қалған орынды сол мекеменің басқа өнімдерімен толтырамыз
+            if len(picked) < 8:
+                fallback_cards = ctx.products if ctx.products else org_catalog.brand_products(org_keys[0], limit=12)
+                for c in (fallback_cards or []):
+                    cid = c.get("id")
+                    if cid and cid not in seen_ids:
+                        picked.append(c)
+                        seen_ids.add(cid)
+                        if len(picked) >= 12:
+                            break
+            if picked:
+                ctx.products = picked[:12]
+        else:
+            # Көп мекемелі сұрауда («Бургер сататындар») — бұрын өнім тіркелмесе, сәйкес өнімдерді жоғарыға қосамыз
+            if not ctx.products and picked:
+                ctx.products = picked[:10]
+    except Exception as e:
+        print(f"[agent_core] _maybe_attach_context_products error: {type(e).__name__}: {e}")
 
 
 def _answer_from_base(ctx, found, warning, lang):
