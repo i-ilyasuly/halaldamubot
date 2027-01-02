@@ -164,6 +164,29 @@ def slim_product(pid, d):
             "h": code, "t": str(d.get("note") or "")[:300], "q": str(d.get("qmdb_id") or ""), "f": list(d.get("photos") or [])[:4], "c": d.get("category") or ""}
 
 
+_ALIAS_FIELDS = frozenset({"Басқа атаулары", "Сауда маркасы", "Бренд / атауы"})
+_LEGAL_WRAP_RE = re.compile(
+    r"^(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|ОсОО|ОАО|ЗАО)\s+|\s+(?:ЖШС|ТОО|АО|ИП|ЖК|ПК|ООО|ОсОО|ОАО|ЗАО)$",
+    re.I,
+)
+
+
+def _org_alias_values(org):
+    """Әртүрлі зерттеу топтары жазған бренд баламаларын («Басқа атаулары», «Сауда маркасы», «Бренд / атауы») таза күйде қайтарады."""
+    vals = []
+    for entry in (org or {}).get("f") or []:
+        if not entry or entry[0] not in _ALIAS_FIELDS or not entry[1]:
+            continue
+        fv = str(entry[1]).strip()
+        if not fv or fv.lower().startswith("табылмады") or _PHONE.search(fv):
+            continue
+        for part in re.split(r"[,;/()«»\"“”]+", fv):
+            clean = _LEGAL_WRAP_RE.sub("", part.strip()).strip()
+            if 2 <= len(clean) <= 60 and not clean.isdigit() and clean not in vals:
+                vals.append(clean)
+    return vals
+
+
 def _install(orgs, products):
     """Жадтағы деректі ауыстырады және іздеу индексін құрады."""
     weight, index, keys = {}, {}, []
@@ -179,11 +202,11 @@ def _install(orgs, products):
         for w in words:
             index.setdefault(w, []).append(n)
     titles = sorted(orgs)
-    names = lambda o: o["t"] + "," + o["k"].split("-")[0] + "," + ",".join(f[1] for f in o["f"] if f[0] == "Басқа атаулары")  # «Хэппи Кейк», «Айза»
+    names = lambda o: o["t"] + "," + o["k"].split("-")[0] + "," + ",".join(_org_alias_values(o))  # «Хэппи Кейк», «Айза», «ALL OFF BURGER»
     brands = BrandIndex([{"title": ", ".join(f"«{x.strip()}»" for x in re.split(r"[,;/()«»]", names(orgs[k])) if x.strip())} for k in titles])
     short_orgs = {}
     for k, o in orgs.items():
-        cands = [clean_brand_title(o["t"]), o["k"].split("-")[0]] + [f[1] for f in o["f"] if f[0] == "Басқа атаулары"]
+        cands = [clean_brand_title(o["t"]), o["k"].split("-")[0]] + _org_alias_values(o)
         for raw in cands:
             for part in re.split(r"[,;/()«»]", str(raw or "")):
                 ws = re.findall(r"[a-z0-9]+", _key(part))
@@ -212,7 +235,7 @@ def _install(orgs, products):
     for k, o in orgs.items():
         parts = []
         for fn, fv, _, _ in o.get("f") or []:
-            if fn in ("Не сатады", "Түрі", "Қызмет түрі", "Басқа атаулары") and fv and not _PHONE.search(fv):
+            if (fn in ("Не сатады", "Түрі", "Қызмет түрі") or fn in _ALIAS_FIELDS) and fv and not _PHONE.search(fv):
                 parts.append(fv)
         for cat in sorted(prod_cats.get(k) or ())[:8]:
             parts.append(cat)
@@ -235,9 +258,7 @@ def _install(orgs, products):
                 search_blobs[sqid] = blob_str
     org_names_idx = []
     for k, o in orgs.items():
-        cands_raw = [clean_brand_title(o["t"]), o["t"], k.replace("-", " ")] + [
-            f[1] for f in (o.get("f") or []) if f[0] == "Басқа атаулары" and f[1]
-        ]
+        cands_raw = [clean_brand_title(o["t"]), o["t"], k.replace("-", " ")] + _org_alias_values(o)
         norm_names = []
         for raw in cands_raw:
             for part in re.split(r"[,;/()«»]+", str(raw or "")):
@@ -809,11 +830,11 @@ def careful_brands(today=None):
 
 
 def brand_aliases():
-    """Паспорттардағы «Басқа атаулары» -> {ҚМДБ id: [алиас, ...]}. Сканердің офлайн OCR индексін кеңейтеді (телефонсыз)."""
+    """Паспорттардағы бренд баламалары («Басқа атаулары», «Сауда маркасы», «Бренд / атауы») -> {ҚМДБ id: [алиас, ...]}.
+    Сканердің офлайн OCR индексін кеңейтеді (телефонсыз)."""
     out = {}
     for o in (_S.get("orgs") or {}).values():
-        raw = [fv for fn, fv, _, _ in (o.get("f") or []) if fn == "Басқа атаулары" and fv and not _PHONE.search(fv)]
-        parts = [s.strip() for chunk in raw for s in re.split(r"[,;/()«»]+", chunk) if len(s.strip()) >= 3]
+        parts = [s for s in _org_alias_values(o) if len(s) >= 3]
         if not parts:
             continue
         uniq = list(dict.fromkeys(parts))[:8]
@@ -1080,6 +1101,77 @@ def _build_org_entries(orgs, lang="kz", today=None):
     return entries
 
 
+def _semantic_hybrid_orgs(query_text, lexical_orgs, limit=3):
+    """`SEMANTIC_INDEX_ENABLED=1` қосылғанда ғана 3 072-dim векторлық индекстен мекемені толықтырып табады."""
+    base = list(lexical_orgs or [])
+    if base or not (query_text or "").strip():
+        return base[:limit]
+    try:
+        import semantic_index
+
+        if not semantic_index.is_semantic_index_enabled():
+            return []
+        idx = semantic_index.get_live_index()
+        if idx is None:
+            return []
+        qvec = semantic_index.embed_query(query_text)
+        if qvec is None:
+            return []
+        hits = idx.search(qvec, kind="org", top_k=max(limit, 5), min_score=0.44)
+        orgs_map = _S.get("orgs") or {}
+        sem_keys = []
+        for h in hits:
+            ok = h.get("org_key") or ""
+            if not ok and h.get("qmdb_ids"):
+                ok = next((org_of(qid) for qid in h["qmdb_ids"] if org_of(qid)), "")
+            if ok and ok in orgs_map and ok not in sem_keys:
+                sem_keys.append(ok)
+        return sem_keys[:limit]
+    except Exception:
+        return base[:limit]
+
+
+def _semantic_hybrid_products(query_text, lexical_prods, org_keys=(), limit=MAX_CARDS):
+    """`SEMANTIC_INDEX_ENABLED=1` қосылғанда ғана дәл/RapidFuzz нәтижелерін 3 072-dim векторлық іздеумен RRF арқылы біріктіреді."""
+    base = list(lexical_prods or [])
+    if not (query_text or "").strip():
+        return base[:limit]
+    try:
+        import semantic_index
+
+        if not semantic_index.is_semantic_index_enabled():
+            return base[:limit]
+        # Дәл сәйкестік жеткілікті табылса, қосымша API шақырмаймыз
+        if len(base) >= 3:
+            return base[:limit]
+        idx = semantic_index.get_live_index()
+        if idx is None:
+            return base[:limit]
+        qvec = semantic_index.embed_query(query_text)
+        if qvec is None:
+            return base[:limit]
+        hits = idx.search(
+            qvec,
+            kind="product",
+            org_keys=set(org_keys) if org_keys else None,
+            top_k=max(limit * 2, 16),
+            min_score=0.40 if org_keys else 0.44,
+        )
+        prods_map = _S.get("products") or {}
+        sem_ids = [
+            h["product_id"]
+            for h in hits
+            if h.get("product_id") in prods_map and not _is_hidden_product(prods_map[h["product_id"]])
+        ]
+        if not sem_ids:
+            return base[:limit]
+        lex_ids = [p["i"] for p in base if p.get("i") in prods_map]
+        fused_ids = semantic_index.fuse_rrf(lex_ids, sem_ids, limit=limit)
+        return [prods_map[pid] for pid in fused_ids if pid in prods_map]
+    except Exception:
+        return base[:limit]
+
+
 def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb_ids=(), today=None):
     """ЖИ құралынан келген таза құрылымды сұрауды өңдейді (жалғаусыз, стоп-сөзсіз, `_asks_product` эвристикасынсыз).
 
@@ -1117,7 +1209,7 @@ def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb
             }
             return res, [c]
 
-    orgs = resolve_orgs(brand_q or raw_q, qmdb_ids=qmdb_ids, limit=3)
+    orgs = _semantic_hybrid_orgs(brand_q or raw_q, resolve_orgs(brand_q or raw_q, qmdb_ids=qmdb_ids, limit=3), limit=3)
 
     def _pick_catalog_cards(org_keys):
         with_prods = [k for k in org_keys if org_product_count(k) > 0]
@@ -1129,7 +1221,7 @@ def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb
     if m == "catalog":
         if not orgs:
             # Егер ЖИ brand өрісіне тауар атауын жазып жіберсе, бүкіл базадан тексеріп көреміз
-            fallback_hits = find(brand_q or raw_q, (), limit=MAX_CARDS)
+            fallback_hits = _semantic_hybrid_products(brand_q or raw_q, find(brand_q or raw_q, (), limit=MAX_CARDS), (), limit=MAX_CARDS)
             if not fallback_hits:
                 return None, []
             cards = [card(p, today) for p in fallback_hits]
@@ -1157,9 +1249,10 @@ def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb
     # 3. Нақты тауар іздеу режимі (m == "product")
     if m == "product":
         search_txt = f"{brand_q} {prod_q}".strip() or raw_q
-        products = _fuzzy_find_in_orgs(prod_q or search_txt, orgs, limit=MAX_CARDS) if orgs else find(search_txt, (), limit=MAX_CARDS)
+        lex_prods = _fuzzy_find_in_orgs(prod_q or search_txt, orgs, limit=MAX_CARDS) if orgs else find(search_txt, (), limit=MAX_CARDS)
+        products = _semantic_hybrid_products(prod_q or search_txt, lex_prods, org_keys=orgs, limit=MAX_CARDS)
         if not products and orgs:
-            global_hits = find(search_txt, (), limit=MAX_CARDS)
+            global_hits = _semantic_hybrid_products(search_txt, find(search_txt, (), limit=MAX_CARDS), (), limit=MAX_CARDS)
             if global_hits:
                 products = global_hits
                 orgs = list(dict.fromkeys(p["o"] for p in global_hits if p.get("o") in _S["orgs"]))[:3]
@@ -1183,9 +1276,9 @@ def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb
         return None, []
 
     # 4. Auto режим (жалғыз шикі query келгенде — ешқандай `_asks_product` бұғаттауынсыз!)
-    products = [] if PLACE.search(raw_q) else find(raw_q, orgs)
+    products = [] if PLACE.search(raw_q) else _semantic_hybrid_products(raw_q, find(raw_q, orgs), org_keys=orgs, limit=MAX_CARDS)
     if not products and orgs and not PLACE.search(raw_q) and not ABOUT.search(raw_q):
-        global_hits = find(raw_q, ())
+        global_hits = _semantic_hybrid_products(raw_q, find(raw_q, ()), (), limit=MAX_CARDS)
         if global_hits:
             products = global_hits
             orgs = list(dict.fromkeys(p["o"] for p in global_hits if p.get("o") in _S["orgs"]))[:3]
@@ -1238,7 +1331,7 @@ def short_name(key):
 
 
 def _org_words(orgs):
-    return {w for k in orgs for f in [_S["orgs"][k]["t"], k.replace("-", " ")] + [f[1] for f in _S["orgs"][k]["f"] if f[0] == "Басқа атаулары"] for w in _tokens(f)}
+    return {w for k in orgs for f in [_S["orgs"][k]["t"], k.replace("-", " ")] + _org_alias_values(_S["orgs"][k]) for w in _tokens(f)}
 
 
 # ── Мекеме беті (/v1/org) ────────────────────────────────────────────────────

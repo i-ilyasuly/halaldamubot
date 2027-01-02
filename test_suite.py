@@ -7185,6 +7185,216 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_by_id
 
 
+class TestSemanticIndex3072(unittest.TestCase):
+    """3 072 өлшемді `gemini-embedding-2` индексі, дерек тазалағыштар және инкременталды дельта-жаңарту сынақтары."""
+
+    def _deterministic_vec(self, seed_text: str, dims: int = 3072):
+        import hashlib
+        import numpy as np
+
+        h = int(hashlib.sha256(seed_text.encode("utf-8")).hexdigest()[:16], 16)
+        rng = np.random.default_rng(h)
+        v = rng.standard_normal(dims).astype(np.float32)
+        v /= float(np.linalg.norm(v))
+        return v.astype(np.float16)
+
+    def test_default_safety_gate_is_disabled(self):
+        import semantic_index
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SEMANTIC_INDEX_ENABLED", None)
+            self.assertFalse(semantic_index.is_semantic_index_enabled())
+            self.assertIsNone(semantic_index.get_live_index())
+
+    def test_canonical_cards_strip_noise_volatile_and_unify_drifted_fields(self):
+        import org_catalog, semantic_index
+
+        org_doc = {
+            "title": "«777 Бектөбе» ЖШС",
+            "qmdb_ids": ["18001"],
+            "desc_kz": ["Тараз қаласындағы шұжық өндірушісі. Байланыс: +7 701 555 44 33, БСН 120340019988."],
+            "desc_ru": ["Производитель полукопченых колбас."],
+            "fields": [
+                {"name": "Сауда маркасы", "value": "«Bektöbe Et», «777» ЖШС", "group": "Жалпы мәлімет"},
+                {"name": "Қызмет түрі", "value": "ет және шұжық өнімдері", "group": "Сертификат"},
+                {"name": "Не сатады", "value": "шұжықтар; нақты түрлері табылмады", "group": "Негізгі мәлімет"},
+                {"name": "Сертификатталған тауарлар", "value": "ҚМДБ бетінде тауар тізімі жоқ", "group": "Сертификат"},
+                {"name": "Мәртебесі", "value": "белсенді", "group": "Сертификат"},
+                {"name": "Аяқталу күні", "value": "2027-10-09", "group": "Сертификат"},
+                {"name": "Телефон", "value": "+7 705 111 22 33", "group": "Байланыс"},
+                {"name": "ҚМДБ бақылаушысы", "value": "Бақылаушы Аты", "group": "Сертификат"},
+            ],
+            "certified_list": [
+                {"group": "Жартылай ысталған шұжықтар", "name": "«Халал»"},
+                {"group": "Сосискалар", "name": "«Тауық сосискасы»"},
+            ],
+            "faq": [
+                {"q": "Қай дүкеннен сатып алуға болады?", "a": "Magnum мен Kaspi дүкендерінде"},
+                {"q": "Қандай ет қолданылады?", "a": "Қолмен бауыздалған сиыр және тауық еті."},
+            ],
+        }
+        card = semantic_index.build_org_canonical_card("777-bektobe", org_doc)
+        txt = card["embed_input"]
+        self.assertTrue(txt.startswith("title: "))
+        self.assertIn("Bektöbe Et", txt)
+        self.assertIn("ет және шұжық өнімдері", txt)
+        self.assertIn("Жартылай ысталған шұжықтар", txt)
+        self.assertIn("Қолмен бауыздалған сиыр", txt)
+        # Құбылмалы мәртебе, телефон, БСН, бақылаушы және дүкен/аудит шуы енбеуі тиіс
+        self.assertNotIn("701 555", txt)
+        self.assertNotIn("120340019988", txt)
+        self.assertNotIn("Бақылаушы Аты", txt)
+        self.assertNotIn("2027-10-09", txt)
+        self.assertNotIn("тауар тізімі жоқ", txt)
+        self.assertNotIn("нақты түрлері табылмады", txt)
+        self.assertNotIn("Magnum", txt)
+
+        # Тауар ескертпесінен зерттеушінің техникалық шуын («Ayan-да қоймада жоқ», «ЖИ-мен салынған») тазалау
+        prod_doc = org_catalog.slim_product(
+            "p_shu",
+            {
+                "org": "777-bektobe",
+                "name": "Шу",
+                "weight": "120 г",
+                "category": "Тәтті нандар",
+                "halal": org_catalog.LABELS[0],
+                "note": "Құрамы: сүт, сары май, жұмыртқа. Ayan-да қоймада жоқ. Суреті ЖИ-мен салынған, Wolt каталогынан.",
+                "qmdb_id": "18001",
+            },
+        )
+        pcard = semantic_index.build_product_canonical_card(prod_doc, parent_org=org_doc)
+        self.assertIsNotNone(pcard)
+        self.assertIn("777 Бектөбе — Шу (120 г)", pcard["title"])
+        self.assertIn("Құрамы: сүт, сары май, жұмыртқа", pcard["embed_input"])
+        self.assertNotIn("Ayan", pcard["embed_input"])
+        self.assertNotIn("ЖИ-мен", pcard["embed_input"])
+        self.assertNotIn("Wolt", pcard["embed_input"])
+
+        # Жасырын pork тауары эмбеддинг корпусына мүлде кірмеуі тиіс
+        pork_prod = org_catalog.slim_product(
+            "p_bad",
+            {"org": "777-bektobe", "name": "Шпик", "halal": org_catalog.LABELS[7], "qmdb_id": "18001"},
+        )
+        self.assertIsNone(semantic_index.build_product_canonical_card(pork_prod, parent_org=org_doc))
+
+    def test_multimodal_photo_stub_links_to_exact_org_and_product(self):
+        import semantic_index
+
+        stub = semantic_index.build_photo_record_stub(
+            "4-seasons-kostanay",
+            {"id": "b025a26f96377d64", "product": "Дабл Чизбургер", "kind": "қаптама", "barcode": "4870001234567"},
+            brand_title="4 Seasons",
+            product_id="4-seasons-kostanay-burger1",
+            qmdb_ids=["c_19220"],
+        )
+        self.assertEqual(stub["vec_id"], "photo:4-seasons-kostanay:b025a26f96377d64")
+        self.assertEqual(stub["modality"], "image")
+        self.assertEqual(stub["org_key"], "4-seasons-kostanay")
+        self.assertEqual(stub["product_id"], "4-seasons-kostanay-burger1")
+        self.assertEqual(stub["qmdb_ids"], ["19220"])
+        self.assertIn("4 Seasons — Дабл Чизбургер", stub["text"])
+
+    def test_3072_float16_npz_roundtrip_space_guard_and_incremental_delta_sync(self):
+        import org_catalog, semantic_index
+
+        orgs = {
+            "bahandi": org_catalog.slim_org("bahandi", {"title": "Bahandi", "qmdb_ids": ["101"], "desc_kz": ["Бургер мейрамханасы."], "fields": [{"name": "Сауда маркасы", "value": "BAHANDI BURGER"}]}),
+        }
+        prods = {
+            "b1": org_catalog.slim_product("b1", {"org": "bahandi", "name": "Чизбургер", "category": "Бургерлер", "halal": org_catalog.LABELS[1], "qmdb_id": "101"}),
+        }
+        # 101 паспорты бар, ал 202 әлі зерттелмеген жаңа ҚМДБ мекемесі -> qmdb:202 авто-векторы жасалуы тиіс
+        qmdb_list = [
+            {"id": "101", "title": "Bahandi", "category_type": "restaurant"},
+            {"id": "202", "title": "Жаңа Халал Ет", "category_type": "store", "categories": ["Ет дүкені"]},
+        ]
+
+        corpus1 = semantic_index.collect_corpus(orgs, prods, qmdb_list)
+        ids1 = {r["vec_id"] for r in corpus1}
+        self.assertEqual(ids1, {"org:bahandi", "prod:b1", "qmdb:202"})
+
+        embed_calls = []
+        def _fake_embed(txt: str):
+            embed_calls.append(txt)
+            return self._deterministic_vec(txt, dims=3072)
+
+        idx1, stats1 = semantic_index.sync_incremental(corpus1, None, embed_fn=_fake_embed, max_workers=2)
+        self.assertEqual(stats1["embedded_delta"], 3)
+        self.assertEqual(stats1["reused_unchanged"], 0)
+        self.assertEqual(idx1.matrix.shape, (3, 3072))
+        self.assertEqual(str(idx1.matrix.dtype), "float16")
+
+        # .npz сериализациясы мен модель/өлшем қорғанысы
+        raw_npz = idx1.to_npz_bytes()
+        restored = semantic_index.SemanticIndex.from_npz_bytes(raw_npz)
+        self.assertEqual(restored.matrix.shape, (3, 3072))
+        with self.assertRaises(ValueError):
+            semantic_index.SemanticIndex.from_npz_bytes(raw_npz, expected_dims=768)
+        with self.assertRaises(ValueError):
+            semantic_index.SemanticIndex.from_npz_bytes(raw_npz, expected_model="other-model")
+
+        # Чанктелген BLAS іздеу дәл өзін #1 етіп табуы тиіс
+        prod_rec = next(r for r in corpus1 if r["vec_id"] == "prod:b1")
+        qvec = self._deterministic_vec(prod_rec["embed_input"], dims=3072)
+        hits = restored.search(qvec, kind="product", top_k=5)
+        self.assertEqual(hits[0]["vec_id"], "prod:b1")
+        self.assertGreater(hits[0]["score"], 0.99)
+
+        # 2-кезең: 1) Bahandi мәліметі толықтырылды, 2) 202 мекемесінің толық паспорты шықты (qmdb:202 -> org:jana-et ауысады),
+        # ал prod:b1 өзгермеді -> prod:b1 ҚАЙТА ЭМБЕДДИНГ ЖАСАЛМАУЫ ТИІС!
+        embed_calls.clear()
+        orgs2 = {
+            "bahandi": org_catalog.slim_org("bahandi", {"title": "Bahandi", "qmdb_ids": ["101"], "desc_kz": ["Бургер мейрамханасы. Жаңадан қосылған сипаттама: сиыр етінен котлеттер."], "fields": [{"name": "Сауда маркасы", "value": "BAHANDI BURGER"}]}),
+            "jana-et": org_catalog.slim_org("jana-et", {"title": "Жаңа Халал Ет", "qmdb_ids": ["202"], "desc_kz": ["Жаңа сойылған сиыр және жылқы еті дүкені."], "fields": []}),
+        }
+        corpus2 = semantic_index.collect_corpus(orgs2, prods, qmdb_list)
+        ids2 = {r["vec_id"] for r in corpus2}
+        self.assertEqual(ids2, {"org:bahandi", "org:jana-et", "prod:b1"})
+        self.assertNotIn("qmdb:202", ids2)
+
+        idx2, stats2 = semantic_index.sync_incremental(corpus2, restored, embed_fn=_fake_embed, max_workers=1)
+        self.assertEqual(stats2["reused_unchanged"], 1)  # prod:b1 сақталды!
+        self.assertEqual(stats2["embedded_delta"], 2)    # тек org:bahandi мен org:jana-et есептелді!
+        self.assertEqual(stats2["removed_stale"], 1)     # ескі qmdb:202 автоматты тазаланды!
+        self.assertEqual(len(embed_calls), 2)
+        self.assertEqual(idx2.matrix.shape, (3, 3072))
+
+    def test_org_catalog_unifies_drifted_alias_fields(self):
+        import org_catalog
+
+        saved_s = dict(org_catalog._S)
+        try:
+            orgs = {
+                "all-off": org_catalog.slim_org(
+                    "all-off",
+                    {
+                        "title": "«Aspanfood» ЖШС",
+                        "qmdb_ids": ["5501"],
+                        "desc_kz": ["Фастфуд желісі."],
+                        "fields": [{"name": "Бренд / атауы", "value": "«ALL OFF BURGER»"}],
+                    },
+                ),
+                "aksu": org_catalog.slim_org(
+                    "aksu",
+                    {
+                        "title": "Қант зауыты",
+                        "qmdb_ids": ["5502"],
+                        "desc_kz": ["Қант өндірісі."],
+                        "fields": [{"name": "Сауда маркасы", "value": "«АксуКант»"}],
+                    },
+                ),
+            }
+            org_catalog._install(orgs, {})
+            self.assertIn("all-off", org_catalog.resolve_orgs("ALL OFF BURGER"))
+            self.assertIn("aksu", org_catalog.resolve_orgs("АксуКант"))
+            aliases = org_catalog.brand_aliases()
+            self.assertIn("ALL OFF BURGER", aliases.get("5501", []))
+            self.assertIn("АксуКант", aliases.get("5502", []))
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+
+
 if __name__ == '__main__':
     unittest.main()
 
