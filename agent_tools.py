@@ -200,10 +200,11 @@ def _compact_item(item: dict, city_stems: list = None, effective_city: str = "")
 class AgentToolContext:
     """Бір пайдаланушы сұрауы барысындағы құралдар контексті мен жанама әсерлері (батырмалар, сурет, реакция)."""
 
-    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = "", items_callback=None, is_mobile: bool = False):
+    def __init__(self, chat_id: int, lang: str = "kz", user_location=None, status_callback=None, user_city: str = "", items_callback=None, is_mobile: bool = False, asks_local_availability: bool = False):
         self.chat_id = chat_id
         self.lang = lang
         self.is_mobile = bool(is_mobile)
+        self.asks_local_availability = bool(asks_local_availability)
         self.user_location = user_location  # (lat, lon) немесе None
         self.user_city = (user_city or "").strip()
         self.saved_city = ""
@@ -231,6 +232,53 @@ class AgentToolContext:
         self.preferences = {}
         self.queried_companies = []  # [(clean_q, [matched_companies...]), ...] — 2 рет search_qmdb_companies шақырылғанда дәл VS құру үшін
         self.queried_products = []   # [clean_q, ...] — суреттен оқылған тауар атаулары (_maybe_attach_photo_product үшін)
+        self.verified_facts = []     # Барлық құралдардан расталған фактілер (items, other_city_items, studied companies/certs) — аудитор үшін
+
+    def record_verified_fact(self, kind: str, title: str, status: str, date_end: str = "", region: str = ""):
+        t = str(title or "").strip()[:120]
+        st = str(status or "").strip()[:80]
+        if not t and not st:
+            return
+        sig = (kind, t.lower(), st.lower())
+        for existing in self.verified_facts:
+            if (existing.get("kind"), str(existing.get("title") or "").lower(), str(existing.get("status") or "").lower()) == sig:
+                return
+        if len(self.verified_facts) < 16:
+            entry = {"kind": kind, "title": t, "status": st}
+            if date_end:
+                entry["date_end"] = str(date_end)[:32]
+            if region:
+                entry["region"] = str(region)[:60]
+            self.verified_facts.append(entry)
+
+    def record_verified_from_items(self, items: list):
+        for it in (items or [])[:8]:
+            if not isinstance(it, dict):
+                continue
+            kind = "additive" if it.get("type") == "Қоспа" or it.get("kind") == "additive" else "company"
+            self.record_verified_fact(
+                kind,
+                it.get("title") or "",
+                it.get("status") or "",
+                date_end=it.get("date_end") or it.get("certificate_valid_until") or it.get("certificate_expired_on") or "",
+                region=it.get("region") or "",
+            )
+
+    def record_verified_from_studied(self, result, cards=None):
+        for c in (cards or [])[:8]:
+            if isinstance(c, dict):
+                self.record_verified_fact("product", f"{c.get('org_title') or ''} {c.get('name') or ''}".strip(), c.get("status") or "", date_end=c.get("until") or "")
+        if isinstance(result, dict):
+            for comp in (result.get("companies") or [])[:4]:
+                if not isinstance(comp, dict):
+                    continue
+                cname = comp.get("company") or ""
+                for cert in (comp.get("certificates") or [])[:4]:
+                    cs = str(cert or "")
+                    low = cs.lower()
+                    st = "expired" if ("мерзімі" in low and "өткен" in low) or "истёк" in low or "истек" in low else ("active" if "жарамды" in low or "действует" in low else "")
+                    if st:
+                        self.record_verified_fact("studied_cert", cs[:120] or cname, st)
 
     def notify(self, label_kz: str, label_ru: str):
         if self.status_callback:
@@ -240,11 +288,11 @@ class AgentToolContext:
                 pass
 
     def show_products(self, cards: list):
-        """Табылған тауарлар жауаптың астында карточка болып шығады; қайталанбайды."""
+        """Табылған тауарлар жауаптың басында карточка болып шығады; қайталанбайды."""
         have = {c["id"] for c in self.products}
         fresh = [c for c in cards or [] if c["id"] not in have]
         if fresh:
-            self.products = (self.products + fresh)[:10]
+            self.products = (self.products + fresh)[:12]
             if self.products_callback:
                 self.products_callback(list(self.products))
             # Негізгі карточкаға шыққан тауар баламалар жолағында қайталанбайды
@@ -277,6 +325,7 @@ class AgentToolContext:
     def record_items_hints(self, items: list, category: str = None):
         if not items:
             return
+        self.record_verified_from_items(items)
         self.last_items = list(items[:50])
         if self.items_callback:
             try:
@@ -616,6 +665,7 @@ def _studied(ctx: AgentToolContext, query: str, qmdb_ids=()):
     import org_catalog
     found, cards = org_catalog.look(query, ctx.lang, qmdb_ids)
     ctx.show_products(cards)
+    ctx.record_verified_from_studied(found, cards)
     return found
 
 
@@ -658,14 +708,15 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         s = re.sub(r"\s+", " ", s)
         return s if len(s) <= limit else s[: max(4, limit - 1)].rstrip() + "…"
 
-    def search_qmdb_companies(query: str, city: str = "", active_only: bool = False, limit: int = 8) -> dict:
+    def search_qmdb_companies(query: str, city: str = "", active_only: bool = False, limit: int = 8, check_city_only: bool = False) -> dict:
         """ҚМДБ Halal Damu ресми базасынан мекеме, бренд, кафе, мейрамхана, зауыт немесе өнім атауы бойынша іздейді.
 
         Args:
-            query: Ізделетін мекеме, бренд немесе өнім атауы (мысалы: 'Bahandi', 'Maki Maki', 'Эмиль').
-            city: Қала немесе аймақ сүзгісі (міндетті емес; бос болса пайдаланушының базада сақталған қаласы автоматты қолданылады).
+            query: Ізделетін мекеме, бренд немесе өнімнің ТАЗА атауы (жалғаусыз, мысалы: 'Bahandi', 'Ozyurt', 'Maki Maki', 'Эмиль').
+            city: Қала немесе аймақ сүзгісі (тек пайдаланушы нақты қаланы сұрағанда ғана бер; әйтпесе бос қалдыр).
             active_only: True болса тек белсенді сертификаты бар мекемелерді қайтарады.
             limit: Қайтарылатын ең көп нәтиже саны (әдепкі 8).
+            check_city_only: True болса тек көрсетілген/пайдаланушы қаласында бар-жоғын қатаң тексереді.
         """
         ctx.tools_called.append("search_qmdb_companies")
         clean_q = _safe_str(query, 150)
@@ -673,6 +724,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         safe_lim = _safe_limit(limit, default=8, lo=1, hi=15)
 
         from search_logic import search_data, extract_city_from_text, is_nationwide_manufacturer
+        explicit_city = bool(clean_city)
+        want_city_check = explicit_city or bool(check_city_only) or bool(getattr(ctx, "asks_local_availability", False))
         effective_city_raw = clean_city or ctx.user_city
         effective_city = ""
         city_stems = None
@@ -681,8 +734,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             effective_city = cname or effective_city_raw
             city_stems = stems or [effective_city_raw.lower()[:5]]
 
-        q_lbl = _short_label(clean_q, 14 if effective_city else 16)
-        if q_lbl and effective_city:
+        q_lbl = _short_label(clean_q, 14 if (effective_city and want_city_check) else 16)
+        if q_lbl and effective_city and want_city_check:
             ctx.notify(f"«{q_lbl}» ({effective_city}) ізделуде…", f"Ищу «{q_lbl}» ({effective_city})…")
         elif q_lbl:
             ctx.notify(f"Базадан «{q_lbl}» ізделуде…", f"Ищу «{q_lbl}» в базе…")
@@ -694,7 +747,8 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         if clean_q and not any(q.lower() == clean_q.lower() for q, _ in ctx.queried_companies):
             ctx.queried_companies.append((clean_q, list(companies[:3])))
         if not companies:
-            # База атауды ағылшынша сақтаған болуы мүмкін («Куликовский» → «Kulikov»): «сертификаты жоқ» демей тұрып, зерттелгендерді қараймыз.
+            # База атауды басқа жазумен сақтаған болуы мүмкін («Озурт» → «Ozyurt», «Куликовский» → «Kulikov»):
+            # «сертификаты жоқ» демей тұрып, зерттелген паспорттардан тауып, сол арқылы ҚМДБ дерегін де қосамыз.
             if "search_studied_products" in ctx.extra_tools:
                 ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
             studied = _studied(ctx, clean_q)
@@ -727,6 +781,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
         if not effective_city and len(all_cities) >= 2 and not all_nationwide:
             ctx.needs_city_clarification = True
             ctx.available_cities = list(all_cities[:12])
+            ctx.record_verified_from_items(companies[:5])
             return {
                 "query": clean_q,
                 "needs_user_city": True,
@@ -741,6 +796,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
 
         other_cities_count = 0
         nationwide_bypass = False
+        unsolicited_city_bypass = False
         branch_city_stems = city_stems
         branch_effective_city = effective_city
         if city_stems:
@@ -757,10 +813,19 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                     companies = nationwide_hits
                     branch_city_stems = None
                     branch_effective_city = ""
+                elif not want_city_check and ctx.is_mobile:
+                    # Қолданушы өз қаласында барын сұрамады (жай «Озурт» деп брендті тексерді):
+                    # «сіздің қалаңызда жоқ» деп артық ескертпей, мекеменің нақты өңірдегі сертификатын тікелей көрсетеміз!
+                    unsolicited_city_bypass = True
+                    other_cities_count = len(companies)
+                    branch_city_stems = None
+                    branch_effective_city = ""
                 else:
-                    # Сақталған қалада кафе/дүкен филиалы табылмады — басқа қалаларда бар екенін нақты хабарлаймыз
+                    # Пайдаланушы нақты қаласында барын сұрады, бірақ онда филиал табылмады —
+                    # аудитор көрсін деп other_city_items фактілерін де ctx.verified_facts-қа міндетті жазамыз!
                     ctx.available_cities = list(all_cities[:10])
                     other_preview = [_compact_item(i) for i in companies[:3]]
+                    ctx.record_verified_from_items(other_preview)
                     cities_str = ", ".join(all_cities[:6]) or (other_preview[0].get("region") if other_preview else "")
                     out_miss = {
                         "query": clean_q,
@@ -771,13 +836,12 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                         "items": [],
                         "other_city_items": other_preview,
                         "note": (
-                            f"В городе {effective_city} филиал не найден, но запись есть в других регионах ({cities_str}). "
-                            "Если в other_city_items указан производитель товаров, назови его сертификат напрямую; "
-                            f"если это кафе или магазин — уточни, что филиала в {effective_city} нет, и укажи статус в {cities_str}."
+                            f"Пользователь спросил о наличии в городе {effective_city}: там филиал не найден, но запись есть в других регионах ({cities_str}). "
+                            "Спокойно скажи об этом обычным текстом (НЕ делай из этого <blockquote>!) и укажи актуальный статус сертификата в "
+                            f"{cities_str}."
                             if ctx.lang == "ru"
-                            else f"{effective_city} қаласында филиалы табылмады, бірақ басқа өңірде тіркелген ({cities_str}). "
-                            "Егер other_city_items ішіндегі мекеме тауар өндірушісі болса, сертификатын тікелей айт; "
-                            f"ал кафе не дүкен болса — {effective_city} қаласында филиалы тіркелмегенін, бірақ {cities_str} өңіріндегі мәртебесін нақты көрсет."
+                            else f"Пайдаланушы {effective_city} қаласында барын сұрады: ол қалада филиалы табылмады, бірақ басқа өңірде тіркелген ({cities_str}). "
+                            f"Мұны жай өз сөзіңмен ғана айт (бөлек <blockquote> дәйексөз блогын ҚОЙМА!) және {cities_str} өңіріндегі нақты сертификат мәртебесін көрсет."
                         ),
                         # Цехы басқа қалада болса да, тауары мұнда сатылуы мүмкін: сертификаты сол тауарға да жүреді.
                         **({"studied": studied} if (studied := _studied(ctx, clean_q)) else {}),
@@ -814,7 +878,7 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
 
         res = {
             "query": clean_q,
-            "city_filter": effective_city,
+            "city_filter": "" if (nationwide_bypass or unsolicited_city_bypass) else effective_city,
             "total_found": total,
             "shown_count": len(shown),
             "has_more_pages": total > len(shown),
@@ -847,11 +911,23 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
                 studied = _studied(ctx, clean_q, qmdb_ids=shown_qids)
                 if studied:
                     res["studied"] = studied
+        elif unsolicited_city_bypass:
+            regions_str = ", ".join(all_cities[:6]) or (res["items"][0].get("region") if res["items"] else "")
+            res["note"] = (
+                f"Пользователь НЕ спрашивал о наличии в городе {effective_city}. Просто назови статус, срок сертификата и фактический регион ({regions_str}). "
+                f"НЕ пиши предупреждение или <blockquote> о том, что филиала нет в {effective_city}."
+                if ctx.lang == "ru"
+                else f"Қолданушы {effective_city} қаласында барын СҰРАМАДЫ. Мекеменің нақты сертификат мәртебесін, мерзімін және тіркелген өңірін ({regions_str}) тікелей айт. "
+                f"«{effective_city} қаласында филиалы жоқ / сапар барысында ғана» деген <blockquote> дәйексөз не артық ескерту ЖАЗБА!"
+            )
+            studied = _studied(ctx, clean_q, qmdb_ids=shown_qids)
+            if studied:
+                res["studied"] = studied
         if ctx.is_mobile and "search_studied_products" in ctx.extra_tools and not ctx.products and "studied" not in res and shown_qids:
             try:
                 import org_catalog
-                matched_orgs = org_catalog.orgs_in(clean_q, shown_qids)
-                if len(matched_orgs) == 1:
+                matched_orgs = org_catalog.resolve_orgs(clean_q, shown_qids)
+                if matched_orgs:
                     studied = _studied(ctx, clean_q, qmdb_ids=shown_qids)
                     if studied:
                         res["studied"] = studied
@@ -1391,27 +1467,37 @@ def studied_tool(ctx: AgentToolContext) -> dict:
     if not has_catalog:
         return {"analyze_ingredient_list": analyze_ingredient_list}
 
-    def search_studied_products(query: str) -> dict:
-        """Нақты ТАУАРДЫҢ не мәзірдегі тағамның (мысалы, «Natige айран», «Zigi Cola», «Aiza пломбир») мәртебесін және зерттелген мекеме туралы мәліметті (құрылған жылы, иесі, бренді, тауарлары) береді. Тауар аталса, алдымен осыны қолдан.
+    def search_studied_products(query: str = "", brand: str = "", product: str = "", mode: str = "auto") -> dict:
+        """Зерттелген брендтің тауарлар каталогын, нақты тауар/тағам мәртебесін немесе мекеме туралы мәліметті (құрылған жылы, иесі, фактілері, сертификаттары) табады.
 
         Args:
-            query: Бренд пен тауар атауы бірге, мысалы: 'Natige айран'.
+            query: Қосымша еркін сұрау (бренд пен тауарды бөлек беру мүмкін болмаса ғана).
+            brand: Бренд немесе мекеме атауы, жалғаусыз таза күйінде (мысалы: 'Ozyurt Food', 'Natige', 'Zigi-Zagi', 'BioHAYAT').
+            product: Нақты тауар не тағам атауы (мысалы: 'айран', 'Zigi Cola', 'Bio Man'); егер пайдаланушы жалпы брендті немесе «тағы қандай өнімдері бар?» деп сұраса — БОС қалдыр!
+            mode: 'catalog' (брендтің барлық/басқа өнімдерін көрсету), 'product' (нақты 1 тауарды тексеру), 'about' (мекеме тарихы/деректері), 'auto' (әдепкі).
         """
         ctx.tools_called.append("search_studied_products")
         clean_q = _safe_str(query, 150)
-        if clean_q:
-            ctx.queried_products.append(clean_q)
-        q_raw = re.sub(r'[«»"\'`<>]+', "", clean_q)
+        clean_brand = _safe_str(brand, 100)
+        clean_prod = _safe_str(product, 120)
+        clean_mode = _safe_str(mode, 20).lower() or "auto"
+        combined_lbl_src = f"{clean_brand} {clean_prod}".strip() or clean_q
+        if combined_lbl_src:
+            ctx.queried_products.append(combined_lbl_src)
+        q_raw = re.sub(r'[«»"\'`<>]+', "", combined_lbl_src)
         q_raw = re.sub(r"\s+", " ", q_raw).strip()
         q_lbl = q_raw if len(q_raw) <= 14 else q_raw[:13].rstrip() + "…"
         if q_lbl:
             ctx.notify(f"Зерттелген «{q_lbl}» тексерілуде…", f"Проверяю товар «{q_lbl}»…")
         else:
             ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
-        result, cards = org_catalog.look(clean_q, ctx.lang)
+        result, cards = org_catalog.look_structured(
+            brand=clean_brand, product=clean_prod, mode=clean_mode, query=clean_q, lang=ctx.lang,
+        )
         ctx.show_products(cards)
+        ctx.record_verified_from_studied(result, cards)
         if result and cards:
-            alts_summary = attach_auto_alternatives(ctx, clean_q, cards)
+            alts_summary = attach_auto_alternatives(ctx, combined_lbl_src, cards)
             if alts_summary:
                 result["halal_alternatives"] = alts_summary
                 result["alternatives_note"] = (

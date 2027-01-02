@@ -110,6 +110,7 @@ class AgentResult:
     comparison: dict = None
     xray_items: list = field(default_factory=list)
     suggestions: list = field(default_factory=list)
+    verified_facts: list = field(default_factory=list)
 
 
 # Негізгі main бұтағымен толық үйлесімділік (merge кезінде өндірісте агент өздігінен қосылып кетпейді!):
@@ -805,7 +806,11 @@ Markdown (`* `, `- `, `**`, `###`, `|`) МҮЛДЕ ҚОЛДАНБА!
 1. ҚАТАҢ АДАЛДЫҚ ЖӘНЕ ҚҰРАЛ ҚОЛДАНУ ЕРЕЖЕСІ
 ═══════════════════════════════════════════
 - ЕШҚАШАН ешбір брендті, мекемені, өнімді немесе Е-қоспаны есте сақтау бойынша «халал» немесе «харам» деп айтпа!
-- Кез келген бренд, кафе, зауыт, өнім атауы аталса → МІНДЕТТІ ТҮРДЕ `search_qmdb_companies` шақыр.
+- Бренд, мекеме немесе өнім сұралса:
+  * Құралдарға бренд пен тауар атауын қазақ/орыс жалғауларынсыз, таза күйінде бер (мыс. «Ozyurt Food-тың басқа өнімдері» → `brand="Ozyurt Food", mode="catalog"`; «Озурт» → `query="Ozyurt"` немесе `brand="Ozyurt", mode="catalog"`).
+  * «Басқа қандай өнімдері бар?», «тағы қандай тауарлары халал?» деген сұрақта МІНДЕТТІ түрде `search_studied_products(brand="...", mode="catalog")` шақыр — тауар карточкалары жауаптың басында скроллмен шығады!
+  * Нақты өнім/тағам аталса (`Natige айран`, `Bio Man`) → `search_studied_products(brand="...", product="...", mode="product")` шақыр; сондай-ақ ҚМДБ сертификатын тексеру үшін `search_qmdb_companies(query="...")` шақыр.
+  * Пайдаланушы қала туралы сұрамаса, `search_qmdb_companies` ішіне `city` берме және «сіздің қалаңызда филиалы жоқ» деген дәйексөз (`<blockquote>`) ЖАЗБА!
 - Пайдаланушы өз қаласын айтса («Мен Астанадамын», «Қарағанды» т.б.) → МІНДЕТТІ ТҮРДЕ `save_user_city` құралын шақырып базаға бекіт!
 - Егер `search_qmdb_companies` жауабында `needs_user_city: True` келсе → басқа қалаларды араластырып шығарма! Пайдаланушыдан өз қаласын жазып жіберуін сыпайы сұра (мыс: *«Бұл желінің бірнеше қалада филиалдары бар. Қай қалада тұратыныңызды жазып жіберіңізші — қалаңызды сақтап алып, тек сіздің қалаңыздағы филиалдарын көрсетейін»*).
 {telegram_section1_rules}{repeat_brand_rule}
@@ -1276,13 +1281,6 @@ def _get_model_candidates(vertex_client, ai_studio_client, prefer_smart: bool = 
 
 
 _FOUND_NOTE = "[ҚҰРАЛ НӘТИЖЕСІ, ресми база. Осы дерекпен жауап бер. Сұрақта аты аталған басқа мекеме не қоспа мұнда болмаса, әуелі сол үшін құрал шақыр; тексерілмегені туралы «төменде көрсетілген» не «базада бар» деп айтпа. Басқа жағдайда құрал шақырма]"
-_LIST_ASKED = re.compile(r"қандай|қайсы|қайда|қай жер|тізім|бар ма|ұсын|ізде|тауып|көрсет|какие|какая|какой|где|список|есть ли|посовет|найд|подскаж|покаж", re.I)
-_NOT_LIST = re.compile(r"құрам|состав|ингредиент|қоспа|добавк|жақын|маңай|рядом|ближайш|недалеко", re.I)
-_RULING_ASKED = re.compile(
-    r"үкім|пәтуа|бола\s?ма|болады\s?ма|рұқсат|парыз|уәжіп|дұрыс па|халал ма|харам ба|дегеніміз не"
-    r"|можно ли|нельзя ли|халяль\w*\s+ли|харам\w*\s+ли|фетв|разрешен[оаы]?\s+ли|запрещен[оаы]?\s+ли|дозволен",
-    re.I,
-)
 _RULING_NEEDED = re.compile(r"пәтуа|үкімі|бола\s?ма\b|болады\s?ма\b|харам ба|халал ма\b|фетв|можно ли|халяль(?:на|но|ный|ная)? ли|дозволен", re.I)
 _NEED_SOURCE = ("Жауабыңда құжат нөмірі жоқ. Үкім құжаттардың бірінде ДӘЛ жазылған болса, жауапты сол құжат бойынша қайта жазып, соңына нөмірін [Д1] түрінде қой. "
                 "Ешқайсысында жоқ болса, үкім айтпа: ресми пәтуаны таба алмағаныңды айтып, fatua.kz пен 1511-ді ұсын. Бұл ескерту туралы жазба, тілін өзгертпе.")
@@ -1299,7 +1297,7 @@ def _wrong_language(question: str, answer: str, lang: str) -> bool:
 
 
 def _short_question(text: str) -> bool:
-    """Ұзын хабарлама жай іздеу емес: ішіндегі кездейсоқ сөз («даңа» → «Dana», «бахандидің нүктесі») мекеме сұрағы болып ұғылмасын (Патша, 2026-12-27)."""
+    """Ұзын хабарлама жай іздеу емес: ішіндегі кездейсоқ сөз мекеме сұрағы болып ұғылмасын."""
     return len(text) <= 140 and len(text.split()) <= 16 and "\n" not in text.strip()
 
 
@@ -1314,57 +1312,6 @@ def _brand_index():
     return _BRANDS["index"]
 
 
-def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False, is_followup: bool = False, history_pairs=None) -> list:
-    """Сұрақта не ізделетіні анық болса, базадан модельсіз-ақ бірден табады -> [{tool, args, result}]; анық болмаса [].
-
-    Модель бір рет аз шақырылады (жауап ~2 есе тез), әрі қоспаның мәртебесін жадынан емес, базадан айтады:
-    2026-12-27 «E120 мен E322» сұрағына модель базаны ашпай, күмәнді E322-ні «рұқсат» деген.
-    """
-    from search_logic import detect_category_key_for_item, extract_city_from_text, search_data
-    if not _short_question(text):
-        return []
-    # Қала чипін басқан жалғас хабарлама («Қандай халал бургер бар?» -> «Қарағанды»):
-    # decision gate жалаң қала атауын dialog_only десе де, алдыңғы сұрақтағы санатпен бірден search_by_category орындаймыз.
-    if history_pairs and not ctx.user_location and len(text.split()) <= 3:
-        city_only = extract_city_from_text(text)[0]
-        if city_only and not _brand_index().names(text) and not detect_category_key_for_item(text):
-            prev_users = [msg for r, msg in history_pairs if r == "user" and (msg or "").strip()]
-            if prev_users:
-                prev_kind = detect_category_key_for_item(prev_users[-1])
-                if prev_kind and "search_by_category" in tools_map:
-                    args = {"category": prev_kind, "city": city_only}
-                    return [{"tool": "search_by_category", "args": args, "result": _execute_tool_call(tools_map, "search_by_category", args)}]
-    if route == "dialog_only":
-        return []
-    # Зерттелген нақты тауар не бренд сұралса (соның ішінде өнім карточкасынан «Осы тауар туралы сұрау» басқанда),
-    # is_followup болса да жадтағы каталогтан (<1 мс) бірден тауып, суреті мен дәл мәртебесін тіркейміз.
-    studied = _look_studied(ctx, text)
-    if studied and not studied["more"]:
-        return [studied["found"]]
-    # Алдыңғы хабарламаның жалғасы («екіншісі ше?», «мерзімі қашан?») болып, жаңа тауар/бренд/E-код/штрихкод аталмаса —
-    # контексттен модель өзі дәл шешеді.
-    if is_followup and not studied and not re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b|(?<!\d)(\d{8}|\d{12,14})(?!\d)", text):
-        if not _brand_index().names(text):
-            return []
-    brands = studied["brands"] if studied else None
-    return _look_in_base(
-        ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data,
-        allow_fatwa=allow_fatwa, route=route, food_category=food_category, is_broad_category=is_broad_category,
-    ) + ([studied["found"]] if studied else [])
-
-
-_PURE_FILLER_RE = re.compile(
-    r"^\s*(?:а+е+|а{2,}|ә+|е+|м{2,}|хм+|ага+|угу+|ого+|уау|түсінікті|түсіндім|понятно|ясно)[!.,?\s]*$",
-    re.I,
-)
-_PURE_SMALLTALK_RE = re.compile(
-    r"^\s*(?:сәлем|салем|сәлеметсіз\s+бе|ассалаумағалейкүм|ассалаумағалейкум|уағалейкүмассалам|қайырлы\s+\w+|"
-    r"(?:үлкен\s+|көп\s+)?ра[хқ]мет|алғыс|жарайсың|керемет|жақсы|түсінікті|түсіндім|жарайды|мақұл|сау\s+бол\w*|"
-    r"а+е+|а{2,}|ә+|е+|иә+|иа+|о+к(?:ей)?|м{2,}|хм+|ага+|угу+|ого+|уау|ясно|ладно|понял\w*|"
-    r"привет|здравствуй\w*|добрый\s+\w+|(?:большое\s+)?спасибо|благодарю|отлично|понятно|пока|до\s+свидания)"
-    r"(?:\s+(?:сізге|саған|бауырым|большое|вам|тебе))?[!.,?\s]*$",
-    re.I,
-)
 _APP_UI_BUG_RE = re.compile(
     r"(?:батырма|кнопк|экран|интерфейс|қосымша\w*\s+қате|ошибк\w*\s+приложен|зависает|вылетает|карта\w*\s+(?:ашылма|істеме|шықпа)|не\s+открыва)",
     re.I,
@@ -1378,23 +1325,15 @@ _ING_LIST_TRIGGER_RE = re.compile(
     r"(?:^|\b)(?:құрамы|состав|ingredients)\s*:|(?:кармин|кошенил|сычуж\w*\s+фермент|мәйек|диглицерид|шеллак|l-?цистеин)",
     re.I,
 )
-
-
 _COMPARE_BRANDS_RE = re.compile(r"салыстыр\w*|айырмашыл\w*|сравн\w*|отлич\w*|\bvs\b", re.I)
 
 
 def _is_safe_dialog_only(clean_text: str, route: str = "") -> bool:
-    """Қысқа сәлемдесу, алғыс немесе ауызекі реакция («Аае», «ок», «ммм») болса True — базадан мекеме іздемеу үшін."""
+    """gemini-decision-2 `dialog_only` деп бағалаған қысқа сәлемдесу/алғыс/реакция ма -> True (тілдік сөздіксіз)."""
     txt = (clean_text or "").strip()
-    if not txt:
+    if not txt or route != "dialog_only":
         return False
-    if _PURE_FILLER_RE.match(txt):
-        return True
-    if route != "dialog_only":
-        return False
-    if _PURE_SMALLTALK_RE.match(txt):
-        return True
-    if len(txt) > 36 or len(txt.split()) > 4:
+    if len(txt) > 48 or len(txt.split()) > 6:
         return False
     if _CONCEPT_EXAMPLE_RE.search(txt) or _ING_LIST_TRIGGER_RE.search(txt):
         return False
@@ -1420,98 +1359,59 @@ def _is_safe_dialog_only(clean_text: str, route: str = "") -> bool:
     return True
 
 
-def _look_studied(ctx, text):
-    """Зерттелген мекеме не тауар сұралды ма -> {found, more, brands} не None; more — ҚМДБ базасы да қаралсын ба."""
-    if "search_studied_products" not in getattr(ctx, "extra_tools", {}) or re.search(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text) or _ING_LIST_TRIGGER_RE.search(text):
-        return None
-    import org_catalog
-    from agent_tools import attach_auto_alternatives
-    from db_core import CACHE
-    index = _brand_index()
-    names = index.names(text)
-    ids = [str((CACHE.get("companies") or [])[n].get("id") or "") for n in index.asked(text)][:20]
-    known = org_catalog.orgs_in(text, ids)
-    if (len(names) > 1 or len(known) > 1) and _COMPARE_BRANDS_RE.search(text):
-        return None  # екі брендті тікелей салыстыру -> compare_halal_items
-    if len(names) > 1 and not known:
-        return None  # салыстыру: қай құрал керегін модель шешеді
-    if known:
-        ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
-    result, cards = org_catalog.look(text, ctx.lang, ids)
-    if not result:
-        return None
-    if not known:
-        ctx.notify("Зерттелген тауарлар тексерілуде…", "Проверяю изученные товары…")
-    ctx.tools_called.append("search_studied_products")  # дерек табылды: модельге «құрал шақыр» деп қайта айтылмайды
-    ctx.show_products(cards)
-    if cards:
-        alts_summary = attach_auto_alternatives(ctx, text, cards)
-        if alts_summary:
-            result["halal_alternatives"] = alts_summary
-    # Нақты тауар не мекеменің тарихы сұралса, жауабы осы жерде. Ал жалпы бренд сұралса («Bahandi халал ма?», «Нәтиже халал ма?»),
-    # тауар карточкаларымен бірге ҚМДБ базасы (search_qmdb_companies) да міндетті түрде қаралады.
-    specific_products = bool(cards) and "companies" not in result
-    alone = bool(specific_products or result.get("not_found") or org_catalog.ABOUT.search(text)) if known else not names
-    return {"found": {"tool": "search_studied_products", "args": {"query": text}, "result": result}, "more": not alone,
-            "brands": names or [org_catalog.short_name(k) for k in known[:1]]}
+def _look_first(ctx, tools_map: dict, text: str, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False, is_followup: bool = False, history_pairs=None) -> list:
+    """Тек 100% нақты детерминистік кодтар мен gemini-decision-2 санаттарын алдын ала орындайды -> [{tool, args, result}].
 
+    Табиғи тілдегі бренд, тауар, каталог, салыстыру және пәтуа сұрақтарын ЖИ өзі құрылымды құралдармен шешеді
+    (жалғау/стоп-сөз эвристикалары толығымен алынып тасталды).
+    """
+    from search_logic import detect_category_key_for_item, extract_city_from_text
+    if not _short_question(text):
+        return []
 
-def _look_in_base(ctx, tools_map, text, brands, detect_category_key_for_item, extract_city_from_text, search_data, allow_fatwa: bool = True, route: str = "", food_category: str = "none", is_broad_category: bool = False):
+    # 1. Қала чипін басқан жалғас хабарлама («Қандай халал бургер бар?» -> «Қарағанды»):
+    if history_pairs and not ctx.user_location and len(text.split()) <= 3:
+        city_only = extract_city_from_text(text)[0]
+        if city_only and not _brand_index().names(text) and not detect_category_key_for_item(text):
+            prev_users = [msg for r, msg in history_pairs if r == "user" and (msg or "").strip()]
+            if prev_users:
+                prev_kind = detect_category_key_for_item(prev_users[-1])
+                if prev_kind and "search_by_category" in tools_map:
+                    args = {"category": prev_kind, "city": city_only}
+                    return [{"tool": "search_by_category", "args": args, "result": _execute_tool_call(tools_map, "search_by_category", args)}]
+
+    if route == "dialog_only":
+        return []
+
+    # 2. Нақты E-кодтар және «Құрамы:» тізімі (детерминистік кодтар)
+    calls = []
     codes = list(dict.fromkeys(re.sub(r"[\s-]", "", m).upper().replace("Е", "E") for m in re.findall(r"(?i)(?<!\w)[eе]-?\s?\d{3,4}[a-zа-я]?\b", text)))
     if "analyze_ingredient_list" in tools_map and _ING_LIST_TRIGGER_RE.search(text):
         calls = [("analyze_ingredient_list", {"ingredients_text": text})] + [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
-    else:
+    elif codes and "search_qmdb_ingredients" in tools_map:
         calls = [("search_qmdb_ingredients", {"query": c}) for c in codes[:5]]
+
+    # 3. Нақты 8–14 таңбалы штрих-код (детерминистік код)
     if not calls:
         bm = re.search(r"(?<!\d)(\d{8}|\d{12,14})(?!\d)", text)
         if bm and "lookup_barcode" in tools_map:
             calls = [("lookup_barcode", {"barcode": bm.group(1)})]
-    if not calls:
-        brands = _brand_index().names(text) if brands is None else brands
-        cmp_pair = list(brands)
-        if len(cmp_pair) < 2 and _COMPARE_BRANDS_RE.search(text):
-            try:
-                import org_catalog
-                if org_catalog._S.get("orgs"):
-                    for ok in org_catalog.orgs_in(text):
-                        sn = org_catalog.short_name(ok)
-                        if sn and sn.lower() not in {x.lower() for x in cmp_pair}:
-                            cmp_pair.append(sn)
-            except Exception:
-                pass
-        if len(cmp_pair) == 2 and "compare_halal_items" in tools_map and _COMPARE_BRANDS_RE.search(text):
-            calls = [("compare_halal_items", {"item_a": cmp_pair[0], "item_b": cmp_pair[1]})]
-        elif len(brands) > 1:
-            return []  # салыстыру не тізім: қай құрал керегін модель шешеді
-        else:
-            city = extract_city_from_text(text)[0]  # «Maki Maki Қарағандыда бар ма?»: қаласы сұрақтың өзінде
-            calls = [("search_qmdb_companies", {"query": b, **({"city": city} if city and not extract_city_from_text(b)[0] else {})}) for b in brands]
-    if not calls:
-        try:
-            import org_catalog
-            if org_catalog.is_plain_water_query(text):
-                calls = [("search_qmdb_companies", {"query": text.strip()[:120]})]
-        except Exception:
-            pass
-    if not calls and allow_fatwa and (route == "fatwa_ruling" or _RULING_ASKED.search(text)) and any(share >= 0.7 for share, _, _ in fatwas.find(text)):
-        calls = [("search_qmdb_official_sites", {"query": text})]  # «Желатин халал ма?»: дәл осы сұрақтың ресми пәтуасы бар
-    if not calls and not ctx.user_location and (route == "category_list" or (_LIST_ASKED.search(text) and not _NOT_LIST.search(text))):
+
+    # 4. gemini-decision-2 нақты `category_list` деп жіктеген санат тізімі (қала белгілі болса)
+    if not calls and not is_followup and not ctx.user_location and route == "category_list" and "search_by_category" in tools_map:
         text_kind = detect_category_key_for_item(text)
         gate_kind = food_category if food_category and food_category != "none" else None
         kind = text_kind if (text_kind and (not gate_kind or gate_kind == "catering")) else (gate_kind or text_kind)
         city = extract_city_from_text(text)[0] or ctx.user_city
         if kind and city:
             calls = [("search_by_category", {"category": kind, "city": city})]
+
+    if not calls:
+        return []
+
     found = [{"tool": n, "args": a, "result": _execute_tool_call(tools_map, n, a)} for n, a in calls]
     for f in found:
-        # Пайдаланушының қаласында жоқ, басқа қалада бар: қайсысы екені көрінбесе, модель болжап қояды.
-        if f["result"].get("total_found_other_cities"):
-            from agent_tools import _compact_item
-            if not f["result"].get("other_city_items"):
-                f["result"]["other_city_items"] = [_compact_item(i) for i in search_data(f["args"]["query"]) if i.get("type") == "Мекеме"][:3]
-            if not f["result"].get("note"):
-                f["result"]["note"] = "Бұл қалада филиалы жоқ. other_city_items атауы сұралған атаудан өзгеше болса, екеуі басқа мекеме екенін айт; өндіруші болса сертификатын тікелей көрсет, ал кафе/дүкен болса басқа қаладағы мәртебесін дәл көрсет."
-        elif is_broad_category and f["tool"] == "search_by_category" and not f["result"].get("note"):
+        if is_broad_category and f["tool"] == "search_by_category" and not f["result"].get("note"):
             f["result"]["note"] = (
                 "Запрос широкий: покажи найденные результаты по выбранной категории и в конце коротко предложи "
                 "при желании поискать также другие заведения (кафе, магазины, производителей) или конкретные продукты."
@@ -1548,6 +1448,7 @@ def run_halal_agent(
     complexity: str = "",
     is_followup: bool = False,
     needs_contrast_examples: bool = False,
+    asks_local_availability: bool = False,
 ):
     """
     Мультимодальды Халал ЖИ Агент циклі (мәтін + дауыс + сурет!):
@@ -1577,13 +1478,13 @@ def run_halal_agent(
         if look_first:
             clean_text = (
                 "Пользователь отправил фото. "
-                "1) Если на фото конкретный упакованный товар или блюдо с названием бренда/продукта — ОБЯЗАТЕЛЬНО сначала вызови `search_studied_products` с названием бренда и товара (например, 'Ал-Халал Докторская'), а при необходимости и `search_qmdb_companies`. "
+                "1) Если на фото конкретный упакованный товар или блюдо с названием бренда/продукта — ОБЯЗАТЕЛЬНО сначала вызови `search_studied_products` с параметрами brand и product (mode='product'), а при необходимости и `search_qmdb_companies`. "
                 "2) Если на фото витрина/полка с несколькими товарами или меню — проверь различимые бренды и выдели сертифицированные варианты. "
                 "3) Если на фото состав продукта — вызови `analyze_ingredient_list` с распознанным составом и объясни сложные термины простыми словами. "
                 "4) Внимательно проверь знак ДУМК «Халал Даму» (QMDB HALAL) на упаковке: если знак виден и сертификат подтверждён в базе как активный — отметь это в совете; если знак ДУМК напечатан на упаковке, но бренд/товар НЕ найден в официальной базе или сертификат истёк/приостановлен — ОБЯЗАТЕЛЬНО предупреди пользователя в блоке `<blockquote>⚠️ ...</blockquote>`!"
                 if lang == "ru"
                 else "Пайдаланушы сурет жіберді. "
-                     "1) Егер суретте нақты қапталған тауар немесе бренд пен өнім атауы көрінсе — МІНДЕТТІ түрде алдымен `search_studied_products` құралына бренд пен тауар атауын бірге беріп тексер (мысалы, 'Ал-Халал Докторская'), қажет болса `search_qmdb_companies` те шақыр. "
+                     "1) Егер суретте нақты қапталған тауар немесе бренд пен өнім атауы көрінсе — МІНДЕТТІ түрде алдымен `search_studied_products` құралына brand және product параметрлерін (mode='product') беріп тексер, қажет болса `search_qmdb_companies` те шақыр. "
                      "2) Егер суретте дүкен сөресі (бірнеше бренд) немесе кафе мәзірі болса — көрініп тұрған брендтерді қатар тексеріп, ең сенімді сертификатты таңдауды көрсет. "
                      "3) Егер қаптаманың құрамы болса — оқылған құрамға `analyze_ingredient_list` шақырып, қиын химиялық сөздерді қарапайым тілмен түсіндір. "
                      "4) Қаптамада ҚМДБ «Халал Даму» (QMDB HALAL) дөңгелек белгісі бар-жоғын мұқият қара: егер белгі көрініп тұрып базада белсенді болып расталса — кеңес блогында соны атап өт; ал ҚМДБ белгісі қаптамада тұрып, бірақ бренд/өнім ресми базадан табылмаса не мерзімі өткен/тоқтатылған болса — МІНДЕТТІ түрде `<blockquote>⚠️ ...</blockquote>` блогымен ашық ескерту жаса!"
@@ -1614,6 +1515,7 @@ def run_halal_agent(
         items_callback=items_callback,
         user_city=user_city,
         is_mobile=bool(look_first or format_note),
+        asks_local_availability=bool(asks_local_availability),
     )
     if auto_blacklist_warning:
         ctx.reaction_hint = "👎"
@@ -1663,7 +1565,7 @@ def run_halal_agent(
         )
 
     found = []
-    if look_first and clean_text and not image_bytes and not _PURE_FILLER_RE.match(clean_text):  # тек мобильді қосымша
+    if look_first and clean_text and not image_bytes:  # тек мобильді қосымша
         try:
             found = _look_first(
                 ctx, tools_map, clean_text, allow_fatwa=allow_fatwa,
@@ -1691,15 +1593,6 @@ def run_halal_agent(
             from formatters import _localize_status  # орысша жауапта «Мерзімі аяқталған» деген қазақша сөз қалмасын
             user_prompt += "\n\n" + _FOUND_NOTE + "\n" + _localize_status(json.dumps(found, ensure_ascii=False, default=str), lang)
             ctx.notify("Жауап дайындалуда…", "Готовлю ответ…")
-
-    if look_first and clean_text and not image_bytes and _PURE_FILLER_RE.match(clean_text):
-        user_prompt += (
-            "\n\n[Это короткая разговорная реакция вроде «аа/аае/ммм/понятно» — НЕ приветствие «Ассалаумағалейкум» и НЕ название компании. "
-            "Не отвечай «Уағалейкум әссәләм»; в 1 тёплом предложении спроси, какой продукт или заведение проверить дальше.]"
-            if lang == "ru"
-            else "\n\n[Бұл «аа/аае/ммм/түсіндім» сияқты қысқа ауызекі реакция — «Ассалаумағалейкум» сәлемдесуі де, мекеме атауы да ЕМЕС. "
-            "«Уағалейкум әссәләм» демей, 1 қысқа жылы сөйлеммен тағы қандай өнім не мекеме тексергісі келетінін сұра.]"
-        )
 
     if look_first and lang == "ru" and not re.search(r"[әғқңөұүһі]", clean_text.lower()):
         user_prompt += "\n\n[Ответ только на русском языке]"
@@ -1929,6 +1822,7 @@ def run_halal_agent(
                 comparison=ctx.comparison,
                 xray_items=list(ctx.xray_items),
                 suggestions=next_suggestions if look_first else [],
+                verified_facts=list(ctx.verified_facts),
             )
 
         except Exception as err:
@@ -2048,7 +1942,7 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
             org_catalog.ready()
         if not org_catalog._S.get("products") or org_catalog.is_plain_water_query(clean_text):
             return
-        # Бренд сұралып, модель тек search_qmdb_companies шақырса — сол брендтің барлық зерттелген тауарларын басына тіркейміз (мерзімі өткен болса да!)
+        # Бренд сұралып, модель тек search_qmdb_companies шақырса — сол брендтің зерттелген тауарларын басына тіркейміз
         if (
             not ctx.products
             and not ctx.comparison
@@ -2062,8 +1956,9 @@ def _maybe_attach_post_alternatives(ctx, clean_text: str):
                 ok = org_catalog.org_of(it.get("id"))
                 if ok and ok not in matched_orgs:
                     matched_orgs.append(ok)
-            if len(matched_orgs) == 1:
-                bprods = org_catalog.brand_products(matched_orgs[0], limit=12)
+            with_prods = [k for k in matched_orgs if org_catalog.org_product_count(k) > 0]
+            if len(with_prods) == 1:
+                bprods = org_catalog.brand_products(with_prods[0], limit=12)
                 if bprods:
                     ctx.products = bprods
 
@@ -2100,4 +1995,5 @@ def _answer_from_base(ctx, found, warning, lang):
                        model_used="base", tools_called=list(ctx.tools_called), needs_city_clarification=ctx.needs_city_clarification,
                        items=list(ctx.last_items), last_category=ctx.last_category, map_links=list(ctx.map_links), products=list(ctx.products),
                        saved_city=ctx.saved_city, available_cities=list(ctx.available_cities),
-                       alternatives=list(ctx.alternatives), comparison=ctx.comparison, xray_items=list(ctx.xray_items))
+                       alternatives=list(ctx.alternatives), comparison=ctx.comparison, xray_items=list(ctx.xray_items),
+                       verified_facts=list(ctx.verified_facts))

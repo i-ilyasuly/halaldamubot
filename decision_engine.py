@@ -73,6 +73,8 @@ DECISION_THRESHOLDS = {
     "search_rescue_conf": 0.75,              # /v1/search 0-нәтиже болғанда санатқа құтқару шегі
     "voice_noise_noul": 0.80,                # Дауыстық шу / үзілген сөйлем сүзгі шегі
     "followup_noul": 0.72,                   # Алдыңғы сұрақтың/брендтің жалғасы ма шегі
+    "mobile_gate_local_avail_noul": 0.60,    # Қолданушы өз/нақты қаласында барын сұрап тұр ма шегі
+    "mobile_gate_pure_filler_noul": 0.78,    # Таза ауызекі реакция («ммм», «аае», «түсінікті») шегі
 }
 
 _CLIENT = None
@@ -718,6 +720,30 @@ _MOBILE_GATE_QUESTIONS = {
             "complex": "Comparing multiple brands/additives, analyzing a full ingredient list or photo, explaining 'why' behind QMDB halal rules/standards (e.g., plain water, restaurant drinks), multi-category family shopping baskets, nuanced fiqh/medicine question, or multi-step reasoning.",
         },
     },
+    "asks_local_availability": {
+        "type": "noul",
+        "instructions": (
+            "Is the user explicitly asking whether a brand, cafe, store, or product is available in their city, "
+            "near their location, or in a specific named city (e.g., 'Қарағандыда бар ма?', 'менің қаламда бар ма?', "
+            "'где в Астане?', 'қай жерде филиалы бар?', 'рядом есть?') rather than just asking generally if a brand/product is halal or what products it has?"
+        ),
+        "criteria": {
+            "true_description": "Explicitly asks about branches, address, nearby presence, or availability in the user's city or a named city.",
+            "false_description": "Just names a brand or asks generally if a brand/product is halal, what products it has, its certificate status, or ingredients without asking about city availability.",
+        },
+    },
+    "is_pure_filler": {
+        "type": "noul",
+        "instructions": (
+            "Is the user's message ONLY a short casual conversational filler, reaction, or acknowledgement "
+            "with no actual question, brand, product, city, E-code, or greeting "
+            "(e.g., 'аа', 'аае', 'ммм', 'хм', 'ага', 'угу', 'ок', 'түсінікті', 'түсіндім', 'понятно', 'ясно', 'жарайды')?"
+        ),
+        "criteria": {
+            "true_description": "Purely a short conversational filler or acknowledgement carrying no halal query, no greeting like 'Ассалаумағалейкум', no thanks, and no city/brand/product name.",
+            "false_description": "Contains any brand, product, city name, E-code, greeting, thanks, question, or meaningful request.",
+        },
+    },
 }
 
 _MOBILE_GATE_PHOTO_QUESTION = {
@@ -869,6 +895,12 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
     complexity = str(getattr(comp_ans, "choice", "") or "") if comp_ans else ""
     comp_conf = float(getattr(comp_ans, "confidence", 0.0) or 0.0) if comp_ans else 0.0
 
+    local_ans = answers.get("asks_local_availability")
+    local_prob = float(getattr(local_ans, "noul", 0.0) or 0.0) if local_ans else 0.0
+
+    filler_ans = answers.get("is_pure_filler")
+    filler_prob = float(getattr(filler_ans, "noul", 0.0) or 0.0) if filler_ans else 0.0
+
     noise_ans = answers.get("is_voice_noise")
     noise_prob = float(getattr(noise_ans, "noul", 0.0) or 0.0) if noise_ans else 0.0
 
@@ -932,6 +964,10 @@ def gate_mobile_request(text="", history=None, image_bytes=None, image_mime="ima
         "needs_contrast_examples_prob": round(contrast_prob, 3),
         "complexity": complexity if comp_conf >= DECISION_THRESHOLDS["mobile_gate_complexity_conf"] else "standard",
         "complexity_confidence": round(comp_conf, 3),
+        "asks_local_availability": local_prob >= DECISION_THRESHOLDS["mobile_gate_local_avail_noul"],
+        "asks_local_availability_prob": round(local_prob, 3),
+        "is_pure_filler": (not image_bytes) and filler_prob >= DECISION_THRESHOLDS["mobile_gate_pure_filler_noul"],
+        "is_pure_filler_prob": round(filler_prob, 3),
         "is_voice_noise": source == "voice" and noise_prob >= DECISION_THRESHOLDS["voice_noise_noul"],
         "is_voice_noise_prob": round(noise_prob, 3),
         "is_followup_to_previous": has_history and followup_prob >= DECISION_THRESHOLDS["followup_noul"],
@@ -1197,7 +1233,7 @@ _RISK_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
 _ACTIVE_STATUSES = {"active", "listed", "restaurant", "soon", "halal", "allowed", "water"}
 
 
-def audit_mobile_answer(question, answer_text, items=None, products=None, history=None):
+def audit_mobile_answer(question, answer_text, items=None, products=None, history=None, extra_facts=None):
     """Модель жауабын база фактілерімен салыстырып, қала/орын сұрауы, мәртебе қайшылығы, ойдан үкім және техникалық жаргонды тексереді."""
     clean_ans = (answer_text or "").strip()
     if not clean_ans:
@@ -1206,20 +1242,55 @@ def audit_mobile_answer(question, answer_text, items=None, products=None, histor
     db_facts = []
     has_risk_item = False
     has_active_item = False
-    for it in (items or [])[:6]:
-        st = str(it.get("status") or "").lower()
-        if st in _RISK_STATUSES:
+
+    def _classify_status(st_raw):
+        nonlocal has_risk_item, has_active_item
+        st = str(st_raw or "").lower()
+        if (
+            st in _RISK_STATUSES
+            or "мерзімі" in st
+            or "истёк" in st
+            or "истек" in st
+            or "тоқтат" in st
+            or "приостанов" in st
+            or "қайтарып" in st
+            or "күдікті" in st
+            or "сомнит" in st
+            or "харам" in st
+        ):
             has_risk_item = True
-        if st in _ACTIVE_STATUSES or "белсенді" in st:
+        elif (
+            st in _ACTIVE_STATUSES
+            or "белсенді" in st
+            or "жарамды" in st
+            or "действует" in st
+            or "рұқсат" in st
+            or "разреш" in st
+        ):
             has_active_item = True
+        return st
+
+    for it in (items or [])[:6]:
+        st = _classify_status(it.get("status"))
         db_facts.append({"kind": it.get("kind"), "title": it.get("title"), "status": st, "date_end": it.get("date_end", "")})
     for pr in (products or [])[:6]:
-        st = str(pr.get("status") or "").lower()
-        if st in _RISK_STATUSES:
-            has_risk_item = True
-        if st in _ACTIVE_STATUSES:
-            has_active_item = True
+        st = _classify_status(pr.get("status"))
         db_facts.append({"kind": "product", "title": pr.get("name"), "company": pr.get("org_title"), "status": st})
+    for ef in (extra_facts or [])[:8]:
+        if not isinstance(ef, dict):
+            continue
+        st = _classify_status(ef.get("status"))
+        entry = {
+            "kind": ef.get("kind") or "verified",
+            "title": str(ef.get("title") or "")[:120],
+            "status": st,
+        }
+        if ef.get("date_end"):
+            entry["date_end"] = str(ef.get("date_end"))[:32]
+        if ef.get("region"):
+            entry["region"] = str(ef.get("region"))[:60]
+        if entry["title"] or entry["status"]:
+            db_facts.append(entry)
 
     prev_reply = ""
     for h in reversed(history or []):

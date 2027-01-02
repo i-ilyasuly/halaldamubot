@@ -167,6 +167,67 @@ function MiniProductCard({
   );
 }
 
+function ViewAllProductsCard({
+  total,
+  shown,
+  showPhoto,
+  onPress,
+}: {
+  total: number;
+  shown: number;
+  showPhoto: boolean;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  const extra = Math.max(1, total - shown);
+  const label = t('prod.viewAllCount', { n: total });
+  return (
+    <Pressable
+      onPress={() => { tap(10); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => ({
+        width: showPhoto ? CARD_W : 132,
+        borderRadius: 14,
+        backgroundColor: c.brandSoft,
+        borderWidth: 1,
+        borderColor: c.borderDefault,
+        padding: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        opacity: dimmed(pressed),
+      })}
+    >
+      <View
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 17,
+          backgroundColor: c.bgBase,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon name="chevR" color={c.brandSoftFg} size={17} />
+      </View>
+      <Text style={{ ...type.heading, color: c.brandSoftFg }}>
+        +{extra}
+      </Text>
+      <Text
+        numberOfLines={2}
+        style={{
+          ...type.micro,
+          color: c.textSecondary,
+          textAlign: 'center',
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 /**
  * Чат жауабының басындағы (не мәтін ішіндегі) шағын көлденең тауар карточкалары.
  * Мекеме карточкасы жауаптың соңында бөлек тұратындықтан, үстіңгі тақырып жолы қойылмайды.
@@ -184,7 +245,10 @@ export function ProductList({
   hideHeader?: boolean;
 }) {
   const firstOrg = items.find((p) => p.org)?.org ?? '';
+  const firstOrgTitle = items.find((p) => p.org_title)?.org_title ?? '';
   const singleOrg = !!firstOrg && items.every((p) => !p.org || p.org === firstOrg);
+  const orgTotal = singleOrg ? Math.max(0, ...items.map((p) => p.org_total ?? 0)) : 0;
+  const showViewAll = singleOrg && !!onOpenOrg && orgTotal > items.length;
   const showPhotos = items.some((p) => (p.photos?.length ?? 0) > 0);
 
   return (
@@ -208,6 +272,14 @@ export function ProductList({
           }}
         />
       ))}
+      {showViewAll ? (
+        <ViewAllProductsCard
+          total={orgTotal}
+          shown={items.length}
+          showPhoto={showPhotos}
+          onPress={() => onOpenOrg!(firstOrg, cleanBrandTitle(firstOrgTitle) || firstOrgTitle)}
+        />
+      ) : null}
     </ScrollView>
   );
 }

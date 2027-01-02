@@ -7,6 +7,7 @@
   * Бот бұл модульді жүктемейді: тек қосымша сервері (mobile_api).
 """
 import datetime
+import difflib
 import hashlib
 import math
 import os
@@ -19,9 +20,31 @@ from concurrent.futures import ThreadPoolExecutor
 import packs
 from brand_names import _ALONE, _COMMON, _LATIN, _ORDINARY, BrandIndex, _key
 
+try:
+    from rapidfuzz import fuzz as _rfuzz
+except Exception:
+    _rfuzz = None
+try:
+    from thefuzz import fuzz as _tfuzz
+except Exception:
+    _tfuzz = None
+
+
+def _fuzzy_ratio(a: str, b: str) -> float:
+    """Тіл ережесіз таңбалық ұқсастық (0..100): Озурт ↔ Ozyurt, қате терілген брендтер мен өнімдер үшін."""
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 100.0
+    if _rfuzz is not None:
+        return float(_rfuzz.ratio(a, b))
+    if _tfuzz is not None:
+        return float(_tfuzz.ratio(a, b))
+    return difflib.SequenceMatcher(None, a, b).ratio() * 100.0
+
 SHARDS = 16
 REFRESH_S = 600
-MAX_CARDS = 10
+MAX_CARDS = 12
 PHOTO_URL = os.environ.get("ORG_PHOTOS_URL", "https://storage.googleapis.com/momyn-t1-org-photos")
 
 # intake/pasport.py ішіндегі HALAL тізімімен бірдей рет (сынақ салыстырады)
@@ -210,8 +233,22 @@ def _install(orgs, products):
                 tags[sqid] = tag_str
             if blob_str:
                 search_blobs[sqid] = blob_str
+    org_names_idx = []
+    for k, o in orgs.items():
+        cands_raw = [clean_brand_title(o["t"]), o["t"], k.replace("-", " ")] + [
+            f[1] for f in (o.get("f") or []) if f[0] == "Басқа атаулары" and f[1]
+        ]
+        norm_names = []
+        for raw in cands_raw:
+            for part in re.split(r"[,;/()«»]+", str(raw or "")):
+                nk = re.sub(r"[^a-z0-9]+", " ", _key(part)).strip()
+                if len(nk) >= 3 and nk not in norm_names:
+                    norm_names.append(nk)
+        if norm_names:
+            org_names_idx.append((k, norm_names))
     _S.update(orgs=orgs, products=products, stamp=max([o["at"] for o in orgs.values()] or [""]), index=(index, idf, keys), brands=(titles, brands),
-              short_orgs=short_orgs, codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]},
+              short_orgs=short_orgs, org_counts=prod_org_totals, org_names_idx=org_names_idx,
+              codes={p["b"]: i for i, p in products.items() if p["b"]}, ids={i: k for k, o in orgs.items() for i in o["ids"]},
               tags=tags, search_blobs=search_blobs)
 
 
@@ -704,11 +741,22 @@ def clean_brand_title(title):
     return s.strip()
 
 
+def org_product_count(org_key):
+    """Мекеменің қосымшада көрінетін зерттелген тауарларының жалпы саны."""
+    if not org_key:
+        return 0
+    counts = _S.get("org_counts")
+    if isinstance(counts, dict) and org_key in counts:
+        return int(counts[org_key])
+    return sum(1 for p in (_S.get("products") or {}).values() if p.get("o") == org_key and not _is_hidden_product(p))
+
+
 def card(p, today=None):
     """Қосымша көрсететін тауар карточкасы (баға көрсетілмейді)."""
     code, date = live_status(p, today)
     org = _S["orgs"].get(p["o"]) or {}
     return {"id": p["i"], "name": p["n"], "weight": "" if p["w"].lower() in p["n"].lower() else p["w"], "price": "", "barcode": p["b"], "org": p["o"], "org_title": clean_brand_title(org.get("t", "")),
+            "org_total": org_product_count(p["o"]),
             "status": code, "until": date, "note": reader_note(p["t"]), "photos": [f"{PHOTO_URL}/{p['o']}/{i}" for i in p["f"]]}  # соңына _320.webp не _1080.webp жалғанады
 
 
@@ -914,16 +962,230 @@ def brand_products(org_key, today=None, limit=12):
     return [card(p, today) for p in mine[:limit]]
 
 
-def look(text, lang="kz", qmdb_ids=(), today=None):
-    """Чат сұрағына зерттелген деректен табылғаны -> (модельге берілетін нәтиже не None, карточкалар)."""
+def resolve_orgs(brand_query, qmdb_ids=(), limit=3):
+    """Бренд атауынан зерттелген мекеме кілттерін табады: нақты + тіл ережесіз fuzzy сәйкестік (Озурт ↔ Ozyurt / Ozyurt Food)."""
+    exact = list(orgs_in(brand_query, qmdb_ids))
+    out = list(exact)
+    q_clean = re.sub(r"[^a-z0-9]+", " ", _key(brand_query or "")).strip()
+    org_names_idx = _S.get("org_names_idx") or []
+    names_by_org = dict(org_names_idx)
+
+    def _org_score(k):
+        cands = names_by_org.get(k) or []
+        if not q_clean or not cands:
+            return 100.0 if k in exact else 0.0
+        q_words = q_clean.split()
+        best = 0.0
+        for cname in cands:
+            r = _fuzzy_ratio(q_clean, cname)
+            if r > best:
+                best = r
+            if len(q_words) == 1 and len(q_clean) >= 4:
+                cwords = cname.split()
+                if len(cwords) >= 2 and len(cwords[0]) >= 4:
+                    r0 = _fuzzy_ratio(q_clean, cwords[0])
+                    if r0 >= 84.0 and (r0 - 2.0) > best:
+                        best = r0 - 2.0
+        return best
+
+    if q_clean and len(q_clean) >= 4 and org_names_idx:
+        q_words = q_clean.split()
+        fuzzy_hits = []
+        for k, cand_names in org_names_idx:
+            if k in out:
+                continue
+            best = _org_score(k)
+            if best >= 82.0:
+                fuzzy_hits.append((best, org_product_count(k), k))
+        # Егер бүтін жолмен табылмаса (мыс. «Озурт халал ма?»), ұзын жеке бренд сөздерін тексереміз (тіл ережесіз)
+        if not out and not fuzzy_hits and 2 <= len(q_words) <= 5:
+            cand_tokens = [w for w in q_words if len(w) >= 5 and w not in _COMMON and w not in _ORDINARY and w not in _ALONE]
+            for tok in cand_tokens:
+                for k, cand_names in org_names_idx:
+                    best = 0.0
+                    for cname in cand_names:
+                        cwords = cname.split()
+                        if len(cwords) == 1 and len(cwords[0]) >= 4:
+                            r = _fuzzy_ratio(tok, cwords[0])
+                            if r > best:
+                                best = r
+                        elif len(cwords) >= 2 and len(cwords[0]) >= 4:
+                            r0 = _fuzzy_ratio(tok, cwords[0])
+                            if r0 >= 86.0 and (r0 - 2.0) > best:
+                                best = r0 - 2.0
+                    if best >= 86.0:
+                        fuzzy_hits.append((best, org_product_count(k), k))
+        fuzzy_hits.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        for _, _, k in fuzzy_hits:
+            if k not in out:
+                out.append(k)
+    if len(out) > 1 and q_clean:
+        out.sort(key=lambda k: (-round(_org_score(k), 1), k not in exact, -org_product_count(k), k))
+    return out[:limit]
+
+
+def _fuzzy_find_in_orgs(product_query, orgs, limit=MAX_CARDS):
+    """Белгілі мекеме ішінен тауарды дәл не тіл ережесіз таңбалық ұқсастықпен табады."""
+    hits = find(product_query, orgs, limit=limit)
+    if hits or not orgs or not (product_query or "").strip():
+        return hits
+    q_clean = re.sub(r"[^a-z0-9]+", " ", _key(product_query)).strip()
+    if len(q_clean) < 3:
+        return []
+    q_words = [w for w in q_clean.split() if len(w) >= 3]
+    org_set = set(orgs)
+    scored = []
+    for p in (_S.get("products") or {}).values():
+        if p.get("o") not in org_set or _is_hidden_product(p):
+            continue
+        pname = re.sub(r"[^a-z0-9]+", " ", _key(f"{p.get('n') or ''} {p.get('c') or ''}")).strip()
+        if not pname:
+            continue
+        score = _fuzzy_ratio(q_clean, pname)
+        if q_words:
+            pwords = pname.split()
+            if pwords:
+                tok_avg = sum(max(_fuzzy_ratio(qw, pw) for pw in pwords) for qw in q_words) / len(q_words)
+                if tok_avg > score:
+                    score = tok_avg
+        if score >= 80.0:
+            scored.append((-round(score, 2), not p.get("f"), len(p.get("n") or ""), p))
+    scored.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [x[3] for x in scored[:limit]]
+
+
+def _build_org_entries(orgs, lang="kz", today=None):
+    """Мекемелердің паспорттық қысқаша дерегі (сертификаттар, жалпы саны, сипаттама, фактілер)."""
     ru = lang == "ru"
-    code = re.search(r"(?<!\d)\d{8,14}(?!\d)", text or "")
-    orgs = orgs_in(text, qmdb_ids)[:3]
-    # «Bahandi бургері қайда?» — орын сұралып тұр: тауар тізбесі кедергі болмасын.
-    products = [p for p in [by_barcode(code[0])] if p] if code else [] if PLACE.search(text or "") else find(text, orgs)
-    # Егер orgs жалған/аттас брендке түсіп («Био ман» -> Bio Food KZ) 0 тауар тапса, бүкіл базадан дәл тауарды іздейміз:
-    if not products and orgs and not code and not PLACE.search(text or "") and not ABOUT.search(text or ""):
-        global_hits = find(text, ())
+    entries = []
+    for k in orgs:
+        o = (_S.get("orgs") or {}).get(k)
+        if not o:
+            continue
+        mine = [p for p in (_S.get("products") or {}).values() if p["o"] == k and not _is_hidden_product(p)]
+        counts = {}
+        for p in mine:
+            s = status_text(*live_status(p, today), lang)
+            counts[s] = counts.get(s, 0) + 1
+        entry = {
+            "org_key": k,
+            "company": clean_brand_title(o["t"]) or o["t"],
+            "products_total": len(mine),
+            "products_by_status": counts,
+            "certificates": _certificates(o, lang, today),
+            "about": _PHONE.sub("", o["ru"] if ru and o["ru"] else o["kz"])[:1500],
+            "facts": _facts(o),
+        }
+        entries.append(entry)
+    return entries
+
+
+def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb_ids=(), today=None):
+    """ЖИ құралынан келген таза құрылымды сұрауды өңдейді (жалғаусыз, стоп-сөзсіз, `_asks_product` эвристикасынсыз).
+
+    mode:
+      - 'catalog': брендтің зерттелген тауарлар каталогын (12-ге дейін карточка) және мекеме дерегін қайтарады.
+      - 'product': нақты тауар/тағам іздейді; бренд табылып тауар табылмаса ғана not_found қайтарады.
+      - 'about': мекеме тарихы, иесі, фактілері мен сертификаттары.
+      - 'auto': берілген аргументтерге қарай автоматты таңдайды.
+    """
+    ru = lang == "ru"
+    brand_q = str(brand or "").strip()
+    prod_q = str(product or "").strip()
+    raw_q = str(query or "").strip()
+    m = str(mode or "auto").strip().lower()
+    if m not in ("catalog", "product", "about", "auto"):
+        m = "auto"
+    if m == "auto":
+        if brand_q and not prod_q:
+            m = "catalog"
+        elif prod_q:
+            m = "product"
+
+    # 1. Штрих-код дәл берілсе — бірден қайтарамыз
+    bc_text = prod_q or raw_q
+    code = re.search(r"(?<!\d)\d{8,14}(?!\d)", bc_text)
+    if code:
+        bp = by_barcode(code[0])
+        if bp:
+            c = card(bp, today)
+            s = status_text(c["status"], c["until"], lang)
+            res = {
+                "rule": _RULE["ru" if ru else "kz"],
+                "products": [{k: v for k, v in {"name": f"{c['name']} {c['weight']}".strip(), "company": c["org_title"], "status": s, "note": bp.get("t", "")}.items() if v}],
+                "products_by_status": {s: 1},
+            }
+            return res, [c]
+
+    orgs = resolve_orgs(brand_q or raw_q, qmdb_ids=qmdb_ids, limit=3)
+
+    def _pick_catalog_cards(org_keys):
+        with_prods = [k for k in org_keys if org_product_count(k) > 0]
+        if not with_prods:
+            return []
+        return brand_products(with_prods[0], today=today, limit=MAX_CARDS)
+
+    # 2. Каталог немесе мекеме туралы режим (ЖИ нақты таңдаған)
+    if m == "catalog":
+        if not orgs:
+            # Егер ЖИ brand өрісіне тауар атауын жазып жіберсе, бүкіл базадан тексеріп көреміз
+            fallback_hits = find(brand_q or raw_q, (), limit=MAX_CARDS)
+            if not fallback_hits:
+                return None, []
+            cards = [card(p, today) for p in fallback_hits]
+            notes = {p["i"]: p["t"] for p in fallback_hits}
+            res = {"rule": _RULE["ru" if ru else "kz"], "products": [
+                {k: v for k, v in {"name": f"{c['name']} {c['weight']}".strip(), "company": c["org_title"], "status": status_text(c["status"], c["until"], lang), "note": notes.get(c["id"], "")}.items() if v}
+                for c in cards
+            ]}
+            return res, cards
+        cards = _pick_catalog_cards(orgs)
+        res = {
+            "rule": _RULE["ru" if ru else "kz"],
+            "companies": _build_org_entries(orgs, lang=lang, today=today),
+        }
+        if cards:
+            res["catalog_shown_count"] = len(cards)
+            res["catalog_preview"] = [f"{c['name']} {c['weight']}".strip() for c in cards]
+        return res, cards
+
+    if m == "about":
+        if not orgs:
+            return None, []
+        return {"rule": _RULE["ru" if ru else "kz"], "companies": _build_org_entries(orgs, lang=lang, today=today)}, []
+
+    # 3. Нақты тауар іздеу режимі (m == "product")
+    if m == "product":
+        search_txt = f"{brand_q} {prod_q}".strip() or raw_q
+        products = _fuzzy_find_in_orgs(prod_q or search_txt, orgs, limit=MAX_CARDS) if orgs else find(search_txt, (), limit=MAX_CARDS)
+        if not products and orgs:
+            global_hits = find(search_txt, (), limit=MAX_CARDS)
+            if global_hits:
+                products = global_hits
+                orgs = list(dict.fromkeys(p["o"] for p in global_hits if p.get("o") in _S["orgs"]))[:3]
+        if products:
+            cards = [card(p, today) for p in products]
+            notes = {p["i"]: p["t"] for p in products}
+            say = lambda c: {k: v for k, v in {"name": f"{c['name']} {c['weight']}".strip(), "company": c["org_title"], "status": status_text(c["status"], c["until"], lang),
+                                               "price": c["price"], "note": notes.get(c["id"], "")}.items() if v}
+            counts = {}
+            for c in cards:
+                s = status_text(c["status"], c["until"], lang)
+                counts[s] = counts.get(s, 0) + 1
+            return {"rule": _RULE["ru" if ru else "kz"], "products": [say(c) for c in cards], "products_by_status": counts}, cards
+        if orgs:
+            res = {
+                "rule": _RULE["ru" if ru else "kz"],
+                "companies": _build_org_entries(orgs, lang=lang, today=today),
+                "not_found": "Сұралған нақты тауар біздің зерттеуде табылмады" if not ru else "Спрошенный конкретный товар в нашем исследовании не найден",
+            }
+            return res, []
+        return None, []
+
+    # 4. Auto режим (жалғыз шикі query келгенде — ешқандай `_asks_product` бұғаттауынсыз!)
+    products = [] if PLACE.search(raw_q) else find(raw_q, orgs)
+    if not products and orgs and not PLACE.search(raw_q) and not ABOUT.search(raw_q):
+        global_hits = find(raw_q, ())
         if global_hits:
             products = global_hits
             orgs = list(dict.fromkeys(p["o"] for p in global_hits if p.get("o") in _S["orgs"]))[:3]
@@ -932,9 +1194,8 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
     brand_only_cards = False
     if products:
         cards = [card(p, today) for p in products]
-    elif len(orgs) == 1 and not PLACE.search(text or "") and not ABOUT.search(text or "") and not _asks_product(text or "", orgs):
-        # Пайдаланушы жеке өнім емес, БРЕНДТІ сұрады → сол брендтің барлық тауар карточкалары басында скроллмен тұрады (мерзімі өткен болса да!)
-        cards = brand_products(orgs[0], today=today, limit=12)
+    elif orgs and not PLACE.search(raw_q) and not ABOUT.search(raw_q):
+        cards = _pick_catalog_cards(orgs)
         brand_only_cards = bool(cards)
     else:
         cards = []
@@ -949,20 +1210,14 @@ def look(text, lang="kz", qmdb_ids=(), today=None):
             s = status_text(c["status"], c["until"], lang)
             counts[s] = counts.get(s, 0) + 1
         res["products_by_status"] = counts
-    # Тауар табылса, мекеменің жалпы санақтары берілмейді (ал бренд сұралғанда компания сипаттамасы да қоса беріледі)
-    for k in orgs if orgs and (not cards or brand_only_cards or ABOUT.search(text)) else []:
-        o, mine = _S["orgs"][k], [p for p in _S["products"].values() if p["o"] == k and not _is_hidden_product(p)]
-        counts = {}
-        for p in mine:
-            s = status_text(*live_status(p, today), lang)
-            counts[s] = counts.get(s, 0) + 1
-        entry = {"company": clean_brand_title(o["t"]) or o["t"], "products_total": len(mine), "products_by_status": counts, "certificates": _certificates(o, lang, today)}
-        entry["about"] = _PHONE.sub("", o["ru"] if ru and o["ru"] else o["kz"])[:1500]
-        entry["facts"] = _facts(o)
-        res.setdefault("companies", []).append(entry)
-    if orgs and not cards and not PLACE.search(text) and _asks_product(text, orgs):
-        res["not_found"] = "Сұралған тауар біздің зерттеуде табылмады" if not ru else "Спрошенный товар в нашем исследовании не найден"
+    if orgs and (not cards or brand_only_cards or ABOUT.search(raw_q)):
+        res["companies"] = _build_org_entries(orgs, lang=lang, today=today)
     return res, cards
+
+
+def look(text, lang="kz", qmdb_ids=(), today=None):
+    """Чат сұрағына зерттелген деректен табылғаны -> (модельге берілетін нәтиже не None, карточкалар)."""
+    return look_structured(query=text, mode="auto", lang=lang, qmdb_ids=qmdb_ids, today=today)
 
 
 def _certificates(org, lang, today):
@@ -984,11 +1239,6 @@ def short_name(key):
 
 def _org_words(orgs):
     return {w for k in orgs for f in [_S["orgs"][k]["t"], k.replace("-", " ")] + [f[1] for f in _S["orgs"][k]["f"] if f[0] == "Басқа атаулары"] for w in _tokens(f)}
-
-
-def _asks_product(text, orgs):
-    name = _org_words(orgs)
-    return bool([w for w in _tokens(text) if w not in name and w in (_S["index"] or ({},))[0]])
 
 
 # ── Мекеме беті (/v1/org) ────────────────────────────────────────────────────

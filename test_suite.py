@@ -3841,10 +3841,10 @@ class TestMobileChat(unittest.TestCase):
         self.assertFalse(seen_kw["allow_fatwa"])
         self.assertTrue(seen_kw["suppress_promo"])
 
-        # _look_in_base allow_fatwa=False болса fatwas.find шақырылмайды
+        # _look_first табиғи тілдегі діни сұрақта fatwas.find шақырмайды (ЖИ өзі шешеді)
         with mock.patch("agent_core.fatwas.find", side_effect=AssertionError("allow_fatwa=False кезінде шақырылмауы керек")):
             ctx = SimpleNamespace(user_location=None, user_city="", extra_tools={})
-            res_base = agent_core._look_in_base(ctx, {}, "Жаңа жыл халал ма?", [], lambda x: None, lambda x: ("", []), lambda x: [], allow_fatwa=False)
+            res_base = agent_core._look_first(ctx, {}, "Жаңа жыл халал ма?", allow_fatwa=False)
         self.assertEqual(res_base, [])
 
     def test_new_chat_gets_a_model_title_after_the_answer(self):
@@ -4052,14 +4052,13 @@ class TestMobileChat(unittest.TestCase):
     def test_russian_fatwa_query_and_barcode_look_first(self):
         import agent_core, fatwas
         from agent_tools import AgentToolContext
-        self.assertTrue(agent_core._RULING_ASKED.search("Можно ли есть креветки?"))
         hits = fatwas.find("Можно ли есть креветки?")
         self.assertTrue(hits and hits[0][0] >= 0.7, f"expected high-confidence fatwa hit, got {hits}")
 
         ctx = AgentToolContext(chat_id=0, lang="kz", is_mobile=True)
         called = []
         tools_map = {"lookup_barcode": lambda barcode: (called.append(barcode) or {"found": True, "barcode": barcode, "product_name": "Milk", "brands": "Brand", "e_codes": ["E471"]})}
-        found = agent_core._look_in_base(ctx, tools_map, "4870001234567", None, lambda *a: None, lambda *a: (None, ""), lambda *a: [])
+        found = agent_core._look_first(ctx, tools_map, "4870001234567")
         self.assertEqual(called, ["4870001234567"])
         self.assertEqual(found[0]["tool"], "lookup_barcode")
 
@@ -4173,10 +4172,10 @@ class TestMobileChat(unittest.TestCase):
             [],
         )
         cat_calls = []
-        found = agent_core._look_in_base(
+        found = agent_core._look_first(
             ctx,
             {"search_by_category": lambda **kw: (cat_calls.append(kw) or {"found": True, "items": [{"id": "1", "title": "Bahandi"}]})},
-            "Халал кафелер", [], lambda *a: None, lambda *a: (None, ""), lambda *a: [],
+            "Халал кафелер",
             route="category_list", food_category="catering",
         )
         self.assertEqual(cat_calls[0]["category"], "catering")
@@ -4737,16 +4736,24 @@ class TestMobileChat(unittest.TestCase):
     def test_look_first_only_when_the_question_is_clear(self):
         self.assertEqual(self._look("E120 мен е-322 айырмашылығы қандай?")[0],
                          [("search_qmdb_ingredients", {"query": "E120"}), ("search_qmdb_ingredients", {"query": "E322"})])
-        self.assertEqual(self._look("Bahandi халал ма?", ["Bahandi"])[0], [("search_qmdb_companies", {"query": "Bahandi"})])
-        self.assertEqual(self._look("Желатин халал ма?")[0], [("search_qmdb_official_sites", {"query": "Желатин халал ма?"})])
-        self.assertEqual(self._look("Темекі шегуге бола ма?")[0], [])  # тек «Оразада темекі тарту» бар: қатысын модель шешеді
-        self.assertEqual(self._look("Maki Maki Қарағандыда бар ма?", ["Maki Maki"])[0], [("search_qmdb_companies", {"query": "Maki Maki", "city": "Қарағанды"})])
-        self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])  # қай құрал керегін модель шешеді
+        # Табиғи тілдегі бренд, пәтуа, салыстыру сұрақтарын ЖИ өзі құрылымды құралдармен шешеді
+        self.assertEqual(self._look("Bahandi халал ма?", ["Bahandi"])[0], [])
+        self.assertEqual(self._look("Желатин халал ма?")[0], [])
+        self.assertEqual(self._look("Темекі шегуге бола ма?")[0], [])
+        self.assertEqual(self._look("Bahandi мен Рахат", ["Bahandi", "Рахат"])[0], [])
         long = "Картадан қарауды басқан кезде тек сол бахандидің нүктелерін көруі керек. Яғни осындай логика болуы керек, әйтпесе қолданушы шатасады, басқа орындар керек емес."
-        self.assertEqual(self._look(long, ["Bahandi"])[0], [])  # пікір, іздеу емес
+        self.assertEqual(self._look(long, ["Bahandi"])[0], [])
         self.assertEqual(self._look("1. Карта қате\n2. Bahandi шықпады", ["Bahandi"])[0], [])
-        self.assertEqual(self._look("Астанада қандай халал кафелер бар?")[0], [("search_by_category", {"category": "catering", "city": "Астана"})])
-        self.assertEqual(self._look("Где купить халяль колбасу?", city="Алматы")[0], [("search_by_category", {"category": "sausage", "city": "Алматы"})])
+        # gemini-decision-2 route='category_list' бергенде ғана санат бірден орындалады
+        import agent_core
+        from types import SimpleNamespace as N
+        cat_calls = []
+        tools = {"search_by_category": lambda **kw: cat_calls.append(kw) or {"items": []}}
+        agent_core._look_first(N(user_city="", user_location=None), tools, "Астанада қандай халал кафелер бар?", route="category_list", food_category="catering")
+        self.assertEqual(cat_calls, [{"category": "catering", "city": "Астана"}])
+        cat_calls.clear()
+        agent_core._look_first(N(user_city="Алматы", user_location=None), tools, "Где купить халяль колбасу?", route="category_list", food_category="sausage")
+        self.assertEqual(cat_calls, [{"category": "sausage", "city": "Алматы"}])
         for q, kw in (("Шұжықтың құрамын тексеру", {"city": "Алматы"}), ("Жақын маңдағы халал кафелер қайда?", {"city": "Алматы"}), ("Қандай халал кафелер бар?", {}),
                       ("Қандай халал кафелер бар?", {"city": "Алматы", "location": (43.2, 76.9)}), ("Сәлем", {"city": "Алматы"}), ("2027 жылға дейін бе?", {})):
             self.assertEqual(self._look(q, **kw)[0], [], q)
@@ -4785,10 +4792,15 @@ class TestMobileChat(unittest.TestCase):
         self.assertEqual((res["found"], res["documents"][0]["text"], ctx.sources[0]["url"][:16]), (True, "Ресми мәтін", "https://fatua.kz"))
 
     def test_look_first_names_the_company_of_another_city(self):
-        with mock.patch.object(search_logic, "search_data", return_value=[{"type": "Мекеме", "title": "Рахат — Лукум", "status": "Мерзімі өткен"}]):
-            _, got = self._look("Рахат халал ма?", ["Рахат"], answer={"items": [], "total_found_other_cities": 1})
-        self.assertEqual(got[0]["result"]["other_city_items"][0]["title"], "Рахат — Лукум")
-        self.assertIn("other_city_items", got[0]["result"]["note"])
+        from agent_tools import AgentToolContext, build_agent_tools
+        ctx = AgentToolContext(0, "kz", user_city="Қарағанды", is_mobile=True, asks_local_availability=True)
+        tools = build_agent_tools(ctx)
+        cafe = {"id": "77", "type": "Мекеме", "title": "Рахат — Лукум", "category_type": "restaurant", "status": "❌ Мерзімі өткен", "region": "Алматы"}
+        with mock.patch.object(search_logic, "search_data", return_value=[cafe]):
+            got = tools["search_qmdb_companies"]("Рахат")
+        self.assertEqual(got["other_city_items"][0]["title"], "Рахат — Лукум")
+        self.assertIn("<blockquote>", got["note"])
+        self.assertTrue(any(f["title"] == "Рахат — Лукум" for f in ctx.verified_facts))
 
     def test_expired_date_is_never_called_valid(self):
         from agent_tools import _compact_item
@@ -5417,11 +5429,16 @@ class TestOrgCatalog(unittest.TestCase):
             self.assertEqual(res3["total_found"], 1)
             self.assertTrue(res3.get("nationwide_manufacturer"))
 
-        # 4. Кафе/мейрамхана басқа қалада -> бұрынғыдай қала бойынша сүзіледі + other_city_items көрсетеді
+        # 4. Кафе/мейрамхана басқа қалада: қала сұралмаса (asks_local_availability=False) — тікелей көрсетеді;
+        # ал қала нақты сұралса (check_city_only=True) — қала бойынша сүзіп, other_city_items көрсетеді
         cafe = {"id": "905", "type": "Мекеме", "title": "«Дәмді Кафе»", "category_type": "restaurant",
                 "status": "✅ Белсенді", "region": "Шымкент", "address": "Шымкент, Тәуке хан 10"}
-        with mock.patch("search_logic.search_data", return_value=[cafe]):
-            res4 = tools_alm["search_qmdb_companies"]("Дәмді Кафе")
+        with mock.patch("search_logic.search_data", return_value=[cafe]), \
+             mock.patch("db_core.check_violators_db", return_value=None):
+            res4_general = tools_alm["search_qmdb_companies"]("Дәмді Кафе")
+            self.assertEqual(res4_general["total_found"], 1)
+            self.assertEqual(res4_general["items"][0]["region"], "Шымкент")
+            res4 = tools_alm["search_qmdb_companies"]("Дәмді Кафе", check_city_only=True)
             self.assertEqual(res4.get("total_found_in_city"), 0)
             self.assertEqual(res4.get("total_found_other_cities"), 1)
             self.assertEqual(res4["other_city_items"][0]["region"], "Шымкент")
@@ -5451,23 +5468,19 @@ class TestOrgCatalog(unittest.TestCase):
         import agent_core, agent_tools, mobile_chat
         from types import SimpleNamespace as N
         with mock.patch.object(self.c, "ready", return_value=True):
-            ctx = agent_tools.AgentToolContext(0, "kz")
+            ctx = agent_tools.AgentToolContext(0, "kz", is_mobile=True)
             ctx.extra_tools = agent_tools.studied_tool(ctx)
         seen = []
         ctx.products_callback = seen.append
-        calls = []
-        tools = {n: (lambda n: lambda **kw: calls.append((n, kw)) or {"items": []})(n) for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_qmdb_official_sites", "search_by_category")}
-        index = lambda *names: N(names=lambda t: list(names), asked=lambda t: {})
-        with mock.patch.object(agent_core, "_brand_index", return_value=index("Zigi Cola")):
-            found = agent_core._look_first(ctx, tools, "Zigi cola халал ма?")
-        self.assertEqual(([f["tool"] for f in found], calls, len(seen[-1])), (["search_studied_products"], [], 1))
+        tools = {n: (lambda n: lambda **kw: {"items": []})(n) for n in ("search_qmdb_companies", "search_qmdb_ingredients", "search_qmdb_official_sites", "search_by_category")}
+        # AI-first: ЖИ құрылымды search_studied_products(brand, product, mode) шақырады
+        ctx.extra_tools["search_studied_products"](brand="Zigi-Zagi", product="Zigi Cola", mode="product")
+        self.assertEqual(len(seen[-1]), 1)
         self.assertEqual(ctx.tools_called, ["search_studied_products"])
         zigi_products = list(ctx.products)
-        with mock.patch.object(agent_core, "_brand_index", return_value=index()):
-            self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "Нәтиже халал ма?")], ["search_qmdb_companies", "search_studied_products"])
-            self.assertEqual(calls, [("search_qmdb_companies", {"query": "Natige"})])
-            self.assertGreater(len(ctx.products), len(zigi_products))  # бренд сұрауы да барлық тауарын тіркейді
-            self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "E120 халал ма?")], ["search_qmdb_ingredients"])
+        ctx.extra_tools["search_studied_products"](brand="Natige", mode="catalog")
+        self.assertGreater(len(ctx.products), len(zigi_products))  # каталог режимі бренд тауарларын қосады
+        self.assertEqual([f["tool"] for f in agent_core._look_first(ctx, tools, "E120 халал ма?")], ["search_qmdb_ingredients"])
         res = N(rich_html="<p>Zigi Cola да, Natige де халал.</p>", fallback_html="", plain_summary="", tools_called=[], needs_location_button=False, needs_city_clarification=True, products=zigi_products,
                 items=[{"id": "4", "type": "Мекеме", "title": "«Zigi Cola»", "status": "Белсенді"}, {"id": "2", "type": "Мекеме", "title": "«Natige»", "status": "Белсенді"}])
         got = mobile_chat.build_response(res, "Zigi cola мен Natige халал ма?")
@@ -6348,10 +6361,10 @@ class TestScannerUpgrades(unittest.TestCase):
             tools["analyze_ingredient_list"]("су, кармин E120, E471")
             self.assertTrue(len(ctx.xray_items) >= 2)
 
-            # 3) Қысқа сәлемдесу ғана smalltalk саналады, ал концептуалды сұрақта құралдар ашық қалады
-            self.assertTrue(bool(agent_core._PURE_SMALLTALK_RE.match("Сәлем!")))
-            self.assertTrue(bool(agent_core._PURE_SMALLTALK_RE.match("Рахмет сізге")))
-            self.assertFalse(bool(agent_core._PURE_SMALLTALK_RE.match("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
+            # 3) Қысқа сәлемдесу/реакция dialog_only маршрутында құралдарды өшіреді, ал концептуалды сұрақта ашық қалады
+            self.assertTrue(agent_core._is_safe_dialog_only("Сәлем!", route="dialog_only"))
+            self.assertTrue(agent_core._is_safe_dialog_only("Рахмет сізге", route="dialog_only"))
+            self.assertFalse(agent_core._is_safe_dialog_only("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?", route="dialog_only"))
             self.assertTrue(bool(agent_core._CONCEPT_EXAMPLE_RE.search("ҚМДБ неге қарапайым ауыз суға сертификат бермейді?")))
 
             # 4) build_response: ЖИ генерациялаған контекстік suggestions басымдық алады, VS кестесі мен виджеттер сақталады
@@ -6409,8 +6422,7 @@ class TestScannerUpgrades(unittest.TestCase):
             tools_cmp = agent_tools.build_agent_tools(ctx_cmp)
             tools_cmp.update(agent_tools.studied_tool(ctx_cmp))
             with mock.patch("search_logic.search_data", return_value=[]):
-                lf = agent_core._look_first(ctx_cmp, tools_cmp, "Эмиль мен Нәтижені салыстыр")
-            self.assertEqual([x["tool"] for x in lf], ["compare_halal_items"])
+                tools_cmp["compare_halal_items"]("Эмиль", "Нәтиже")
             self.assertIsNotNone(ctx_cmp.comparison)
 
             # Базада жоқ бренд («Микоян шұжығы халал ма?») -> search_qmdb_companies 0 нәтиже -> автоматты түрде таза халал шұжық баламасы қосылады
@@ -6817,30 +6829,22 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             found_prods = org_catalog.find("Колбаса варёная «Говяжья» Тай 400 г", ["tai"])
             self.assertEqual([p["i"] for p in found_prods], ["p_gov"])
 
-            # 3) _look_first resolves studied product even when is_followup=True (tapping product half-sheet button in Turn 2)
+            # 3) Structured search_studied_products resolves exact product cleanly (tapping product half-sheet button in Turn 2)
+            import agent_tools
             shown_cards = []
-            ctx = SimpleNamespace(
-                lang="kz",
-                user_city="Алматы",
-                user_location=None,
-                extra_tools={"search_studied_products": lambda query: {}},
-                tools_called=[],
-                notify=lambda *a, **k: None,
-                show_products=lambda cards: shown_cards.extend(cards),
-                is_mobile=True,
-            )
-            with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
-                lf = agent_core._look_first(ctx, {}, "Колбаса варёная «Говяжья» Тай 400 г", is_followup=True)
-            self.assertEqual(len(lf), 1)
-            self.assertEqual(lf[0]["tool"], "search_studied_products")
+            ctx = agent_tools.AgentToolContext(0, "kz", user_city="Алматы", is_mobile=True)
+            ctx.products_callback = shown_cards.extend
+            with mock.patch.object(org_catalog, "ready", return_value=True):
+                st_tools = agent_tools.studied_tool(ctx)
+            res_p = st_tools["search_studied_products"](brand="Тай", product="Колбаса варёная «Говяжья» 400 г", mode="product")
             self.assertEqual([c["id"] for c in shown_cards], ["p_gov"])
             self.assertEqual(shown_cards[0]["status"], "listed")
+            self.assertIn("products", res_p)
 
-            # Vague follow-up still skips _look_first
+            # Vague follow-up skips _look_first
             ctx2 = SimpleNamespace(
                 lang="kz", user_city="Алматы", user_location=None,
-                extra_tools={"search_studied_products": lambda query: {}},
-                tools_called=[], notify=lambda *a, **k: None, show_products=lambda c: None, is_mobile=True,
+                extra_tools={}, tools_called=[], notify=lambda *a, **k: None, show_products=lambda c: None, is_mobile=True,
             )
             with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
                 lf_vague = agent_core._look_first(ctx2, {}, "мерзімі қашан бітеді?", is_followup=True)
@@ -6974,14 +6978,13 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
                 hits = search_logic.search_by_category("burger", city_stems=["қарағанд", "караганд"], active_only=True, limit=5)
             self.assertEqual([h["id"] for h in hits], ["9901"])
 
-            # _look_in_base: food_category='catering' нақты 'burger' кілтін өшіріп тастамауы керек
+            # _look_first: food_category='catering' нақты 'burger' кілтін өшіріп тастамауы керек
             called = []
             tools_map = {"search_by_category": lambda category="", city="": called.append((category, city)) or {"items": hits}}
             ctx = SimpleNamespace(lang="kz", user_city="Қарағанды", user_location=None, extra_tools={}, tools_called=[], notify=lambda *a, **k: None)
             with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})):
-                agent_core._look_in_base(
-                    ctx, tools_map, "Қарағандыда қандай халал бургер бар?", [],
-                    search_logic.detect_category_key_for_item, search_logic.extract_city_from_text, lambda q: [],
+                agent_core._look_first(
+                    ctx, tools_map, "Қарағандыда қандай халал бургер бар?",
                     route="category_list", food_category="catering",
                 )
             self.assertEqual(called, [("burger", "Қарағанды")])
@@ -7003,15 +7006,15 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             db_core.CACHE["loaded_at"] = saved_loaded
 
     def test_casual_fillers_skip_db_tools(self):
-        """«Аае», «аа», «ммм», «ок» сияқты қысқа реакциялар базадан мекеме іздеуді қоспайды."""
+        """gemini-decision-2 `dialog_only` маршрутында қысқа реакциялар базадан мекеме іздемейді (тілдік regex-сіз)."""
         from types import SimpleNamespace
         import agent_core, org_catalog
 
         with mock.patch.object(agent_core, "_brand_index", return_value=SimpleNamespace(names=lambda t: [], asked=lambda t: {})), \
              mock.patch.object(org_catalog, "orgs_in", return_value=[]):
-            self.assertTrue(agent_core._is_safe_dialog_only("Аае", route=""))
-            self.assertTrue(agent_core._is_safe_dialog_only("аа", route=""))
-            self.assertTrue(agent_core._is_safe_dialog_only("ммм", route=""))
+            self.assertTrue(agent_core._is_safe_dialog_only("Аае", route="dialog_only"))
+            self.assertTrue(agent_core._is_safe_dialog_only("аа", route="dialog_only"))
+            self.assertTrue(agent_core._is_safe_dialog_only("ммм", route="dialog_only"))
             self.assertTrue(agent_core._is_safe_dialog_only("жарайды", route="dialog_only"))
             self.assertTrue(agent_core._is_safe_dialog_only("қойшы", route="dialog_only"))
             self.assertFalse(agent_core._is_safe_dialog_only("Қарағанды", route="dialog_only"))
@@ -7065,11 +7068,15 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
             db_core.CACHE["companies_by_id"] = saved_by_id
 
     def test_instant_filler_and_photo_queried_products(self):
-        """«Ммм»/«Аае» LLM-сіз лезде жауап қайтарады, ал суретте queried_products дәл өнімді таңдайды."""
+        """gemini-decision-2 `is_pure_filler=True` кезінде LLM-сіз сабырлы жауап қайтарады (0 regex), ал суретте queried_products дәл өнімді таңдайды."""
         from types import SimpleNamespace
         import agent_core, mobile_chat
 
-        res = mobile_chat._run({"text": "Ммм", "lang": "kz", "city": "Қарағанды", "history": [], "location": None, "image": None, "mime": "", "audio": None, "audio_mime": "", "source": "text"}, run_agent=None)
+        res = mobile_chat._run(
+            {"text": "Ммм", "lang": "kz", "city": "Қарағанды", "history": [], "location": None, "image": None, "mime": "", "audio": None, "audio_mime": "", "source": "text"},
+            run_agent=lambda **kw: self.fail("filler must not invoke main LLM"),
+            gate_fn=lambda **kw: {"ok": True, "allowed": True, "route": "dialog_only", "is_pure_filler": True, "is_on_topic_prob": 0.1},
+        )
         self.assertEqual(res.model_used, "filler-fast")
         self.assertEqual(res.tools_called, [])
         self.assertNotIn("дұрыс айтасыз", res.plain_summary.lower())
@@ -7086,6 +7093,96 @@ class TestHalalinfoAndLiveManifestCounts(unittest.TestCase):
         )
         agent_core._maybe_attach_photo_product(ctx, "BioHAYAT компаниясы сертификатты.", "")
         self.assertEqual([p["id"] for p in ctx.products], ["bm"])
+
+    def test_phase1_ai_first_ozyurt_fuzzy_audit_and_carousel_total(self):
+        """1-кезең AI-First: Озурт fuzzy шешімі (у/ю хаксыз), каталог (12/32 + org_total), қала дәйексөзінсіз тексеру және verified_facts аудиті."""
+        from types import SimpleNamespace
+        import agent_core, agent_tools, db_core, decision_engine, mobile_chat, org_catalog
+
+        saved_s = dict(org_catalog._S)
+        saved_by_id = db_core.CACHE.get("companies_by_id")
+        try:
+            db_core.CACHE["companies_by_id"] = {
+                "16695": {"id": "16695", "title": "«Ozyurt»", "category_type": "restaurant", "region_name": "Алматы", "certificate_expires_iso": "2027-07-02"},
+                "19037": {"id": "19037", "title": "«Ozyurt Food»", "category_type": "manufacturer", "region_name": "Алматы", "certificate_expires_iso": "2027-07-02"},
+            }
+            orgs = {
+                "ozyurt": org_catalog.slim_org("ozyurt", {"title": "Ozyurt", "qmdb_ids": ["16695"], "desc_kz": ["Түрік мейрамханалар желісі."], "fields": [{"name": "Түрі", "value": "Мейрамхана"}]}),
+                "ozyurt-food": org_catalog.slim_org("ozyurt-food", {"title": "Ozyurt Food", "qmdb_ids": ["19037"], "desc_kz": ["Түрік тағамдары мен шұжық өндірушісі."], "fields": [{"name": "Түрі", "value": "Өндіруші"}]}),
+            }
+            prods = {
+                f"oz{i}": org_catalog.slim_product(
+                    f"oz{i}",
+                    {"org": "ozyurt-food", "name": f"Ozyurt Өнім {i}", "weight": "500 г", "category": "Өнімдер", "halal": org_catalog.LABELS[0], "qmdb_id": "19037", "photos": [f"p{i}"]},
+                )
+                for i in range(1, 33)
+            }
+            org_catalog._install(orgs, prods)
+
+            # 1) Тіл ережесіз fuzzy: «Озурт» -> ozyurt және ozyurt-food екеуін де табады!
+            resolved = org_catalog.resolve_orgs("Озурт")
+            self.assertIn("ozyurt", resolved)
+            self.assertIn("ozyurt-food", resolved)
+
+            # 2) ЖИ құрылымды mode='catalog' -> 12 карточка + әр карточкада org_total == 32 («Барлық 32 өнімді көру →» үшін)
+            res_cat, cards_cat = org_catalog.look_structured(brand="Ozyurt Food", mode="catalog", lang="kz")
+            self.assertEqual(len(cards_cat), 12)
+            self.assertEqual(cards_cat[0]["org_total"], 32)
+            self.assertEqual(res_cat["companies"][0]["products_total"], 32)
+
+            # 3) ЖИ құрылымды mode='product' жоқ тауарға -> _asks_product regex-сіз дәл not_found қайтарады
+            res_miss, cards_miss = org_catalog.look_structured(brand="Ozyurt Food", product="балмұздақ", mode="product", lang="kz")
+            self.assertEqual(cards_miss, [])
+            self.assertIn("not_found", res_miss)
+
+            # 4) Қолданушы қаласы Қарағанды болып тұрса да, жай «Озурт» сұралғанда (asks_local_availability=False)
+            # қала дәйексөзі жасалмайды және белсенді сертификат тікелей көрсетіледі + verified_facts жазылады
+            ctx_gen = agent_tools.AgentToolContext(0, "kz", user_city="Қарағанды", is_mobile=True, asks_local_availability=False)
+            tools_gen = agent_tools.build_agent_tools(ctx_gen)
+            ozyurt_comp = {"id": "16695", "type": "Мекеме", "title": "«Ozyurt»", "category_type": "restaurant", "status": "✅ Белсенді", "date_end": "02.07.2027", "region": "Алматы"}
+            with mock.patch("search_logic.search_data", return_value=[ozyurt_comp]), \
+                 mock.patch("db_core.check_violators_db", return_value=None):
+                out_gen = tools_gen["search_qmdb_companies"]("Ozyurt")
+            self.assertEqual(out_gen["total_found"], 1)
+            self.assertIn("СҰРАМАДЫ", out_gen["note"])
+            self.assertTrue(any("Белсенді" in f["status"] for f in ctx_gen.verified_facts))
+
+            # 5) _maybe_audit(): items/products бос болса да, verified_facts белсенді сертификатты растаса ->
+            # hallucinated_verdict шақырылмайды, ✅ белгісі ⚠️-ге ауыспайды!
+            fake_res = agent_core.AgentResult(
+                rich_html="<p>✅ Ozyurt және Ozyurt Food сертификаты 02.07.2027 дейін жарамды.</p>",
+                fallback_html="",
+                plain_summary="Ozyurt белсенді",
+                model_used="gemini-3.5-flash-lite",
+                items=[],
+                products=[],
+                verified_facts=[{"kind": "company", "title": "«Ozyurt»", "status": "✅ Белсенді", "date_end": "02.07.2027"}],
+            )
+            with mock.patch.object(decision_engine, "audit_mobile_answer", side_effect=AssertionError("белсенді verified_facts барда аудит жалған оянбауы тиіс")):
+                au_skip = mobile_chat._maybe_audit(fake_res, {"text": "Озурт", "history": []}, run_agent=None)
+            self.assertIsNone(au_skip)
+
+            # audit_mobile_answer тікелей extra_facts алса -> has_active_item=True, hallucinated_verdict сұралмайды
+            seen_q = {}
+            def _spy_dec(payload, questions, **_kw):
+                seen_q.update(questions)
+                return {
+                    "asks_user_city": SimpleNamespace(noul=0.01),
+                    "asks_user_location": SimpleNamespace(noul=0.01),
+                    "jargon_leak": SimpleNamespace(noul=0.01),
+                }
+            with mock.patch.object(decision_engine, "_run_decisions", side_effect=_spy_dec):
+                au_direct = decision_engine.audit_mobile_answer(
+                    "Озурт", "✅ Ozyurt белсенді сертификаты бар.", items=[], products=[],
+                    extra_facts=[{"kind": "studied_cert", "title": "Ozyurt Food: 02.07.2027 дейін жарамды", "status": "active"}],
+                )
+            self.assertTrue(au_direct["ok"])
+            self.assertNotIn("hallucinated_verdict", seen_q)
+            self.assertFalse(au_direct["hallucinated_verdict"])
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(saved_s)
+            db_core.CACHE["companies_by_id"] = saved_by_id
 
 
 if __name__ == '__main__':

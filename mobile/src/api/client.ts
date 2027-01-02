@@ -46,6 +46,7 @@ export type ApiItem =
 /** Зерттелген мекеменің тауары (сервердегі org_catalog.py). photos — соңына `_320.webp` не `_1080.webp` жалғанатын адрестер. */
 export type ApiProduct = {
   id: string; name: string; weight: string; price: string; barcode: string; org: string; org_title: string;
+  org_total?: number;
   /** listed — ҚМДБ тізімінде; restaurant — мейрамхана сертификаты; unlisted — өндірушісінде сертификат бар, тауар тізімі жарияланбаған; water — кәдімгі қоспасыз ауыз су (сертификат талап етілмейді). */
   status: 'listed' | 'restaurant' | 'unlisted' | 'expired' | 'none' | 'unclear' | 'nonfood' | 'water' | 'pork';
   until: string; note: string; photos: string[];

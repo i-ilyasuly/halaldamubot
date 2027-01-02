@@ -873,7 +873,7 @@ FORMAT_NOTE = """═════════════════════
 - Карточкасы шығатын мекеменің ұзын мекенжайы мен заңды атауын мәтінде сөзбе-сөз қайталама, бірақ брендтің кім екенін, сертификат нөмірі мен мерзімін (`ДД.АА.ЖЖЖЖ`), өнімнің қай санатқа/желіге жататынын және пайдалы кеңесті түсінікті етіп ашып бер.
 - Қоспа базада «Күдікті» болса, бірінші сөйлемде «күмәнді» деп, қай көзі рұқсат, қай көзі тыйым екенін түсіндір; оған ✅ қойма.
 - Тізім, чиптер мен батырмалар мәтіннің астында өзі шығады: «нөмірін басыңыз», «төменнен таңдаңыз», «батырма арқылы» деп жазба.
-- `<blockquote>` тек пайдалы кеңеске (`💡`), пәтуа дәйексөзіне немесе суретте расталмаған ҚМДБ белгісі болғандағы ескертуге (`⚠️`); мерзімі өткен/белсенді емес брендке «Назар аударыңыз» деп `<blockquote>` қойма. `<details><summary>Толық құрамын ашу</summary>…</details>` тек 8+ ингредиент талдауына.
+- `<blockquote>` тек пайдалы кеңеске (`💡`), пәтуа дәйексөзіне немесе суретте расталмаған ҚМДБ белгісі болғандағы ескертуге (`⚠️`); мерзімі өткен/белсенді емес брендке «Назар аударыңыз» деп `<blockquote>` қойма және «сіздің қалаңызда филиалы жоқ / сапар барысында ғана» сияқты қала туралы дәйексөз ЖАСАМА (қолданушы өз қаласын нақты сұраса ғана жай мәтінмен айт). `<details><summary>Толық құрамын ашу</summary>…</details>` тек 8+ ингредиент талдауына.
 - `<b>` тек бренд/тауар атауына (бренд атауын ресми таза түрінде `<b>Zigi-Zagi</b>`, `<b>Bahandi</b>`, `<b>Ал-Халал</b>` деп белгіле — қосымша оны басылатын сілтеме етеді!), мәртебеге, санға және тізім басына. `<i>` тек шет тілдік терминге. `<code>` тек Е-кодқа (`<code>E120</code>`), штрих-кодқа және `<code>1511</code>` нөміріне.
 - МАҒЫНАЛЫҚ ИКОНКАЛАР (МІНДЕТТІ — қосымша бұларды екі реңкті Iconsax Bulk векторлық иконкасына айналдырады):
   * Қысқа болсын, ұзын болсын ӘР мазмұнды жауапта міндетті түрде қолдан: қысқа өнім/бренд тексеруінде **2–4 иконка**, көлемді жауапта **4–7 иконка**! Иконкасыз жалаң мәтін жазба.
@@ -915,7 +915,7 @@ FORMAT_NOTE_RU = """════════════════════
 - Не переписывай дословно длинный адрес и юр. лицо из карточки заведения, но понятно раскрой, что это за производитель, номер и срок сертификата (`ДД.ММ.ГГГГ`), особенности продукта и полезный совет.
 - Если добавка в базе «Күдікті» (сомнительно), в первом предложении скажи «сомнительна» и объясни, какой источник разрешён, а какой нет; не ставь ✅.
 - Списки, чипы и кнопки появятся под текстом сами: не пиши «нажмите кнопку», «выберите ниже».
-- `<blockquote>` только для полезного совета (`💡`), цитаты фетвы или предупреждения о неподтверждённом знаке ДУМК на фото (`⚠️`); не добавляй блок «Обратите внимание» для просроченных/неактивных брендов. `<details><summary>Подробный разбор состава</summary>…</details>` только для длинных разборов (8+ ингредиентов).
+- `<blockquote>` только для полезного совета (`💡`), цитаты фетвы или предупреждения о неподтверждённом знаке ДУМК на фото (`⚠️`); не добавляй блок «Обратите внимание» для просроченных/неактивных брендов и НЕ делай `<blockquote>` о том, что филиала нет в городе пользователя (если пользователь сам спросил про город — просто скажи обычным текстом). `<details><summary>Подробный разбор состава</summary>…</details>` только для длинных разборов (8+ ингредиентов).
 - `<b>` для названий брендов/товаров (пиши официальное чистое название вроде `<b>Zigi-Zagi</b>`, `<b>Bahandi</b>`, `<b>Ал-Халал</b>` — приложение сделает его кликабельным!), статуса, важных чисел и начала пункта. `<i>` для иностранных терминов. `<code>` только для E-кодов (`<code>E120</code>`), штрих-кодов и номера `<code>1511</code>`.
 - СМЫСЛОВЫЕ ИКОНКИ (ОБЯЗАТЕЛЬНО — приложение автоматически рисует их как векторные Iconsax Bulk):
   * Используй ОБЯЗАТЕЛЬНО в каждом содержательном ответе (и в коротком, и в длинном): в короткой проверке товара/бренда **2–4 иконки**, в подробном ответе **4–7 иконок**! Не пиши сухой текст вообще без иконок.
@@ -1036,18 +1036,18 @@ def _filler_result(lang="kz", city=""):
     )
 
 
+def _is_city_only(text: str) -> bool:
+    s = str(text or "").strip()
+    if not s or len(s.split()) > 3:
+        return False
+    try:
+        from search_logic import extract_city_from_text
+        return bool(extract_city_from_text(s)[0])
+    except Exception:
+        return False
+
+
 def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
-    if run_agent is None and not params.get("image") and not params.get("audio"):
-        try:
-            import agent_core
-            if agent_core._PURE_FILLER_RE.match(params.get("text") or ""):
-                res = _filler_result(params["lang"], params.get("city") or "")
-                sc = callbacks.get("stream_callback")
-                if sc:
-                    sc(res.rich_html)
-                return res
-        except Exception:
-            pass
     gate_extra = {}
     gate_icon = ""
     should_gate = gate_fn is not None or run_agent is None
@@ -1090,8 +1090,21 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         broad=bool(gate.get("is_broad_category")),
                         complexity=gate.get("complexity") or "",
                         followup=bool(gate.get("is_followup_to_previous")),
+                        local_avail=bool(gate.get("asks_local_availability")),
+                        filler=bool(gate.get("is_pure_filler")),
                         icon=gate.get("chat_icon") or "",
                     )
+                if (
+                    gate.get("is_pure_filler")
+                    and not params.get("image")
+                    and not _mentions_known_entity(params.get("text", ""))
+                    and not _is_city_only(params.get("text", ""))
+                ):
+                    res = _filler_result(params["lang"], params.get("city") or "")
+                    sc = callbacks.get("stream_callback")
+                    if sc:
+                        sc(res.rich_html)
+                    return res
                 if not gate.get("allowed", True):
                     if (
                         gate.get("reason") != "voice_noise"
@@ -1122,6 +1135,8 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                     gate_extra["complexity"] = gate["complexity"]
                 if gate.get("is_followup_to_previous"):
                     gate_extra["is_followup"] = True
+                if gate.get("asks_local_availability"):
+                    gate_extra["asks_local_availability"] = True
                 if gate.get("chat_icon"):
                     gate_icon = str(gate["chat_icon"])
         except Exception as e:
@@ -1157,6 +1172,7 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
 
 
 _RISK_AUDIT_STATUSES = {"expired", "revoked", "stopped", "doubtful", "doubt", "haram"}
+_ACTIVE_AUDIT_STATUSES = {"active", "listed", "restaurant", "soon", "halal", "allowed", "water"}
 _JARGON_HINT_RE = re.compile(
     r"\b(?:json|db_facts|payload|function_call|tool_call|system_prompt|"
     r"search_qmdb_companies|search_studied_products|pick_example_products|"
@@ -1191,12 +1207,19 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
 
     pub_items = [public_item(i) for i in (res.items or [])[:MAX_ITEMS]]
     prods = list(getattr(res, "products", None) or [])
+    extra_facts = list(getattr(res, "verified_facts", None) or [])
 
     if audit_fn is None:
-        has_risk = any(
-            str(x.get("status") or "").lower() in _RISK_AUDIT_STATUSES
-            for x in (pub_items + prods)
-        )
+        def _is_risk(st_val):
+            s = str(st_val or "").lower()
+            return s in _RISK_AUDIT_STATUSES or any(w in s for w in ("мерзімі", "истёк", "истек", "тоқтат", "қайтарып", "күдікті", "харам"))
+
+        def _is_active(st_val):
+            s = str(st_val or "").lower()
+            return (not _is_risk(s)) and (s in _ACTIVE_AUDIT_STATUSES or any(w in s for w in ("белсенді", "жарамды", "действует", "рұқсат", "разреш")))
+
+        has_risk = any(_is_risk(x.get("status")) for x in (pub_items + prods + extra_facts) if isinstance(x, dict))
+        has_active_fact = any(_is_active(x.get("status")) for x in (pub_items + prods + extra_facts) if isinstance(x, dict))
         raw_html = res.rich_html or res.fallback_html or ""
         # Тек нақты тәуекелді мәртебе, сұрақ белгісі ('?'), базада жоқ өнімге сертификат уәдесі
         # немесе техникалық жаргон белгісі болғанда ғана аудит істейді (таза жауаптарда +0 мс).
@@ -1208,6 +1231,7 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
         might_hallucinate_cert = (
             not pub_items
             and not prods
+            and not has_active_fact
             and bool(_CERT_CLAIM_RE.search(raw_html))
         )
         might_leak_jargon = bool(_JARGON_HINT_RE.search(raw_html))
@@ -1222,7 +1246,7 @@ def _maybe_audit(res, params, run_agent, audit_fn=None, trace=None):
             import decision_engine
             audit = decision_engine.audit_mobile_answer(
                 params["text"], ans_plain, items=pub_items, products=prods,
-                history=params.get("history"),
+                history=params.get("history"), extra_facts=extra_facts,
             )
         if isinstance(audit, dict) and audit.get("ok"):
             if trace:
