@@ -107,11 +107,16 @@ def _semantic_rescue_items(q, coords_fn=None, limit=MAX_RESULTS):
         import org_catalog
         import search_logic
         load_cache()
+        org_catalog.ready()
         by_id = {}
         for comp in CACHE.get("companies") or ():
-            cid = str(comp.get("id") or "")
+            cid = str(comp.get("id") or "").replace("c_", "")
             if cid:
                 by_id[cid] = comp
+            for sid in (comp.get("source_ids") or []):
+                s = str(sid or "").replace("c_", "")
+                if s and s not in by_id:
+                    by_id[s] = comp
         out, seen = [], set()
         for h in hits:
             qids = list(h.get("qmdb_ids") or [])

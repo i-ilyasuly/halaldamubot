@@ -1718,7 +1718,7 @@ def semantic_search_place_ids(
 
     org_scores: dict[str, float] = {}
     org_qids: dict[str, list[str]] = {}
-    for h in idx.search(qvec, kind="org", modality="text", top_k=top_k * 2, min_score=0.50):
+    for h in idx.search(qvec, kind="org", modality="text", top_k=top_k * 2, min_score=0.40):
         ok = str(h.get("org_key") or "").strip()
         qids = [str(x).replace("c_", "") for x in (h.get("qmdb_ids") or []) if str(x).strip()]
         ident = ok or (f"qmdb:{qids[0]}" if qids else "")
@@ -1730,7 +1730,7 @@ def semantic_search_place_ids(
         if qids:
             org_qids.setdefault(ident, []).extend(x for x in qids if x not in org_qids.get(ident, []))
 
-    for h in idx.search(qvec, kind="product", modality="text", top_k=top_k * 3, min_score=0.52):
+    for h in idx.search(qvec, kind="product", modality="text", top_k=top_k * 3, min_score=0.42):
         ok = str(h.get("org_key") or "").strip()
         if not ok:
             continue
