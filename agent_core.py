@@ -1528,6 +1528,7 @@ def run_halal_agent(
         is_mobile=bool(look_first or format_note),
         asks_local_availability=bool(asks_local_availability),
     )
+    ctx.user_query = clean_text
     if auto_blacklist_warning:
         ctx.reaction_hint = "👎"
         ctx.effect_hint = "expired"

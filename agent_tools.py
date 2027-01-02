@@ -1050,16 +1050,28 @@ def build_agent_tools(ctx: AgentToolContext) -> dict:
             "кафе", "ресторан", "мейрамхана", "дәмхана", "дүкен", "магазин", "өндіруші",
             "catering", "store", "all_places", "fastfood", "фастфуд", "еда", "тамақ",
         }
+        _BROAD_QUERY_ONLY_RE = re.compile(
+            r"^(?:қалада\w*|қарағанд\w*|алмат\w*|астан\w*|шымкент\w*|халал|халяль|қандай|қайда|бар\s+ма|бар|"
+            r"кафе\w*|ресторан\w*|мейрамхан\w*|дәмхан\w*|дүкен\w*|магазин\w*|тамақтан\w*|орын\w*|мекеме\w*|"
+            r"заведен\w*|мест\w*|покушать|поесть|где|есть|в|во|на|и|мен|пен|бен|\s|[?!.,])+$",
+            re.I,
+        )
         matched_dishes_by_org: dict[str, list[str]] = {}
         org_specialty_by_org: dict[str, list[str]] = {}
-        is_specific_dish = bool(clean_cat) and clean_cat.lower().strip() not in _BROAD_PLACE_CATS
-        if is_specific_dish and items:
+        raw_user_q = str(getattr(ctx, "user_query", "") or "").strip()
+        if clean_cat and clean_cat.lower().strip() not in _BROAD_PLACE_CATS:
+            dish_query = clean_cat.strip()
+        elif raw_user_q and not _BROAD_QUERY_ONLY_RE.match(raw_user_q):
+            dish_query = raw_user_q[:120]
+        else:
+            dish_query = ""
+        if dish_query and items:
             try:
                 import org_catalog
                 import semantic_index as _si
                 if org_catalog.ready() and _si.is_semantic_index_enabled():
                     idx = _si.get_live_index()
-                    qvec = _si.embed_query(clean_cat) if idx is not None else None
+                    qvec = _si.embed_query(dish_query) if idx is not None else None
                     if idx is not None and qvec is not None:
                         # Қаладағы барлық үміткер мекемелерді (соның ішінде басқа санаттағы дәмханаларды да) жинаймыз
                         pool_items = list(items)
