@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, TextStyle, useWindowDimensions, View } from 'react-native';
+import { Image, Linking, Pressable, ScrollView, Text, TextStyle, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import type { AgentItem, ApiProduct } from '../api/client';
@@ -71,6 +71,18 @@ function matchCompanyItem(idOrTitle: string, items?: AgentItem[]): Extract<Agent
   });
 }
 
+/** Берілген мекемеге тиесілі өнімдерді дәл `org_key` не таза бренд атауы арқылы іріктейді. */
+function productsForOrg(it: Extract<AgentItem, { kind: 'company' }>, products?: ApiProduct[]): ApiProduct[] {
+  if (!products?.length) return [];
+  const ok = (it.org_key ?? '').trim().toLowerCase();
+  const itKey = normOrgTitle(it.title);
+  return products.filter((p) => {
+    if (ok && p.org && p.org.trim().toLowerCase() === ok) return true;
+    const pk = normOrgTitle(p.org_title || p.org || '');
+    return !!pk && !!itKey && (pk === itKey || (pk.length >= 3 && itKey.length >= 3 && (pk.includes(itKey) || itKey.includes(pk))));
+  });
+}
+
 /** Мәтін ішінде <org-card id="..."/> немесе авто-инлайн <h3> арқылы көрсетілген мекеме id-лерін қайтарады (төменде қайталанбауы үшін). */
 export function extractInlineOrgIds(html?: string, items?: AgentItem[]): Set<string> {
   const ids = new Set<string>();
@@ -92,6 +104,21 @@ export function extractInlineOrgIds(html?: string, items?: AgentItem[]): Set<str
     if (matched) ids.add(matched.id);
   }
   return ids.size >= 2 ? ids : new Set<string>();
+}
+
+/** Ақылды гибрид: мәтін ішіндегі әр <org-card> орнына сол мекеменің өз өнім каруселі қойылатын болса, сол өнім id-лерін қайтарады (жауап басында қайталанбауы үшін). */
+export function extractOrgInlineProductIds(html?: string, items?: AgentItem[], products?: ApiProduct[]): Set<string> {
+  const out = new Set<string>();
+  if (!html || !items?.length || !products?.length) return out;
+  const orgIds = extractInlineOrgIds(html, items);
+  if (orgIds.size < 2) return out;
+  for (const it of items) {
+    if (it.kind !== 'company' || !orgIds.has(it.id)) continue;
+    for (const p of productsForOrg(it, products)) {
+      if (p.id) out.add(p.id);
+    }
+  }
+  return out;
 }
 
 /** Егер ЖИ 2+ мекемені <h3> бөлімдерімен жазып, бірақ <org-card> тегін ұмытса — Ә нұсқасымен (тақырып + сипаттама → астында карточка) өзі қояды. */
@@ -287,7 +314,8 @@ const hasBox = (n: Node): boolean => n.children.some((k) => typeof k !== 'string
 const hasSafeLink = (n: Node): boolean => n.children.some((k) => typeof k !== 'string' && ((k.tag === 'a' && SAFE_URL.test(k.attrs.href ?? '')) || hasSafeLink(k)));
 const isSourceChips = (n: Node) => n.tag === 'p' && isSource(n) && hasSafeLink(n);
 const isRichHead = (n: Node) => n.tag in HEAD && !!extractLeadingRich(n.children, false);
-const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n) && !isRichHead(n));
+const isOrgHead = (n: Node, items?: AgentItem[]) => (n.tag === 'h2' || n.tag === 'h3' || n.tag === 'h4') && !!matchCompanyItem(plainOf(n), items);
+const flows = (n: Node | string, items?: AgentItem[]) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n) && !isRichHead(n) && !isOrgHead(n, items));
 const FULL_BLEED = new Set(['table', 'details', 'cards', 'org-card']);
 
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте, callout, аккордеон карточкамен бір шетте). */
@@ -295,6 +323,7 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
   const { c } = useTheme();
   const S = useTextSize();
   const selectable = useSelectable();
+  const chatCtx = useContext(RichChatContext);
   const out: React.ReactNode[] = [];
   let parts: React.ReactNode[] = [];
   let run: (Node | string)[] = [];
@@ -318,7 +347,7 @@ function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: Text
     parts = [];
   };
   for (const n of nodes) {
-    if (!flows(n)) {
+    if (!flows(n, chatCtx.items)) {
       flush();
       const block = n as Node;
       const chips = isSourceChips(block);
@@ -587,11 +616,105 @@ function InlineCardsBlock({ n }: { n: Node }) {
   );
 }
 
+function InlineBrandHeading({ it, headStyle }: { it: Extract<AgentItem, { kind: 'company' }>; headStyle: TextStyle }) {
+  const { c, scheme } = useTheme();
+  const ctx = useContext(RichChatContext);
+  const [imgErr, setImgErr] = useState(false);
+  const title = cleanBrandTitle(it.title) || it.title;
+  const kind = toCardModel(it).kind ?? 'none';
+  const hasLogo = !!it.image_url && !imgErr;
+  const statusLabel = kind === 'active'
+    ? t('status.active')
+    : kind === 'soon'
+      ? t('status.soon')
+      : kind === 'expired'
+        ? t('status.expired')
+        : kind === 'stopped'
+          ? t('status.stopped')
+          : '';
+  const metaParts = [
+    statusLabel,
+    it.date_end && kind !== 'stopped' ? t('place.until', { d: it.date_end }) : '',
+    it.distance_m !== undefined ? fmtDist(it.distance_m, it.approx) : '',
+  ].filter(Boolean);
+  const canOpen = !!ctx.onOpenOrg;
+  return (
+    <Pressable
+      disabled={!canOpen}
+      onPress={() => {
+        if (!canOpen) return;
+        tap(8);
+        ctx.onOpenOrg!(it.id, title, it.region || undefined);
+      }}
+      accessibilityRole={canOpen ? 'button' : undefined}
+      accessibilityLabel={title}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        opacity: canOpen ? dimmed(pressed) : 1,
+      })}
+    >
+      <View
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 9,
+          overflow: 'hidden',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: hasLogo ? '#ffffff' : c.bgSurface2,
+          borderWidth: 1,
+          borderColor: c.borderDefault,
+        }}
+      >
+        {hasLogo ? (
+          <Image
+            source={{ uri: it.image_url }}
+            onError={() => setImgErr(true)}
+            resizeMode="contain"
+            style={{ width: 26, height: 26 }}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <Glyph name="location" color={TINTS[scheme].blue} size={17} />
+        )}
+      </View>
+      <View style={{ flex: 1, gap: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text numberOfLines={1} style={[headStyle, { color: canOpen ? c.brandLink : c.textPrimary, flexShrink: 1 }]}>
+            {title}
+          </Text>
+          {canOpen ? <Icon name="chevR" color={c.brandLink} size={16} /> : null}
+        </View>
+        {metaParts.length ? (
+          <Text numberOfLines={1} style={{ fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.textSecondary }}>
+            {metaParts.join(' · ')}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 function InlineOrgCardBlock({ n }: { n: Node }) {
   const ctx = useContext(RichChatContext);
   const rawId = (n.attrs.id ?? '').trim();
   const it = matchCompanyItem(rawId, ctx.items);
   if (!it) return null;
+  // Ақылды гибрид (А нұсқасы): егер осы мекеменің сәйкес тағам/өнімдері бар болса —
+  // дәл осы мекеме сипаттамасының астынан оның өз өнімдерінің сырғымалы каруселін шығарамыз!
+  const orgProds = productsForOrg(it, ctx.products);
+  if (orgProds.length > 0) {
+    return (
+      <ProductList
+        items={orgProds}
+        onPhoto={ctx.onPhoto ?? (() => {})}
+        onOpenOrg={ctx.onOpenOrg}
+        onSelectProduct={ctx.onSelectProduct}
+      />
+    );
+  }
   const kind = toCardModel(it).kind ?? 'none';
   const title = cleanBrandTitle(it.title) || it.title;
   const sub = [
@@ -623,11 +746,18 @@ function InlineOrgCardBlock({ n }: { n: Node }) {
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c, scheme } = useTheme();
   const S = useTextSize();
+  const chatCtx = useContext(RichChatContext);
   if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
   if (n.tag === 'cards') return <InlineCardsBlock n={n} />;
   if (n.tag === 'org-card') return <InlineOrgCardBlock n={n} />;
   if (n.tag in HEAD) {
     const headStyle = S.HEAD[n.tag];
+    if (n.tag === 'h2' || n.tag === 'h3' || n.tag === 'h4') {
+      const matchedOrg = matchCompanyItem(plainOf(n), chatCtx.items);
+      if (matchedOrg) {
+        return <InlineBrandHeading it={matchedOrg} headStyle={headStyle} />;
+      }
+    }
     const lead = extractLeadingRich(n.children, false);
     if (lead) {
       const iconSize = Math.round(((headStyle.fontSize as number) ?? 16) * 1.12);

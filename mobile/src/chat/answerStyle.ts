@@ -11,7 +11,7 @@ export const TABLE_TIGHT: TextStyle = { ...type.body };
 export const HEAD: Record<string, TextStyle> = {
   h1: { ...type.display },
   h2: { ...type.title },
-  h3: { ...type.chatStrong },
+  h3: { fontFamily: font.semibold, fontSize: 19, lineHeight: 25, letterSpacing: -0.2 },
   h4: { ...type.heading },
   h5: { ...type.bodyStrong },
   h6: { ...type.footnoteMedium },

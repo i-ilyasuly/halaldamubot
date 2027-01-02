@@ -22,7 +22,7 @@ import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { AlternativesStrip, FollowUpChips, IngredientXrayBar, VsComparisonCard } from '../chat/ChatWidgets';
-import { extractInlineCardIds, extractInlineOrgIds, RichChatContext, RichText, StreamingText } from '../chat/RichText';
+import { extractInlineCardIds, extractInlineOrgIds, extractOrgInlineProductIds, RichChatContext, RichText, StreamingText } from '../chat/RichText';
 import { DoubleTapLike, useSelectable } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
@@ -268,9 +268,10 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const inlineIds = extractInlineCardIds(m.html);
     const allItems = m.entities ?? m.choices;
     const inlineOrgIds = extractInlineOrgIds(m.html, allItems);
-    const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id)) : undefined;
-    const topAlternatives = !topProducts?.length && m.alternatives?.length ? m.alternatives : undefined;
-    const bottomAlternatives = topProducts?.length && m.alternatives?.length ? m.alternatives : undefined;
+    const inlineOrgProdIds = extractOrgInlineProductIds(m.html, allItems, m.products);
+    const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id) && !inlineOrgProdIds.has(p.id)) : undefined;
+    const topAlternatives = !topProducts?.length && !inlineOrgProdIds.size && m.alternatives?.length ? m.alternatives : undefined;
+    const bottomAlternatives = (topProducts?.length || inlineOrgProdIds.size) && m.alternatives?.length ? m.alternatives : undefined;
     const bottomChoices = m.choices?.length ? m.choices.filter((it) => it.kind !== 'company' || !inlineOrgIds.has(it.id)) : undefined;
     return (
       <View style={{ gap: 14 }}>

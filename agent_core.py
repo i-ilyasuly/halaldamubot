@@ -2260,10 +2260,10 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
                         kind="product",
                         modality="text",
                         org_keys=set(org_keys[:8]),
-                        top_k=36,
+                        top_k=60,
                         min_score=min_sc,
                     )
-                    per_org_cap = 12 if single_org else 3
+                    per_org_cap = 12 if single_org else 5
                     org_counts = {}
                     # Фотосы бар және семантикалық ұпайы жоғары өнімдерді бірінші қоямыз
                     for h in hits:
@@ -2285,7 +2285,7 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
         except Exception as se:
             print(f"[agent_core] context products semantic error: {type(se).__name__}: {se}")
 
-        picked = [c for _, _, c in ranked_cards][:12]
+        picked = [c for _, _, c in ranked_cards][:18]
 
         if single_org:
             # Жалғыз мекемеде семантикалық сәйкес өнімдер бірінші тұрады, қалған орынды сол мекеменің басқа өнімдерімен толтырамыз
@@ -2301,9 +2301,9 @@ def _maybe_attach_context_products(ctx, clean_text: str, history_pairs=None):
             if picked:
                 ctx.products = picked[:12]
         else:
-            # Көп мекемелі сұрауда («Бургер сататындар») — бұрын өнім тіркелмесе, сәйкес өнімдерді жоғарыға қосамыз
+            # Көп мекемелі сұрауда («Бургер сататындар») — әр мекеменің сәйкес өнімдерін инлайн карусельге береміз
             if not ctx.products and picked:
-                ctx.products = picked[:10]
+                ctx.products = picked[:18]
     except Exception as e:
         print(f"[agent_core] _maybe_attach_context_products error: {type(e).__name__}: {e}")
 

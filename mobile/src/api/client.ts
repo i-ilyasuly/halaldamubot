@@ -221,7 +221,7 @@ export async function identifyProduct(jpegB64: string, installId: string, city =
 }
 
 // ---- ЖИ агенті (POST /v1/chat) ----
-export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number; approx?: boolean };
+export type AgentItem = (ApiItem extends infer T ? T : never) & { map_link?: string; image_url?: string; distance_m?: number; approx?: boolean; org_key?: string };
 export type ApiComparisonCounts = {
   total: number;
   certified: number;

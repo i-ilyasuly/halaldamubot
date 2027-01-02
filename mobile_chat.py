@@ -202,6 +202,14 @@ def public_item(item):
     dist = _num(item.get("distance_km") if item.get("distance_km") is not None else item.get("dist"))  # екеуі де км
     if dist is not None:
         out["distance_m"] = int(round(dist * 1000))
+    try:
+        import org_catalog
+        if item_id and org_catalog.ready():
+            ok = org_catalog.org_of(item_id)
+            if ok:
+                out["org_key"] = ok
+    except Exception:
+        pass
     return out
 
 
