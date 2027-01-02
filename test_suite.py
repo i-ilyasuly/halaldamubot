@@ -7794,6 +7794,66 @@ class TestSemanticIndex3072(unittest.TestCase):
             org_catalog._S.clear()
             org_catalog._S.update(old_s)
 
+    def test_scanner_visual_first_and_alternatives(self):
+        """Сканер Visual-First (>=0.90) LLM-ді шақырмай нақты product қайтарады; сертификатсыз өнімде халал баламалар береді."""
+        import base64
+        import mobile_identify
+        import org_catalog
+
+        b64 = base64.b64encode(b"\xff\xd8\xff\xe0FAKEJPEG").decode("ascii")
+        idx = mobile_identify.build_index([
+            {"k": "c_777", "data": {"id": "777", "title": "«Natige»", "legal_name": "Нәтиже ЖШС", "category_type": "manufacturer", "certificate_expires_iso": "2028-01-01"}},
+        ])
+        fake_orgs = {"natige": {"k": "natige", "t": "Natige", "ids": ["777"], "f": [], "kz": "", "ru": "", "at": ""}}
+        fake_prods = {
+            "p_nat1": {"i": "p_nat1", "o": "natige", "n": "Natige Айран 2.5%", "w": "900 г", "c": "Сүт", "h": "listed", "f": ["ph1"], "b": "4870001234567", "d": "2028-01-01", "s": "", "u": "", "t": "", "q": ["777"]},
+        }
+        old_s = dict(org_catalog._S)
+        try:
+            org_catalog._S.update(orgs=fake_orgs, products=fake_prods, ids={"777": "natige"})
+            look_called = {"n": 0}
+
+            def _boom_look(*_a, **_kw):
+                look_called["n"] += 1
+                raise AssertionError("Visual-First >= 0.90 кезінде LLM шақырылмауы тиіс!")
+
+            # 1. Visual-First Fast Path (>= 0.90) -> LLM шақырылмайды, нақты product + match="visual" қайтады!
+            st, res = mobile_identify.handle(
+                None,
+                {"image_b64": b64, "image_mime": "image/jpeg", "city": "Алматы"},
+                admit_fn=lambda *_: True,
+                load_fn=lambda *_: (idx, {}),
+                screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": False, "photo_side": "front", "halal_mark": "qmdb"},
+                photo_verify_fn=lambda *_: {"product_id": "p_nat1", "org_key": "natige", "qmdb_ids": ["777"], "score": 0.94},
+                look_fn=_boom_look,
+                today="2027-01-02",
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(look_called["n"], 0)
+            self.assertEqual(res["match"], "visual")
+            self.assertEqual(res["ms"]["vision"], 0)
+            self.assertEqual(res["product"]["id"], "p_nat1")
+            self.assertEqual(res["item"]["id"], "c_777")
+
+            # 2. Базада жоқ өнім -> LLM оқиды + халал баламалар (alternatives) қосылады!
+            st2, res2 = mobile_identify.handle(
+                None,
+                {"image_b64": b64, "image_mime": "image/jpeg", "city": "Алматы"},
+                admit_fn=lambda *_: True,
+                load_fn=lambda *_: (idx, {}),
+                screen_fn=lambda *_: {"ok": True, "is_product": True, "is_blurry": False, "photo_side": "front", "halal_mark": "none"},
+                photo_verify_fn=lambda *_: None,
+                look_fn=lambda *_: {"is_product": True, "brand": "UnknownSausage", "other_names": [], "product": "Колбаса", "maker_printed": "", "maker_known": "", "halal_mark": "none", "confidence": 0.9},
+                alternatives_fn=lambda *_: [{"id": "p_nat1", "name": "Natige Айран 2.5%", "org": "natige", "org_title": "Natige", "status": "listed", "photos": []}],
+                today="2027-01-02",
+            )
+            self.assertEqual(st2, 200)
+            self.assertEqual(res2["match"], "none")
+            self.assertEqual(len(res2.get("alternatives") or []), 1)
+        finally:
+            org_catalog._S.clear()
+            org_catalog._S.update(old_s)
+
 
 if __name__ == '__main__':
     unittest.main()

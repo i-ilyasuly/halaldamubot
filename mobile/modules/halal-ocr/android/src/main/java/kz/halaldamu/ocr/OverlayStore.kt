@@ -154,7 +154,7 @@ object OverlayStore {
   /** Серверге жіберер алдында тауар қолда тыныш тұр ма. */
   fun isCalm(id: String): Boolean {
     val cur = boxes[id] ?: return false
-    return cur.speed < 0.035f
+    return cur.speed < 0.055f
   }
 
   /** Натив қиынды кесу үшін тауардың соңғы нақты координатасы. */

@@ -31,6 +31,10 @@ import { installId } from '../chat/installId';
 import type { ScanTone } from './scanTheme';
 import { ScanRecord, scanStore } from './scanStore';
 import { productAsk, productView } from '../products/model';
+import { ProductDetailModal } from '../places/detail/OrgTabsContent';
+import { PhotoViewer } from '../components/PhotoViewer';
+import { placePageStore } from '../places/placePageStore';
+import { prefsStore } from '../prefs';
 
 type Track = { code: string; x: number; y: number; w: number; h: number; seen: number };
 
@@ -106,6 +110,8 @@ export function LiveScanner() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [found, setFound] = useState<Record<string, Found>>({});
   const [sticky, setSticky] = useState<{ code: string; f: Found } | null>(null);
+  const [pickedProduct, setPickedProduct] = useState<ApiProduct | null>(null);
+  const [zoomUri, setZoomUri] = useState<string | null>(null);
   const offline = useOffline();
   const [preparing, setPreparing] = useState(false);
   const [aliasRev, setAliasRev] = useState(0);
@@ -428,10 +434,10 @@ export function LiveScanner() {
     asks.current.set(code, (asks.current.get(code) ?? 0) + 1);
     flying.current++;
     try {
-      const r = await identifyProduct(jpeg, await installId());
+      const r = await identifyProduct(jpeg, await installId(), prefsStore.get().city || '');
       const had = results.current.get(code);
       if (!live.current.has(code) || had?.item || had?.product) return;
-      const { seen, match, item, hint, screen } = r;
+      const { seen, match, item, product: visProduct, alternatives, hint, screen } = r;
 
       if (hint === 'blurry') {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
@@ -444,18 +450,26 @@ export function LiveScanner() {
 
       if (hint === 'ingredients_back') {
         if (hasPorkOrAlc) {
-          settle(code, { tone: 'haram', label: 'scan.haram', title: t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
+          settle(code, { tone: 'haram', label: 'scan.haram', title: t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: t('scan.snapPrompt'), alternatives });
           haptic.error();
         } else if (hasDoubtfulAdd) {
-          settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
+          settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt'), alternatives });
           haptic.warning();
         } else {
           settle(code, { tone: 'soon', label: 'scan.backSide', title: t('scan.backSide'), why: 'scan.backSideWhy', photoB64: jpeg, askQuery: t('scan.snapPrompt') });
         }
         return;
       }
-      if (item && (match === 'brand' || match === 'maker' || match === 'link')) {
-        let res = byBrand({ tone: toneOfItem(item), item, brand: true, photoB64: jpeg }, r.studied?.verdict);
+      if (visProduct) {
+        let res: Found = { ...foundProduct(visProduct), photoB64: jpeg, alternatives };
+        if (hasPorkOrAlc && res.tone !== 'haram') {
+          res = { ...res, tone: 'haram', label: 'scan.haram', why: 'scan.haramText' };
+        }
+        settle(code, res);
+        scanStore.add({ code: `prod:${visProduct.id}`, at: Date.now(), ...productRecord(visProduct) });
+        haptic.forScanTone(res.tone);
+      } else if (item && (match === 'brand' || match === 'maker' || match === 'link' || match === 'visual')) {
+        let res = byBrand({ tone: toneOfItem(item), item, brand: true, photoB64: jpeg, alternatives }, r.studied?.verdict);
         if (hasPorkOrAlc && res.tone !== 'haram') {
           res = { ...res, tone: 'haram', label: 'scan.haram', why: 'scan.haramText' };
         }
@@ -465,13 +479,13 @@ export function LiveScanner() {
       } else if (!seen.is_product) {
         settle(code, { tone: 'searching', hidden: true });
       } else if (screen?.is_fake_logo) {
-        settle(code, { tone: 'haram', label: 'scan.fakeLogo', title: seen.brand || t('scan.fakeLogo'), why: 'scan.fakeLogoWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
+        settle(code, { tone: 'haram', label: 'scan.fakeLogo', title: seen.brand || t('scan.fakeLogo'), why: 'scan.fakeLogoWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), alternatives });
         haptic.error();
       } else if (hasPorkOrAlc) {
-        settle(code, { tone: 'haram', label: 'scan.haram', title: seen.brand || t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt') });
+        settle(code, { tone: 'haram', label: 'scan.haram', title: seen.brand || t('scan.haram'), why: 'scan.haramText', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), alternatives });
         haptic.error();
       } else if (hasDoubtfulAdd) {
-        settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: seen.brand || t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), canSnap: true });
+        settle(code, { tone: 'soon', label: 'scan.doubtfulAdd', title: seen.brand || t('scan.doubtfulAdd'), why: 'scan.doubtfulAddWhy', photoB64: jpeg, askQuery: seen.brand || t('scan.snapPrompt'), canSnap: true, alternatives });
         haptic.warning();
       } else if (!seen.brand) {
         const last = (asks.current.get(code) ?? 0) >= ASK_TRIES;
@@ -481,11 +495,11 @@ export function LiveScanner() {
         settle(code, {
           tone: 'soon', label: 'scan.verify', title: seen.brand,
           why: seen.halal_mark === 'qmdb' ? 'scan.qmdbUnmatched' : 'scan.noProof',
-          photoB64: jpeg, askQuery: seen.brand, canSnap: true,
+          photoB64: jpeg, askQuery: seen.brand, canSnap: true, alternatives,
         });
         if (seen.halal_mark === 'qmdb') haptic.warning();
       } else {
-        settle(code, { tone: 'missing', title: seen.brand, why: 'scan.missingBrandWhy', photoB64: jpeg, askQuery: seen.brand, canSnap: true });
+        settle(code, { tone: 'missing', title: seen.brand, why: 'scan.missingBrandWhy', photoB64: jpeg, askQuery: seen.brand, canSnap: true, alternatives });
         scanStore.add({ code: `brand:${seen.brand}`, at: Date.now(), title: seen.brand, tone: 'missing' });
         haptic.warning();
       }
@@ -506,7 +520,7 @@ export function LiveScanner() {
     return { vw, vh, k, ox: (vw - fw * k) / 2, oy: (vh - fh * k) / 2 };
   };
 
-  // Google ML Kit STREAM_MODE: дайын trackingId ("m:...") келеді, 60 FPS сызу нативте жүреді.
+  // Google ML Kit STREAM_MODE: дайын trackingId ("m:...") келеді, 60–120 FPS сызу нативте жүреді.
   const onProducts = (p: OcrProducts) => {
     const { vw, vh, k, ox, oy } = fit(p.width, p.height);
     const now = Date.now();
@@ -540,13 +554,7 @@ export function LiveScanner() {
         existing.seen = now;
         continue;
       }
-      // 1-кадрлық кездейсоқ шуды сүзу: 2-кадрда расталады (~35–60 мс).
-      const count = (seenHits.current.get(it.id) ?? 0) + 1;
-      seenHits.current.set(it.id, count);
-      if (count < 2) {
-        HalalOcr?.syncMeta([{ id: it.id, tone: 'searching', label: '', hidden: true }]);
-        continue;
-      }
+      // ML Kit STREAM_MODE C++ трекері trackingId-ні ішкі сүзгіден өткізіп береді — артық 2-кадр кідірісінсіз лезде жабысады!
       if (live.current.size >= MAX_TRACKS) continue;
       live.current.set(it.id, { code: it.id, ...box, seen: now });
       const old = recent.current.find((q) => now - q.at < 2500 && sameThing(q.box, box));
@@ -771,6 +779,11 @@ export function LiveScanner() {
                 num={displayCards.length > 1 ? idx + 1 : undefined}
                 onAsk={(q) => askChat(q)}
                 onCheckPhoto={f.photoB64 ? () => sendPhotoToChat(f.photoB64!, f.askQuery) : f.canSnap ? () => snapToAi(f.askQuery) : undefined}
+                onSelectProduct={(p) => setPickedProduct(p)}
+                onOpenOrg={(orgId, orgTitle) => {
+                  placePageStore.open({ id: orgId, title: orgTitle, subtitle: '', cert: '', tone: 'halal', badge: '' });
+                  router.push({ pathname: '/place', params: { id: orgId } });
+                }}
                 onDismiss={isSticky ? () => setSticky(null) : undefined}
               />
             ))}
@@ -796,6 +809,21 @@ export function LiveScanner() {
           </View>
         ) : null}
       </View>
+
+      <ProductDetailModal
+        product={pickedProduct}
+        variant={pickedProduct?.status === 'restaurant' ? 'place' : 'manufacturer'}
+        city={prefsStore.get().city || ''}
+        onClose={() => setPickedProduct(null)}
+        onZoomPhoto={(uri) => { setPickedProduct(null); setZoomUri(uri); }}
+        onOpenOrg={(orgKey, orgTitle) => {
+          placePageStore.open({ id: orgKey, title: orgTitle, subtitle: '', cert: '', tone: 'halal', badge: '' });
+          router.push({ pathname: '/place', params: { id: orgKey } });
+        }}
+        onSelectProduct={(p) => setPickedProduct(p)}
+        onAskAi={(q) => askChat(q)}
+      />
+      <PhotoViewer uri={zoomUri} onClose={() => setZoomUri(null)} />
     </View>
   );
 }

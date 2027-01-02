@@ -17,6 +17,7 @@ export type Found = {
   tone: ScanTone;
   item?: ApiItem & { image_url?: string };
   product?: ApiProduct;
+  alternatives?: ApiProduct[];
   why?: Key;
   whyText?: string;
   title?: string;
@@ -60,6 +61,8 @@ export function ScannerCard({
   num,
   onAsk,
   onCheckPhoto,
+  onSelectProduct,
+  onOpenOrg,
   onDismiss,
 }: {
   f: Found;
@@ -68,6 +71,8 @@ export function ScannerCard({
   num?: number;
   onAsk: (q: string) => void;
   onCheckPhoto?: () => void;
+  onSelectProduct?: (p: ApiProduct) => void;
+  onOpenOrg?: (id: string, title: string) => void;
   onDismiss?: () => void;
 }) {
   const { c, scheme } = useTheme();
@@ -125,6 +130,37 @@ export function ScannerCard({
     </View>
   );
 
+  const altsStrip = f.alternatives?.length ? (
+    <View style={{ gap: 5, paddingTop: 2 }}>
+      <Text style={{ ...type.microStrong, color: scanTone.halal }}>{t('chat.altTitle')}</Text>
+      <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+        {f.alternatives.slice(0, 3).map((alt) => (
+          <Pressable
+            key={alt.id}
+            onPress={() => onSelectProduct?.(alt)}
+            accessibilityRole="button"
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              paddingVertical: 4,
+              paddingHorizontal: 8,
+              borderRadius: 10,
+              backgroundColor: c.brandSoft,
+              maxWidth: '100%',
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: scanTone.halal }} />
+            <Text numberOfLines={1} style={{ ...type.microStrong, color: c.brandSoftFg, maxWidth: narrow ? 110 : 165 }}>
+              {alt.name}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  ) : null;
+
   const actions = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
       {onCheckPhoto && (f.photoB64 || f.canSnap) ? (
@@ -148,7 +184,11 @@ export function ScannerCard({
     const v = productView(f.product);
     return (
       <View style={box}>
-        <View style={{ flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, alignItems: narrow ? 'flex-start' : 'center' }}>
+        <Pressable
+          disabled={!onSelectProduct}
+          onPress={() => onSelectProduct?.(f.product!)}
+          style={{ flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, alignItems: narrow ? 'flex-start' : 'center' }}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...(narrow ? { alignSelf: 'stretch' } : {}) }}>
             <View style={{ position: 'relative' }}>
               <ProductPhoto url={f.product.photos[0]} size={narrow ? 48 : 64} />
@@ -165,7 +205,8 @@ export function ScannerCard({
             <Text numberOfLines={narrow ? 4 : 3} style={{ ...type.micro, color: c.textSecondary }}>{f.whyText ?? v.why}</Text>
             {f.subtitle ? <Text numberOfLines={1} style={{ ...type.micro, color: c.textTertiary }}>{f.subtitle}</Text> : null}
           </View>
-        </View>
+        </Pressable>
+        {altsStrip}
         {actions}
       </View>
     );
@@ -178,7 +219,11 @@ export function ScannerCard({
     const logo = narrow ? 40 : 52;
     return (
       <View style={box}>
-        <View style={{ flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, alignItems: narrow ? 'flex-start' : 'center' }}>
+        <Pressable
+          disabled={!onOpenOrg || item.kind !== 'company'}
+          onPress={() => { if (item.kind === 'company') onOpenOrg?.(item.id, m.title); }}
+          style={{ flexDirection: narrow ? 'column' : 'row', gap: narrow ? 8 : 12, alignItems: narrow ? 'flex-start' : 'center' }}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...(narrow ? { alignSelf: 'stretch' } : {}) }}>
             <View style={{ position: 'relative' }}>
               {item.image_url ? <Image source={{ uri: item.image_url }} resizeMode="contain" style={{ width: logo, height: logo, borderRadius: 12, backgroundColor: '#ffffff' }} />
@@ -198,7 +243,8 @@ export function ScannerCard({
             </Text>
             {f.subtitle ? <Text numberOfLines={1} style={{ ...type.micro, color: c.textTertiary }}>{f.subtitle}</Text> : null}
           </View>
-        </View>
+        </Pressable>
+        {altsStrip}
         {actions}
       </View>
     );
@@ -224,6 +270,7 @@ export function ScannerCard({
           {f.subtitle ? <Text numberOfLines={1} style={{ ...type.micro, color: c.textTertiary }}>{f.subtitle}</Text> : null}
         </View>
       </View>
+      {altsStrip}
       {actions}
     </View>
   );

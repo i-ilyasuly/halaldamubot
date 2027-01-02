@@ -261,8 +261,99 @@ def _same_org(item, org):
     return bool(item) and org_catalog.org_of(item["id"]) == org
 
 
-def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None, screen_fn=None, photo_verify_fn=None):
-    """-> (status, payload)."""
+def _fetch_visual_alternatives(image, mime, text_query="", product_id="", city="", limit=3):
+    """Сөредегі тауар харам/мерзімі өткен/сертификатсыз болса, 3 белсенді халал баламаны табады."""
+    try:
+        import semantic_index as _si
+        if not _si.is_semantic_index_enabled():
+            return []
+        if product_id:
+            res = _si.find_similar_products(product_id, city=city, limit=limit, active_only=True)
+            items = list(res.get("items") or [])
+            if items:
+                return items[:limit]
+        vhits = _si.search_visual_discovery(image, mime, text_query=text_query, top_k=limit * 2, min_score=0.66)
+        if not vhits:
+            return []
+        import org_catalog
+        from db_core import load_cache
+        if not org_catalog.ready():
+            return []
+        load_cache()
+        prods_map = org_catalog._S.get("products") or {}
+        out, seen_ids = [], set()
+        for h in vhits:
+            pid = str(h.get("product_id") or "")
+            if not pid or pid == product_id or pid in seen_ids:
+                continue
+            p = prods_map.get(pid)
+            if not p or org_catalog._is_hidden_product(p):
+                continue
+            code, _ = org_catalog.live_status(p)
+            if code not in ("listed", "restaurant", "unlisted"):
+                continue
+            seen_ids.add(pid)
+            out.append(org_catalog.card(p))
+            if len(out) >= limit:
+                break
+        return out
+    except Exception as e:
+        print(f"[identify] alternatives warning: {type(e).__name__}: {e}")
+        return []
+
+
+def _resolve_visual_product(vmatch, index, today):
+    """photo_verify нәтижесінен нақты өнім карточкасын (product), мекемені (item) және brand_check дерегін шығарады."""
+    import org_catalog
+    from db_core import load_cache
+    qids = [str(q).replace("c_", "") for q in (vmatch.get("qmdb_ids") or []) if str(q).strip()]
+    item = None
+    if qids:
+        qid_set = set(qids) | {f"c_{q}" for q in qids}
+        row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in qid_set), None)
+        if row:
+            item = _public(row, today)
+    prod_card = None
+    brand = None
+    if org_catalog.ready():
+        load_cache()
+        p = (org_catalog._S.get("products") or {}).get(str(vmatch["product_id"]))
+        if p and not org_catalog._is_hidden_product(p):
+            prod_card = org_catalog.card(p, today)
+            org = (org_catalog._S.get("orgs") or {}).get(p.get("o") or "") or {}
+            brand = org_catalog.brand_check(
+                qids[0] if qids else "",
+                org.get("t") or p.get("o") or "",
+                p.get("n") or "",
+                today=today,
+            )
+    return prod_card, item, brand
+
+
+def _build_screen_payload(screen):
+    if not screen:
+        return None
+    hm = screen.get("halal_mark") if screen.get("halal_mark") in ("qmdb", "other") else "none"
+    return {
+        "photo_side": screen.get("photo_side", ""),
+        "readability": screen.get("readability", 2.0),
+        "halal_mark": hm,
+        "has_haram_text": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+        "has_pork_or_alcohol": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
+        "has_doubtful_additive": bool(screen.get("has_doubtful_additive")),
+        "is_fake_logo": bool(screen.get("is_fake_logo")),
+    }
+
+
+def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=None, today=None, studied_fn=None, screen_fn=None, photo_verify_fn=None, alternatives_fn=None):
+    """-> (status, payload).
+
+    Visual-First параллель конвейер:
+      1) `screen_scanner_photo` + 3072-dim `search_photo_verify` параллель орындалады (~250-400 мс).
+      2) Егер `photo_verify` >= 0.90 дәлдікпен тапса -> LLM (`look`) МҮЛДЕ шақырылмайды, нақты тауар карточкасы қайтады!
+      3) Табылмаса -> 2-қабат `look()` + `resolve()` + `studied`.
+      4) Харам / мерзімі өткен / сертификатсыз болса -> 0 теңгелік 3 белсенді халал балама (`alternatives`) қосылады.
+    """
     if not isinstance(data, dict):
         return 400, {"error": "bad_json"}
     raw, mime = data.get("image_b64"), str(data.get("image_mime") or "image/jpeg")
@@ -273,25 +364,55 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
     except (binascii.Error, ValueError):
         return 400, {"error": "bad_image"}
     today = today or datetime.date.today().isoformat()
+    city = str(data.get("city") or "").strip()[:60]
     if not (admit_fn or _admit)(db, install_id, ip, today):
         return 429, {"error": "daily_limit"}
 
     t = time.time()
-    screen = None
-    if screen_fn is not None or look_fn is None:
+    want_screen = screen_fn is not None or look_fn is None
+    want_verify = photo_verify_fn is not None or look_fn is None
+
+    def _run_screen():
+        if not want_screen:
+            return None
         try:
-            if screen_fn is None:
-                import decision_engine
-                screen = decision_engine.screen_scanner_photo(image, mime) if decision_engine.is_mobile_gate_enabled() else None
+            if screen_fn is not None:
+                sc = screen_fn(image, mime)
             else:
-                screen = screen_fn(image, mime)
-            if not (isinstance(screen, dict) and screen.get("ok")):
-                screen = None
+                import decision_engine
+                sc = decision_engine.screen_scanner_photo(image, mime) if decision_engine.is_mobile_gate_enabled() else None
+            return sc if (isinstance(sc, dict) and sc.get("ok")) else None
         except Exception as e:
             print(f"[identify] screen error: {type(e).__name__}")
-            screen = None
+            return None
+
+    def _run_verify():
+        if not want_verify:
+            return None
+        try:
+            if photo_verify_fn is not None:
+                return photo_verify_fn(image, mime)
+            import semantic_index as _si
+            if _si.is_semantic_index_enabled():
+                return _si.search_photo_verify(image, mime)
+        except Exception as e:
+            print(f"[identify] photo_verify error: {type(e).__name__}: {e}")
+        return None
+
+    # 1-қадам: screen + 3072-dim photo_verify параллель орындалады!
+    if want_screen and want_verify:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_sc = pool.submit(_run_screen)
+            f_vm = pool.submit(_run_verify)
+            screen = f_sc.result()
+            vmatch = f_vm.result()
+    else:
+        screen = _run_screen()
+        vmatch = _run_verify()
     t_screen = time.time()
 
+    screen_payload = _build_screen_payload(screen)
     if screen and (not screen.get("is_product", True) or screen.get("is_blurry") or screen.get("photo_side") == "ingredients_back"):
         hint = (
             "not_product" if not screen.get("is_product", True)
@@ -305,7 +426,7 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
             "product": "",
             "maker_printed": "",
             "maker_known": "",
-            "halal_mark": screen.get("halal_mark") if screen.get("halal_mark") in ("qmdb", "other") else "none",
+            "halal_mark": screen_payload["halal_mark"] if screen_payload else "none",
             "confidence": 0.0,
         }
         return 200, {
@@ -313,26 +434,68 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
             "match": "none",
             "item": None,
             "hint": hint,
-            "screen": {
-                "photo_side": screen.get("photo_side", ""),
-                "readability": screen.get("readability", 0.0),
-                "halal_mark": seen_fast["halal_mark"],
-                "has_haram_text": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
-                "has_pork_or_alcohol": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
-                "has_doubtful_additive": bool(screen.get("has_doubtful_additive")),
-                "is_fake_logo": bool(screen.get("is_fake_logo")),
-            },
+            "screen": screen_payload,
             "disclaimer": "brand_match_is_not_product_certificate",
             "ms": {"screen": int((t_screen - t) * 1000), "base": 0, "vision": 0},
         }
 
     index, links = (load_fn or _load)(db)
     t_index = time.time()
+
+    # 2-қадам (Visual-First Fast Path): 3072-dim >= 0.90 дәл сәйкестік -> LLM шақырылмайды!
+    photo_side = (screen or {}).get("photo_side", "") if isinstance(screen, dict) else ""
+    if (
+        isinstance(vmatch, dict)
+        and vmatch.get("product_id")
+        and float(vmatch.get("score") or 0.0) >= 0.90
+        and photo_side not in ("ingredients_back", "blurry", "not_product")
+    ):
+        try:
+            prod_card, v_item, v_brand = _resolve_visual_product(vmatch, index, today)
+            if prod_card or v_item:
+                seen_vis = {
+                    "is_product": True,
+                    "brand": (prod_card.get("org_title") if prod_card else "") or (v_item.get("title") if v_item else "") or str(vmatch.get("org_key") or ""),
+                    "other_names": [],
+                    "product": prod_card.get("name") if prod_card else "",
+                    "maker_printed": "",
+                    "maker_known": "",
+                    "halal_mark": screen_payload["halal_mark"] if screen_payload else "none",
+                    "confidence": round(float(vmatch.get("score") or 0.9), 2),
+                }
+                need_alts = bool(
+                    (prod_card and prod_card.get("status") not in ("listed", "restaurant", "water"))
+                    or (v_item and v_item.get("status") in ("expired", "revoked"))
+                    or (screen_payload and screen_payload.get("has_pork_or_alcohol"))
+                )
+                alts = []
+                if need_alts and (alternatives_fn is not None or look_fn is None):
+                    alts = (
+                        alternatives_fn(image, mime, seen_vis["product"], str(vmatch["product_id"]), city)
+                        if alternatives_fn is not None
+                        else _fetch_visual_alternatives(image, mime, text_query=seen_vis["product"], product_id=str(vmatch["product_id"]), city=city, limit=3)
+                    )
+                extra = {"screen": screen_payload} if screen_payload else {}
+                return 200, {
+                    "seen": seen_vis,
+                    **({"product": prod_card} if prod_card else {}),
+                    **({"studied": v_brand} if v_brand else {}),
+                    **({"alternatives": alts} if alts else {}),
+                    **extra,
+                    "match": "visual",
+                    "item": v_item,
+                    "disclaimer": "brand_match_is_not_product_certificate",
+                    "ms": {"screen": int((t_screen - t) * 1000), "base": int((t_index - t_screen) * 1000), "vision": 0},
+                }
+        except Exception as e:
+            print(f"[identify] visual fast-path fallback: {type(e).__name__}: {e}")
+
+    # 3-қадам (2-қабат LLM): базада фотосы жоқ/жаңа тауар болса Gemini қаптаманы оқиды
     seen = (look_fn or look)(image, mime)
     if seen is None:
         return 503, {"error": "vision_unavailable"}
-    if screen and seen.get("halal_mark") == "none" and screen.get("halal_mark") in ("qmdb", "other"):
-        seen = {**seen, "halal_mark": screen["halal_mark"]}
+    if screen_payload and seen.get("halal_mark") == "none" and screen_payload["halal_mark"] in ("qmdb", "other"):
+        seen = {**seen, "halal_mark": screen_payload["halal_mark"]}
     match, item = resolve(seen, index, links, today) if seen["is_product"] else ("none", None)
     if match == "maker" and look_fn is None:
         _learn(db, seen, item)
@@ -343,56 +506,63 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
         if row:
             match, item = "brand", _public(row, today)
 
-    # 3-кезең: 3072-dim қаптамалы сурет резерві (photo_verify) — мәтін/бренд оқылмай қалса визуалды түрде таниды.
-    photo_side = (screen or {}).get("photo_side", "") if isinstance(screen, dict) else ""
+    # 3b: Егер LLM бренд оқи алмаса, бірақ 1-қадамдағы photo_verify (0.88..0.90) тапқан болса -> визуалды резерв
+    prod_card = None
     if (
         seen["is_product"]
         and (match == "none" or not brand)
+        and isinstance(vmatch, dict)
+        and vmatch.get("product_id")
         and photo_side not in ("ingredients_back", "blurry", "not_product")
-        and (photo_verify_fn is not None or look_fn is None)
     ):
         try:
-            vmatch = None
-            if photo_verify_fn is not None:
-                vmatch = photo_verify_fn(image, mime)
-            else:
-                import semantic_index as _si
-                if _si.is_semantic_index_enabled():
-                    vmatch = _si.search_photo_verify(image, mime)
-            if isinstance(vmatch, dict) and vmatch.get("product_id"):
-                qids = [str(q).replace("c_", "") for q in (vmatch.get("qmdb_ids") or []) if str(q).strip()]
-                if match == "none" and qids:
-                    qid_set = set(qids) | {f"c_{q}" for q in qids}
-                    row = next((r for rs in index["brands"].values() for r in rs if str(r["k"]) in qid_set), None)
-                    if row:
-                        match, item = "visual", _public(row, today)
-                if not brand:
-                    import org_catalog
-                    if org_catalog.ready():
-                        p = (org_catalog._S.get("products") or {}).get(str(vmatch["product_id"]))
-                        if p and not org_catalog._is_hidden_product(p):
-                            org = (org_catalog._S.get("orgs") or {}).get(p.get("o") or "") or {}
-                            brand = org_catalog.brand_check(
-                                qids[0] if qids else "",
-                                org.get("t") or p.get("o") or "",
-                                p.get("n") or "",
-                                today=today,
-                            )
+            v_prod, v_item, v_brand = _resolve_visual_product(vmatch, index, today)
+            if v_prod:
+                prod_card = v_prod
+            if match == "none" and v_item:
+                match, item = "visual", v_item
+            if not brand and v_brand:
+                brand = v_brand
         except Exception as e:
-            print(f"[identify] photo_verify error: {type(e).__name__}: {e}")
+            print(f"[identify] visual reserve error: {type(e).__name__}: {e}")
+
+    # 4-қадам: Сөредегі тауар сертификатсыз / мерзімі өткен / харам болса -> 0 теңгелік халал баламалар
+    is_non_halal = bool(
+        seen["is_product"] and (
+            match in ("none", "guess")
+            or (item and item.get("status") in ("expired", "revoked"))
+            or (brand and brand.get("verdict") in ("pork", "expired", "none"))
+            or (screen_payload and screen_payload.get("has_pork_or_alcohol"))
+        )
+    )
+    alts = []
+    if is_non_halal and (alternatives_fn is not None or look_fn is None):
+        alts = (
+            alternatives_fn(image, mime, seen.get("product") or seen.get("brand") or "", prod_card.get("id", "") if prod_card else "", city)
+            if alternatives_fn is not None
+            else _fetch_visual_alternatives(
+                image, mime,
+                text_query=seen.get("product") or seen.get("brand") or "",
+                product_id=prod_card.get("id", "") if prod_card else "",
+                city=city,
+                limit=3,
+            )
+        )
 
     extra = {}
-    if screen:
-        extra["screen"] = {
-            "photo_side": screen.get("photo_side", ""),
-            "readability": screen.get("readability", 2.0),
-            "halal_mark": screen.get("halal_mark", "none"),
-            "has_haram_text": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
-            "has_pork_or_alcohol": bool(screen.get("has_pork_or_alcohol", screen.get("has_haram_text"))),
-            "has_doubtful_additive": bool(screen.get("has_doubtful_additive")),
-            "is_fake_logo": bool(screen.get("is_fake_logo")),
-        }
+    if screen_payload:
+        extra["screen"] = screen_payload
         if screen.get("photo_side") == "ingredients_back" and match == "none":
             extra["hint"] = "ingredients_back"
-    return 200, {"seen": seen, **({"studied": brand} if brand else {}), **extra, "match": match, "item": item, "disclaimer": "brand_match_is_not_product_certificate",
-                 "ms": {"screen": int((t_screen - t) * 1000), "base": int((t_index - t_screen) * 1000), "vision": int((time.time() - t_index) * 1000)}}
+    return 200, {
+        "seen": seen,
+        **({"product": prod_card} if prod_card else {}),
+        **({"studied": brand} if brand else {}),
+        **({"alternatives": alts} if alts else {}),
+        **extra,
+        "match": match,
+        "item": item,
+        "disclaimer": "brand_match_is_not_product_certificate",
+        "ms": {"screen": int((t_screen - t) * 1000), "base": int((t_index - t_screen) * 1000), "vision": int((time.time() - t_index) * 1000)},
+    }
+

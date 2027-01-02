@@ -36,7 +36,10 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
   }
   private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
-    setShadowLayer(8f * dp, 0f, 3f * dp, Color.argb(54, 0, 0, 0))
+  }
+  private val pillShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = Color.argb(46, 0, 0, 0)
   }
   private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textSize = 12f * sp
@@ -45,6 +48,7 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
 
   private val fillRect = RectF()
   private val pillRect = RectF()
+  private val pillShadowRect = RectF()
   private val bracketPath = Path()
 
   init {
@@ -88,9 +92,7 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
     val ox = (vw - fw * k) * 0.5f
     val oy = (vh - fh * k) * 0.5f
 
-    // Кадр жиілігіне тәуелсіз тегіс жақындау (~45 мс, 60/90/120 Hz бәрінде бірдей).
-    val smooth = 1f - exp(-dt * 22f)
-    val deadzone = 1.2f * dp
+    val deadzone = 0.8f * dp
     val cornerR = 14f * dp
     val maxArm = 26f * dp
     val pillR = 9f * dp
@@ -107,7 +109,7 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
       val age = nowMs - b.seenAt
       val alive = !b.hidden && age <= b.ttlMs
       val targetAlpha = if (alive) 1f else 0f
-      val stepA = if (alive) dt / 0.12f else dt / 0.16f
+      val stepA = if (alive) dt / 0.09f else dt / 0.14f
       b.alpha = if (targetAlpha > b.alpha) min(1f, b.alpha + stepA) else max(0f, b.alpha - stepA)
 
       if (!alive && b.alpha <= 0.01f) {
@@ -125,6 +127,9 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
         b.cl = nl; b.ct = nt; b.cr = nr; b.cb = nb
         b.initialized = true
       } else {
+        // Жылдамдыққа бейімделгіш тегістеу: қол тыныш болса дірілсіз, жылдам бұрса ~15 мс ішінде лезде жабысады!
+        val lambda = (28f + b.speed * 55f).coerceIn(28f, 68f)
+        val smooth = 1f - exp(-dt * lambda)
         if (abs(nl - b.cl) > deadzone) b.cl += (nl - b.cl) * smooth
         if (abs(nt - b.ct) > deadzone) b.ct += (nt - b.ct) * smooth
         if (abs(nr - b.cr) > deadzone) b.cr += (nr - b.cr) * smooth
@@ -185,6 +190,9 @@ class ScannerOverlayView(context: Context, appContext: AppContext) : ExpoView(co
         val flip = t < safeTopPx
         val pt = if (flip) t + 8f * dp else t - 17f * dp
         pillRect.set(pl, pt, pl + pw, pt + ph)
+        pillShadowRect.set(pl, pt + 2f * dp, pl + pw, pt + ph + 2f * dp)
+        pillShadowPaint.alpha = (b.alpha * 46f).toInt().coerceIn(0, 46)
+        canvas.drawRoundRect(pillShadowRect, pillR, pillR, pillShadowPaint)
 
         pillPaint.color = color
         pillPaint.alpha = alphaByte

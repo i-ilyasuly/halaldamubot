@@ -194,21 +194,25 @@ export type IdentifyScreen = {
   is_fake_logo: boolean;
 };
 export type Identified = {
-  /** brand/maker/link — базада расталған; guess — модельдің өз білімі ғана; none — базада жоқ. */
-  match: 'brand' | 'maker' | 'link' | 'guess' | 'none';
+  /** brand/maker/link/visual — базада расталған; guess — модельдің өз білімі ғана; none — базада жоқ. */
+  match: 'brand' | 'maker' | 'link' | 'visual' | 'guess' | 'none';
   item: (ApiItem & { image_url?: string }) | null;
+  /** 3072-dim визуалды индекс дәл таныған нақты өнім карточкасы. */
+  product?: ApiProduct;
+  /** Харам/мерзімі өткен/сертификатсыз өнімдегі белсенді халал баламалар. */
+  alternatives?: ApiProduct[];
   /** Бренді зерттелген болса: дәл осы тауарларының мәртебесі. */
   studied?: BrandCheck;
   hint?: 'not_product' | 'blurry' | 'ingredients_back';
   screen?: IdentifyScreen;
   seen: { is_product: boolean; brand: string; product: string; halal_mark: 'none' | 'qmdb' | 'other'; confidence: number };
 };
-export async function identifyProduct(jpegB64: string, installId: string): Promise<Identified> {
+export async function identifyProduct(jpegB64: string, installId: string, city = ''): Promise<Identified> {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), 15_000);
   try {
     const res = await fetch(`${BASE}/v1/identify`, {
-      method: 'POST', signal: stop.signal, body: JSON.stringify({ image_b64: jpegB64, image_mime: 'image/jpeg' }),
+      method: 'POST', signal: stop.signal, body: JSON.stringify({ image_b64: jpegB64, image_mime: 'image/jpeg', ...(city ? { city } : {}) }),
       headers: { 'Content-Type': 'application/json', 'X-App-Schema': String(APP_SCHEMA), 'X-App-Install': installId },
     });
     if (!res.ok) throw new Error(`api_${res.status}`);

@@ -23,19 +23,19 @@ class OverlayMeta : Record {
 }
 
 private const val MAX_LINES = 8
-private const val FAST_GAP_MS = 140L  // латын OCR тынысы: телефон қызбауы үшін
-private const val DEEP_GAP_MS = 280L  // кирилл/қазақша ONNX OCR тынысы
-private const val FIND_GAP_MS = 28L   // ML Kit STREAM_MODE ~30 FPS, нөлдік көшірумен (zero-copy)
-private const val JS_NOTIFY_MS = 160L // JS-ке тек статус/карта жаңарту үшін (~6 Гц), 60 FPS оверлей бөлек
+private const val FAST_GAP_MS = 220L  // латын OCR тынысы: ML Kit трекингін тежемеу үшін
+private const val DEEP_GAP_MS = 450L  // кирилл/қазақша ONNX OCR тынысы (фондық басымдықпен)
+private const val FIND_GAP_MS = 0L    // findBusy өзі 1 кадрды шектейді — артық 28 мс кідіріссіз толық 30 FPS!
+private const val JS_NOTIFY_MS = 80L  // JS-ке статус/карта жаңарту (~12 Гц), 60–120 FPS оверлей бөлек
 private const val CROP_SIDE = 640     // серверге баратын қиындының ұзын жағы
-private const val CROP_WAIT_MS = 550L // қол тоқтағанын осынша уақыт күтеміз
+private const val CROP_WAIT_MS = 280L // қол тоқтағанын тез күтеміз
 
 /**
  * Төрт тәуелсіз ағын, бірін-бірі бөгемейді:
  *  0) ProductFinder (Google ML Kit STREAM_MODE): нөлдік көшірулі InputImage -> C++ trackingId -> OverlayStore (60 FPS Canvas);
  *  1) BarcodeAnalyzer (expo-camera): штрих-код координаттары -> OverlayStore (60 FPS Canvas);
- *  2) LatinReader (ML Kit Text): жылдам латын жазуы;
- *  3) Ocr (PaddleOCR ONNX): кирилл және қазақша жазу.
+ *  2) LatinReader (ML Kit Text): жылдам латын жазуы (фондық басымдық);
+ *  3) Ocr (PaddleOCR ONNX): кирилл және қазақша жазу (фондық басымдық).
  */
 class HalalOcrModule : Module() {
   /** Bitmap қажет болған сәтте (тек OCR не серверге қиынды) бір кадрды бөліседі. */
@@ -44,8 +44,15 @@ class HalalOcrModule : Module() {
     fun done() { if (left.decrementAndGet() == 0) bitmap.recycle() }
   }
 
-  private val fastWorker = Executors.newSingleThreadExecutor()
-  private val deepWorker = Executors.newSingleThreadExecutor()
+  private fun bgExecutor() = Executors.newSingleThreadExecutor { r ->
+    Thread {
+      android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+      r.run()
+    }
+  }
+
+  private val fastWorker = bgExecutor()
+  private val deepWorker = bgExecutor()
   private val cropWorker = Executors.newSingleThreadExecutor()
 
   private val findBusy = AtomicBoolean(false)
