@@ -32,6 +32,8 @@ import os
 import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Optional
 
@@ -320,6 +322,20 @@ def build_org_canonical_card(
 
     body = " | ".join(s for s in sections if s)[:2600]
     embed_input = f"title: {header} | text: {body}" if body else f"title: {header}"
+
+    # Бекітілген суреттердің ID графы (болашақ сурет эмбеддингін мәтінге тиіспей жалғау үшін)
+    org_photo_ids = []
+    for ph in (org_doc.get("photos") or []):
+        pid_str = str(ph.get("id") if isinstance(ph, dict) else ph or "").strip()
+        if pid_str and pid_str not in org_photo_ids:
+            org_photo_ids.append(pid_str)
+    if not org_photo_ids:
+        for p in visible_prods:
+            for pid_str in (p.get("f") or p.get("photos") or []):
+                s_id = str(pid_str or "").strip()
+                if s_id and s_id not in org_photo_ids:
+                    org_photo_ids.append(s_id)
+
     return {
         "vec_id": f"org:{org_key}",
         "kind": "org",
@@ -327,6 +343,7 @@ def build_org_canonical_card(
         "org_key": org_key,
         "product_id": "",
         "qmdb_ids": qids,
+        "photo_ids": org_photo_ids,
         "title": header,
         "text": body,
         "embed_input": embed_input,
@@ -374,6 +391,7 @@ def build_qmdb_fallback_card(company: dict) -> Optional[dict]:
         "org_key": "",
         "product_id": "",
         "qmdb_ids": [cid],
+        "photo_ids": [],
         "title": header,
         "text": body,
         "embed_input": embed_input,
@@ -437,6 +455,7 @@ def build_product_canonical_card(product: dict, parent_org: Optional[dict] = Non
 
     body = " | ".join(sections)[:900]
     embed_input = f"title: {header} | text: {body}" if body else f"title: {header}"
+    prod_photo_ids = [str(x).strip() for x in (slim.get("f") or []) if str(x).strip()]
     return {
         "vec_id": f"prod:{pid}",
         "kind": "product",
@@ -444,6 +463,7 @@ def build_product_canonical_card(product: dict, parent_org: Optional[dict] = Non
         "org_key": org_key,
         "product_id": pid,
         "qmdb_ids": [qid] if qid else [],
+        "photo_ids": prod_photo_ids,
         "title": header,
         "text": body,
         "embed_input": embed_input,
@@ -603,6 +623,76 @@ def embed_single_text(text: str, dims: int = EMBED_DIMS, client=None) -> np.ndar
     raise last_err
 
 
+def embed_batch_texts(
+    texts: list[str],
+    dims: int = EMBED_DIMS,
+    *,
+    api_key: Optional[str] = None,
+    timeout_s: int = 45,
+) -> list[np.ndarray]:
+    """Бір HTTP сұрауымен 100-ге дейін ТӘУЕЛСІЗ `3 072`-dim L2-нормаланған вектор есептейді (`batchEmbedContents`).
+
+    Ескерту: `embedContent` ішіне тізім беруден айырмашылығы — `batchEmbedContents` әр мәтінге
+    жеке `EmbedContentRequest` жасайды және жеке-жеке 100% дәл вектор қайтарады (cosine=1.0000).
+    """
+    if not texts:
+        return []
+    key = (api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("INTAKE_GEMINI_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY табылмады")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBED_MODEL}:batchEmbedContents"
+    payload = {
+        "requests": [
+            {
+                "model": f"models/{EMBED_MODEL}",
+                "content": {"parts": [{"text": str(t or "").strip()}]},
+                "outputDimensionality": int(dims),
+            }
+            for t in texts
+        ]
+    }
+    raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    last_err = None
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=raw_body,
+                headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            embs = data.get("embeddings") or []
+            if len(embs) != len(texts):
+                raise ValueError(f"Күтілген вектор саны {len(texts)}, келгені {len(embs)}")
+            out = []
+            for e in embs:
+                unit_f32 = _l2_unit(np.asarray(e["values"], dtype=np.float32))
+                if unit_f32.shape[0] != dims:
+                    raise ValueError(f"Күтілген өлшем {dims}, келгені {unit_f32.shape[0]}")
+                out.append(unit_f32.astype(np.float16))
+            return out
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code in (429, 500, 502, 503, 504) and attempt < 4:
+                time.sleep(min(20.0, 1.5 * (2 ** attempt)))
+                continue
+            break
+        except Exception as e:
+            last_err = e
+            if attempt < 4:
+                time.sleep(min(15.0, 1.2 * (2 ** attempt)))
+                continue
+            break
+
+    # Егер бүтін бума бір себеппен іркілсе, бір-бірден сақтандыру жолымен 100% аяқтаймыз
+    if len(texts) > 1:
+        return [embed_single_text(t, dims=dims) for t in texts]
+    raise last_err
+
+
 def embed_query(query: str, dims: int = EMBED_DIMS, client=None) -> Optional[np.ndarray]:
     """Пайдаланушы сұрауын `task: search result | query: ...` пішімімен векторизациялайды (LRU кэшпен)."""
     q = re.sub(r"\s+", " ", str(query or "")).strip()[:400]
@@ -683,6 +773,7 @@ class SemanticIndex:
         if arr.shape[0] != len(meta):
             raise ValueError(f"Матрица жолдары ({arr.shape[0]}) метадерек санына ({len(meta)}) тең емес")
         self.matrix = np.ascontiguousarray(arr, dtype=np.float16)
+        self._matrix_f32: Optional[np.ndarray] = None
         self.meta = list(meta)
         self.model = model
         self.dims = int(dims)
@@ -702,7 +793,7 @@ class SemanticIndex:
         return int(self.matrix.nbytes)
 
     def to_npz_bytes(self) -> bytes:
-        """Бүкіл матрица мен метадеректі бір атомарлы `.npz` байт ағынына жинайды."""
+        """Бүкіл матрица мен метадеректі (бекітілген `photo_ids` графымен бірге) бір атомарлы `.npz` ағынына жинайды."""
         compact_meta = [
             {
                 "vec_id": m["vec_id"],
@@ -711,6 +802,7 @@ class SemanticIndex:
                 "org_key": m.get("org_key", ""),
                 "product_id": m.get("product_id", ""),
                 "qmdb_ids": list(m.get("qmdb_ids") or []),
+                "photo_ids": list(m.get("photo_ids") or []),
                 "content_hash": m["content_hash"],
             }
             for m in self.meta
@@ -765,7 +857,7 @@ class SemanticIndex:
         top_k: int = 20,
         min_score: float = 0.30,
     ) -> list[dict]:
-        """Бөліктелген `float32` BLAS көбейтуі арқылы ~3–4 мс ішінде ең жақын жазбаларды табады."""
+        """BLAS косинустық іздеу (~8 мс `float32` кэшпен, 40k+ жазбада бөліктелген `float16->float32`)."""
         n = self.matrix.shape[0]
         if n == 0 or query_vec is None:
             return []
@@ -773,11 +865,16 @@ class SemanticIndex:
         if q.shape[0] != self.dims:
             return []
 
-        scores = np.empty(n, dtype=np.float32)
-        for start in range(0, n, DOT_CHUNK_ROWS):
-            end = min(start + DOT_CHUNK_ROWS, n)
-            chunk_f32 = self.matrix[start:end].astype(np.float32)
-            scores[start:end] = chunk_f32 @ q
+        if n <= 40000:
+            if self._matrix_f32 is None:
+                self._matrix_f32 = np.ascontiguousarray(self.matrix, dtype=np.float32)
+            scores = self._matrix_f32 @ q
+        else:
+            scores = np.empty(n, dtype=np.float32)
+            for start in range(0, n, DOT_CHUNK_ROWS):
+                end = min(start + DOT_CHUNK_ROWS, n)
+                chunk_f32 = self.matrix[start:end].astype(np.float32)
+                scores[start:end] = chunk_f32 @ q
 
         if kind or modality or org_keys:
             org_filter = set(org_keys) if org_keys else None
@@ -813,6 +910,7 @@ class SemanticIndex:
                 "org_key": m.get("org_key", ""),
                 "product_id": m.get("product_id", ""),
                 "qmdb_ids": list(m.get("qmdb_ids") or []),
+                "photo_ids": list(m.get("photo_ids") or []),
                 "score": round(float(scores[int(idx)]), 4),
             })
         return out
@@ -823,14 +921,15 @@ def sync_incremental(
     existing: Optional[SemanticIndex] = None,
     *,
     embed_fn: Optional[Callable[[str], np.ndarray]] = None,
+    embed_batch_fn: Optional[Callable[[list[str]], list[np.ndarray]]] = None,
     dims: int = EMBED_DIMS,
     model: str = EMBED_MODEL,
-    max_workers: int = 8,
+    batch_size: int = 80,
+    max_workers: int = 4,
     checkpoint_every: int = 0,
     checkpoint_cb: Optional[Callable[[SemanticIndex, dict], None]] = None,
 ) -> tuple[SemanticIndex, dict]:
     """Корпусты бұрынғы индекспен салыстырып, ТЕК жаңа немесе өзгерген жазбаларды ғана векторизациялайды."""
-    fn = embed_fn or (lambda txt: embed_single_text(txt, dims=dims))
     can_reuse = existing is not None and existing.is_compatible(model=model, dims=dims, schema_version=SCHEMA_VERSION)
 
     reusable_rows = {}
@@ -855,23 +954,53 @@ def sync_incremental(
 
     fresh_vectors: dict[str, np.ndarray] = {}
     if to_embed:
-        if max_workers <= 1 or len(to_embed) == 1:
-            for i, rec in enumerate(to_embed, 1):
-                fresh_vectors[rec["vec_id"]] = np.asarray(fn(rec["embed_input"]), dtype=np.float16)
-                if checkpoint_every and checkpoint_cb and i % checkpoint_every == 0:
-                    partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
-                    checkpoint_cb(partial, {"embedded_so_far": i, "total_to_embed": len(to_embed)})
+        if embed_fn is not None:
+            if max_workers <= 1 or len(to_embed) == 1:
+                for i, rec in enumerate(to_embed, 1):
+                    fresh_vectors[rec["vec_id"]] = np.asarray(embed_fn(rec["embed_input"]), dtype=np.float16)
+                    if checkpoint_every and checkpoint_cb and i % checkpoint_every == 0:
+                        partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                        checkpoint_cb(partial, {"embedded_so_far": i, "total_to_embed": len(to_embed)})
+            else:
+                done_cnt = 0
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    fut_map = {pool.submit(embed_fn, rec["embed_input"]): rec["vec_id"] for rec in to_embed}
+                    for fut in as_completed(fut_map):
+                        vid = fut_map[fut]
+                        fresh_vectors[vid] = np.asarray(fut.result(), dtype=np.float16)
+                        done_cnt += 1
+                        if checkpoint_every and checkpoint_cb and done_cnt % checkpoint_every == 0:
+                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                            checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
         else:
+            bfn = embed_batch_fn or (lambda chunk_txts: embed_batch_texts(chunk_txts, dims=dims))
+            step = max(1, min(100, int(batch_size or 80)))
+            batches = [to_embed[i:i + step] for i in range(0, len(to_embed), step)]
             done_cnt = 0
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                fut_map = {pool.submit(fn, rec["embed_input"]): rec["vec_id"] for rec in to_embed}
-                for fut in as_completed(fut_map):
-                    vid = fut_map[fut]
-                    fresh_vectors[vid] = np.asarray(fut.result(), dtype=np.float16)
-                    done_cnt += 1
-                    if checkpoint_every and checkpoint_cb and done_cnt % checkpoint_every == 0:
+            last_cp = 0
+            if max_workers <= 1 or len(batches) == 1:
+                for batch in batches:
+                    vecs = bfn([r["embed_input"] for r in batch])
+                    for rec, vec in zip(batch, vecs):
+                        fresh_vectors[rec["vec_id"]] = np.asarray(vec, dtype=np.float16)
+                    done_cnt += len(batch)
+                    if checkpoint_every and checkpoint_cb and (done_cnt - last_cp) >= checkpoint_every:
+                        last_cp = done_cnt
                         partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
                         checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
+            else:
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    fut_map = {pool.submit(bfn, [r["embed_input"] for r in batch]): batch for batch in batches}
+                    for fut in as_completed(fut_map):
+                        batch = fut_map[fut]
+                        vecs = fut.result()
+                        for rec, vec in zip(batch, vecs):
+                            fresh_vectors[rec["vec_id"]] = np.asarray(vec, dtype=np.float16)
+                        done_cnt += len(batch)
+                        if checkpoint_every and checkpoint_cb and (done_cnt - last_cp) >= checkpoint_every:
+                            last_cp = done_cnt
+                            partial = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
+                            checkpoint_cb(partial, {"embedded_so_far": done_cnt, "total_to_embed": len(to_embed)})
 
     final_index = _assemble_index(corpus_records, reusable_rows, fresh_vectors, dims=dims, model=model)
     stats = {
@@ -912,6 +1041,7 @@ def _assemble_index(
             "org_key": rec.get("org_key", ""),
             "product_id": rec.get("product_id", ""),
             "qmdb_ids": list(rec.get("qmdb_ids") or []),
+            "photo_ids": list(rec.get("photo_ids") or []),
             "content_hash": rec["content_hash"],
         })
     mat = np.vstack(rows).astype(np.float16) if rows else np.zeros((0, dims), dtype=np.float16)
@@ -939,6 +1069,7 @@ _LIVE_STATE = {
     "checked_at": 0.0,
 }
 _LIVE_LOCK = threading.Lock()
+_SYNC_LOCK = threading.Lock()
 
 
 def upload_index_to_gcs(
@@ -1031,6 +1162,44 @@ def get_live_index(gcs_client=None) -> Optional[SemanticIndex]:
         return _LIVE_STATE["index"]
 
 
+def sync_live_index(db, gcs_client=None, *, max_workers: int = 4, force_upload: bool = False) -> dict:
+    """Толық автоматты дельта-синхрон: `approve` немесе апталық радар/жаңартудан кейін ТЕК өзгергендерді
+    `3 072`-dim векторизациялап, GCS-ке атомарлы жариялайды және сервер жадын тірідей жаңартады."""
+    with _SYNC_LOCK:
+        from db_core import CACHE, load_cache
+        import org_catalog
+
+        load_cache()
+        org_catalog.ready(db)
+        try:
+            org_catalog.refresh(db)
+        except Exception as e:
+            print(f"[semantic_index] org_catalog.refresh warning: {type(e).__name__}: {str(e)[:140]}")
+
+        slim_orgs = dict(org_catalog._S.get("orgs") or {})
+        products = dict(org_catalog._S.get("products") or {})
+        orgs = load_full_orgs_from_firestore(db, slim_orgs)
+        qmdb_companies = list(CACHE.get("companies") or [])
+        records = collect_corpus(orgs, products, qmdb_companies)
+
+        existing = load_index_from_gcs(gcs_client=gcs_client)
+        idx, stats = sync_incremental(records, existing, max_workers=max_workers)
+        changed = (
+            existing is None
+            or stats["embedded_delta"] > 0
+            or stats["removed_stale"] > 0
+            or force_upload
+        )
+        manifest = None
+        if changed:
+            manifest = upload_index_to_gcs(idx, gcs_client=gcs_client)
+            with _LIVE_LOCK:
+                _LIVE_STATE["index"] = idx
+                _LIVE_STATE["stamp"] = idx.stamp
+                _LIVE_STATE["checked_at"] = time.monotonic()
+        return {"ok": True, "changed": changed, "stats": stats, "manifest": manifest}
+
+
 # ── Дерекқор дайындығын тексеру аудиті (Ешқандай эмбеддинг API шақырмайды!) ─
 
 def audit_corpus_readiness(orgs: dict, products: dict, qmdb_companies: list = ()) -> dict:
@@ -1044,6 +1213,8 @@ def audit_corpus_readiness(orgs: dict, products: dict, qmdb_companies: list = ()
     zero_prod_orgs = [r["org_key"] for r in org_recs if prods_by_org.get(r["org_key"], 0) == 0]
     short_org_cards = [r["org_key"] for r in org_recs if len(r["text"]) < 140]
     short_prod_cards = [r["product_id"] for r in prod_recs if len(r["title"]) < 10]
+    photo_linked_orgs = sum(1 for r in org_recs if r.get("photo_ids"))
+    photo_linked_prods = sum(1 for r in prod_recs if r.get("photo_ids"))
 
     total_chars = sum(len(r["embed_input"]) for r in records)
     est_tokens = max(1, total_chars // 3)  # Кирилл/қазақ мәтінінде орташа ~3 таңба ≈ 1 токен
@@ -1059,6 +1230,8 @@ def audit_corpus_readiness(orgs: dict, products: dict, qmdb_companies: list = ()
         "hidden_products_excluded": max(0, len(products or {}) - len(prod_recs)),
         "total_vectors_planned": len(records),
         "orgs_with_zero_products": len(zero_prod_orgs),
+        "orgs_with_photo_ids": photo_linked_orgs,
+        "products_with_photo_ids": photo_linked_prods,
         "short_org_cards_under_140c": len(short_org_cards),
         "short_prod_titles_under_10c": len(short_prod_cards),
         "total_embed_chars": total_chars,
@@ -1092,7 +1265,7 @@ def _cli():
     parser.add_argument("--preview", type=str, default="", help="Нақты мекеме кілтінің канондық вектор мәтінін көрсету")
     parser.add_argument("--sync", action="store_true", help="Инкременталды индексті есептеу және GCS-ке жүктеу")
     parser.add_argument("--confirm-embed", action="store_true", help="--sync кезінде эмбеддинг API шақыруды нақты растау")
-    parser.add_argument("--workers", type=int, default=8, help="Параллель эмбеддинг ағындарының саны")
+    parser.add_argument("--workers", type=int, default=4, help="Параллель batch ағындарының саны")
     args = parser.parse_args()
 
     from db_core import CACHE, db, load_cache
@@ -1130,7 +1303,7 @@ def _cli():
             raise SystemExit("ҚОРҒАНЫС: Эмбеддингті бастау үшін --sync жанына --confirm-embed жалаушасын қосып беріңіз.")
         records = collect_corpus(orgs, products, qmdb_companies)
         existing = load_index_from_gcs()
-        idx, stats = sync_incremental(records, existing, max_workers=max(1, args.workers), checkpoint_every=500)
+        idx, stats = sync_incremental(records, existing, max_workers=max(1, args.workers), checkpoint_every=2000)
         manifest = upload_index_to_gcs(idx)
         print(json.dumps({"stats": stats, "manifest": manifest}, ensure_ascii=False, indent=2))
 

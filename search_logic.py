@@ -795,6 +795,54 @@ def search_by_category(category_key, city_stems=None, active_only=True, limit=30
         if not prev or cur_rank < prev_rank:
             seen[dedup_key] = item
 
+    # Семантикалық толықтыру (`SEMANTIC_INDEX_ENABLED=1` қосылғанда ғана): кілт сөз тізімінде жоқ
+    # тағам/бағыт сұрауларында (`түрік асханасы`, `лагман`, `шашлык`, `самса`) 3 072-dim индекстен табады
+    if not is_all_places and len(seen) < 5:
+        try:
+            import semantic_index
+
+            if semantic_index.is_semantic_index_enabled():
+                idx = semantic_index.get_live_index()
+                if idx is not None:
+                    qvec = semantic_index.embed_query(str(category_key or "").strip())
+                    if qvec is not None:
+                        sem_hits = idx.search(qvec, kind="org", top_k=40, min_score=0.72)
+                        sem_qids = {}
+                        for h in sem_hits:
+                            for qid in (h.get("qmdb_ids") or []):
+                                sq = str(qid).replace("c_", "")
+                                if sq and sq not in sem_qids:
+                                    sem_qids[sq] = h["score"]
+                        if sem_qids:
+                            for c in CACHE["companies"]:
+                                if active_only and str(c.get("certificate_status", "active")).strip().lower() != "active":
+                                    continue
+                                cid = str(c.get("id") or "")
+                                c_all_ids = [cid] + [str(x) for x in (c.get("source_ids") or [])]
+                                best_sc = max((sem_qids.get(x, 0.0) for x in c_all_ids), default=0.0)
+                                if best_sc <= 0.0:
+                                    continue
+                                cat_type = str(c.get("category_type") or "").strip().lower()
+                                if is_dining_sub and cat_type == "manufacturer":
+                                    continue
+                                in_city = True
+                                if city_stems:
+                                    city_blob = _company_city_blob(c)
+                                    in_city = any(st in city_blob for st in city_stems)
+                                    if not in_city and not (allow_nationwide and is_nationwide_manufacturer(c)):
+                                        continue
+                                item = format_item_dict(c, "Мекеме")
+                                item["confidence"] = "fuzzy"
+                                item["_in_city"] = in_city
+                                item["_studied"] = True
+                                branches = c.get("branches")
+                                item["_branches"] = len(branches) if isinstance(branches, list) else 0
+                                dedup_key = clean_text(clean_display_title(item["title"]))
+                                if dedup_key and dedup_key not in seen:
+                                    seen[dedup_key] = item
+        except Exception:
+            pass
+
     items = list(seen.values())
     items.sort(key=lambda x: (
         0 if x.get("_in_city", True) else 1,

@@ -267,6 +267,31 @@ def store():
     return _STORE
 
 
+def _notify_semantic_sync(reason, org_key=""):
+    """Паспорт бекітілгенде не апталық радар аяқталғанда `3 072`-dim дельта-эмбеддингті автоматты шақырады.
+
+    Іркіліс болса да негізгі `approve`/`radar` сұрауын ешқашан бұзбайды.
+    """
+    sync_url = (os.environ.get("SEMANTIC_SYNC_URL") or "").strip()
+    admin_key = (os.environ.get("INTAKE_ADMIN_KEY") or "").strip()
+    if not sync_url or not admin_key:
+        return None
+    try:
+        import urllib.request
+        body = json.dumps({"reason": reason, "org_key": org_key}).encode("utf-8")
+        req = urllib.request.Request(
+            sync_url,
+            data=body,
+            headers={"Content-Type": "application/json", "X-Intake-Admin-Key": admin_key},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"[intake] semantic-sync notify ({reason}/{org_key}) warning: {type(e).__name__}: {str(e)[:160]}")
+        return None
+
+
 def _allowed(request, header, name):
     want, got = os.environ.get(name, "").strip(), request.headers.get(header, "")
     return bool(want) and hmac.compare_digest(want.encode(), got.encode())
@@ -300,7 +325,12 @@ def handle(request):
             )
             if not body.get("scan"):
                 return 200, res
-        return radar.run_radar(store(), doc_id=doc_id)
+        code, res = radar.run_radar(store(), doc_id=doc_id)
+        if code == 200 and isinstance(res, dict):
+            sync_res = _notify_semantic_sync("radar")
+            if sync_res is not None:
+                res["semantic_sync"] = sync_res.get("stats") or {"ok": sync_res.get("ok")}
+        return code, res
     if path == "/passport":
         d = request.get_json(silent=True)
         return take_passport(store(), d) if isinstance(d, dict) else (400, {"error": "json"})
@@ -323,7 +353,12 @@ def handle(request):
     if not by:
         return 400, {"error": "by_required"}
     if path == "/approve":
-        return approve(store(), key, by)
+        code, res = approve(store(), key, by)
+        if code == 200 and isinstance(res, dict):
+            sync_res = _notify_semantic_sync("approve", key)
+            if sync_res is not None:
+                res["semantic_sync"] = sync_res.get("stats") or {"ok": sync_res.get("ok")}
+        return code, res
     return give_back(store(), key, by, str((request.get_json(silent=True) or {}).get("reason") or "").strip())
 
 

@@ -273,6 +273,19 @@ def mobile_api(request):
             chat_tips.refresh_if_stale(db, background=False)
         except Exception:
             pass
+    elif request.method == "POST" and req_path == "/v1/admin/semantic-sync":
+        import hmac
+        want_key = (os.environ.get("INTAKE_ADMIN_KEY") or "").strip()
+        got_key = (request.headers.get("X-Intake-Admin-Key") or "").strip()
+        if not want_key or not hmac.compare_digest(want_key.encode(), got_key.encode()):
+            status, payload, cache_s = 401, {"error": "unauthorized"}, 0
+        else:
+            import semantic_index
+            try:
+                status, payload, cache_s = 200, semantic_index.sync_live_index(db), 0
+            except Exception as e:
+                print(f"[mobile_api] semantic-sync error: {type(e).__name__}: {str(e)[:200]}")
+                status, payload, cache_s = 500, {"ok": False, "error": type(e).__name__}, 0
     elif request.method == "POST" and req_path == "/v1/chat":
         import mobile_auth
         import mobile_chat

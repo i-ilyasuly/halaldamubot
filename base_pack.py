@@ -100,6 +100,12 @@ def warm(places=False):
         search_logic.search_data("bahandi")
         import org_catalog
         org_catalog.ready()
+        try:
+            import semantic_index
+            if semantic_index.is_semantic_index_enabled():
+                semantic_index.get_live_index()
+        except Exception as se:
+            print(f"[base_pack] semantic_index warm іркілісі: {type(se).__name__}: {str(se)[:120]}")
         search_logic._false_spots()
         if places:
             import mobile_search

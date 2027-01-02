@@ -7394,6 +7394,67 @@ class TestSemanticIndex3072(unittest.TestCase):
             org_catalog._S.clear()
             org_catalog._S.update(saved_s)
 
+    def test_photo_ids_graph_persisted_through_npz_and_batch_sync(self):
+        import org_catalog, semantic_index
+
+        orgs = {
+            "hani": {
+                "title": "Hani",
+                "qmdb_ids": ["19073"],
+                "desc_kz": ["Кондитерлік өнімдер мен торттар."],
+                "fields": [],
+                "photos": [{"id": "ph_org_1"}, {"id": "ph_org_2"}],
+            }
+        }
+        prods = {
+            "h1": org_catalog.slim_product(
+                "h1",
+                {"org": "hani", "name": "Медовик", "category": "Торттар", "halal": org_catalog.LABELS[0], "qmdb_id": "19073", "photos": ["ph_org_1"]},
+            )
+        }
+        records = semantic_index.collect_corpus(orgs, prods, [])
+        batch_sizes = []
+
+        def _fake_batch(txts):
+            batch_sizes.append(len(txts))
+            return [self._deterministic_vec(t, dims=3072) for t in txts]
+
+        idx, stats = semantic_index.sync_incremental(records, None, embed_batch_fn=_fake_batch, batch_size=80, max_workers=2)
+        self.assertEqual(batch_sizes, [2])
+        self.assertEqual(stats["embedded_delta"], 2)
+        restored = semantic_index.SemanticIndex.from_npz_bytes(idx.to_npz_bytes())
+        by_id = {m["vec_id"]: m for m in restored.meta}
+        self.assertEqual(by_id["org:hani"]["photo_ids"], ["ph_org_1", "ph_org_2"])
+        self.assertEqual(by_id["prod:h1"]["photo_ids"], ["ph_org_1"])
+        qvec = self._deterministic_vec(next(r["embed_input"] for r in records if r["vec_id"] == "prod:h1"), dims=3072)
+        hits = restored.search(qvec, kind="product", top_k=3)
+        self.assertEqual(hits[0]["photo_ids"], ["ph_org_1"])
+
+    def test_admin_semantic_sync_endpoint_auth(self):
+        from types import SimpleNamespace
+        import mobile_api
+
+        def _req(headers):
+            return SimpleNamespace(
+                method="POST",
+                path="/v1/admin/semantic-sync",
+                args={},
+                headers=headers,
+                get_json=lambda silent=True: {},
+            )
+
+        with mock.patch.dict(os.environ, {"INTAKE_ADMIN_KEY": "secret-admin-777"}), \
+             mock.patch.object(mobile_api, "_warm_once"), \
+             mock.patch.object(mobile_api, "_modules"), \
+             mock.patch("semantic_index.sync_live_index", return_value={"ok": True, "changed": False, "stats": {"embedded_delta": 0}}) as m_sync:
+            _, st_bad, _ = mobile_api.mobile_api(_req({"X-Intake-Admin-Key": "wrong"}))
+            self.assertEqual(st_bad, 401)
+            m_sync.assert_not_called()
+            body_ok, st_ok, _ = mobile_api.mobile_api(_req({"X-Intake-Admin-Key": "secret-admin-777"}))
+            self.assertEqual(st_ok, 200)
+            self.assertIn(b'"ok":true', body_ok)
+            m_sync.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

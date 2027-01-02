@@ -38,7 +38,7 @@ steps:
       - "--max-instances=2"
       - "--concurrency=4"
       - "--service-account=halal-intake@momyn-t1.iam.gserviceaccount.com"
-      - "--set-env-vars=ORIGINALS_BUCKET=momyn-t1-org-originals,PUBLIC_BUCKET=momyn-t1-org-photos"
+      - "--set-env-vars=ORIGINALS_BUCKET=momyn-t1-org-originals,PUBLIC_BUCKET=momyn-t1-org-photos,SEMANTIC_SYNC_URL=https://halal-mobile-api-test-aemuxkh4bq-uc.a.run.app/v1/admin/semantic-sync"
       - "--set-secrets=INTAKE_KEY=INTAKE_KEY:latest,INTAKE_ADMIN_KEY=INTAKE_ADMIN_KEY:latest"
       - "--quiet"
 

@@ -1117,7 +1117,7 @@ def _semantic_hybrid_orgs(query_text, lexical_orgs, limit=3):
         qvec = semantic_index.embed_query(query_text)
         if qvec is None:
             return []
-        hits = idx.search(qvec, kind="org", top_k=max(limit, 5), min_score=0.44)
+        hits = idx.search(qvec, kind="org", top_k=max(limit, 5), min_score=0.73)
         orgs_map = _S.get("orgs") or {}
         sem_keys = []
         for h in hits:
@@ -1155,7 +1155,7 @@ def _semantic_hybrid_products(query_text, lexical_prods, org_keys=(), limit=MAX_
             kind="product",
             org_keys=set(org_keys) if org_keys else None,
             top_k=max(limit * 2, 16),
-            min_score=0.40 if org_keys else 0.44,
+            min_score=0.70 if org_keys else 0.72,
         )
         prods_map = _S.get("products") or {}
         sem_ids = [
