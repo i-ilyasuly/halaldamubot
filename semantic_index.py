@@ -1162,7 +1162,7 @@ def search_photo_verify(
     mime_type: str = "image/jpeg",
     *,
     top_k: int = 5,
-    min_score: float = 0.78,
+    min_score: float = 0.84,
     min_margin: float = 0.04,
     index: Optional[SemanticIndex] = None,
 ) -> Optional[dict]:
@@ -1170,8 +1170,9 @@ def search_photo_verify(
 
     Қауіпсіздік қағидасы:
       - Тек `packaged` зауыттық қаптама суреттері ғана `modality="image"` индексінде жатады.
-      - Егер екі түрлі мекеменің ұпайы бір-біріне тым жақын болса (`margin < min_margin`),
-        жалған халал қаупін болдырмау үшін None қайтарады.
+      - Екінші орындағы бөтен бренд `min_score`-дан сәл төмен болса да маржаны тексеру үшін
+        іздеу төменгі шекпен (`min_score - min_margin - 0.05`) жүргізіледі; егер маржа
+        `min_margin`-нан кіші болса, жалған халал қаупін болдырмау үшін None қайтарады.
     """
     if not image_bytes:
         return None
@@ -1188,8 +1189,9 @@ def search_photo_verify(
         print(f"[semantic_index] search_photo_verify embed error: {type(e).__name__}: {str(e)[:160]}")
         return None
 
-    hits = idx.search(qvec, kind="photo", modality="image", top_k=max(top_k, 5), min_score=min_score)
-    if not hits:
+    search_floor = max(0.0, float(min_score) - float(min_margin) - 0.05)
+    hits = idx.search(qvec, kind="photo", modality="image", top_k=max(top_k, 8), min_score=search_floor)
+    if not hits or hits[0]["score"] < float(min_score):
         return None
     top1 = hits[0]
     other_org = next((h for h in hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
@@ -1202,7 +1204,7 @@ def search_photo_verify(
         "photo_ids": list(top1.get("photo_ids") or []),
         "score": top1["score"],
         "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
-        "candidates": hits[:top_k],
+        "candidates": [h for h in hits if h["score"] >= float(min_score)][:top_k],
     }
 
 
