@@ -32,6 +32,7 @@ export type RichChatCtx = {
   onPhoto?: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string, city?: string) => void;
   onPickItem?: (it: AgentItem) => void;
+  onPickInlineOrg?: (it: Extract<AgentItem, { kind: 'company' }>) => void;
   onSelectProduct?: (p: ApiProduct) => void;
 };
 export const RichChatContext = createContext<RichChatCtx>({});
@@ -599,7 +600,8 @@ function InlineOrgCardBlock({ n }: { n: Node }) {
   ].filter(Boolean).join(' · ');
   const handlePress = () => {
     tap(8);
-    if (ctx.onPickItem) ctx.onPickItem(it);
+    if (ctx.onPickInlineOrg) ctx.onPickInlineOrg(it);
+    else if (ctx.onPickItem) ctx.onPickItem(it);
     else if (ctx.onOpenOrg) ctx.onOpenOrg(it.id, title, it.region || undefined);
   };
   return (

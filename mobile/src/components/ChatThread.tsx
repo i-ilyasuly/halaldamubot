@@ -80,10 +80,42 @@ function TranscriptHeader({ text }: { text: string }) {
 /** Басып тұрған көпіршіктің экрандағы орны. */
 export type Spot = { top: number; bottom: number };
 
-export function UserBubble({ m, flying, held, onHold, onPhoto }: { m: Message; flying?: boolean; held?: boolean; onHold: (m: Message, at: Spot) => void; onPhoto: (uri: string) => void }) {
+export function UserBubble({ m, flying, held, onHold, onPhoto, onPick }: { m: Message; flying?: boolean; held?: boolean; onHold: (m: Message, at: Spot) => void; onPhoto: (uri: string) => void; onPick?: (i: AgentItem) => void }) {
   const { c } = useTheme();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const hold = () => ref.current?.measureInWindow((_x, y, _w, h) => onHold(m, { top: y, bottom: y + h }));
+  if (m.pickedOrg) {
+    const it = m.pickedOrg;
+    const kind = toCardModel(it).kind ?? 'none';
+    const sub = [it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx), rowAddress(it.address || it.region)].filter(Boolean).join(' · ');
+    return (
+      <View style={{ alignItems: 'flex-end' }}>
+        <View
+          ref={ref}
+          style={{
+            width: '88%',
+            borderRadius: 20,
+            padding: 3,
+            backgroundColor: held ? c.bubbleHeld : c.bubbleUser,
+            opacity: flying ? 0 : 1,
+          }}
+        >
+          <ListCard
+            onPress={() => onPick?.(it)}
+            item={{
+              title: it.title,
+              sub,
+              kind,
+              place: {
+                image: it.image_url || undefined,
+                until: it.date_end && kind !== 'stopped' ? t('place.until', { d: it.date_end }) : undefined,
+              },
+            }}
+          />
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ alignItems: 'flex-end', gap: BUBBLE.gap }}>
       {m.photos?.length ? (
@@ -184,6 +216,7 @@ export type ThreadActions = {
   onHold: (m: Message, at: Spot) => void;
   onPhoto: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string, city?: string) => void;
+  onPickInlineOrg?: (it: Extract<AgentItem, { kind: 'company' }>) => void;
   onSelectProduct?: (p: ApiProduct) => void;
   onSuggest?: (q: string) => void;
   onCardButton: (card: CardModel, label: string) => void;
@@ -236,13 +269,16 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const allItems = m.entities ?? m.choices;
     const inlineOrgIds = extractInlineOrgIds(m.html, allItems);
     const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id)) : undefined;
+    const topAlternatives = !topProducts?.length && m.alternatives?.length ? m.alternatives : undefined;
+    const bottomAlternatives = topProducts?.length && m.alternatives?.length ? m.alternatives : undefined;
     const bottomChoices = m.choices?.length ? m.choices.filter((it) => it.kind !== 'company' || !inlineOrgIds.has(it.id)) : undefined;
     return (
       <View style={{ gap: 14 }}>
         {m.transcript ? <TranscriptHeader text={m.transcript} /> : null}
         {topProducts?.length ? <ProductList items={topProducts} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
+        {topAlternatives?.length ? <AlternativesStrip items={topAlternatives} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {m.html || m.text ? (
-          <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: allItems, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onPickItem: a.onPick, onSelectProduct: a.onSelectProduct }}>
+          <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: allItems, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onPickItem: a.onPick, onPickInlineOrg: a.onPickInlineOrg, onSelectProduct: a.onSelectProduct }}>
             <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
               {m.html ? (live
                 ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
@@ -263,7 +299,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
           </View>
         ) : null}
         {m.ask ? <AskLocationCard title={t('place.askTitle')} desc={t('place.askDesc')} share={t('place.share')} city={t('place.city')} onShare={() => a.onShareLocation(m.question)} onCity={() => a.onTypeCity(m.question)} /> : null}
-        {m.alternatives?.length && doneTyping ? <AlternativesStrip items={m.alternatives} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
+        {bottomAlternatives?.length && doneTyping ? <AlternativesStrip items={bottomAlternatives} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {!m.card && !m.ask && doneTyping && (m.text || m.html) ? <View style={{ paddingHorizontal: INSET }}><Actions a={acts} /></View> : null}
         {m.suggestions?.length && doneTyping && !m.cities && !m.ask ? <FollowUpChips suggestions={m.suggestions} onSuggest={a.onSuggest} /> : null}
       </View>
@@ -288,7 +324,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
               const fresh = !seen.has(m.id) && flying !== m.id;
               return (
                 <Appear key={m.id} on={fresh} delay={mine ? 0 : later} onLayout={k === 0 ? at(layout.onHead, 'height') : undefined}>
-                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} /> : answer(m)}
+                  {mine ? <UserBubble m={m} flying={flying === m.id} held={held === m.id} onHold={a.onHold} onPhoto={a.onPhoto} onPick={a.onPick} /> : answer(m)}
                 </Appear>
               );
             })}

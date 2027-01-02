@@ -456,6 +456,16 @@ export default function ChatScreen() {
       placePageStore.open({ id: orgKey, title: orgTitle || orgKey, subtitle: '', cert: '', tone: 'halal', badge: '' });
       router.push({ pathname: '/place', params: { id: orgKey, ...(city ? { city } : {}) } });
     },
+    onPickInlineOrg: (org) => {
+      haptic.tick();
+      Keyboard.dismiss();
+      const title = org.title.replace(/[«»"]/g, '').trim() || org.title;
+      const cityPart = org.region ? ` (${org.region})` : '';
+      const q = prefsStore.get().lang === 'ru'
+        ? `Расскажи подробнее о заведении «${title}»${cityPart}: сертификат ДУМК, срок действия, адреса филиалов и особенности меню.`
+        : `«${title}»${cityPart} мекемесі туралы толығырақ айтып бер: ҚМДБ сертификаты, мерзімі, филиал мекенжайлары мен ерекшеліктері.`;
+      void ask(q, undefined, { pickedOrg: org, city: org.region || undefined });
+    },
     onSelectProduct: (p) => {
       Keyboard.dismiss();
       setPlus(false);

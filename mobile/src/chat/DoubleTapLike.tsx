@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutChangeEvent, StyleProp, View, ViewStyle } from 'react-native';
+import { LayoutChangeEvent, Platform, StyleProp, View, ViewStyle } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withSequence, withSpring, withTiming,
@@ -10,6 +10,7 @@ import { useHue } from '../theme/hue';
 import { useTheme } from '../theme/useTheme';
 import { haptic } from '../theme/haptics';
 
+const isWeb = Platform.OS === 'web';
 const ICON_SIZE = 40;
 const ICON_BOX = 48;
 // Екі рет басқан нүктеден солға әрі жоғары ығыстыру — саусақ белгішені жауып қалмайды.
@@ -211,9 +212,9 @@ export function DoubleTapLike({
         })
         .onTouchesUp(() => {
           'worklet';
-          // Тек қысқа түртуде (<260 мс, жылжымаған) екінші түрту мәтінді белгілеп кетпеуі үшін уақытша бұғаттаймыз.
-          // Ұзақ басып тұрса (>260 мс), тиіспейміз — Android/iOS мәтін белгілеуі қалыпты ашылады.
-          if (!moved.get() && Date.now() - downAt.get() <= 260) {
+          // Тек native (Android/iOS) қысқа түртуде (<260 мс, жылжымаған) екінші түрту мәтінді белгілеп кетпеуі үшін уақытша бұғаттаймыз.
+          // Web-те pointerEvents/selection өзгертуі ішкі Pressable мен жасыл сілтемелердің click оқиғасын жұтып қояды.
+          if (!isWeb && !moved.get() && Date.now() - downAt.get() <= 260) {
             scheduleOnRN(suppressSelect, LOCK_MS);
           }
         })
@@ -222,14 +223,14 @@ export function DoubleTapLike({
           if (!ok) return;
           scheduleOnRN(trigger, e.x, e.y);
         }),
-    [enabled, suppressSelect, trigger, downAt, downX, downY, moved],
+    [enabled, isWeb, suppressSelect, trigger, downAt, downX, downY, moved],
   );
 
   return (
     <GestureDetector gesture={tap} touchAction="pan-y">
       <View
         collapsable={false}
-        pointerEvents={lockSelect ? 'box-only' : 'auto'}
+        pointerEvents="auto"
         onLayout={onLayout}
         style={[{ position: 'relative' }, style]}
       >

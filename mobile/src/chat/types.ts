@@ -16,6 +16,7 @@ export type Message = {
   audio?: VoiceAttachment;             // пайдаланушы жіберген дауыстық хабарлама
   transcript?: string;                 // ЖИ аудиодан түсінген мәтін
   card?: CardModel;
+  pickedOrg?: Extract<AgentItem, { kind: 'company' }>; // пайдаланушы инлайн карточканы басқанда жіберілетін мекеме-көпіршік
   choices?: AgentItem[];               // бірнеше нәтиже — пайдаланушы таңдайды
   entities?: AgentItem[];              // мәтін ішіндегі басылатын бренд сілтемелері үшін
   products?: ApiProduct[];             // сұралған тауарлар, суретімен

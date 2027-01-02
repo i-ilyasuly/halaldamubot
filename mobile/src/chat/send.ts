@@ -20,7 +20,7 @@ import { haptic } from '../theme/haptics';
 export type Photo = { uri: string; base64?: string; mime?: string };
 export type VoiceInput = { uri: string; base64: string; mime: string; durationMs: number; peaks: number[] };
 // id — экранда ұшып бара жатқан көпіршіктің хабарламасы; replace — осы хабарлама өзгертілді.
-type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string; source?: 'voice'; audio?: VoiceInput };
+type Extra = { lat?: number; lon?: number; city?: string; silent?: boolean; id?: string; replace?: string; source?: 'voice'; audio?: VoiceInput; pickedOrg?: Extract<AgentItem, { kind: 'company' }> };
 
 const NEARBY = /жақын|маңай|рядом|ближайш|near/i;
 /** «Маңайда халал кафе бар ма?» — карта. Ал ұзын хабарламаның ішіндегі «ең жақыны» деген сөз әлі сұрақ емес: оған ЖИ жауап береді (Патша, 2026-12-27). */
@@ -91,6 +91,7 @@ export async function ask(raw: string, photo?: Photo, extra: Extra = {}) {
       photos: photo ? [photo.uri] : undefined,
       photoMime: photo?.mime,
       audio: audio ? { uri: audio.uri, durationMs: audio.durationMs, mime: audio.mime, peaks: audio.peaks } : undefined,
+      pickedOrg: extra.pickedOrg,
     };
     if (extra.replace) chatStore.replaceFrom(chatId, extra.replace, mine); else chatStore.add(chatId, mine);
   }
