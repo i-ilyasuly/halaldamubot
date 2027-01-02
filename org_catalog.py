@@ -1209,7 +1209,10 @@ def look_structured(brand="", product="", mode="auto", query="", lang="kz", qmdb
             }
             return res, [c]
 
-    orgs = _semantic_hybrid_orgs(brand_q or raw_q, resolve_orgs(brand_q or raw_q, qmdb_ids=qmdb_ids, limit=3), limit=3)
+    if brand_q or m != "product":
+        orgs = _semantic_hybrid_orgs(brand_q or raw_q, resolve_orgs(brand_q or raw_q, qmdb_ids=qmdb_ids, limit=3), limit=3)
+    else:
+        orgs = resolve_orgs(raw_q, qmdb_ids=qmdb_ids, limit=3) if raw_q else []
 
     def _pick_catalog_cards(org_keys):
         with_prods = [k for k in org_keys if org_product_count(k) > 0]
