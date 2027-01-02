@@ -8,7 +8,11 @@ import { Icon } from '../components/Icon';
 import { Status } from '../components/Status';
 import { t } from '../i18n';
 import { cleanBrandTitle } from '../places/detail/model';
+import { rowAddress } from '../places/address';
 import { haptic, tap } from '../places/haptics';
+import { ListCard } from '../places/ListCard';
+import { fmtDist } from '../places/mapPlaces';
+import { toCardModel } from '../components/cardModel';
 import { ProductList } from '../products/ProductList';
 import { dimmed } from '../theme/motion';
 import { useHue } from '../theme/hue';
@@ -27,6 +31,7 @@ export type RichChatCtx = {
   items?: AgentItem[];
   onPhoto?: (uri: string) => void;
   onOpenOrg?: (orgKey: string, orgTitle: string, city?: string) => void;
+  onPickItem?: (it: AgentItem) => void;
   onSelectProduct?: (p: ApiProduct) => void;
 };
 export const RichChatContext = createContext<RichChatCtx>({});
@@ -43,9 +48,96 @@ export function extractInlineCardIds(html?: string): Set<string> {
   return ids;
 }
 
+const normOrgTitle = (s: string) =>
+  (cleanBrandTitle(s) || s)
+    .toLowerCase()
+    .replace(/[«»"'`’.,:;!?()[\]{}📍🍽️🍔🍰☕🏪🏭🛒🥩🍗🐟🍞]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+function matchCompanyItem(idOrTitle: string, items?: AgentItem[]): Extract<AgentItem, { kind: 'company' }> | undefined {
+  if (!idOrTitle || !items?.length) return undefined;
+  const companies = items.filter((it): it is Extract<AgentItem, { kind: 'company' }> => it.kind === 'company');
+  if (!companies.length) return undefined;
+  const raw = idOrTitle.trim();
+  const byId = companies.find((c) => c.id === raw);
+  if (byId) return byId;
+  const key = normOrgTitle(raw);
+  if (!key || key.length < 2) return undefined;
+  return companies.find((c) => {
+    const ck = normOrgTitle(c.title);
+    return ck === key || (ck.length >= 3 && (key.includes(ck) || ck.includes(key)));
+  });
+}
+
+/** Мәтін ішінде <org-card id="..."/> немесе авто-инлайн <h3> арқылы көрсетілген мекеме id-лерін қайтарады (төменде қайталанбауы үшін). */
+export function extractInlineOrgIds(html?: string, items?: AgentItem[]): Set<string> {
+  const ids = new Set<string>();
+  if (!html) return ids;
+  if (/<org-card\b/i.test(html)) {
+    for (const m of html.matchAll(/<org-card\b[^>]*?\bid\s*=\s*"([^"]+)"[^>]*?\/?>/gi)) {
+      const matched = matchCompanyItem(m[1], items);
+      if (matched) ids.add(matched.id);
+      else if (m[1].trim()) ids.add(m[1].trim());
+    }
+    return ids;
+  }
+  const companies = (items ?? []).filter((it): it is Extract<AgentItem, { kind: 'company' }> => it.kind === 'company');
+  if (companies.length < 2 || !/<h[2-4]\b/i.test(html)) return ids;
+  const tree = parseHtml(html);
+  for (const node of tree.children) {
+    if (typeof node === 'string' || !/^h[2-4]$/.test(node.tag)) continue;
+    const matched = matchCompanyItem(plainOf(node), companies);
+    if (matched) ids.add(matched.id);
+  }
+  return ids.size >= 2 ? ids : new Set<string>();
+}
+
+/** Егер ЖИ 2+ мекемені <h3> бөлімдерімен жазып, бірақ <org-card> тегін ұмытса — Ә нұсқасымен (тақырып + сипаттама → астында карточка) өзі қояды. */
+function injectAutoInlineOrgs(tree: Node, items?: AgentItem[]): Node {
+  const companies = (items ?? []).filter((it): it is Extract<AgentItem, { kind: 'company' }> => it.kind === 'company');
+  if (companies.length < 2) return tree;
+  const hasExplicit = tree.children.some((k) => typeof k !== 'string' && k.tag === 'org-card');
+  if (hasExplicit) return tree;
+  const headingMatches = new Map<number, string>();
+  const used = new Set<string>();
+  tree.children.forEach((k, idx) => {
+    if (typeof k === 'string' || !/^h[2-4]$/.test(k.tag)) return;
+    const m = matchCompanyItem(plainOf(k), companies);
+    if (m && !used.has(m.id)) {
+      used.add(m.id);
+      headingMatches.set(idx, m.id);
+    }
+  });
+  if (headingMatches.size < 2) return tree;
+  const out: (Node | string)[] = [];
+  let pendingOrgId: string | null = null;
+  for (let i = 0; i < tree.children.length; i++) {
+    const k = tree.children[i];
+    const nextMatch = headingMatches.get(i);
+    if (nextMatch) {
+      if (pendingOrgId) {
+        out.push({ tag: 'org-card', attrs: { id: pendingOrgId }, children: [] });
+      }
+      pendingOrgId = nextMatch;
+      out.push(k);
+      continue;
+    }
+    if (pendingOrgId && typeof k !== 'string' && (k.tag === 'hr' || k.tag === 'blockquote' || /^h[1-6]$/.test(k.tag))) {
+      out.push({ tag: 'org-card', attrs: { id: pendingOrgId }, children: [] });
+      pendingOrgId = null;
+    }
+    out.push(k);
+  }
+  if (pendingOrgId) {
+    out.push({ tag: 'org-card', attrs: { id: pendingOrgId }, children: [] });
+  }
+  return { ...tree, children: out };
+}
+
 // Телеграм боттың Rich HTML жауабын қосымшада көрсету (сыртқы кітапханасыз).
 export type Node = { tag: string; attrs: Record<string, string>; children: (Node | string)[]; full?: Node };
-const VOID = new Set(['br', 'hr', 'img', 'cards']);
+const VOID = new Set(['br', 'hr', 'img', 'cards', 'org-card']);
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
 const decode = (s: string) => s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
   if (ENT[e] !== undefined) return ENT[e];
@@ -79,16 +171,18 @@ export function parseHtml(html: string): Node {
   return root;
 }
 
-const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'details', 'hr', 'div', 'cards']);
+const BLOCK = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote', 'pre', 'table', 'details', 'hr', 'div', 'cards', 'org-card']);
 // memo: хабарлама жіберілген сәтте ескі жауаптар қайта салынбайды, қимыл бірқалыпты өтеді.
 export const RichText = React.memo(function RichText({ html }: { html: string }) {
-  const tree = useMemo(() => parseHtml(html), [html]);
+  const ctx = useContext(RichChatContext);
+  const tree = useMemo(() => injectAutoInlineOrgs(parseHtml(html), ctx.items), [html, ctx.items]);
   return <Blocks nodes={tree.children} root />;
 });
 
 // Ағынды жауап: сервер мәтінді бөлшектеп береді, ал экранда әріптеп бірқалыпты шығады.
 export function StreamingText({ html, live, onDone }: { html: string; live: boolean; onDone?: () => void }) {
-  const tree = useMemo(() => parseHtml(html), [html]);
+  const ctx = useContext(RichChatContext);
+  const tree = useMemo(() => injectAutoInlineOrgs(parseHtml(html), ctx.items), [html, ctx.items]);
   const total = useMemo(() => textLength(tree), [tree]);
   const [shown, setShown] = useState(0);
   const target = useRef(total);
@@ -117,7 +211,7 @@ export function StreamingText({ html, live, onDone }: { html: string; live: bool
   return <Blocks nodes={cut(tree, { left: shown }).children} root />;
 }
 
-const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' || n.tag === 'cards' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
+const textLength = (n: Node | string): number => (typeof n === 'string' ? n.length : n.tag === 'br' || n.tag === 'hr' || n.tag === 'cards' || n.tag === 'org-card' ? 1 : n.children.reduce<number>((s, k) => s + textLength(k), 0));
 
 // Ағаштың алғашқы `left` таңбасын ғана қалдырады (тегтер мен UTF-16 смайлик жұптары бұзылмайды).
 function cut(n: Node, budget: { left: number }): Node {
@@ -133,7 +227,7 @@ function cut(n: Node, budget: { left: number }): Node {
       children.push(k.slice(0, take));
       budget.left -= take;
     }
-    else if (k.tag === 'br' || k.tag === 'hr' || k.tag === 'cards') { children.push(k); budget.left -= 1; }
+    else if (k.tag === 'br' || k.tag === 'hr' || k.tag === 'cards' || k.tag === 'org-card') { children.push(k); budget.left -= 1; }
     else if (k.tag === 'table') children.push(cutTable(k, budget));
     else {
       const part = cut(k, budget);
@@ -193,7 +287,7 @@ const hasSafeLink = (n: Node): boolean => n.children.some((k) => typeof k !== 's
 const isSourceChips = (n: Node) => n.tag === 'p' && isSource(n) && hasSafeLink(n);
 const isRichHead = (n: Node) => n.tag in HEAD && !!extractLeadingRich(n.children, false);
 const flows = (n: Node | string) => typeof n === 'string' || !BLOCK.has(n.tag) || (FLOW.has(n.tag) && !hasBox(n) && !isSourceChips(n) && !isRichHead(n));
-const FULL_BLEED = new Set(['table', 'details', 'cards']);
+const FULL_BLEED = new Set(['table', 'details', 'cards', 'org-card']);
 
 /** Блоктардың арасы answerStyle.ts кестесінен алынады. root — жауаптың өзі (кесте, callout, аккордеон карточкамен бір шетте). */
 function Blocks({ nodes, style, root }: { nodes: (Node | string)[]; style?: TextStyle; root?: boolean }) {
@@ -492,11 +586,44 @@ function InlineCardsBlock({ n }: { n: Node }) {
   );
 }
 
+function InlineOrgCardBlock({ n }: { n: Node }) {
+  const ctx = useContext(RichChatContext);
+  const rawId = (n.attrs.id ?? '').trim();
+  const it = matchCompanyItem(rawId, ctx.items);
+  if (!it) return null;
+  const kind = toCardModel(it).kind ?? 'none';
+  const title = cleanBrandTitle(it.title) || it.title;
+  const sub = [
+    it.distance_m === undefined ? '' : fmtDist(it.distance_m, it.approx),
+    rowAddress(it.address || it.region),
+  ].filter(Boolean).join(' · ');
+  const handlePress = () => {
+    tap(8);
+    if (ctx.onPickItem) ctx.onPickItem(it);
+    else if (ctx.onOpenOrg) ctx.onOpenOrg(it.id, title, it.region || undefined);
+  };
+  return (
+    <ListCard
+      onPress={handlePress}
+      item={{
+        title,
+        sub,
+        kind,
+        place: {
+          image: it.image_url || undefined,
+          until: it.date_end && kind !== 'stopped' ? t('place.until', { d: it.date_end }) : undefined,
+        },
+      }}
+    />
+  );
+}
+
 function Block({ n, style }: { n: Node; style?: TextStyle }) {
   const { c, scheme } = useTheme();
   const S = useTextSize();
   if (n.tag === 'hr') return <View style={{ height: 1, backgroundColor: c.answerLine }} />;
   if (n.tag === 'cards') return <InlineCardsBlock n={n} />;
+  if (n.tag === 'org-card') return <InlineOrgCardBlock n={n} />;
   if (n.tag in HEAD) {
     const headStyle = S.HEAD[n.tag];
     const lead = extractLeadingRich(n.children, false);

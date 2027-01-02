@@ -7854,8 +7854,79 @@ class TestSemanticIndex3072(unittest.TestCase):
             org_catalog._S.clear()
             org_catalog._S.update(old_s)
 
+    def test_exact_catalog_match_and_inline_org_card(self):
+        import numpy as np
+        import semantic_index
+        import mobile_chat
+        from types import SimpleNamespace
+
+        # 1. Exact catalog match (>=0.94) on restaurant_menu beats weaker packaged_retail lookalike (~0.89)
+        v_bahandi = np.zeros(3072, dtype=np.float32)
+        v_bahandi[0] = 1.0
+        v_zigi = np.zeros(3072, dtype=np.float32)
+        v_zigi[0] = 0.89
+        v_zigi[1] = float(np.sqrt(1.0 - 0.89 ** 2))
+        v_random = np.zeros(3072, dtype=np.float32)
+        v_random[0] = 0.82
+        v_random[2] = float(np.sqrt(1.0 - 0.82 ** 2))
+
+        base_idx = semantic_index.SemanticIndex(
+            vectors=np.zeros((0, 3072), dtype=np.float16),
+            meta=[],
+            dims=3072,
+            model="gemini-embedding-2-preview",
+        )
+        photo_recs = [
+            semantic_index.build_photo_record_stub("zigi-zagi", {"id": "ph_z"}, product_id="p_zigi", qmdb_ids=["101"], visual_role="packaged_retail"),
+            semantic_index.build_photo_record_stub("bahandi", {"id": "ph_b"}, product_id="p_kompot", qmdb_ids=["102"], visual_role="restaurant_menu"),
+        ]
+        unified = semantic_index.merge_photo_vectors(
+            base_idx, photo_recs, {"photo:zigi-zagi:ph_z": v_zigi, "photo:bahandi:ph_b": v_bahandi}
+        )
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_bahandi):
+            hit = semantic_index.search_photo_verify(b"kompot", "image/jpeg", allow_exact_catalog=True, index=unified)
+        self.assertIsNotNone(hit)
+        self.assertTrue(hit["is_exact_catalog"])
+        self.assertEqual(hit["product_id"], "p_kompot")
+        self.assertEqual(hit["org_key"], "bahandi")
+
+        # Random homemade photo (<0.94) MUST NOT trigger exact_catalog_match
+        with mock.patch("semantic_index.embed_image_bytes", return_value=v_random):
+            self.assertIsNone(
+                semantic_index.search_photo_verify(b"rand", "image/jpeg", allow_packaged=False, allow_exact_catalog=True, index=unified)
+            )
+
+        # 2. Inline <org-card id="..."/> is stripped from plain text and preserves descriptions in build_response
+        rich = (
+            "<p>Қарағандыдағы халал орындар:</p>"
+            "<h3>📍 Bahandi</h3><p>Сиыр етінен бургерлер мен комболар.</p><org-card id=\"102\"/>"
+            "<h3>📍 Hani</h3><p>Дәстүрлі және заманауи тағамдар.</p><org-card id=\"103\"/>"
+        )
+        plain, _ = mobile_chat.html_to_text(rich)
+        self.assertNotIn("org-card", plain)
+        self.assertIn("Bahandi", plain)
+        fake_res = SimpleNamespace(
+            rich_html=rich,
+            fallback_html="",
+            items=[
+                {"id": "102", "title": "Bahandi", "status": "Белсенді", "region": "Қарағанды"},
+                {"id": "103", "title": "Hani", "status": "Белсенді", "region": "Қарағанды"},
+            ],
+            products=[],
+            alternatives=[],
+            comparison=None,
+            xray_items=[],
+            model_used="test",
+            needs_city_clarification=False,
+            needs_location_button=False,
+        )
+        payload = mobile_chat.build_response(fake_res, question="Қарағандыда бургер", lang="kz")
+        self.assertIn('<org-card id="102"/>', payload["html"])
+        self.assertIn("Сиыр етінен бургерлер", payload["html"])
+
 
 if __name__ == '__main__':
     unittest.main()
+
 
 

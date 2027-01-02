@@ -52,8 +52,8 @@ export const CELL = { x: 12, y: 9, radius: 14, tightX: 9 } as const;
 // Блоктың үстіндегі және астындағы бос орын, dp: көрші екеуінің арасы — біріншісінің асты мен екіншісінің үсті.
 // Тақырып өз бөліміне жақын (асты тар), алдыңғы бөлімнен алшақ (үсті кең) тұрады.
 const AROUND: Record<string, readonly [number, number]> = {
-  p: [0, 12], h1: [24, 10], h2: [22, 10], h3: [20, 8], h4: [16, 6], h5: [12, 4], h6: [12, 4],
-  ul: [6, 14], ol: [6, 14], blockquote: [12, 14], table: [12, 18], pre: [12, 14], details: [12, 14], hr: [16, 16], cards: [8, 14],
+  p: [0, 12], h1: [24, 10], h2: [22, 10], h3: [18, 6], h4: [16, 6], h5: [12, 4], h6: [12, 4],
+  ul: [6, 14], ol: [6, 14], blockquote: [12, 14], table: [12, 18], pre: [12, 14], details: [12, 14], hr: [16, 16], cards: [8, 14], 'org-card': [6, 16],
 };
 type Block = { tag: string; children: unknown[] };
 const endsNested = (n: Block) => {

@@ -394,7 +394,7 @@ def handle(db, data, install_id="", ip="", look_fn=None, load_fn=None, admit_fn=
                 return photo_verify_fn(image, mime)
             import semantic_index as _si
             if _si.is_semantic_index_enabled():
-                return _si.search_photo_verify(image, mime)
+                return _si.search_photo_verify(image, mime, allow_exact_catalog=True)
         except Exception as e:
             print(f"[identify] photo_verify error: {type(e).__name__}: {e}")
         return None

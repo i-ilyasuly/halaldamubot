@@ -22,7 +22,7 @@ import type { BusyState } from '../chat/store';
 import type { Message } from '../chat/types';
 import type { Turn } from '../chat/turns';
 import { AlternativesStrip, FollowUpChips, IngredientXrayBar, VsComparisonCard } from '../chat/ChatWidgets';
-import { extractInlineCardIds, RichChatContext, RichText, StreamingText } from '../chat/RichText';
+import { extractInlineCardIds, extractInlineOrgIds, RichChatContext, RichText, StreamingText } from '../chat/RichText';
 import { DoubleTapLike, useSelectable } from '../chat/DoubleTapLike';
 import { useTextSize } from '../chat/textSize';
 import { CITIES } from '../places/cities';
@@ -233,13 +233,16 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
     const cityChips = m.cityList?.length ? m.cityList.slice(0, 6) : CITIES.slice(0, 5);
     const canLike = !m.ask && doneTyping && !!(m.text || m.html);
     const inlineIds = extractInlineCardIds(m.html);
+    const allItems = m.entities ?? m.choices;
+    const inlineOrgIds = extractInlineOrgIds(m.html, allItems);
     const topProducts = m.products?.length ? m.products.filter((p) => !inlineIds.has(p.id)) : undefined;
+    const bottomChoices = m.choices?.length ? m.choices.filter((it) => it.kind !== 'company' || !inlineOrgIds.has(it.id)) : undefined;
     return (
       <View style={{ gap: 14 }}>
         {m.transcript ? <TranscriptHeader text={m.transcript} /> : null}
         {topProducts?.length ? <ProductList items={topProducts} onPhoto={a.onPhoto} onOpenOrg={a.onOpenOrg} onSelectProduct={a.onSelectProduct} /> : null}
         {m.html || m.text ? (
-          <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: m.entities ?? m.choices, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onSelectProduct: a.onSelectProduct }}>
+          <RichChatContext.Provider value={{ products: m.products, alternatives: m.alternatives, items: allItems, onPhoto: a.onPhoto, onOpenOrg: a.onOpenOrg, onPickItem: a.onPick, onSelectProduct: a.onSelectProduct }}>
             <DoubleTapLike enabled={canLike} liked={m.feedback === 'up'} onLike={() => a.onFeedback(m, 'up')} style={{ paddingHorizontal: INSET }}>
               {m.html ? (live
                 ? <StreamingText html={m.html} live={!!m.streaming} onDone={() => setTyped((v) => ({ ...v, [m.id]: true }))} />
@@ -251,7 +254,7 @@ export function ChatThread({ turns, busy, actions: a, layout, room, flying, held
         {m.comparison && doneTyping ? <VsComparisonCard comparison={m.comparison} onOpenOrg={a.onOpenOrg} /> : null}
         {m.xray?.length && doneTyping ? <IngredientXrayBar items={m.xray} /> : null}
         {m.card && (!m.html || doneTyping) ? <AnswerCard m={m.card} a={acts} /> : null}
-        {m.choices && (!m.html || doneTyping) ? <Choices items={m.choices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
+        {bottomChoices?.length && (!m.html || doneTyping) ? <Choices items={bottomChoices} onPick={a.onPick} onNearest={() => a.onNearest(m)} /> : null}
         {m.links ? <View style={{ paddingHorizontal: INSET }}><Links links={m.links} /></View> : null}
         {m.cities ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>

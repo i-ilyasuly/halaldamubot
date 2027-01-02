@@ -148,7 +148,7 @@ def html_to_text(markup):
     s = markup or ""
     s = re.sub(r'(?is)<a\s[^>]*href="([^"]+)"[^>]*>(.*?)</a>', _link, s)
     s = re.sub(r"(?i)<li[^>]*>", "• ", s)
-    s = re.sub(r"(?i)<br\s*/?>|</(p|li|tr|h[1-6]|blockquote|summary|details|ul|ol|table)>|<hr\s*/?>|<cards\s+[^>]*?/?>", "\n", s)
+    s = re.sub(r"(?i)<br\s*/?>|</(p|li|tr|h[1-6]|blockquote|summary|details|ul|ol|table)>|<hr\s*/?>|<(?:cards|org-card)\s+[^>]*?/?>", "\n", s)
     s = re.sub(r"(?i)</t[dh]>", "  ", s)
     s = re.sub(r"<[^>]+>", "", s)
     s = html.unescape(s)
@@ -643,7 +643,7 @@ def build_response(res, question="", location=None, lang="kz", audit=None):
         items = [i for i in items if i.get("kind") != "company" or i.get("status") == "active"]
     plain_for_title = re.sub(r"<[^>]+>", " ", rich or "")
     items = [_clean_company_card_title(c, plain_for_title, question) for c in items]
-    if len(items) > 1 and not comparison:
+    if len(items) > 1 and not comparison and not re.search(r"(?i)<org-card\b", rich or ""):
         rich = drop_listed(rich, items)
     rich = align_status(rich, items)
     asks_location = False
@@ -855,6 +855,7 @@ FORMAT_NOTE = """═════════════════════
   * Пайдаланушы «Неге?» деп ереже сұраса, ҚМДБ ұстанымын талқыласа (мысалы: неге қара суға сертификат берілмейді, мейрамхана сертификаты қалай жұмыс істейді) немесе пікір/талқылау ішінде нақты бренд не өнім атаса (мысалы, Zigi-Zagi суы) — құрғақ теориямен шектелмей, МІНДЕТТІ түрде `pick_example_products` немесе `search_studied_products` шақырып (немесе алдын ала берілген `examples` дерегін қолданып), сөредегі НАҚТЫ тауарларды тірі мысал ретінде атап түсіндір!
   * Мысалы, қара су туралы сұраса не талқыласа: `Zigi Su` сияқты қоспасыз ауыз суға табиғатынан таза болғандықтан ҚМДБ сертификат бермейтінін («әйтпесе судың да харамы бола ма деген күмән туар еді»), ал дәл сол брендтің құрамына қант пен хош иіс қосылатын `Zigi-Чай` не `Zigi Cola` сусындары арнайы сертификаттан өткенін нақты атап көрсет.
   * ИНЛАЙН КАРТОЧКАЛАР (`<cards ids="id1,id2"/>`): егер түсіндірмеде екі бөлек абзацта екі түрлі мәртебедегі тауар тобын салыстырып баяндасаң (мысалы, 1-абзацта қара су, 2-абзацта тәтті/хош иісті сусындар), абзацтан кейін өз жолына құрал қайтарған нақты `id` мәндерімен `<cards ids="id1,id2"/>` тегін қоя аласың — қосымша сол тауарлардың суретті карточкасын дәл сол абзацтың астынан шығарады! Ал жай қысқа тексеруде `<cards>` тегін жазба — карточкалар жауаптың басында өзі шығады. Ойдан `id` шығарма.
+  * ИНЛАЙН МЕКЕМЕ КАРТОЧКАЛАРЫ (`<org-card id="ID"/>`): егер қала бойынша немесе санат бойынша **2–5 мекемені** (кафе, бургер, кондитерлік, дүкен т.б.) ұсынып жатсаң, барлық мекемені соңына үйіп тастамай, ӘР мекемені бөлек ықшам блокпен көрсет: алдымен `<h3>📍 Бренд атауы</h3>`, астында сол орынның 1–2 қысқа сөйлем сипаттамасы (`<p>…</p>`), ал дәл оның астына бөлек жолға құрал қайтарған нақты `id` мәнімен `<org-card id="ID"/>` тегін қой! Егер 5-тен көп орын табылса, мәтін ішінде тек ең үздік 3–5 мекемені осылай көрсет (қалғандары астында жинақы шығады). Жалғыз 1 мекемені не тауарды тексергенде `<org-card>` жазба. Ойдан `id` шығарма.
 - СҰРАҚ ТҮРІНЕ ҚАРАЙ БЕЙІМДЕЛ (ҚЫСҚА СҰРАҚТА ДА ТОЛЫҚ ӘРІ ӘДЕМІ ПІШІМДЕ):
   1) Өнім, бренд немесе сурет тексеруі («Зиги кола халал ма?», шұжық/сусын суреті) → БІР жалаң сөйлеммен шектелме! МІНДЕТТІ түрде толыққанды, оқуға жеңіл құрылыммен жауап бер:
      • Бірінші `<p>` — басында мәртебе белгісі (`✅`, `⚠️` не `❌`) бар нақты үкім және 1–2 жылы сөйлем.
@@ -897,6 +898,7 @@ FORMAT_NOTE_RU = """════════════════════
   * Если пользователь спрашивает «Почему?», обсуждает логику сертификации ДУМК (почему на обычную воду не выдают сертификат, как работает сертификат ресторана) или упоминает бренд/продукт в рассуждении — НЕ ограничивайся сухой теорией, обязательно вызови `pick_example_products` или `search_studied_products` (или используй уже переданные `examples`) и покажи живой контраст на реальных товарах с полки!
   * Например, в разговоре про воду покажи на реальном примере: обычной питьевой воде без добавок вроде `Zigi Su` сертификат ДУМК не выдаётся, потому что чистая вода халяльна по природе (иначе у людей возникнет сомнение, неужели вода бывает харамной), тогда как сладкие и ароматизированные напитки того же бренда (`Zigi-Чай`, `Zigi Cola`) проходят сертификацию.
   * ИНЛАЙН-КАРТОЧКИ (`<cards ids="id1,id2"/>`): если в двух разных абзацах сравниваешь две группы товаров с разным статусом, можешь поставить между абзацами на отдельной строке `<cards ids="id1,id2"/>` с точными `id` из ответа инструмента — приложение отрисует карточки этих товаров прямо внутри текста! Для короткой проверки одного товара тег `<cards>` не нужен (карточки сами появятся сверху). Не выдумывай `id`.
+  * ИНЛАЙН-КАРТОЧКИ ЗАВЕДЕНИЙ (`<org-card id="ID"/>`): если рекомендуешь **2–5 заведений** в городе или по категории (кафе, бургерные, кондитерские, магазины и т.д.), НЕ сваливай их списком в конец — оформи каждое заведение отдельным компактным блоком: сначала заголовок `<h3>📍 Название бренда</h3>`, под ним 1–2 коротких предложения с описанием (`<p>…</p>`), а сразу под ним отдельной строкой тег `<org-card id="ID"/>` с точным `id` из ответа инструмента! Если найдено больше 5 мест, покажи так в тексте лучшие 3–5 (остальные появятся компактно ниже). Для проверки 1 заведения или товара `<org-card>` не нужен. Не выдумывай `id`.
 - АДАПТИРУЙСЯ К СЦЕНАРИЮ (ДАЖЕ КОРОТКИЙ ОТВЕТ ДОЛЖЕН БЫТЬ СОДЕРЖАТЕЛЬНЫМ И КРАСИВО ОФОРМЛЕННЫМ):
   1) Проверка продукта, бренда или фото («Зиги кола халяль?», фото колбасы/напитка) → НЕ ограничивайся одним голым предложением! ОБЯЗАТЕЛЬНО дай структурированный, понятный и полезный разбор:
      • Первый `<p>` — чёткий вердикт со знаком статуса (`✅`, `⚠️` или `❌`) в 1–2 тёплых предложения.
@@ -1169,28 +1171,35 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         if tr:
                             tr("visual_discovery", count=len(vhits), top_org=vhits[0].get("org_key", ""), top_score=vhits[0].get("score", 0.0))
                 elif gate_extra.get("unpacked_dish_photo"):
-                    # 1) Мерзімі өткен кафенің жарнамалық комбо-суреті ме? (тек >= 0.90)
-                    exp_match = _si.search_photo_verify(
+                    # 1) Каталог/мәзір суретінің ДӘЛ ӨЗІ ме (`>= 0.94`) немесе мерзімі өткен кафенің жарнамасы ма (`>= 0.90`)?
+                    pv_match = _si.search_photo_verify(
                         params["image"],
                         params.get("mime") or "image/jpeg",
                         allow_packaged=False,
+                        allow_exact_catalog=True,
                         check_expired_ad=True,
                     )
-                    if exp_match and exp_match.get("is_expired_ad"):
-                        gate_extra["photo_visual_match"] = exp_match
+                    if pv_match and pv_match.get("is_exact_catalog") and pv_match.get("product_id"):
+                        gate_extra["photo_visual_match"] = pv_match
+                        gate_extra["unpacked_dish_photo"] = False
                         if tr:
-                            tr("photo_verify_expired_ad", product_id=exp_match["product_id"], org=exp_match.get("org_key", ""), score=exp_match.get("score", 0.0))
-                    # 2) Төменгі «Сертификатты халал баламалар» жолағына визуалды ұқсас белсенді өнімдерді табамыз
-                    vhits = _si.search_visual_discovery(
-                        params["image"],
-                        params.get("mime") or "image/jpeg",
-                        text_query=params.get("text") or "",
-                        top_k=6,
-                    )
-                    if vhits:
-                        gate_extra["photo_visual_discovery"] = vhits
-                        if tr:
-                            tr("visual_discovery_alts", count=len(vhits), top_org=vhits[0].get("org_key", ""), top_score=vhits[0].get("score", 0.0))
+                            tr("photo_verify_exact_catalog", product_id=pv_match["product_id"], org=pv_match.get("org_key", ""), score=pv_match.get("score", 0.0))
+                    else:
+                        if pv_match and pv_match.get("is_expired_ad"):
+                            gate_extra["photo_visual_match"] = pv_match
+                            if tr:
+                                tr("photo_verify_expired_ad", product_id=pv_match["product_id"], org=pv_match.get("org_key", ""), score=pv_match.get("score", 0.0))
+                        # 2) Төменгі «Сертификатты халал баламалар» жолағына визуалды ұқсас белсенді өнімдерді табамыз
+                        vhits = _si.search_visual_discovery(
+                            params["image"],
+                            params.get("mime") or "image/jpeg",
+                            text_query=params.get("text") or "",
+                            top_k=6,
+                        )
+                        if vhits:
+                            gate_extra["photo_visual_discovery"] = vhits
+                            if tr:
+                                tr("visual_discovery_alts", count=len(vhits), top_org=vhits[0].get("org_key", ""), top_score=vhits[0].get("score", 0.0))
                 else:
                     gate_pkg = str((gate or {}).get("photo_packaging") or "") if isinstance(gate, dict) else ""
                     should_verify_photo = (
@@ -1199,11 +1208,22 @@ def _run(params, run_agent, gate_fn=None, want_title=False, **callbacks):
                         or gate_pkg == ""
                     )
                     if should_verify_photo:
-                        vmatch = _si.search_photo_verify(params["image"], params.get("mime") or "image/jpeg")
+                        vmatch = _si.search_photo_verify(
+                            params["image"],
+                            params.get("mime") or "image/jpeg",
+                            allow_exact_catalog=True,
+                        )
                         if vmatch and vmatch.get("product_id"):
                             gate_extra["photo_visual_match"] = vmatch
                             if tr:
-                                tr("photo_verify", product_id=vmatch["product_id"], org=vmatch.get("org_key", ""), score=vmatch.get("score", 0.0), expired_ad=bool(vmatch.get("is_expired_ad")))
+                                tr(
+                                    "photo_verify",
+                                    product_id=vmatch["product_id"],
+                                    org=vmatch.get("org_key", ""),
+                                    score=vmatch.get("score", 0.0),
+                                    expired_ad=bool(vmatch.get("is_expired_ad")),
+                                    exact_catalog=bool(vmatch.get("is_exact_catalog")),
+                                )
         except Exception as e:
             print(f"[mobile_chat] photo search error: {type(e).__name__}: {e}")
 

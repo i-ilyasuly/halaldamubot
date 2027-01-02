@@ -1245,16 +1245,20 @@ def search_photo_verify(
     min_score: float = 0.88,
     min_margin: float = 0.05,
     allow_packaged: bool = True,
+    allow_exact_catalog: bool = False,
+    exact_catalog_min_score: float = 0.94,
+    exact_catalog_min_margin: float = 0.04,
     check_expired_ad: bool = True,
     expired_ad_min_score: float = 0.90,
     index: Optional[SemanticIndex] = None,
 ) -> Optional[dict]:
-    """Қаптамалы тауар суретін `packaged_retail` кеңістігінен дәл тексереді (+ қаласа мерзімі өткен кафе жарнамасын ұстайды).
+    """Қаптамалы тауар суретін `packaged_retail` кеңістігінен дәл тексереді (+ қаласа каталог/мәзір exact-match және мерзімі өткен кафе жарнамасын ұстайды).
 
     Қауіпсіздік қағидасы:
-      - Нақты сертификат растау ТЕК `visual_role="packaged_retail"` ішінен жүргізіледі (қаптамасыз тағам ешқашан расталмайды!).
-      - Екінші орындағы бөтен бренд `min_score`-дан сәл төмен болса да маржаны тексеру үшін
-        іздеу төменгі шекпен (`min_score - min_margin - 0.05`) жүргізіледі.
+      - Нақты сертификат растау негізінен `visual_role="packaged_retail"` ішінен жүргізіледі (`>= 0.88`).
+      - `allow_exact_catalog=True` болса, базадағы `restaurant_menu` / `unpacked_retail` каталог суретінің
+        ДӘЛ ӨЗІ (`>= 0.94`, маржа `>= 0.04`) келсе ғана `is_exact_catalog=True` жалаушасымен танылады
+        (үйде түсірілген кездейсоқ тағам/бөтелке 0.94-ке ешқашан жетпейді).
       - Егер `check_expired_ad=True` болса және сурет мерзімі өткен кафенің жарнамалық мәзіріне
         `>= 0.90` дәлдікпен сәйкес келсе, `is_expired_ad=True` ескерту жалаушасымен қайтарады.
     """
@@ -1272,6 +1276,7 @@ def search_photo_verify(
         print(f"[semantic_index] search_photo_verify embed error: {type(e).__name__}: {str(e)[:160]}")
         return None
 
+    pkg_match = None
     if allow_packaged:
         search_floor = max(0.0, float(min_score) - float(min_margin) - 0.05)
         hits = idx.search(
@@ -1286,7 +1291,7 @@ def search_photo_verify(
             top1 = hits[0]
             other_org = next((h for h in hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
             if other_org is None or (top1["score"] - other_org["score"]) >= float(min_margin):
-                return {
+                pkg_match = {
                     "org_key": top1.get("org_key", ""),
                     "product_id": top1.get("product_id", ""),
                     "qmdb_ids": list(top1.get("qmdb_ids") or []),
@@ -1295,8 +1300,43 @@ def search_photo_verify(
                     "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
                     "visual_role": "packaged_retail",
                     "is_expired_ad": False,
+                    "is_exact_catalog": False,
                     "candidates": [h for h in hits if h["score"] >= float(min_score)][:top_k],
                 }
+
+    exact_cat_match = None
+    if allow_exact_catalog:
+        cat_floor = max(0.0, float(exact_catalog_min_score) - float(exact_catalog_min_margin) - 0.04)
+        cat_hits = idx.search(
+            qvec,
+            kind="photo",
+            modality="image",
+            visual_roles={"restaurant_menu", "unpacked_retail"},
+            top_k=max(top_k, 8),
+            min_score=cat_floor,
+        )
+        if cat_hits and cat_hits[0]["score"] >= float(exact_catalog_min_score):
+            top1 = cat_hits[0]
+            other_org = next((h for h in cat_hits[1:] if h.get("org_key") and h.get("org_key") != top1.get("org_key")), None)
+            if other_org is None or (top1["score"] - other_org["score"]) >= float(exact_catalog_min_margin):
+                exact_cat_match = {
+                    "org_key": top1.get("org_key", ""),
+                    "product_id": top1.get("product_id", ""),
+                    "qmdb_ids": list(top1.get("qmdb_ids") or []),
+                    "photo_ids": list(top1.get("photo_ids") or []),
+                    "score": top1["score"],
+                    "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
+                    "visual_role": top1.get("visual_role") or "restaurant_menu",
+                    "is_expired_ad": False,
+                    "is_exact_catalog": True,
+                    "candidates": [h for h in cat_hits if h["score"] >= float(exact_catalog_min_score)][:top_k],
+                }
+
+    # Егер каталог/мәзір суреті 0.94+ дәл сәйкес келіп, әлсіз бөтелке/қаптама ұқсастығынан анық басым болса — соны таңдаймыз!
+    if exact_cat_match and (pkg_match is None or exact_cat_match["score"] > pkg_match["score"] + 0.02):
+        return exact_cat_match
+    if pkg_match is not None:
+        return pkg_match
 
     if check_expired_ad:
         exp_floor = max(0.0, float(expired_ad_min_score) - float(min_margin) - 0.04)
@@ -1321,6 +1361,7 @@ def search_photo_verify(
                     "margin": round(top1["score"] - other_org["score"], 4) if other_org else 1.0,
                     "visual_role": "expired_menu",
                     "is_expired_ad": True,
+                    "is_exact_catalog": False,
                     "candidates": [h for h in exp_hits if h["score"] >= float(expired_ad_min_score)][:top_k],
                 }
     return None

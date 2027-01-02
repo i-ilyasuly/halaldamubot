@@ -7,6 +7,13 @@ export function shortAddress(full: string): string {
     .replace(/^(?:(?:город|г\.)\s*[^,:]+|[^,:]+?\s*(?:қаласы|қ-сы|қ\.))\s*[,:]\s*/i, '');
   const first = /^([^,:]+)[,:]\s*(.+)$/.exec(s);
   if (first && matchCity(first[1])) s = first[2];
+  // Шикі заңды атау қабығын алып тастау: «ИП ИП KEREMET CAKE (цех - ул. Гульдер 14)» → «ул. Гульдер 14»
+  const legalParen = /^(?:(?:ИП|ЖК|ТОО|ЖШС|АО|АҚ|КХ|ШҚ)\s+)+[^()]{1,70}\(\s*(?:(?:цех|филиал|точка|адрес|мекенжай)\s*[-–—:]\s*)?([^()]+)\)?$/i.exec(s);
+  if (legalParen && /\p{L}{3}/u.test(legalParen[1])) {
+    s = legalParen[1];
+  } else {
+    s = s.replace(/^(?:(ИП|ЖК|ТОО|ЖШС)\s+){2,}/i, '$1 ');
+  }
   s = s.replace(/^[·•.,;\s]+/, '').replace(/[.;,\s]+$/, '');
   return /\p{L}{3}/u.test(s) ? s : lines; // тек нөмір қалса, толық жазуы түсініктірек
 }
